@@ -76,41 +76,21 @@
     });
   }
 
-  // ---- AUDIO ANALYSER (exposes frequency data to scene.js) ----
-  window.snfxAudio = {
+  // ---- AUDIO ANALYSER (bridge to shared SNFXAudio for scene.js compatibility) ----
+  // scene.js reads window.snfxAudio.{bass,mid,high,energy,isPlaying,update()}
+  // SNFXAudio.init() creates the shared player; we expose its analyser here.
+  const _audioPlayer = window.SNFXAudio ? SNFXAudio.init({
+    audioEl: document.getElementById('bgMusic'),
+    volume: 0.4,
+    loop: false,
+    autoplay: false,
+    songListUrl: '/api/songs',
+  }) : null;
+
+  // Backward-compat bridge for scene.js
+  window.snfxAudio = _audioPlayer ? _audioPlayer.analyser : {
     bass: 0, mid: 0, high: 0, energy: 0, isPlaying: false,
-    _ctx: null, _analyser: null, _source: null, _freqData: null, _connected: false,
-    connect(audioEl) {
-      if (this._connected) return;
-      try {
-        this._ctx = new (window.AudioContext || window.webkitAudioContext)();
-        this._analyser = this._ctx.createAnalyser();
-        this._analyser.fftSize = 256;
-        this._analyser.smoothingTimeConstant = 0.8;
-        this._source = this._ctx.createMediaElementSource(audioEl);
-        this._source.connect(this._analyser);
-        this._analyser.connect(this._ctx.destination);
-        this._freqData = new Uint8Array(this._analyser.frequencyBinCount);
-        this._connected = true;
-      } catch (e) { console.warn('[snfxAudio] Failed to create analyser:', e); }
-    },
-    update() {
-      if (!this._connected || !this._analyser) return;
-      this._analyser.getByteFrequencyData(this._freqData);
-      const bins = this._freqData.length; // 128 bins
-      // Bass: 0-10 (~0-350Hz), Mid: 10-50 (~350-1700Hz), High: 50-128 (~1700-22kHz)
-      let bassSum = 0, midSum = 0, highSum = 0;
-      for (let i = 0; i < 10; i++) bassSum += this._freqData[i];
-      for (let i = 10; i < 50; i++) midSum += this._freqData[i];
-      for (let i = 50; i < bins; i++) highSum += this._freqData[i];
-      this.bass = bassSum / (10 * 255);
-      this.mid = midSum / (40 * 255);
-      this.high = highSum / (78 * 255);
-      this.energy = (this.bass * 0.5 + this.mid * 0.3 + this.high * 0.2);
-    },
-    resume() {
-      if (this._ctx && this._ctx.state === 'suspended') this._ctx.resume();
-    }
+    connect: function(){}, update: function(){}, resume: function(){}
   };
 
   // ---- MUSIC PLAYER (autoplay + song selector) ----
@@ -126,14 +106,8 @@
     let selectorOpen = false;
     let userStarted = false;
 
-    // Connect audio analyser on first play
-    bgMusic.addEventListener('play', () => {
-      window.snfxAudio.connect(bgMusic);
-      window.snfxAudio.resume();
-      window.snfxAudio.isPlaying = true;
-    });
-    bgMusic.addEventListener('pause', () => { window.snfxAudio.isPlaying = false; });
-    bgMusic.addEventListener('ended', () => { window.snfxAudio.isPlaying = false; });
+    // Audio analyser is now managed by the shared SNFXAudio module
+    // (connects automatically on first play via the audioEl events)
 
     function formatSongName(filename) {
       return filename

@@ -2855,140 +2855,44 @@
     });
   }
 
-  // ---- ADMIN EFFECTS (snow, bubbles, jellyfish, music) ----
+  // ---- ADMIN EFFECTS (uses shared SNFXEffects + SNFXAudio) ----
   (function initAdminEffects() {
     const snowBtn = document.getElementById('admin-fx-snow');
     const bubblesBtn = document.getElementById('admin-fx-bubbles');
     const jellyfishBtn = document.getElementById('admin-fx-jellyfish');
     const musicBtn = document.getElementById('admin-fx-music');
-    const snowCanvas = document.getElementById('admin-snow-canvas');
-    if (!snowBtn) return;
+    if (!snowBtn || !window.SNFXEffects) return;
 
-    let snowActive = false, snowAnim = null;
-    let bubblesActive = false, bubblesInterval = null;
-    let jellyfishActive = false, jellyfishEl = null;
+    const fx = SNFXEffects.init({ container: document.body });
 
-    // Snow
     snowBtn.addEventListener('click', () => {
-      snowActive = !snowActive;
-      snowBtn.classList.toggle('active', snowActive);
-      if (snowActive) startAdminSnow();
-      else stopAdminSnow();
+      const active = fx.toggleSnow();
+      snowBtn.classList.toggle('active', active);
     });
 
-    function startAdminSnow() {
-      snowCanvas.style.display = 'block';
-      const ctx = snowCanvas.getContext('2d');
-      snowCanvas.width = window.innerWidth;
-      snowCanvas.height = window.innerHeight;
-      const flakes = Array.from({ length: 60 }, () => ({
-        x: Math.random() * snowCanvas.width,
-        y: Math.random() * snowCanvas.height,
-        r: Math.random() * 2.5 + 1,
-        vx: Math.random() * 0.5 - 0.25,
-        vy: Math.random() * 1.5 + 0.5,
-      }));
-      function draw() {
-        ctx.clearRect(0, 0, snowCanvas.width, snowCanvas.height);
-        ctx.fillStyle = 'rgba(255,255,255,0.8)';
-        for (const f of flakes) {
-          ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-          ctx.fill();
-          f.x += f.vx;
-          f.y += f.vy;
-          if (f.y > snowCanvas.height) { f.y = -5; f.x = Math.random() * snowCanvas.width; }
-        }
-        snowAnim = requestAnimationFrame(draw);
-      }
-      draw();
-    }
-    function stopAdminSnow() {
-      if (snowAnim) cancelAnimationFrame(snowAnim);
-      snowCanvas.style.display = 'none';
-    }
-
-    // Bubbles
     bubblesBtn.addEventListener('click', () => {
-      bubblesActive = !bubblesActive;
-      bubblesBtn.classList.toggle('active', bubblesActive);
-      if (bubblesActive) startAdminBubbles();
-      else stopAdminBubbles();
+      const active = fx.toggleBubbles();
+      bubblesBtn.classList.toggle('active', active);
     });
 
-    function createBubble() {
-      const b = document.createElement('div');
-      b.className = 'admin-bubble';
-      b.style.cssText = `
-        position:fixed; border-radius:50%; pointer-events:none; z-index:98;
-        width:${Math.random()*20+10}px; height:${Math.random()*20+10}px;
-        left:${Math.random()*100}vw; bottom:-30px;
-        background:radial-gradient(circle at 30% 30%, rgba(108,99,255,0.15), rgba(0,212,170,0.08));
-        border:1px solid rgba(108,99,255,0.2);
-        animation: adminBubbleRise ${Math.random()*4+4}s ease-in forwards;
-      `;
-      document.body.appendChild(b);
-      setTimeout(() => b.remove(), 8000);
-    }
-    function startAdminBubbles() { bubblesInterval = setInterval(createBubble, 400); }
-    function stopAdminBubbles() {
-      clearInterval(bubblesInterval);
-      document.querySelectorAll('.admin-bubble').forEach(b => b.remove());
-    }
-
-    // Jellyfish
     jellyfishBtn.addEventListener('click', () => {
-      jellyfishActive = !jellyfishActive;
-      jellyfishBtn.classList.toggle('active', jellyfishActive);
-      if (jellyfishActive) startAdminJellyfish();
-      else stopAdminJellyfish();
+      const active = fx.toggleJellyfish();
+      jellyfishBtn.classList.toggle('active', active);
     });
-
-    function startAdminJellyfish() {
-      if (jellyfishEl) return;
-      jellyfishEl = document.createElement('div');
-      jellyfishEl.className = 'admin-jellyfish';
-      jellyfishEl.style.cssText = `
-        position:fixed; bottom:80px; right:80px; font-size:48px; z-index:98;
-        animation: adminJellyfishFloat 4s ease-in-out infinite; pointer-events:none; opacity:0.7;
-      `;
-      jellyfishEl.textContent = '🪼';
-      document.body.appendChild(jellyfishEl);
-    }
-    function stopAdminJellyfish() {
-      if (jellyfishEl) { jellyfishEl.remove(); jellyfishEl = null; }
-    }
 
     // Music
     let adminAudio = null;
     musicBtn.addEventListener('click', async () => {
-      if (!adminAudio) {
-        try {
-          const songs = await (await fetch('/api/songs')).json();
-          if (songs.length === 0) return;
-          adminAudio = new Audio('/audio/' + encodeURIComponent(songs[Math.floor(Math.random() * songs.length)]));
-          adminAudio.volume = 0.3;
-          adminAudio.loop = true;
-        } catch { return; }
+      if (!adminAudio && window.SNFXAudio) {
+        adminAudio = SNFXAudio.init({ volume: 0.3, autoplay: false });
+        const songs = await adminAudio.loadSongs();
+        if (songs.length === 0) return;
+        adminAudio.setSong(adminAudio.randomSong());
       }
-      if (adminAudio.paused) {
-        adminAudio.play().then(() => musicBtn.classList.add('active')).catch(() => {});
-      } else {
-        adminAudio.pause();
-        musicBtn.classList.remove('active');
-      }
+      if (!adminAudio) return;
+      adminAudio.toggle();
+      musicBtn.classList.toggle('active', adminAudio.isPlaying);
     });
-
-    // Add animation keyframes
-    if (!document.getElementById('admin-fx-styles')) {
-      const s = document.createElement('style');
-      s.id = 'admin-fx-styles';
-      s.textContent = `
-        @keyframes adminBubbleRise { 0%{transform:translateY(0) scale(1);opacity:0.7} 100%{transform:translateY(-110vh) scale(0.5);opacity:0} }
-        @keyframes adminJellyfishFloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-20px)} }
-      `;
-      document.head.appendChild(s);
-    }
   })();
 
   // ---- USER MANAGEMENT ----
