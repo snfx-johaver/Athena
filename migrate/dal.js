@@ -3,57 +3,34 @@
 /**
  * SNFX Data Access Layer (DAL)
  * 
- * Provides a unified interface for reading/writing data with dual-write support.
- * During migration transition:
- *   - Writes go to BOTH JSON and PostgreSQL
- *   - Reads prefer PostgreSQL when available, fall back to JSON
- *   - JSON remains the fallback source of truth until migration is verified
+ * PostgreSQL is the SINGLE source of truth for:
+ *   - Users (admin_users table)
+ *   - Blog posts (blog_posts table)
+ *   - Audit log (audit_log table)
+ *   - Logs, social data, publish logs
+ * 
+ * JSON files are ONLY used for:
+ *   - content.json (site content/layout)
+ *   - settings.json (site settings)
  * 
  * Usage:
  *   const dal = require('./migrate/dal');
  *   await dal.init();
  *   const posts = await dal.posts.list();
- *   await dal.posts.create({ title, content, ... });
  */
 
 const { Pool } = require('pg');
-const path = require('path');
-const fs = require('fs');
-
-// ---- Configuration ----
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const PREFER_PG = process.env.DAL_PREFER_PG !== 'false'; // default: prefer PG
-const DUAL_WRITE = process.env.DAL_DUAL_WRITE === 'true'; // default: OFF (server.js handles JSON writes directly)
+const bcrypt = require('bcrypt');
 
 let pool = null;
 let pgAvailable = false;
-
-// ---- JSON helpers (mirror server.js) ----
-const ALLOWED_FILES = ['users.json', 'posts.json', 'content.json', 'settings.json'];
-
-function readJSON(file) {
-  if (!ALLOWED_FILES.includes(file)) return null;
-  const filepath = path.join(DATA_DIR, file);
-  if (!fs.existsSync(filepath)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(filepath, 'utf8'));
-  } catch (e) {
-    console.error(`[DAL] Failed to parse ${file}:`, e.message);
-    return null;
-  }
-}
-
-function writeJSON(file, data) {
-  if (!ALLOWED_FILES.includes(file)) return;
-  fs.writeFileSync(path.join(DATA_DIR, file), JSON.stringify(data, null, 2));
-}
 
 // ---- PostgreSQL Pool ----
 function getPool() {
   if (pool) return pool;
   pool = new Pool({
-    host: process.env.PG_HOST || '192.168.1.5',
-    port: parseInt(process.env.PG_PORT || '9999', 10),
+    host: process.env.PG_HOST || '127.0.0.1',
+    port: parseInt(process.env.PG_PORT || '5432', 10),
     database: process.env.PG_DATABASE || 'snfx',
     user: process.env.PG_USER || 'homeadmin',
     password: process.env.PG_PASSWORD || '',
@@ -74,207 +51,228 @@ function getPool() {
 async function init() {
   try {
     const db = getPool();
-    const result = await db.query('SELECT 1');
+    await db.query('SELECT 1');
     pgAvailable = true;
     console.log('[DAL] PostgreSQL connected');
   } catch (err) {
     pgAvailable = false;
-    console.warn('[DAL] PostgreSQL unavailable — JSON-only mode:', err.message);
+    console.error('[DAL] PostgreSQL unavailable — application cannot start:', err.message);
+    throw err;
   }
   return { pgAvailable };
 }
 
-// ---- USERS ----
+// ---- USERS (admin_users table) ----
 const users = {
-  async get() {
-    if (pgAvailable && PREFER_PG) {
-      try {
-        const { rows } = await getPool().query(
-          'SELECT id, session_username, password_hash, display_name, role, created_at, updated_at FROM social_users WHERE session_username IS NOT NULL LIMIT 1'
-        );
-        if (rows.length > 0) {
-          return { username: rows[0].session_username, passwordHash: rows[0].password_hash, _pgId: rows[0].id };
-        }
-      } catch (err) {
-        console.warn('[DAL] PG users.get failed, falling back:', err.message);
-      }
-    }
-    return readJSON('users.json');
+  async getByUsername(username) {
+    const { rows } = await getPool().query(
+      'SELECT id, username, password_hash, role, allowed_emails, created_at, updated_at FROM admin_users WHERE username = $1',
+      [username]
+    );
+    return rows[0] || null;
   },
 
-  async update(data) {
-    // Always write to JSON (fallback)
-    if (DUAL_WRITE) {
-      writeJSON('users.json', { username: data.username, passwordHash: data.passwordHash });
-    }
+  async verifyPassword(username, password) {
+    const user = await users.getByUsername(username);
+    if (!user) return null;
+    const valid = await bcrypt.compare(password, user.password_hash);
+    return valid ? user : null;
+  },
 
-    if (pgAvailable) {
-      try {
-        await getPool().query(`
-          INSERT INTO social_users (id, session_username, display_name, password_hash, role, updated_at)
-          VALUES (COALESCE($1, gen_random_uuid()), $2, $2, $3, 'admin', NOW())
-          ON CONFLICT (session_username) DO UPDATE SET
-            password_hash = EXCLUDED.password_hash,
-            updated_at = NOW()
-        `, [data._pgId || null, data.username, data.passwordHash]);
-      } catch (err) {
-        console.error('[DAL] PG users.update failed:', err.message);
+  async createUser(username, password, role = 'admin') {
+    const hash = await bcrypt.hash(password, 12);
+    const { rows } = await getPool().query(
+      `INSERT INTO admin_users (username, password_hash, role)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (username) DO NOTHING
+       RETURNING id, username, role, created_at`,
+      [username, hash, role]
+    );
+    return rows[0] || null;
+  },
+
+  async updatePassword(username, newPassword) {
+    const hash = await bcrypt.hash(newPassword, 12);
+    await getPool().query(
+      'UPDATE admin_users SET password_hash = $1, updated_at = NOW() WHERE username = $2',
+      [hash, username]
+    );
+  },
+
+  async updateUsername(oldUsername, newUsername) {
+    await getPool().query(
+      'UPDATE admin_users SET username = $1, updated_at = NOW() WHERE username = $2',
+      [newUsername, oldUsername]
+    );
+  },
+
+  async getAllowedEmails(username) {
+    const { rows } = await getPool().query(
+      'SELECT allowed_emails FROM admin_users WHERE username = $1',
+      [username]
+    );
+    if (rows.length === 0) return [];
+    return rows[0].allowed_emails || [];
+  },
+
+  async addAllowedEmail(username, email) {
+    await getPool().query(
+      `UPDATE admin_users 
+       SET allowed_emails = allowed_emails || $1::jsonb, updated_at = NOW()
+       WHERE username = $2`,
+      [JSON.stringify([{ email, addedAt: new Date().toISOString() }]), username]
+    );
+  },
+
+  async removeAllowedEmail(username, email) {
+    // Remove the entry matching this email from the JSONB array
+    const current = await users.getAllowedEmails(username);
+    const updated = current.filter(u => u.email !== email);
+    await getPool().query(
+      'UPDATE admin_users SET allowed_emails = $1, updated_at = NOW() WHERE username = $2',
+      [JSON.stringify(updated), username]
+    );
+  },
+
+  async ensureAdmin() {
+    // Create default admin if no users exist
+    const { rows } = await getPool().query('SELECT COUNT(*) as count FROM admin_users');
+    if (parseInt(rows[0].count) === 0) {
+      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD || 'ChangeMe!2024';
+      if (!process.env.INITIAL_ADMIN_PASSWORD) {
+        console.warn('⚠️  INITIAL_ADMIN_PASSWORD not set — using temporary default. Change immediately!');
+      }
+      await users.createUser('homeadmin', defaultPw, 'admin');
+      console.log('[DAL] Default admin user created');
+    }
+  },
+
+  async getAllAllowedEmails() {
+    // Get all allowed emails across all admin users
+    const { rows } = await getPool().query(
+      'SELECT allowed_emails FROM admin_users'
+    );
+    const all = [];
+    for (const row of rows) {
+      if (Array.isArray(row.allowed_emails)) {
+        all.push(...row.allowed_emails);
       }
     }
+    return all;
   },
 };
 
 // ---- BLOG POSTS ----
 const posts = {
   async list() {
-    if (pgAvailable && PREFER_PG) {
-      try {
-        const { rows } = await getPool().query(`
-          SELECT id, title, slug, excerpt, content, linkedin_url, published,
-                 published_at, created_at, updated_at, metadata
-          FROM blog_posts
-          ORDER BY created_at DESC
-        `);
-        if (rows.length > 0) {
-          return rows.map(r => ({
-            id: r.id,
-            title: r.title,
-            excerpt: r.excerpt || '',
-            content: r.content || '',
-            linkedInUrl: r.linkedin_url || '',
-            date: r.published_at ? r.published_at.toISOString().split('T')[0] : r.created_at.toISOString().split('T')[0],
-            published: r.published,
-          }));
-        }
-      } catch (err) {
-        console.warn('[DAL] PG posts.list failed, falling back:', err.message);
-      }
-    }
-    return readJSON('posts.json') || [];
+    const { rows } = await getPool().query(`
+      SELECT id, title, slug, excerpt, content, linkedin_url, published,
+             published_at, created_at, updated_at, metadata
+      FROM blog_posts
+      ORDER BY created_at DESC
+    `);
+    return rows.map(r => ({
+      id: r.id,
+      title: r.title,
+      excerpt: r.excerpt || '',
+      content: r.content || '',
+      linkedInUrl: r.linkedin_url || '',
+      date: r.published_at ? r.published_at.toISOString().split('T')[0] : r.created_at.toISOString().split('T')[0],
+      published: r.published,
+    }));
   },
 
   async get(id) {
-    if (pgAvailable && PREFER_PG) {
-      try {
-        const { rows } = await getPool().query(
-          'SELECT * FROM blog_posts WHERE id = $1', [id]
-        );
-        if (rows.length > 0) {
-          const r = rows[0];
-          return {
-            id: r.id,
-            title: r.title,
-            excerpt: r.excerpt || '',
-            content: r.content || '',
-            linkedInUrl: r.linkedin_url || '',
-            date: r.published_at ? r.published_at.toISOString().split('T')[0] : r.created_at.toISOString().split('T')[0],
-            published: r.published,
-          };
-        }
-      } catch (err) {
-        console.warn('[DAL] PG posts.get failed, falling back:', err.message);
-      }
-    }
-    const allPosts = readJSON('posts.json') || [];
-    return allPosts.find(p => p.id === id) || null;
+    const { rows } = await getPool().query(
+      'SELECT * FROM blog_posts WHERE id = $1', [id]
+    );
+    if (rows.length === 0) return null;
+    const r = rows[0];
+    return {
+      id: r.id,
+      title: r.title,
+      excerpt: r.excerpt || '',
+      content: r.content || '',
+      linkedInUrl: r.linkedin_url || '',
+      date: r.published_at ? r.published_at.toISOString().split('T')[0] : r.created_at.toISOString().split('T')[0],
+      published: r.published,
+    };
   },
 
   async create(post) {
-    const newPost = {
-      id: post.id || require('crypto').randomUUID(),
-      title: post.title,
-      excerpt: post.excerpt || '',
-      content: post.content || '',
-      linkedInUrl: post.linkedInUrl || '',
-      date: post.date || new Date().toISOString().split('T')[0],
-      published: !!post.published,
-    };
-
-    // JSON write
-    if (DUAL_WRITE) {
-      const allPosts = readJSON('posts.json') || [];
-      allPosts.unshift(newPost);
-      writeJSON('posts.json', allPosts);
-    }
-
-    // PG write
-    if (pgAvailable) {
-      try {
-        await getPool().query(`
-          INSERT INTO blog_posts (id, title, slug, excerpt, content, linkedin_url, published, published_at, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
-          ON CONFLICT (id) DO UPDATE SET
-            title = EXCLUDED.title,
-            excerpt = EXCLUDED.excerpt,
-            content = EXCLUDED.content,
-            linkedin_url = EXCLUDED.linkedin_url,
-            published = EXCLUDED.published,
-            published_at = EXCLUDED.published_at,
-            updated_at = NOW()
-        `, [
-          newPost.id,
-          newPost.title,
-          slugify(newPost.title),
-          newPost.excerpt,
-          newPost.content,
-          newPost.linkedInUrl,
-          newPost.published,
-          newPost.date,
-        ]);
-      } catch (err) {
-        console.error('[DAL] PG posts.create failed:', err.message);
-      }
-    }
-
-    return newPost;
+    const id = post.id || require('crypto').randomUUID();
+    const { rows } = await getPool().query(`
+      INSERT INTO blog_posts (id, title, slug, excerpt, content, linkedin_url, published, published_at, created_at, updated_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+      RETURNING id
+    `, [
+      id,
+      post.title,
+      slugify(post.title),
+      post.excerpt || '',
+      post.content || '',
+      post.linkedInUrl || '',
+      !!post.published,
+      post.date || new Date().toISOString().split('T')[0],
+    ]);
+    return { id: rows[0].id, ...post };
   },
 
   async update(id, data) {
-    // JSON write
-    if (DUAL_WRITE) {
-      const allPosts = readJSON('posts.json') || [];
-      const idx = allPosts.findIndex(p => p.id === id);
-      if (idx !== -1) {
-        allPosts[idx] = { ...allPosts[idx], ...data };
-        writeJSON('posts.json', allPosts);
-      }
-    }
-
-    // PG write
-    if (pgAvailable) {
-      try {
-        await getPool().query(`
-          UPDATE blog_posts SET
-            title = COALESCE($2, title),
-            excerpt = COALESCE($3, excerpt),
-            content = COALESCE($4, content),
-            linkedin_url = COALESCE($5, linkedin_url),
-            published = COALESCE($6, published),
-            updated_at = NOW()
-          WHERE id = $1
-        `, [id, data.title, data.excerpt, data.content, data.linkedInUrl, data.published]);
-      } catch (err) {
-        console.error('[DAL] PG posts.update failed:', err.message);
-      }
-    }
+    await getPool().query(`
+      UPDATE blog_posts SET
+        title = COALESCE($2, title),
+        excerpt = COALESCE($3, excerpt),
+        content = COALESCE($4, content),
+        linkedin_url = COALESCE($5, linkedin_url),
+        published = COALESCE($6, published),
+        updated_at = NOW()
+      WHERE id = $1
+    `, [id, data.title, data.excerpt, data.content, data.linkedInUrl, data.published]);
   },
 
   async delete(id) {
-    // JSON write
-    if (DUAL_WRITE) {
-      let allPosts = readJSON('posts.json') || [];
-      allPosts = allPosts.filter(p => p.id !== id);
-      writeJSON('posts.json', allPosts);
+    await getPool().query('DELETE FROM blog_posts WHERE id = $1', [id]);
+  },
+};
+
+// ---- AUDIT LOG ----
+const audit = {
+  async log(username, action, details, ip) {
+    try {
+      await getPool().query(
+        'INSERT INTO audit_log (username, action, details, ip) VALUES ($1, $2, $3, $4)',
+        [username || null, action, details ? JSON.stringify(details) : null, ip || null]
+      );
+    } catch (err) {
+      console.error('[DAL] Audit log write failed:', err.message);
+    }
+  },
+
+  async list({ limit = 100, offset = 0, action, username } = {}) {
+    let query = 'SELECT * FROM audit_log WHERE 1=1';
+    const params = [];
+    let idx = 1;
+
+    if (action) {
+      query += ` AND action = $${idx++}`;
+      params.push(action);
+    }
+    if (username) {
+      query += ` AND username = $${idx++}`;
+      params.push(username);
     }
 
-    // PG write
-    if (pgAvailable) {
-      try {
-        await getPool().query('DELETE FROM blog_posts WHERE id = $1', [id]);
-      } catch (err) {
-        console.error('[DAL] PG posts.delete failed:', err.message);
-      }
-    }
+    // Get total count
+    const countQuery = query.replace('SELECT *', 'SELECT COUNT(*) as total');
+    const { rows: countRows } = await getPool().query(countQuery, params);
+    const total = parseInt(countRows[0].total);
+
+    query += ` ORDER BY timestamp DESC LIMIT $${idx++} OFFSET $${idx++}`;
+    params.push(limit, offset);
+
+    const { rows } = await getPool().query(query, params);
+    return { entries: rows, total };
   },
 };
 
@@ -303,5 +301,6 @@ module.exports = {
   getPool,
   users,
   posts,
+  audit,
   get pgAvailable() { return pgAvailable; },
 };

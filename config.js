@@ -40,11 +40,6 @@ module.exports = {
     port: parseInt(optional('REDIS_PORT', '6379'), 10),
   },
 
-  dal: {
-    preferPg: optional('DAL_PREFER_PG', 'true') === 'true',
-    dualWrite: optional('DAL_DUAL_WRITE', 'false') === 'true',
-  },
-
   localai: {
     baseUrl: optional('LOCALAI_BASE_URL', ''),
     apiKey: optional('LOCALAI_API_KEY', ''),

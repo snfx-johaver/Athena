@@ -12,6 +12,7 @@ const path = require('path');
 const fs = require('fs');
 
 const router = express.Router();
+const dal = require('../../migrate/dal');
 
 // Create temp dirs for yt-dlp downloads
 const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
@@ -265,6 +266,7 @@ router.get('/api/video/download/file/:jobId', (req, res) => {
   const stream = fs.createReadStream(job.filePath);
   stream.pipe(res);
   stream.on('end', () => {
+    dal.audit.log(req.session?.username || 'anonymous', 'tubeqr_download', { title: job.title, ext: job.ext }, req.ip);
     // Clean up file and job after serving
     setTimeout(() => {
       try { fs.unlinkSync(job.filePath); } catch {}

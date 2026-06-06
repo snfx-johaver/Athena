@@ -63,7 +63,7 @@ const jsonCache = new Map();
 
 function readJSON(file) {
   // --- SECURITY: Whitelist allowed filenames to prevent path traversal ---
-  const ALLOWED_FILES = ['users.json', 'content.json', 'posts.json', 'settings.json'];
+  const ALLOWED_FILES = ['content.json', 'settings.json'];
   if (!ALLOWED_FILES.includes(file)) return null;
   if (jsonCache.has(file)) return jsonCache.get(file);
   const filepath = path.join(DATA_DIR, file);
@@ -103,19 +103,6 @@ function validateLinkedInUrl(url) {
 async function initData() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-  // Initialize users
-  if (!readJSON('users.json')) {
-    const defaultPw = process.env.INITIAL_ADMIN_PASSWORD || 'ChangeMe!2024';
-    if (!process.env.INITIAL_ADMIN_PASSWORD) {
-      console.warn('⚠️  INITIAL_ADMIN_PASSWORD not set — using temporary default. Change immediately!');
-    }
-    const hash = await bcrypt.hash(defaultPw, 12);
-    writeJSON('users.json', {
-      username: 'homeadmin',
-      passwordHash: hash,
-    });
-  }
-
   // Initialize site content
   if (!readJSON('content.json')) {
     writeJSON('content.json', {
@@ -145,18 +132,21 @@ async function initData() {
     });
   }
 
-  // Initialize blog posts
-  if (!readJSON('posts.json')) {
-    writeJSON('posts.json', [
-      {
+  // Seed initial blog post if none exist
+  try {
+    const existingPosts = await dal.posts.list();
+    if (existingPosts.length === 0) {
+      await dal.posts.create({
         id: '1',
         title: 'The Future of AI in Enterprise',
         excerpt: 'How AI is reshaping the way enterprises think about strategy and innovation.',
         content: '<p>Artificial intelligence is no longer a future promise — it is here, transforming how enterprises operate at every level...</p>',
         date: '2026-05-01',
         published: true,
-      },
-    ]);
+      });
+    }
+  } catch (err) {
+    console.warn('[INIT] Blog seed check failed:', err.message);
   }
 
   // Initialize settings
@@ -412,10 +402,15 @@ app.get('/robots.txt', (req, res) => {
   res.send(`User-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
 });
 
-app.get('/api/posts', (req, res) => {
-  const posts = readJSON('posts.json') || [];
-  const published = posts.filter(p => p.published);
-  res.json(published);
+app.get('/api/posts', async (req, res) => {
+  try {
+    const posts = await dal.posts.list();
+    const published = posts.filter(p => p.published);
+    res.json(published);
+  } catch (err) {
+    console.error('[API] posts list error:', err.message);
+    res.status(500).json({ error: 'Failed to load posts' });
+  }
 });
 
 // Infra links (requires authentication)
@@ -463,18 +458,11 @@ app.get('/api/csrf', (req, res) => {
 // --- SECURITY: Rate-limited login endpoint ---
 app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
   const { username, password } = req.body;
-  const users = readJSON('users.json');
 
-  if (!users || username !== users.username) {
-    logger.security('warn', 'Login failed: invalid username', { username, ip: req.ip }, req.ip);
-    // --- SECURITY: Still run bcrypt to prevent timing-based username enumeration ---
-    await bcrypt.hash('dummy', 12);
-    return res.status(401).json({ error: 'Invalid credentials' });
-  }
-
-  const valid = await bcrypt.compare(password, users.passwordHash);
-  if (!valid) {
-    logger.security('warn', 'Login failed: invalid password', { username, ip: req.ip }, req.ip);
+  const user = await dal.users.verifyPassword(username, password);
+  if (!user) {
+    logger.security('warn', 'Login failed', { username, ip: req.ip }, req.ip);
+    dal.audit.log(username || null, 'login_failed', { reason: 'invalid_credentials' }, req.ip);
     return res.status(401).json({ error: 'Invalid credentials' });
   }
 
@@ -488,6 +476,7 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
     req.session.authenticated = true;
     req.session.username = username;
     req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
+    dal.audit.log(username, 'login_success', null, req.ip);
     console.log(`[AUTH] Login successful: ${username}`);
     res.json({ success: true });
   });
@@ -592,11 +581,11 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
     // Get email from verified token claims
     const email = (payload.email || payload.preferred_username || '').toLowerCase();
     if (email !== ALLOWED_MS_EMAIL) {
-      // Check additional allowed users
-      const users = readJSON('users.json');
-      const allowedEmails = (users.allowedEmails || []).map(u => u.email);
+      // Check additional allowed users from PostgreSQL
+      const allowedEmails = (await dal.users.getAllAllowedEmails()).map(u => u.email);
       if (!allowedEmails.includes(email)) {
         logger.security('warn', 'MS login rejected: unauthorized email', { email, ip: req.ip }, req.ip);
+        dal.audit.log(email, 'login_failed', { reason: 'unauthorized_ms_email' }, req.ip);
         return res.status(403).json({ error: 'This Microsoft account is not authorized' });
       }
     }
@@ -611,6 +600,7 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       req.session.authenticated = true;
       req.session.username = email;
       req.session.csrfToken = oldCsrf;
+      dal.audit.log(email, 'login_success', { method: 'microsoft' }, req.ip);
       console.log(`[AUTH] Microsoft login successful: ${email}`);
       res.json({ success: true });
     });
@@ -621,8 +611,8 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
 });
 
 // ---- ADMIN API ----
-app.get('/api/admin/dashboard', requireAuth, (req, res) => {
-  const posts = readJSON('posts.json');
+app.get('/api/admin/dashboard', requireAuth, async (req, res) => {
+  const posts = await dal.posts.list();
   const settings = readJSON('settings.json');
   const content = readJSON('content.json');
   const sections = content.sections || [];
@@ -723,6 +713,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
     updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/.test(gaId) ? gaId : '';
   }
   writeJSON('settings.json', updated);
+  dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
   console.log(`[ADMIN] Settings updated by ${req.session.username}`);
   res.json({ success: true });
 });
@@ -765,17 +756,21 @@ app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
     });
   }
 
+  dal.audit.log(req.session.username, 'content_updated', null, req.ip);
   console.log(`[ADMIN] Content updated by ${req.session.username}`);
   writeJSON('content.json', content);
   res.json({ success: true });
 });
 
-app.get('/api/admin/posts', requireAuth, (req, res) => {
-  res.json(readJSON('posts.json') || []);
+app.get('/api/admin/posts', requireAuth, async (req, res) => {
+  try {
+    res.json(await dal.posts.list());
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load posts' });
+  }
 });
 
-app.post('/api/admin/posts', requireAuth, verifyCsrf, (req, res) => {
-  const posts = readJSON('posts.json') || [];
+app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
   const newPost = {
     id: crypto.randomUUID(),
     title: String(req.body.title || '').slice(0, 200),
@@ -786,21 +781,22 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, (req, res) => {
     date: new Date().toISOString().split('T')[0],
     published: !!req.body.published,
   };
-  console.log(`[ADMIN] Post created: ${newPost.id} by ${req.session.username}`);
-  posts.unshift(newPost);
-  writeJSON('posts.json', posts);
-  // Dual-write to PostgreSQL
-  dal.posts.create(newPost).catch(err => console.error('[DAL] posts.create:', err.message));
-  res.json(newPost);
+  try {
+    await dal.posts.create(newPost);
+    dal.audit.log(req.session.username, 'post_created', { postId: newPost.id, title: newPost.title }, req.ip);
+    console.log(`[ADMIN] Post created: ${newPost.id} by ${req.session.username}`);
+    res.json(newPost);
+  } catch (err) {
+    console.error('[API] post create error:', err.message);
+    res.status(500).json({ error: 'Failed to create post' });
+  }
 });
 
-app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, (req, res) => {
-  const posts = readJSON('posts.json') || [];
-  const idx = posts.findIndex(p => p.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: 'Not found' });
+app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const existing = await dal.posts.get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Not found' });
 
-  posts[idx] = {
-    ...posts[idx],
+  const updated = {
     title: String(req.body.title || '').slice(0, 200),
     excerpt: String(req.body.excerpt || '').slice(0, 500),
     content: String(req.body.content || '').slice(0, 100000),
@@ -808,11 +804,15 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, (req, res) => {
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     published: !!req.body.published,
   };
-  console.log(`[ADMIN] Post updated: ${req.params.id} by ${req.session.username}`);
-  writeJSON('posts.json', posts);
-  // Dual-write to PostgreSQL
-  dal.posts.update(req.params.id, posts[idx]).catch(err => console.error('[DAL] posts.update:', err.message));
-  res.json(posts[idx]);
+  try {
+    await dal.posts.update(req.params.id, updated);
+    dal.audit.log(req.session.username, 'post_updated', { postId: req.params.id, title: updated.title }, req.ip);
+    console.log(`[ADMIN] Post updated: ${req.params.id} by ${req.session.username}`);
+    res.json({ ...existing, ...updated });
+  } catch (err) {
+    console.error('[API] post update error:', err.message);
+    res.status(500).json({ error: 'Failed to update post' });
+  }
 });
 
 // ---- MEDIA UPLOAD ----
@@ -892,28 +892,34 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   res.json({ url: '/uploads/' + uniqueName });
 });
 
-app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, (req, res) => {
-  let posts = readJSON('posts.json') || [];
-  posts = posts.filter(p => p.id !== req.params.id);
-  writeJSON('posts.json', posts);
-  // Dual-write to PostgreSQL
-  dal.posts.delete(req.params.id).catch(err => console.error('[DAL] posts.delete:', err.message));
-  console.log(`[ADMIN] Post deleted: ${req.params.id} by ${req.session.username}`);
-  res.json({ success: true });
+app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    await dal.posts.delete(req.params.id);
+    dal.audit.log(req.session.username, 'post_deleted', { postId: req.params.id }, req.ip);
+    console.log(`[ADMIN] Post deleted: ${req.params.id} by ${req.session.username}`);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('[API] post delete error:', err.message);
+    res.status(500).json({ error: 'Failed to delete post' });
+  }
 });
 
 // Change credentials
 // --- SECURITY: Rate-limit credential changes ---
 app.put('/api/admin/credentials', authLimiter, requireAuth, verifyCsrf, async (req, res) => {
   const { currentPassword, newUsername, newPassword } = req.body;
-  const users = readJSON('users.json');
+  const currentUser = req.session.username;
 
-  const valid = await bcrypt.compare(currentPassword, users.passwordHash);
-  if (!valid) {
+  const user = await dal.users.verifyPassword(currentUser, currentPassword);
+  if (!user) {
+    dal.audit.log(currentUser, 'credential_change_failed', { reason: 'wrong_password' }, req.ip);
     return res.status(401).json({ error: 'Current password is incorrect' });
   }
 
-  if (newUsername) users.username = String(newUsername).slice(0, 50);
+  if (newUsername) {
+    await dal.users.updateUsername(currentUser, String(newUsername).slice(0, 50));
+    req.session.username = String(newUsername).slice(0, 50);
+  }
   if (newPassword) {
     if (newPassword.length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
@@ -923,50 +929,44 @@ app.put('/api/admin/credentials', authLimiter, requireAuth, verifyCsrf, async (r
         !/[0-9]/.test(newPassword) || !/[^A-Za-z0-9]/.test(newPassword)) {
       return res.status(400).json({ error: 'Password must include uppercase, lowercase, number, and special character' });
     }
-    users.passwordHash = await bcrypt.hash(newPassword, 12);
+    await dal.users.updatePassword(req.session.username, newPassword);
   }
 
-  writeJSON('users.json', users);
-  // Dual-write to PostgreSQL
-  dal.users.update({ username: users.username, passwordHash: users.passwordHash })
-    .catch(err => console.error('[DAL] users.update:', err.message));
-  req.session.username = users.username;
-  console.log(`[AUTH] Credentials updated by ${users.username}`);
+  dal.audit.log(req.session.username, 'credential_change', { usernameChanged: !!newUsername, passwordChanged: !!newPassword }, req.ip);
+  console.log(`[AUTH] Credentials updated by ${req.session.username}`);
   res.json({ success: true });
 });
 
 // ---- USER MANAGEMENT ----
-app.get('/api/admin/users', requireAuth, (req, res) => {
-  const users = readJSON('users.json');
-  const allowedEmails = users.allowedEmails || [];
+app.get('/api/admin/users', requireAuth, async (req, res) => {
+  const allowedEmails = await dal.users.getAllAllowedEmails();
   res.json({ allowedEmails });
 });
 
-app.post('/api/admin/users', requireAuth, verifyCsrf, (req, res) => {
+app.post('/api/admin/users', requireAuth, verifyCsrf, async (req, res) => {
   const { email } = req.body;
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: 'Invalid email address' });
   }
-  const users = readJSON('users.json');
-  if (!users.allowedEmails) users.allowedEmails = [];
   const normalized = email.toLowerCase().trim();
-  if (users.allowedEmails.find(u => u.email === normalized)) {
+  const currentEmails = await dal.users.getAllAllowedEmails();
+  if (currentEmails.find(u => u.email === normalized)) {
     return res.status(409).json({ error: 'User already exists' });
   }
-  users.allowedEmails.push({ email: normalized, addedAt: new Date().toISOString() });
-  writeJSON('users.json', users);
+  await dal.users.addAllowedEmail(req.session.username, normalized);
+  dal.audit.log(req.session.username, 'user_added', { email: normalized }, req.ip);
   console.log(`[AUTH] Added allowed user: ${normalized}`);
   res.json({ success: true });
 });
 
-app.delete('/api/admin/users/:email', requireAuth, verifyCsrf, (req, res) => {
+app.delete('/api/admin/users/:email', requireAuth, verifyCsrf, async (req, res) => {
   const emailToRemove = decodeURIComponent(req.params.email).toLowerCase().trim();
-  const users = readJSON('users.json');
-  if (!users.allowedEmails) return res.status(404).json({ error: 'User not found' });
-  const idx = users.allowedEmails.findIndex(u => u.email === emailToRemove);
-  if (idx === -1) return res.status(404).json({ error: 'User not found' });
-  users.allowedEmails.splice(idx, 1);
-  writeJSON('users.json', users);
+  const currentEmails = await dal.users.getAllAllowedEmails();
+  if (!currentEmails.find(u => u.email === emailToRemove)) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  await dal.users.removeAllowedEmail(req.session.username, emailToRemove);
+  dal.audit.log(req.session.username, 'user_removed', { email: emailToRemove }, req.ip);
   console.log(`[AUTH] Removed allowed user: ${emailToRemove}`);
   res.json({ success: true });
 });
@@ -1071,6 +1071,20 @@ app.delete('/api/admin/logs', requireAuth, verifyCsrf, async (req, res) => {
   }
 });
 
+// ---- AUDIT LOG API ----
+app.get('/api/admin/audit', requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit) || 100, 500);
+    const offset = parseInt(req.query.offset) || 0;
+    const action = req.query.action || null;
+    const username = req.query.username || null;
+    const result = await dal.audit.list({ limit, offset, action, username });
+    res.json({ entries: result.entries, total: result.total, available: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message, available: false });
+  }
+});
+
 // SPA fallback for admin
 app.get('/myspace', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
@@ -1164,6 +1178,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if (updated.localaiKey) process.env.LOCALAI_API_KEY = updated.localaiKey;
   if (updated.searxngUrl) process.env.SEARXNG_BASE_URL = updated.searxngUrl;
 
+  dal.audit.log(req.session.username, 'integrations_updated', null, req.ip);
   console.log(`[ADMIN] Integrations updated by ${req.session.username}`);
   res.json({ success: true });
 });
@@ -1493,16 +1508,21 @@ app.use((err, req, res, next) => {
 
 // ---- START ----
 initData().then(async () => {
-  // Initialize Data Access Layer (PostgreSQL dual-write)
+  // Initialize Data Access Layer (PostgreSQL — single source of truth)
+  const { pgAvailable } = await dal.init();
+  console.log('[DAL] PostgreSQL connected');
+  // Apply migration for admin_users and audit_log tables
   try {
-    const { pgAvailable } = await dal.init();
-    if (pgAvailable) console.log('[DAL] PostgreSQL dual-write active');
-    else console.log('[DAL] PostgreSQL unavailable — JSON-only mode');
-    // Initialize logger with PG pool
-    await logger.init(dal.getPool());
+    const migrationSql = require('fs').readFileSync(require('path').join(__dirname, 'migrate', '002_auth_audit.sql'), 'utf8');
+    await dal.getPool().query(migrationSql);
+    console.log('[DAL] Auth/audit migration applied');
   } catch (err) {
-    console.warn('[DAL] Init failed — continuing with JSON-only:', err.message);
+    console.warn('[DAL] Auth/audit migration note:', err.message);
   }
+  // Ensure admin user exists in PostgreSQL
+  await dal.users.ensureAdmin();
+  // Initialize logger with PG pool
+  await logger.init(dal.getPool());
 
   const server = http.createServer(app);
 

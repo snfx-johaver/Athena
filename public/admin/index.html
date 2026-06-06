@@ -67,6 +67,9 @@
         <a href="#" class="sidebar-link" data-panel="logs">
           <span class="icon">📋</span> Logs
         </a>
+        <a href="#" class="sidebar-link" data-panel="audit">
+          <span class="icon">🔍</span> Audit Trail
+        </a>
         <a href="#" class="sidebar-link" data-panel="users">
           <span class="icon">👥</span> Users
         </a>
@@ -1007,6 +1010,61 @@
           <button class="btn btn-sm" id="logs-prev-btn" disabled>← Prev</button>
           <span id="logs-page-info">Page 1</span>
           <button class="btn btn-sm" id="logs-next-btn">Next →</button>
+        </div>
+      </div>
+
+      <!-- Audit Trail Panel -->
+      <div class="panel" id="panel-audit">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Audit Trail</h2>
+            <p class="panel-desc">Immutable record of all admin actions — logins, content edits, settings changes, and downloads.</p>
+          </div>
+          <div class="panel-header-actions">
+            <button class="btn btn-primary btn-sm" id="audit-refresh-btn">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="logs-filters">
+          <select id="audit-filter-action" class="input input-sm" title="Filter by action">
+            <option value="">All actions</option>
+            <option value="login_success">Login Success</option>
+            <option value="login_failed">Login Failed</option>
+            <option value="credential_change">Credential Change</option>
+            <option value="content_updated">Content Updated</option>
+            <option value="settings_updated">Settings Updated</option>
+            <option value="integrations_updated">Integrations Updated</option>
+            <option value="post_created">Post Created</option>
+            <option value="post_updated">Post Updated</option>
+            <option value="post_deleted">Post Deleted</option>
+            <option value="user_added">User Added</option>
+            <option value="user_removed">User Removed</option>
+            <option value="tubeqr_download">TubeQR Download</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="audit-apply-btn">Apply</button>
+        </div>
+
+        <div class="logs-summary" id="audit-summary"></div>
+
+        <div class="logs-table-wrap">
+          <table class="logs-table" id="audit-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>User</th>
+                <th>Action</th>
+                <th>Details</th>
+                <th>IP</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="logs-pagination">
+          <button class="btn btn-sm" id="audit-prev-btn" disabled>← Prev</button>
+          <span id="audit-page-info">Page 1</span>
+          <button class="btn btn-sm" id="audit-next-btn">Next →</button>
         </div>
       </div>
 

@@ -3259,6 +3259,74 @@
     loadLogsVersionInfo();
   });
 
+  // ---- AUDIT TRAIL PANEL ----
+  let auditPage = 0;
+  const AUDIT_PER_PAGE = 100;
+
+  async function loadAudit() {
+    const action = document.getElementById('audit-filter-action').value;
+    const offset = auditPage * AUDIT_PER_PAGE;
+
+    const params = new URLSearchParams({ limit: AUDIT_PER_PAGE, offset });
+    if (action) params.set('action', action);
+
+    try {
+      const res = await fetch('/api/admin/audit?' + params.toString());
+      const data = await res.json();
+
+      const tbody = document.getElementById('audit-tbody');
+      const summary = document.getElementById('audit-summary');
+      const pageInfo = document.getElementById('audit-page-info');
+      const prevBtn = document.getElementById('audit-prev-btn');
+      const nextBtn = document.getElementById('audit-next-btn');
+
+      if (!data.available) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">Audit log unavailable</td></tr>';
+        summary.textContent = '';
+        return;
+      }
+
+      const totalPages = Math.ceil(data.total / AUDIT_PER_PAGE);
+      summary.textContent = `${data.total} total entries`;
+      pageInfo.textContent = `Page ${auditPage + 1} of ${totalPages || 1}`;
+      prevBtn.disabled = auditPage === 0;
+      nextBtn.disabled = auditPage >= totalPages - 1;
+
+      if (data.entries.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">No audit entries</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.entries.map(entry => {
+        const time = new Date(entry.timestamp).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+        const details = entry.details ? escapeHtml(JSON.stringify(entry.details)).slice(0, 200) : '—';
+        const actionLabel = (entry.action || '').replace(/_/g, ' ');
+        return `<tr>
+          <td>${time}</td>
+          <td>${escapeHtml(entry.username || '—')}</td>
+          <td><span class="log-cat">${actionLabel}</span></td>
+          <td class="log-msg" title="${details}">${details}</td>
+          <td>${entry.ip || '—'}</td>
+        </tr>`;
+      }).join('');
+    } catch (e) {
+      console.warn('[Audit] Load error:', e.message);
+    }
+  }
+
+  document.getElementById('audit-refresh-btn').addEventListener('click', loadAudit);
+  document.getElementById('audit-apply-btn').addEventListener('click', () => { auditPage = 0; loadAudit(); });
+  document.getElementById('audit-filter-action').addEventListener('change', () => { auditPage = 0; loadAudit(); });
+  document.getElementById('audit-prev-btn').addEventListener('click', () => { if (auditPage > 0) { auditPage--; loadAudit(); } });
+  document.getElementById('audit-next-btn').addEventListener('click', () => { auditPage++; loadAudit(); });
+
+  document.querySelector('.sidebar-link[data-panel="audit"]').addEventListener('click', () => {
+    auditPage = 0;
+    loadAudit();
+  });
+
   // ---- INIT ----
   fetchCsrf().then(checkAuth);
 })();

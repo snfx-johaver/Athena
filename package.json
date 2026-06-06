@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -14,7 +14,8 @@
     "migrate:verify": "node migrate/run.js --verify",
     "migrate:phase1": "node migrate/run.js --phase 1",
     "migrate:phase2": "node migrate/run.js --phase 2",
-    "migrate:phase3": "node migrate/run.js --phase 3"
+    "migrate:phase3": "node migrate/run.js --phase 3",
+    "migrate:users": "node migrate/migrate-users.js"
   },
   "keywords": [],
   "author": "",
