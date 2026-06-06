@@ -77,6 +77,33 @@ function extractVideoId(url) {
   } catch { return ''; }
 }
 
+function listJobFiles(jobId) {
+  try {
+    return fs.readdirSync(DOWNLOAD_TEMP)
+      .filter(file => file === jobId || file.startsWith(`${jobId}.`))
+      .map(file => path.join(DOWNLOAD_TEMP, file));
+  } catch {
+    return [];
+  }
+}
+
+function findCompletedDownload(jobId, expectedExt) {
+  const expected = `.${expectedExt.toLowerCase()}`;
+  return listJobFiles(jobId)
+    .filter(filePath => path.extname(filePath).toLowerCase() === expected)
+    .filter(filePath => {
+      try { return fs.statSync(filePath).size > 0; } catch { return false; }
+    })
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] || null;
+}
+
+function cleanupJobFiles(jobId, keepPath = null) {
+  listJobFiles(jobId).forEach(filePath => {
+    if (keepPath && path.resolve(filePath) === path.resolve(keepPath)) return;
+    try { fs.unlinkSync(filePath); } catch {}
+  });
+}
+
 // ─── YouTube Video Info ───────────────────────────────────────────────────────
 router.post('/api/video/info', async (req, res) => {
   try {
@@ -125,26 +152,36 @@ router.post('/api/video/download/start', async (req, res) => {
     const isAudio = type === 'audio';
     const ext = isAudio ? 'mp3' : 'mp4';
     const outputPath = path.join(DOWNLOAD_TEMP, `${jobId}.${ext}`);
+    const outputTemplate = path.join(DOWNLOAD_TEMP, `${jobId}.%(ext)s`);
     const safeTitle = (clientTitle || 'download').replace(/[^a-zA-Z0-9_\- ]/g, '').substring(0, 100) || 'download';
 
     downloadJobs.set(jobId, { progress: 0, status: 'starting', filePath: outputPath, title: safeTitle, ext, error: null });
 
     // Build yt-dlp args
-    const args = [url, '--ffmpeg-location', FFMPEG_PATH, '--no-part', '--newline', '--progress', '--paths', `temp:${DOWNLOAD_TEMP}`, '-o', outputPath];
+    const args = [
+      '--ffmpeg-location', FFMPEG_PATH,
+      '--no-part',
+      '--newline',
+      '--progress',
+      '--paths', `temp:${DOWNLOAD_TEMP}`,
+      '-o', outputTemplate,
+    ];
 
     if (isAudio) {
-      args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
+      args.push('-f', 'bestaudio/best', '-x', '--audio-format', 'mp3', '--audio-quality', '0');
     } else {
       const ALLOWED_QUALITIES = ['360', '480', '720', '1080', '1440', '2160', 'best'];
       const q = ALLOWED_QUALITIES.includes((quality || '720').replace('p', '')) ? (quality || '720') : '720';
       const height = q === 'best' ? '2160' : q.replace('p', '');
-      // Force H.264 video + AAC audio for maximum device compatibility
+      // Prefer H.264/AAC MP4 streams, then remux/recode if YouTube only offers another container.
       args.push(
-        '-f', `bestvideo[height<=${height}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[height<=${height}]+bestaudio/best[height<=${height}]`,
+        '-f', `bestvideo[height<=${height}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=${height}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[height<=${height}][ext=mp4]/bestvideo[height<=${height}]+bestaudio/best[height<=${height}]`,
         '--merge-output-format', 'mp4',
-        '--postprocessor-args', 'Merger+ffmpeg:-c:v copy -c:a aac -b:a 192k'
+        '--remux-video', 'mp4',
+        '--recode-video', 'mp4'
       );
     }
+    args.push(url);
 
     // Spawn yt-dlp process
     const proc = spawn(YTDLP_PATH, args, {
@@ -185,22 +222,18 @@ router.post('/api/video/download/start', async (req, res) => {
       const job = downloadJobs.get(jobId);
       if (!job) return;
 
-      if (code === 0 && fs.existsSync(outputPath)) {
+      const completedPath = findCompletedDownload(jobId, ext);
+      if (code === 0 && completedPath) {
+        job.filePath = completedPath;
+        job.ext = ext;
+        cleanupJobFiles(jobId, completedPath);
         job.status = 'done';
         job.progress = 100;
       } else {
-        // yt-dlp might output to a slightly different filename (e.g. with .mp4 already)
-        // Check for any file matching the jobId
-        const files = fs.readdirSync(DOWNLOAD_TEMP).filter(f => f.startsWith(jobId));
-        if (files.length > 0) {
-          job.filePath = path.join(DOWNLOAD_TEMP, files[0]);
-          job.ext = path.extname(files[0]).slice(1) || ext;
-          job.status = 'done';
-          job.progress = 100;
-        } else {
-          job.status = 'error';
-          job.error = stderrBuf.slice(-500) || `yt-dlp exited with code ${code}`;
-        }
+        const produced = listJobFiles(jobId).map(file => path.extname(file).slice(1) || 'unknown').filter(Boolean);
+        cleanupJobFiles(jobId);
+        job.status = 'error';
+        job.error = stderrBuf.slice(-500) || `Expected ${ext.toUpperCase()} output, but yt-dlp produced ${produced.join(', ') || 'no file'}.`;
       }
     });
 
