@@ -1,0 +1,43 @@
+{
+  "name": "snfx-online",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "migrate:dry-run": "node migrate/run.js --dry-run",
+    "migrate:run": "node migrate/run.js",
+    "migrate:verify": "node migrate/run.js --verify",
+    "migrate:phase1": "node migrate/run.js --phase 1",
+    "migrate:phase2": "node migrate/run.js --phase 2",
+    "migrate:phase3": "node migrate/run.js --phase 3"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "bullmq": "^5.77.6",
+    "compression": "^1.8.1",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.19.0",
+    "helmet": "^8.1.0",
+    "pg": "^8.21.0",
+    "qrcode": "^1.5.4",
+    "uuid": "^14.0.0",
+    "ws": "^8.20.1",
+    "ytdlp-nodejs": "^3.4.4"
+  },
+  "devDependencies": {
+    "vite": "^6.3.0",
+    "vite-plugin-compression": "^0.5.1"
+  }
+}

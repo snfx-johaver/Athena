@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SNFX — Joris Haverkort | CTO Microsoft Netherlands</title>
+  <meta name="description" content="Joris Haverkort — CTO at Microsoft Netherlands. Digital experience, technology leadership, and creative projects." />
+  <meta name="keywords" content="Joris Haverkort, CTO, Microsoft Netherlands, technology, digital experience, SNFX" />
+  <meta name="author" content="Joris Haverkort" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://snfx.nl/" />
+
+  <!-- Open Graph / Social -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="SNFX — Joris Haverkort" />
+  <meta property="og:description" content="CTO at Microsoft Netherlands. Digital experience, technology leadership, and creative projects." />
+  <meta property="og:url" content="https://snfx.nl/" />
+  <meta property="og:image" content="/images/og-image.png" />
+  <meta property="og:site_name" content="SNFX" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="SNFX — Joris Haverkort" />
+  <meta name="twitter:description" content="CTO at Microsoft Netherlands. Digital experience & creative projects." />
+  <meta name="twitter:image" content="/images/og-image.png" />
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    "name": "Joris Haverkort",
+    "jobTitle": "CTO",
+    "worksFor": {
+      "@type": "Organization",
+      "name": "Microsoft Netherlands"
+    },
+    "url": "https://snfx.nl",
+    "sameAs": []
+  }
+  </script>
+
+  <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
+  <!-- PERFORMANCE: Preload critical CSS -->
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css" />
+  <!-- PERFORMANCE: Preconnect to font CDN early -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- PERFORMANCE: Use font-display swap via &display=swap for non-blocking font load -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700;900&family=Space+Grotesk:wght@400;500;700&family=Roboto&family=Open+Sans&family=Lato&family=Montserrat&family=Oswald&family=Poppins&family=Raleway&family=Playfair+Display&family=Merriweather&family=Source+Code+Pro&family=Fira+Code&family=JetBrains+Mono&family=Nunito&family=Ubuntu&family=Rubik&family=Work+Sans&family=DM+Sans&family=Outfit&family=Bebas+Neue&family=Righteous&family=Permanent+Marker&family=Pacifico&family=Dancing+Script&family=Cormorant+Garamond&family=Libre+Baskerville&family=Crimson+Text&family=EB+Garamond&display=swap" rel="stylesheet" />
+  <!-- PERFORMANCE: Preload Three.js (largest dependency) -->
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" />
+
+  <!-- Google Analytics (loaded dynamically from settings) -->
+  <script>
+    fetch('/api/settings/public').then(r=>r.json()).then(s=>{
+      if(s.gaId){
+        const g=document.createElement('script');
+        g.async=true;g.src='https://www.googletagmanager.com/gtag/js?id='+s.gaId;
+        document.head.appendChild(g);
+        window.dataLayer=window.dataLayer||[];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js',new Date());gtag('config',s.gaId);
+      }
+    }).catch(()=>{});
+  </script>
+</head>
+<body>
+  <!-- Loader -->
+  <div id="loader">
+    <div class="loader-inner">
+      <div class="loader-fox">🦊</div>
+      <div class="loader-bar"><div class="loader-fill"></div></div>
+      <span class="loader-text">INITIALIZING</span>
+    </div>
+  </div>
+
+  <!-- WebGL Canvas -->
+  <canvas id="webgl"></canvas>
+
+  <!-- Navigation -->
+  <nav id="nav">
+    <div class="nav-glow"></div>
+    <button class="nav-logo" id="navLogoBtn" title="Login"><span class="nav-logo-fox hidden" id="navFox">🦊</span> SNFX</button>
+    <div class="nav-user-dropdown hidden" id="navUserDropdown">
+      <div class="nav-user-dropdown-status">Signed in as <strong>admin</strong></div>
+      <a href="/admin" class="nav-user-dropdown-item">🛠️ Admin Panel</a>
+      <button class="nav-user-dropdown-item nav-user-dropdown-logout" id="navDropdownLogout">🚪 Logout</button>
+    </div>
+    <div class="nav-links">
+      <!-- Nav links built dynamically from content.json sortOrder -->
+    </div>
+    <div class="nav-controls">
+      <button id="jellyToggle" class="jelly-toggle active" aria-label="Toggle jellyfish" title="Toggle jellyfish">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
+        </svg>
+      </button>
+      <button id="bubbleToggle" class="bubble-toggle" aria-label="Toggle bubbles" title="Toggle bubbles">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="12" cy="8" r="5"/>
+          <circle cx="6" cy="17" r="3"/>
+          <circle cx="17" cy="15" r="2.5"/>
+        </svg>
+      </button>
+      <button id="snowToggle" class="snow-toggle" aria-label="Toggle snowflakes" title="Toggle snowflakes">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
+          <path d="M12 5l-1.5 1.5M12 5l1.5 1.5M12 19l-1.5-1.5M12 19l1.5-1.5M5 12l1.5-1.5M5 12l1.5 1.5M19 12l-1.5-1.5M19 12l-1.5 1.5"/>
+        </svg>
+      </button>
+      <button id="themeToggle" class="theme-toggle" aria-label="Toggle light/dark mode" title="Toggle light/dark mode">
+        <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+        </svg>
+        <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="12" cy="12" r="5"/>
+          <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+          <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+      </button>
+    </div>
+    <div class="music-wrapper">
+      <div id="songSelector" class="song-selector">
+        <div class="song-selector-header">Now Playing</div>
+        <div id="songList" class="song-list"></div>
+      </div>
+      <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
+        <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="5,3 19,12 5,21"></polygon>
+        </svg>
+        <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="6" y="4" width="4" height="16"></rect>
+          <rect x="14" y="4" width="4" height="16"></rect>
+        </svg>
+        <span class="music-bars">
+          <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
+        </span>
+      </button>
+    </div>
+    <button class="nav-menu" id="menuBtn" aria-label="Menu">
+      <span></span>
+      <span></span>
+      <span></span>
+    </button>
+  </nav>
+  <canvas id="nav-particles"></canvas>
+
+  <!-- Background Music -->
+  <audio id="bgMusic" preload="auto">
+    <source src="/audio/background.mp3" type="audio/mpeg" />
+  </audio>
+
+  <!-- Mobile Menu -->
+  <div id="mobileMenuBackdrop" class="mobile-menu-backdrop"></div>
+  <div id="mobileMenu" class="mobile-menu">
+    <button class="mobile-menu-close" id="mobileMenuClose" aria-label="Close menu">&times;</button>
+    <!-- Nav links built dynamically from content.json sortOrder -->
+  </div>
+
+  <!-- Scroll Container -->
+  <div id="scroll-container">
+
+    <!-- Section: Hero -->
+    <section class="section section-hero" data-section="hero">
+      <div class="section-content">
+        <div class="hero-main-title-content" id="hero-main-title-content">
+          <!-- Loaded from API -->
+        </div>
+        <div class="hero-title-content" id="hero-title-content">
+          <!-- Loaded from API -->
+        </div>
+        <div class="hero-sub" id="hero-sub-content">
+          <!-- Loaded from API -->
+        </div>
+      </div>
+      <div class="scroll-indicator">
+        <span>Scroll to explore</span>
+        <div class="scroll-line"></div>
+      </div>
+    </section>
+
+    <!-- Section: About -->
+    <section class="section section-about" id="about" data-section="about">
+      <div class="section-content">
+        <div class="section-label">About</div>
+        <div class="about-layout">
+          <div class="about-photo">
+            <div class="about-photo-frame">
+              <img src="https://media.licdn.com/dms/image/v2/D4E03AQHUe5-sud6O3g/profile-displayphoto-scale_200_200/B4EZmheQBJIMAY-/0/1759350689463?e=2147483647&v=beta&t=T-pwjhQTOqIm1R3UwAmHW_7_5zuwk7iyHx-T8_OIyPQ" alt="Joris Haverkort" />
+              <div class="photo-glow"></div>
+            </div>
+            <div class="about-role">
+              <span class="role-tag">CTO</span>
+              <span class="role-company">Microsoft Netherlands</span>
+            </div>
+          </div>
+          <div class="about-text" id="about-content">
+            <!-- Loaded from API -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section: Blog -->
+    <section class="section section-blog" id="blog" data-section="blog">
+      <div class="section-content">
+        <div class="section-label">Blog</div>
+        <h2 class="section-title">Thoughts & Insights</h2>
+        <div class="blog-grid" id="blog-posts">
+          <!-- Loaded from API -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Section: Shop -->
+    <section class="section section-shop" id="shop" data-section="shop">
+      <div class="section-content">
+        <div class="section-label">Shop</div>
+        <div class="shop-coming-soon">
+          <div class="shop-icon">🛒</div>
+          <div id="shop-title-content"><!-- Loaded from API --></div>
+          <div id="shop-message-content"><!-- Loaded from API --></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section: Infrastructure (auth-gated) -->
+    <section class="section section-infra hidden" id="infra" data-section="infra">
+      <div class="section-content">
+        <div class="section-label">Infrastructure</div>
+        <h2 class="section-title">Systems</h2>
+        <div class="infra-spine-wrapper">
+          <div class="infra-spine-line"></div>
+          <div class="infra-cards-container" id="infraCards">
+            <!-- Loaded dynamically when authenticated -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section: Social Scheduler (auth-gated) -->
+    <section class="section section-social hidden" id="social" data-section="social">
+      <div class="section-content">
+        <div class="section-label">Social</div>
+        <h2 class="section-title">Social Scheduler</h2>
+
+        <div class="social-layout">
+          <!-- Left: Composer + Quick Stats -->
+          <div class="social-main">
+            <!-- Glass Stat Cards (matching admin style) -->
+            <div class="social-stats-grid">
+              <div class="social-stat-card">
+                <div class="social-stat-ring ring-amber">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-scheduled"/></svg>
+                </div>
+                <div class="social-stat-info">
+                  <span class="social-stat-number" id="sstat-scheduled">0</span>
+                  <span class="social-stat-label">Scheduled</span>
+                </div>
+              </div>
+              <div class="social-stat-card">
+                <div class="social-stat-ring ring-green">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-published"/></svg>
+                </div>
+                <div class="social-stat-info">
+                  <span class="social-stat-number" id="sstat-published">0</span>
+                  <span class="social-stat-label">Published</span>
+                </div>
+              </div>
+              <div class="social-stat-card">
+                <div class="social-stat-ring ring-red">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-failed"/></svg>
+                </div>
+                <div class="social-stat-info">
+                  <span class="social-stat-number" id="sstat-failed">0</span>
+                  <span class="social-stat-label">Failed</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Composer -->
+            <div class="social-composer" id="socialComposer">
+              <h3 class="social-composer-title">New Post</h3>
+              <textarea class="social-composer-text" id="socialPostText" placeholder="What's on your mind?" rows="4"></textarea>
+              
+              <div class="social-composer-options">
+                <!-- Targets -->
+                <div class="social-targets">
+                  <label class="social-target-check"><input type="checkbox" id="socialTargetLinkedIn" checked /><span class="target-icon">💼</span> LinkedIn</label>
+                  <label class="social-target-check"><input type="checkbox" id="socialTargetInstagram" /><span class="target-icon">📸</span> Instagram</label>
+                  <label class="social-target-check"><input type="checkbox" id="socialTargetBlog" checked /><span class="target-icon">📝</span> Blog</label>
+                </div>
+
+                <!-- Schedule -->
+                <div class="social-schedule-row">
+                  <button type="button" class="social-schedule-btn" id="socialScheduleToggle">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    <span id="socialScheduleLabel">Publish now</span>
+                  </button>
+                  <div class="social-schedule-picker hidden" id="socialSchedulePicker">
+                    <div class="social-picker-row">
+                      <input type="date" id="socialPickDate" class="social-picker-input" title="Pick date" />
+                      <input type="time" id="socialPickTime" class="social-picker-input" value="09:00" title="Pick time" />
+                    </div>
+                    <div class="social-picker-quick">
+                      <button type="button" class="social-quick-btn" data-offset="1">Tomorrow 9am</button>
+                      <button type="button" class="social-quick-btn" data-offset="7">Next week</button>
+                      <button type="button" class="social-quick-btn" data-offset="0">Clear</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Image Upload -->
+                <div class="social-upload-row">
+                  <button type="button" class="social-btn-upload" id="socialUploadBtn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    Add Image
+                  </button>
+                  <input type="file" id="socialFileInput" accept="image/*" class="hidden" title="Upload media" />
+                  <div class="social-upload-preview hidden" id="socialUploadPreview">
+                    <img id="socialPreviewImg" alt="preview" />
+                    <button type="button" class="social-upload-remove" id="socialRemoveImg">✕</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="social-composer-actions">
+                <button class="social-btn-primary" id="socialPublishBtn">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>
+                  Publish
+                </button>
+                <div class="social-composer-status" id="socialComposerStatus"></div>
+              </div>
+            </div>
+
+            <!-- Recent Activity -->
+            <div class="social-recent" id="socialRecent">
+              <h3 class="social-recent-title">Recent Posts</h3>
+              <div class="social-recent-list" id="socialRecentList">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Mini Calendar -->
+          <div class="social-sidebar">
+            <div class="social-calendar" id="socialCalendar">
+              <div class="social-cal-header">
+                <button class="social-cal-nav" id="socialCalPrev">‹</button>
+                <span class="social-cal-month" id="socialCalMonth"></span>
+                <button class="social-cal-nav" id="socialCalNext">›</button>
+              </div>
+              <div class="social-cal-grid" id="socialCalGrid">
+                <!-- Generated dynamically -->
+              </div>
+            </div>
+
+            <!-- Connected Accounts -->
+            <div class="social-accounts-mini" id="socialAccountsMini">
+              <h4>Connected</h4>
+              <div class="social-accounts-list" id="socialAccountsList">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section: TubeQR -->
+    <section class="section section-tubeqr hidden" id="tubeqr" data-section="tubeqr">
+      <div class="section-content">
+        <div class="section-label">TubeQR</div>
+        <div class="tubeqr-app tubeqr-embedded">
+          <h2 class="tubeqr-logo"><span class="tubeqr-logo-icon">&#9655;</span> TubeQR</h2>
+          <p class="tubeqr-subtitle">YouTube Downloader & QR Code Generator</p>
+
+          <nav class="tubeqr-tabs">
+            <button class="tubeqr-tab active" data-tab="downloader">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Video Downloader
+            </button>
+            <button class="tubeqr-tab" data-tab="qrcode">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/></svg>
+              QR Generator
+            </button>
+          </nav>
+
+          <div class="tubeqr-panel active" id="panel-downloader">
+            <div class="tubeqr-card">
+              <div class="tubeqr-input-group">
+                <input type="url" id="video-url" placeholder="Paste YouTube URL here..." autocomplete="off" />
+                <button id="fetch-info-btn" class="tubeqr-btn-primary">
+                  <span class="tubeqr-btn-text">Fetch Video</span>
+                  <span class="tubeqr-btn-loader"></span>
+                </button>
+              </div>
+              <div id="video-info" class="tubeqr-video-info hidden">
+                <div class="tubeqr-video-preview">
+                  <img id="video-thumb" alt="thumbnail" />
+                  <div class="tubeqr-video-meta">
+                    <h3 id="video-title"></h3>
+                    <p id="video-uploader"></p>
+                    <p id="video-duration"></p>
+                  </div>
+                </div>
+                <div class="tubeqr-download-options">
+                  <h4>Download Options</h4>
+                  <div class="tubeqr-option-row">
+                    <label for="quality-select">Quality:</label>
+                    <select id="quality-select" title="Video quality">
+                      <option value="2160p">4K (2160p)</option>
+                      <option value="1080p" selected>Full HD (1080p)</option>
+                      <option value="720p">HD (720p)</option>
+                      <option value="480p">SD (480p)</option>
+                      <option value="360p">Low (360p)</option>
+                    </select>
+                  </div>
+                  <div class="tubeqr-option-row">
+                    <label>Format:</label>
+                    <div class="tubeqr-format-toggle">
+                      <button class="tubeqr-format-btn active" data-type="video">🎬 Video (MP4)</button>
+                      <button class="tubeqr-format-btn" data-type="audio">🎵 Audio (MP3)</button>
+                    </div>
+                  </div>
+                  <button id="download-btn" class="tubeqr-btn-download">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Download Now
+                  </button>
+                </div>
+              </div>
+              <div id="video-error" class="tubeqr-error-msg hidden"></div>
+            </div>
+          </div>
+
+          <div class="tubeqr-panel" id="panel-qrcode">
+            <div class="tubeqr-card">
+              <div class="tubeqr-qr-layout">
+                <div class="tubeqr-qr-form">
+                  <div class="tubeqr-input-group vertical">
+                    <label for="qr-text">Content</label>
+                    <textarea id="qr-text" rows="3" placeholder="Enter URL, text, email, phone number..."></textarea>
+                  </div>
+                  <div class="tubeqr-qr-options">
+                    <h4>Customize</h4>
+                    <div class="tubeqr-option-row">
+                      <label for="qr-size">Size:</label>
+                      <input type="range" id="qr-size" min="150" max="800" value="400" title="QR code size" />
+                      <span id="qr-size-label">400px</span>
+                    </div>
+                    <div class="tubeqr-option-row">
+                      <label for="qr-error">Error Correction:</label>
+                      <select id="qr-error" title="Error correction level">
+                        <option value="L">Low (7%)</option>
+                        <option value="M" selected>Medium (15%)</option>
+                        <option value="Q">Quartile (25%)</option>
+                        <option value="H">High (30%)</option>
+                      </select>
+                    </div>
+                    <div class="tubeqr-option-row">
+                      <label for="qr-margin">Margin:</label>
+                      <input type="range" id="qr-margin" min="0" max="8" value="2" title="QR code margin" />
+                      <span id="qr-margin-label">2</span>
+                    </div>
+                    <div class="tubeqr-color-row">
+                      <div class="tubeqr-color-pick">
+                        <label for="qr-dark">Foreground:</label>
+                        <input type="color" id="qr-dark" value="#000000" title="Foreground color" />
+                      </div>
+                      <div class="tubeqr-color-pick">
+                        <label for="qr-light">Background:</label>
+                        <input type="color" id="qr-light" value="#ffffff" title="Background color" />
+                      </div>
+                    </div>
+                  </div>
+                  <button id="generate-qr-btn" class="tubeqr-btn-primary">
+                    <span class="tubeqr-btn-text">Generate QR Code</span>
+                    <span class="tubeqr-btn-loader"></span>
+                  </button>
+                </div>
+                <div class="tubeqr-qr-preview">
+                  <div id="qr-result" class="tubeqr-qr-result">
+                    <div class="tubeqr-qr-placeholder">
+                      <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" opacity="0.3"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                      <p>Your QR code will appear here</p>
+                    </div>
+                  </div>
+                  <button id="download-qr-btn" class="tubeqr-btn-download hidden">Download QR Code</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section: Contact -->
+    <section class="section section-contact" id="contact" data-section="contact">
+      <div class="section-content">
+        <div class="section-label">Contact</div>
+        <div id="contact-title-content">
+          <!-- Loaded from API -->
+        </div>
+        <div class="contact-links" id="contact-links">
+          <!-- Loaded from API -->
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Login Modal -->
+  <div id="loginModal" class="login-modal">
+    <div class="login-modal-backdrop" id="loginModalBackdrop"></div>
+    <div class="login-modal-panel">
+      <button class="login-modal-close" id="loginModalClose">✕</button>
+      <div class="login-modal-logo">🦊 SNFX</div>
+      <h2 class="login-modal-title">Sign In</h2>
+      <p class="login-modal-sub">Access admin area</p>
+      <form id="mainLoginForm">
+        <div class="login-modal-field">
+          <label for="loginUser">Username</label>
+          <input type="text" id="loginUser" name="username" autocomplete="username" required />
+        </div>
+        <div class="login-modal-field">
+          <label for="loginPass">Password</label>
+          <div class="login-password-wrapper">
+            <input type="password" id="loginPass" name="password" autocomplete="current-password" required />
+            <button type="button" class="login-password-toggle" id="loginPassToggle" aria-label="Show password">
+              <svg class="eye-open" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg class="eye-closed" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" class="login-modal-btn">Sign In</button>
+        <div id="loginModalError" class="login-modal-error"></div>
+      </form>
+      <div class="login-modal-divider"><span>or</span></div>
+      <button type="button" class="login-modal-ms-btn" id="loginMsBtn">
+        <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+        Sign in with Microsoft
+      </button>
+      <div id="loginModalLoggedIn" class="login-modal-loggedin hidden">
+        <p>You are logged in.</p>
+        <div class="login-modal-countdown" id="loginCountdown">Closing in <span id="loginCountdownNum">5</span>s</div>
+        <button class="login-modal-btn" id="loginModalDismiss">Close</button>
+        <button id="mainLogoutBtn" class="login-modal-logout">Logout</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cursor -->
+  <div id="cursor">
+    <div class="cursor-dot"></div>
+    <div class="cursor-ring"></div>
+  </div>
+
+  <!-- Blog Reader Overlay -->
+  <div id="blogReaderOverlay" class="blog-reader-overlay">
+    <div class="blog-reader-backdrop" id="blogReaderBackdrop"></div>
+    <div class="blog-reader-container">
+      <div class="blog-reader-panel" id="blogReaderPanel">
+        <div class="blog-reader-header">
+          <button class="blog-reader-back" id="blogReaderBack">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            Back
+          </button>
+          <div class="blog-reader-date" id="blogReaderDate"></div>
+        </div>
+        <h2 class="blog-reader-title" id="blogReaderTitle"></h2>
+        <div class="blog-reader-body" id="blogReaderBody"></div>
+        <div class="blog-reader-nav">
+          <button class="blog-reader-nav-btn" id="blogReaderPrev">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <div class="blog-reader-nav-label">Previous</div>
+          </button>
+          <div class="blog-reader-counter" id="blogReaderCounter"></div>
+          <button class="blog-reader-nav-btn" id="blogReaderNext">
+            <div class="blog-reader-nav-label">Next</div>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollToPlugin.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/ort.min.js"></script>
+  <script type="module" src="/js/scene.js?v=3"></script>
+  <script src="/js/app.js?v=2"></script>
+  <script src="/apps/tubeqr/tubeqr.js"></script>
+  <script type="module" src="/js/frost/Frost.js"></script>
+</body>
+</html>

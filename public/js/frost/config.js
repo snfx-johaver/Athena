@@ -1,0 +1,46 @@
+// Default config — overridden at runtime by /api/ai/config
+export const VOICE_CONFIG = {
+  // Realtime pipeline (WebSocket)
+  REALTIME_ENDPOINT: '/api/ai/realtime',
+  REALTIME_MODEL: 'AIpipeline',
+
+  // Fallback individual endpoints (HTTP, proxied through Express)
+  CHAT_ENDPOINT: '/api/ai/chat',
+  WHISPER_ENDPOINT: '/api/ai/transcribe',
+  TTS_ENDPOINT: '/api/ai/tts',
+
+  // Model selection
+  CHAT_MODEL: 'dolphin-2.6-mistral-7b',
+  WHISPER_MODEL: 'whisper-small',
+  WHISPER_LANGUAGE: 'en',
+  TTS_MODEL: 'kokoros',
+
+  // Wake word
+  WAKE_WORD_MODEL: 'frost',
+  WAKE_WORD_THRESHOLD: 0.85,
+
+  // TTS settings (Kokoro)
+  VOICE_ID: 'af_heart',
+  SPEECH_SPEED: 0.95,
+
+  SYSTEM_PROMPT: `You are Frost, an advanced AI assistant. You are sophisticated, precise, and slightly formal in tone. Keep responses concise and spoken-word friendly - no markdown, no bullet points, no lists. Plain natural sentences only.`
+};
+
+// Load dynamic config from server (updates VOICE_CONFIG in place)
+export async function loadVoiceConfig() {
+  try {
+    const res = await fetch('/api/ai/config');
+    if (res.ok) {
+      const cfg = await res.json();
+      if (cfg.pipelineModel) VOICE_CONFIG.REALTIME_MODEL = cfg.pipelineModel;
+      if (cfg.chatModel) VOICE_CONFIG.CHAT_MODEL = cfg.chatModel;
+      if (cfg.whisperModel) VOICE_CONFIG.WHISPER_MODEL = cfg.whisperModel;
+      if (cfg.ttsModel) VOICE_CONFIG.TTS_MODEL = cfg.ttsModel;
+      if (cfg.ttsVoice) VOICE_CONFIG.VOICE_ID = cfg.ttsVoice;
+      if (cfg.speechSpeed) VOICE_CONFIG.SPEECH_SPEED = cfg.speechSpeed;
+      if (cfg.wakeWordThreshold) VOICE_CONFIG.WAKE_WORD_THRESHOLD = cfg.wakeWordThreshold;
+    }
+  } catch (e) {
+    // Use defaults if server unreachable
+  }
+}

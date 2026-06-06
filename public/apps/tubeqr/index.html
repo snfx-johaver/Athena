@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TubeQR — SNFX</title>
+  <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
+</head>
+<body data-theme="dark">
+  <div class="tubeqr-app">
+    <!-- Header with back link -->
+    <header class="tubeqr-header">
+      <a href="/" class="tubeqr-back">&larr; SNFX</a>
+      <h1 class="tubeqr-logo">
+        <span class="tubeqr-logo-icon">&#9655;</span> TubeQR
+      </h1>
+      <p class="tubeqr-subtitle">YouTube Downloader & QR Code Generator</p>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="tubeqr-tabs">
+      <button class="tubeqr-tab active" data-tab="downloader">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        Video Downloader
+      </button>
+      <button class="tubeqr-tab" data-tab="qrcode">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7"/>
+          <rect x="14" y="3" width="7" height="7"/>
+          <rect x="3" y="14" width="7" height="7"/>
+          <rect x="14" y="14" width="3" height="3"/>
+          <rect x="19" y="14" width="2" height="2"/>
+          <rect x="14" y="19" width="2" height="2"/>
+          <rect x="19" y="19" width="2" height="2"/>
+        </svg>
+        QR Generator
+      </button>
+    </nav>
+
+    <!-- Video Downloader Panel -->
+    <section class="tubeqr-panel active" id="panel-downloader">
+      <div class="tubeqr-card">
+        <div class="tubeqr-input-group">
+          <input type="url" id="video-url" placeholder="Paste YouTube URL here..." autocomplete="off" />
+          <button id="fetch-info-btn" class="tubeqr-btn-primary">
+            <span class="tubeqr-btn-text">Fetch Video</span>
+            <span class="tubeqr-btn-loader"></span>
+          </button>
+        </div>
+
+        <div id="video-info" class="tubeqr-video-info hidden">
+          <div class="tubeqr-video-preview">
+            <img id="video-thumb" alt="thumbnail" />
+            <div class="tubeqr-video-meta">
+              <h3 id="video-title"></h3>
+              <p id="video-uploader"></p>
+              <p id="video-duration"></p>
+            </div>
+          </div>
+
+          <div class="tubeqr-download-options">
+            <h4>Download Options</h4>
+            <div class="tubeqr-option-row">
+              <label for="quality-select">Quality:</label>
+              <select id="quality-select" title="Video quality">
+                <option value="2160p">4K (2160p)</option>
+                <option value="1080p" selected>Full HD (1080p)</option>
+                <option value="720p">HD (720p)</option>
+                <option value="480p">SD (480p)</option>
+                <option value="360p">Low (360p)</option>
+              </select>
+            </div>
+            <div class="tubeqr-option-row">
+              <label>Format:</label>
+              <div class="tubeqr-format-toggle">
+                <button class="tubeqr-format-btn active" data-type="video">🎬 Video (MP4)</button>
+                <button class="tubeqr-format-btn" data-type="audio">🎵 Audio (MP3)</button>
+              </div>
+            </div>
+            <button id="download-btn" class="tubeqr-btn-download">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              Download Now
+            </button>
+          </div>
+        </div>
+
+        <div id="video-error" class="tubeqr-error-msg hidden"></div>
+      </div>
+    </section>
+
+    <!-- QR Code Generator Panel -->
+    <section class="tubeqr-panel" id="panel-qrcode">
+      <div class="tubeqr-card">
+        <div class="tubeqr-qr-layout">
+          <div class="tubeqr-qr-form">
+            <div class="tubeqr-input-group vertical">
+              <label for="qr-text">Content</label>
+              <textarea id="qr-text" rows="3" placeholder="Enter URL, text, email, phone number..."></textarea>
+            </div>
+
+            <div class="tubeqr-qr-options">
+              <h4>Customize</h4>
+              <div class="tubeqr-option-row">
+                <label for="qr-size">Size:</label>
+                <input type="range" id="qr-size" min="150" max="800" value="400" title="QR code size" />
+                <span id="qr-size-label">400px</span>
+              </div>
+              <div class="tubeqr-option-row">
+                <label for="qr-error">Error Correction:</label>
+                <select id="qr-error" title="Error correction level">
+                  <option value="L">Low (7%)</option>
+                  <option value="M" selected>Medium (15%)</option>
+                  <option value="Q">Quartile (25%)</option>
+                  <option value="H">High (30%)</option>
+                </select>
+              </div>
+              <div class="tubeqr-option-row">
+                <label for="qr-margin">Margin:</label>
+                <input type="range" id="qr-margin" min="0" max="8" value="2" title="QR code margin" />
+                <span id="qr-margin-label">2</span>
+              </div>
+              <div class="tubeqr-color-row">
+                <div class="tubeqr-color-pick">
+                  <label for="qr-dark">Foreground:</label>
+                  <input type="color" id="qr-dark" value="#000000" title="Foreground color" />
+                </div>
+                <div class="tubeqr-color-pick">
+                  <label for="qr-light">Background:</label>
+                  <input type="color" id="qr-light" value="#ffffff" title="Background color" />
+                </div>
+              </div>
+            </div>
+
+            <button id="generate-qr-btn" class="tubeqr-btn-primary">
+              <span class="tubeqr-btn-text">Generate QR Code</span>
+              <span class="tubeqr-btn-loader"></span>
+            </button>
+          </div>
+
+          <div class="tubeqr-qr-preview">
+            <div id="qr-result" class="tubeqr-qr-result">
+              <div class="tubeqr-qr-placeholder">
+                <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" opacity="0.3">
+                  <rect x="3" y="3" width="7" height="7"/>
+                  <rect x="14" y="3" width="7" height="7"/>
+                  <rect x="3" y="14" width="7" height="7"/>
+                  <rect x="14" y="14" width="3" height="3"/>
+                </svg>
+                <p>Your QR code will appear here</p>
+              </div>
+            </div>
+            <button id="download-qr-btn" class="tubeqr-btn-download hidden">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              Download QR Code
+            </button>
+          </div>
+        </div>
+
+        <div id="qr-error" class="tubeqr-error-msg hidden"></div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/apps/tubeqr/tubeqr.js"></script>
+</body>
+</html>

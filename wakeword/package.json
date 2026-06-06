@@ -1,0 +1,17 @@
+{
+  "name": "frost-wakeword-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Training and collection tools for the Frost custom wake word",
+  "type": "module",
+  "scripts": {
+    "collect:positive": "node frost-collect.js --type positive",
+    "collect:negative": "node frost-collect.js --type negative",
+    "train": "node frost-train.js",
+    "export": "node frost-export.js"
+  },
+  "dependencies": {
+    "node-record-lpcm16": "^1.0.1",
+    "wav": "^1.0.2"
+  }
+}

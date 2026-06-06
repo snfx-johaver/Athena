@@ -1,0 +1,346 @@
+/**
+ * Frost Wake Word — Browser-Side Detector
+ *
+ * Uses onnxruntime-web to run the full openWakeWord inference pipeline
+ * directly in the browser:
+ *   1. Captures mic audio via AudioWorklet (16kHz mono)
+ *   2. Feeds 80ms chunks → melspectrogram.onnx → mel features
+ *   3. Accumulates mel frames → embedding_model.onnx → embeddings
+ *   4. Accumulates embeddings → frost.onnx → detection score
+ *
+ * Requires ONNX models in /models/wakeword/:
+ *   melspectrogram.onnx, embedding_model.onnx, frost.onnx
+ *
+ * Requires onnxruntime-web loaded via script tag or importmap.
+ */
+
+// openWakeWord inference constants
+const CHUNK_SIZE = 1280;         // 80ms at 16kHz
+const MEL_BANDS = 32;
+const MEL_FRAMES_PER_CHUNK = 5;
+const MEL_WINDOW = 76;          // mel frames needed for one embedding
+const MEL_HOP = 5;              // slide between embeddings
+const N_CONTEXT = 16;           // consecutive embeddings for classification
+const MODELS_BASE = '/models/wakeword';
+
+export class WakeWordDetector {
+  /**
+   * @param {Object} options
+   * @param {number} [options.threshold=0.5] - Detection confidence threshold
+   * @param {number} [options.cooldownMs=2000] - Min ms between detections
+   * @param {Function} [options.onDetected] - Callback(confidence) on detection
+   * @param {Function} [options.onAudioLevel] - Callback(rms) on each audio chunk (0-1 range)
+   */
+  constructor({ threshold = 0.85, cooldownMs = 2000, consecutiveRequired = 3, onDetected = () => {}, onAudioLevel = null } = {}) {
+    this.threshold = threshold;
+    this.cooldownMs = cooldownMs;
+    this.consecutiveRequired = consecutiveRequired;
+    this.onDetected = onDetected;
+    this.onAudioLevel = onAudioLevel;
+
+    // ONNX sessions
+    this.melspecSession = null;
+    this.embeddingSession = null;
+    this.frostSession = null;
+
+    // Audio pipeline
+    this.audioContext = null;
+    this.stream = null;
+    this.workletNode = null;
+
+    // Inference state
+    this.melBuffer = [];
+    this.embeddingBuffer = [];
+    this.lastDetection = 0;
+    this.consecutiveHits = 0;
+    this.running = false;
+    this.modelsLoaded = false;
+  }
+
+  /**
+   * Load ONNX models and start listening on the microphone.
+   * Throws if models are missing or mic access is denied.
+   */
+  async initialize() {
+    // Get onnxruntime-web — loaded via CDN script tag
+    const ort = globalThis.ort;
+    if (!ort) {
+      console.warn('[WakeWord] onnxruntime-web not loaded — wake word disabled, mic level still active');
+    }
+
+    // Load all three ONNX models in parallel
+    if (ort) {
+      // Configure WASM paths for onnxruntime-web
+      ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/';
+      ort.env.wasm.numThreads = 1; // Avoid requiring crossOriginIsolated headers
+
+      console.log('[WakeWord] Loading ONNX models...');
+      try {
+        // Fetch models as ArrayBuffers
+        const [melBuf, embBuf, frostBuf, frostDataBuf] = await Promise.all([
+          fetch(`${MODELS_BASE}/melspectrogram.onnx`).then(r => { if (!r.ok) throw new Error(`melspectrogram fetch failed: ${r.status}`); return r.arrayBuffer(); }),
+          fetch(`${MODELS_BASE}/embedding_model.onnx`).then(r => { if (!r.ok) throw new Error(`embedding_model fetch failed: ${r.status}`); return r.arrayBuffer(); }),
+          fetch(`${MODELS_BASE}/frost.onnx`).then(r => { if (!r.ok) throw new Error(`frost fetch failed: ${r.status}`); return r.arrayBuffer(); }),
+          fetch(`${MODELS_BASE}/frost.onnx.data`).then(r => { if (!r.ok) throw new Error(`frost.onnx.data fetch failed: ${r.status}`); return r.arrayBuffer(); }),
+        ]);
+        console.log(`[WakeWord] Models fetched: mel=${melBuf.byteLength}B, emb=${embBuf.byteLength}B, frost=${frostBuf.byteLength}B, frostData=${frostDataBuf.byteLength}B`);
+        const sessionOpts = { executionProviders: ['wasm'] };
+        // Load sequentially to reduce peak memory pressure
+        const melspec = await ort.InferenceSession.create(melBuf, sessionOpts);
+        console.log('[WakeWord] melspectrogram model loaded');
+        const embedding = await ort.InferenceSession.create(embBuf, sessionOpts);
+        console.log('[WakeWord] embedding model loaded');
+        // frost.onnx uses external data file for weights
+        const frostOpts = {
+          executionProviders: ['wasm'],
+          externalData: [{ path: 'frost.onnx.data', data: frostDataBuf }],
+        };
+        const frost = await ort.InferenceSession.create(frostBuf, frostOpts);
+        console.log('[WakeWord] frost model loaded');
+        this.melspecSession = melspec;
+        this.embeddingSession = embedding;
+        this.frostSession = frost;
+        this.modelsLoaded = true;
+        console.log('[WakeWord] All models loaded');
+        // Log input/output names for debugging
+        console.log('[WakeWord] mel inputs:', this.melspecSession.inputNames, 'outputs:', this.melspecSession.outputNames);
+        console.log('[WakeWord] emb inputs:', this.embeddingSession.inputNames, 'outputs:', this.embeddingSession.outputNames);
+        console.log('[WakeWord] frost inputs:', this.frostSession.inputNames, 'outputs:', this.frostSession.outputNames);
+      } catch (err) {
+        console.warn('[WakeWord] Models failed to load — wake word disabled, mic level still active:', err);
+      }
+    }
+
+    // Start microphone capture — use native sample rate, worklet resamples to 16kHz
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+      },
+    });
+
+    this.audioContext = new AudioContext();
+    console.log('[WakeWord] AudioContext sample rate:', this.audioContext.sampleRate);
+    const source = this.audioContext.createMediaStreamSource(this.stream);
+
+    // Register the AudioWorklet processor (requires HTTPS)
+    if (!window.isSecureContext) {
+      console.warn('[WakeWord] HTTPS required for AudioWorklet — wake word detection unavailable');
+      // Fall back to analyser-only mode for mic level
+      this.analyser = this.audioContext.createAnalyser();
+      source.connect(this.analyser);
+      return;
+    }
+    await this.audioContext.audioWorklet.addModule('/js/frost/wake-word-processor.js');
+    this.workletNode = new AudioWorkletNode(this.audioContext, 'frost-wake-word-processor');
+
+    // Handle audio chunks from the worklet
+    this.workletNode.port.onmessage = async (e) => {
+      if (!this.running || e.data.type !== 'audio-chunk') return;
+      const chunk = e.data.data;
+
+      // Always report audio level (even if ONNX inference fails)
+      if (this.onAudioLevel) {
+        const arr = chunk instanceof Float32Array ? chunk : new Float32Array(chunk);
+        const rms = Math.sqrt(arr.reduce((s, v) => s + v * v, 0) / arr.length);
+        this.onAudioLevel(isFinite(rms) ? Math.min(rms * 5, 1) : 0);
+      }
+
+      if (!this.modelsLoaded) return; // Skip inference if models failed to load
+
+      try {
+        await this._processChunk(chunk);
+      } catch (err) {
+        console.warn('[WakeWord] Inference error:', err.message);
+      }
+    };
+
+    source.connect(this.workletNode);
+    // Don't connect to destination — we don't want to play the mic audio
+    this.running = true;
+    this._resetState();
+    this._chunkCount = 0;
+
+    console.log('[WakeWord] Listening for "Frost"...');
+  }
+
+  /**
+   * Process one 1280-sample audio chunk through the full inference pipeline.
+   * @private
+   */
+  async _processChunk(chunk) {
+    const ort = globalThis.ort;
+
+    // Ensure chunk is a Float32Array (transferred buffers may arrive as ArrayBuffer)
+    let samples;
+    if (chunk instanceof Float32Array) {
+      samples = chunk;
+    } else if (chunk instanceof ArrayBuffer) {
+      samples = new Float32Array(chunk);
+    } else if (chunk && chunk.buffer) {
+      samples = new Float32Array(chunk);
+    } else {
+      samples = new Float32Array(Array.from(chunk));
+    }
+
+    // Compute RMS and report audio level on every chunk
+    this._chunkCount = (this._chunkCount || 0) + 1;
+    if (this._chunkCount === 1) {
+      console.log('[WakeWord] chunk type:', typeof chunk, chunk?.constructor?.name, 'length:', chunk?.length || chunk?.byteLength, 'samples type:', samples.constructor.name, 'len:', samples.length);
+    }
+    const rms = Math.sqrt(samples.reduce((s, v) => s + v * v, 0) / samples.length);
+    if (this.onAudioLevel) {
+      this.onAudioLevel(isFinite(rms) ? Math.min(rms * 5, 1) : 0);
+    }
+    if (this._chunkCount === 1 || this._chunkCount % 50 === 0) {
+      console.log(`[WakeWord] chunk #${this._chunkCount}, RMS=${rms.toFixed(4)}, buffers: mel=${this.melBuffer.length} emb=${this.embeddingBuffer.length}`);
+    }
+
+    // 1. Audio → mel spectrogram: (1, 1280) → (1, 32, 8) or similar
+    const melInput = new ort.Tensor('float32', samples, [1, CHUNK_SIZE]);
+    const melResult = await this.melspecSession.run({
+      [this.melspecSession.inputNames[0]]: melInput,
+    });
+    const melData = melResult[this.melspecSession.outputNames[0]].data;
+
+    // Extract 8 mel frames
+    for (let i = 0; i < MEL_FRAMES_PER_CHUNK; i++) {
+      const frame = new Float32Array(MEL_BANDS);
+      for (let j = 0; j < MEL_BANDS; j++) {
+        frame[j] = melData[i * MEL_BANDS + j];
+      }
+      this.melBuffer.push(frame);
+    }
+
+    // 2. Enough mel frames → extract embedding: (1, 76, 32, 1) → (1, D)
+    while (this.melBuffer.length >= MEL_WINDOW) {
+      const melWindow = new Float32Array(MEL_WINDOW * MEL_BANDS);
+      for (let i = 0; i < MEL_WINDOW; i++) {
+        melWindow.set(this.melBuffer[i], i * MEL_BANDS);
+      }
+
+      const embInput = new ort.Tensor('float32', melWindow, [1, MEL_WINDOW, MEL_BANDS, 1]);
+      const embResult = await this.embeddingSession.run({
+        [this.embeddingSession.inputNames[0]]: embInput,
+      });
+      const embData = new Float32Array(embResult[this.embeddingSession.outputNames[0]].data);
+      // Debug: check for NaN in embeddings
+      if (!this._embLogDone) {
+        const hasNaN = embData.some(v => !isFinite(v));
+        console.log(`[WakeWord] embedding output: dim=${embData.length}, hasNaN=${hasNaN}, first5=[${embData.slice(0, 5).join(',')}]`);
+        this._embLogDone = true;
+      }
+      this.embeddingBuffer.push(embData);
+
+      // Slide mel window
+      this.melBuffer.splice(0, MEL_HOP);
+    }
+
+    // 3. Enough embeddings → run frost classifier: (1, 16, D) → (1, 1)
+    if (this.embeddingBuffer.length >= N_CONTEXT) {
+      const embDim = this.embeddingBuffer[0].length;
+      const start = this.embeddingBuffer.length - N_CONTEXT;
+      const contextData = new Float32Array(N_CONTEXT * embDim);
+
+      for (let i = 0; i < N_CONTEXT; i++) {
+        contextData.set(this.embeddingBuffer[start + i], i * embDim);
+      }
+
+      const frostInput = new ort.Tensor('float32', contextData, [1, N_CONTEXT, embDim]);
+      // Debug: check frost input for NaN
+      if (!this._frostLogDone) {
+        const hasNaN = contextData.some(v => !isFinite(v));
+        console.log(`[WakeWord] frost input: shape=[1,${N_CONTEXT},${embDim}], hasNaN=${hasNaN}, sample=[${contextData.slice(0, 5).join(',')}]`);
+        this._frostLogDone = true;
+      }
+      const frostResult = await this.frostSession.run({
+        [this.frostSession.inputNames[0]]: frostInput,
+      });
+      const score = frostResult[this.frostSession.outputNames[0]].data[0];
+
+      // Log scores periodically to help debug
+      if (score > 0.1 || this._chunkCount % 100 === 0) {
+        console.log(`[WakeWord] score=${score.toFixed(4)} (threshold=${this.threshold})`);
+      }
+
+      // Trim buffer to prevent unbounded growth
+      if (this.embeddingBuffer.length > N_CONTEXT * 2) {
+        this.embeddingBuffer.splice(0, this.embeddingBuffer.length - N_CONTEXT);
+      }
+
+      // Check detection with consecutive-frame smoothing + cooldown
+      if (score >= this.threshold) {
+        this.consecutiveHits++;
+      } else {
+        this.consecutiveHits = 0;
+      }
+
+      const now = Date.now();
+      if (this.consecutiveHits >= this.consecutiveRequired && (now - this.lastDetection) >= this.cooldownMs) {
+        this.lastDetection = now;
+        this.consecutiveHits = 0;
+        console.log(`[WakeWord] "Frost" detected! score=${score.toFixed(3)}`);
+        this.onDetected(score);
+
+        // Dispatch browser event for WebGL frontend
+        window.dispatchEvent(new CustomEvent('wakeword', { detail: 'Frost' }));
+      }
+    }
+  }
+
+  _resetState() {
+    this.melBuffer = [];
+    this.embeddingBuffer = [];
+    this.consecutiveHits = 0;
+  }
+
+  /**
+   * Pause wake word detection (keeps mic open).
+   */
+  pause() {
+    this.running = false;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage('stop');
+    }
+  }
+
+  /**
+   * Resume wake word detection after pause.
+   */
+  resume() {
+    if (!this.modelsLoaded) return;
+    this.running = true;
+    this._resetState();
+    if (this.workletNode) {
+      this.workletNode.port.postMessage('start');
+    }
+  }
+
+  /**
+   * Stop detection completely and release all resources.
+   */
+  stop() {
+    this.running = false;
+    this._resetState();
+
+    if (this.workletNode) {
+      this.workletNode.port.postMessage('stop');
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
+    if (this.audioContext) {
+      this.audioContext.close().catch(() => {});
+      this.audioContext = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach(t => t.stop());
+      this.stream = null;
+    }
+
+    this.melspecSession = null;
+    this.embeddingSession = null;
+    this.frostSession = null;
+    this.modelsLoaded = false;
+  }
+}

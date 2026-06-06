@@ -1,0 +1,263 @@
+/**
+ * SNFX Online — Full Site Test Suite
+ * Run: node tests/site-test.js
+ * Requires server running on localhost:3000
+ */
+
+const BASE = 'http://localhost:3000';
+let passed = 0, failed = 0;
+let csrfToken = '';
+let cookie = '';
+
+function log(ok, msg) {
+  if (ok) { passed++; console.log(`  ✓ ${msg}`); }
+  else { failed++; console.error(`  ✗ ${msg}`); }
+}
+
+async function request(method, path, body, opts = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (cookie) headers['Cookie'] = cookie;
+  if (csrfToken) headers['x-csrf-token'] = csrfToken;
+  if (opts.headers) Object.assign(headers, opts.headers);
+  const res = await fetch(BASE + path, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: 'manual',
+  });
+  const setCookie = res.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';')[0];
+  return res;
+}
+
+async function json(method, path, body, opts) {
+  const res = await request(method, path, body, opts);
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+}
+
+// ---- TEST SECTIONS ----
+
+async function testPublicEndpoints() {
+  console.log('\n📡 Public Endpoints');
+
+  // GET /api/content
+  const { status, data } = await json('GET', '/api/content');
+  log(status === 200, `GET /api/content → ${status}`);
+  log(data && data.hero, 'Response has hero object');
+  log(data && Array.isArray(data.sections), 'Response has sections array');
+  log(data && data.sections.length >= 5, `Sections count: ${data?.sections?.length}`);
+
+  // Verify section structure
+  if (data && data.sections.length > 0) {
+    const s = data.sections[0];
+    log('id' in s && 'label' in s && 'visible' in s && 'sortOrder' in s, 'Section has required fields (id, label, visible, sortOrder)');
+    log('authOnly' in s, 'Section has authOnly field');
+    log('template' in s, 'Section has template field');
+  }
+
+  // Verify hero structure
+  if (data && data.hero) {
+    log('mainTitle' in data.hero && 'title' in data.hero && 'subtitle' in data.hero, 'Hero has mainTitle, title, subtitle');
+  }
+
+  // GET /api/posts
+  const posts = await json('GET', '/api/posts');
+  log(posts.status === 200, `GET /api/posts → ${posts.status}`);
+  log(Array.isArray(posts.data), 'Posts is an array');
+
+  // GET /api/settings (public subset)
+  const settings = await json('GET', '/api/settings');
+  log(settings.status === 200, `GET /api/settings → ${settings.status}`);
+
+  // Static files
+  const index = await request('GET', '/');
+  log(index.status === 200, `GET / → ${index.status}`);
+
+  const adminPage = await request('GET', '/admin/');
+  log(adminPage.status === 200, `GET /admin/ → ${adminPage.status}`);
+}
+
+async function testAuthFlow() {
+  console.log('\n🔒 Auth Flow');
+
+  // CSRF token
+  const csrf = await json('GET', '/api/csrf');
+  log(csrf.status === 200 && csrf.data?.token, 'GET /api/csrf returns token');
+  csrfToken = csrf.data?.token || '';
+
+  // Check auth (should be unauthenticated)
+  const check1 = await json('GET', '/api/auth/check');
+  log(check1.status === 200 && !check1.data?.authenticated, 'Initially not authenticated');
+
+  // Login with wrong creds
+  const badLogin = await json('POST', '/api/login', { username: 'wrong', password: 'wrong' });
+  log(badLogin.status === 401, `Bad login → ${badLogin.status}`);
+
+  // Login with correct creds (uses env var credentials)
+  const user = process.env.ADMIN_USER || 'homeadmin';
+  const pass = process.env.ADMIN_PASS;
+  if (!pass) {
+    console.log('    ⚠ Set ADMIN_PASS env var to run authenticated tests');
+    return false;
+  }
+  const login = await json('POST', '/api/login', { username: user, password: pass });
+  if (login.status === 200) {
+    log(true, `Login → ${login.status}`);
+
+    // Check auth (should be authenticated)
+    const check2 = await json('GET', '/api/auth/check');
+    log(check2.status === 200 && check2.data?.authenticated, 'Authenticated after login');
+  } else {
+    log(false, `Login failed → ${login.status} (set ADMIN_USER/ADMIN_PASS env vars)`);
+    console.log('    ⚠ Skipping authenticated tests');
+    return false;
+  }
+  return true;
+}
+
+async function testAdminContent() {
+  console.log('\n📝 Admin Content API');
+
+  // GET admin content
+  const get = await json('GET', '/api/content');
+  log(get.status === 200, `GET /api/content → ${get.status}`);
+
+  // PUT content with new schema
+  const payload = {
+    hero: { mainTitle: '<p>Test</p>', title: '<p>Title</p>', subtitle: '<p>Sub</p>' },
+    sections: [
+      { id: 'about', label: 'About', visible: true, authOnly: false, sortOrder: 0, template: 'about', title: '<p>About</p>', body: '<p>Bio</p>' },
+      { id: 'blog', label: 'Blog', visible: true, authOnly: false, sortOrder: 1, template: 'builtin', title: '', body: '' },
+      { id: 'shop', label: 'Shop', visible: true, authOnly: false, sortOrder: 2, template: 'shop', title: '<p>Shop</p>', body: '<p>Coming soon</p>' },
+      { id: 'tubeqr', label: 'TubeQR', visible: true, authOnly: false, sortOrder: 3, template: 'builtin', title: '', body: '' },
+      { id: 'contact', label: 'Contact', visible: true, authOnly: false, sortOrder: 4, template: 'contact', title: '<p>Contact</p>', body: '', email: 'test@test.com', socials: [{ name: 'LinkedIn', url: 'https://linkedin.com' }] },
+      { id: 'infra', label: 'Systems', visible: true, authOnly: true, sortOrder: 5, template: 'builtin', title: '', body: '' },
+      { id: 'social', label: 'Social', visible: true, authOnly: true, sortOrder: 6, template: 'builtin', title: '', body: '' },
+    ],
+  };
+
+  const put = await json('PUT', '/api/admin/content', payload);
+  log(put.status === 200 && put.data?.success, `PUT /api/admin/content → ${put.status}`);
+
+  // Verify it was saved correctly
+  const verify = await json('GET', '/api/content');
+  log(verify.data?.hero?.mainTitle === '<p>Test</p>', 'Hero mainTitle saved correctly');
+  log(verify.data?.sections?.length === 7, `Sections count after save: ${verify.data?.sections?.length}`);
+  const infraSection = verify.data?.sections?.find(s => s.id === 'infra');
+  log(infraSection?.authOnly === true, 'authOnly persisted for infra section');
+  const contactSection = verify.data?.sections?.find(s => s.id === 'contact');
+  log(contactSection?.email === 'test@test.com', 'Contact email persisted');
+  log(contactSection?.socials?.length === 1, 'Contact socials persisted');
+
+  // Restore original content
+  if (get.data) {
+    await json('PUT', '/api/admin/content', get.data);
+    log(true, 'Original content restored');
+  }
+}
+
+async function testAdminDashboard() {
+  console.log('\n📊 Admin Dashboard');
+
+  const dash = await json('GET', '/api/admin/dashboard');
+  log(dash.status === 200, `GET /api/admin/dashboard → ${dash.status}`);
+  if (dash.data) {
+    log('pages' in dash.data || 'sections' in dash.data || 'posts' in dash.data, 'Dashboard returns stats');
+  }
+}
+
+async function testSecurityHeaders() {
+  console.log('\n🛡️ Security');
+
+  // CSRF protection on PUT without token
+  const oldCsrf = csrfToken;
+  csrfToken = '';
+  const noCsrf = await json('PUT', '/api/admin/content', { hero: {}, sections: [] });
+  log(noCsrf.status === 403, `PUT without CSRF → ${noCsrf.status}`);
+  csrfToken = oldCsrf;
+
+  // Auth required for admin endpoints
+  const oldCookie = cookie;
+  cookie = '';
+  const noAuth = await json('GET', '/api/admin/posts');
+  log(noAuth.status === 401, `Admin endpoint without auth → ${noAuth.status}`);
+  cookie = oldCookie;
+}
+
+async function testContentValidation() {
+  console.log('\n✅ Content Validation');
+
+  // XSS attempt in section id
+  const xssPayload = {
+    hero: { mainTitle: '', title: '', subtitle: '' },
+    sections: [
+      { id: '<script>alert(1)</script>', label: 'XSS', visible: true, authOnly: false, sortOrder: 0, template: 'text', title: '', body: '' },
+    ],
+  };
+  const xss = await json('PUT', '/api/admin/content', xssPayload);
+  log(xss.status === 200, 'XSS payload accepted (sanitized server-side)');
+  const verify = await json('GET', '/api/content');
+  const xssSection = verify.data?.sections?.find(s => s.id.includes('script'));
+  log(!xssSection, 'Script tags stripped from section id');
+
+  // Oversized payload
+  const bigPayload = {
+    hero: { mainTitle: 'x'.repeat(1000), title: '', subtitle: '' },
+    sections: Array.from({ length: 50 }, (_, i) => ({ id: 'p' + i, label: 'P' + i, visible: true, authOnly: false, sortOrder: i, template: 'text', title: '', body: '' })),
+  };
+  const big = await json('PUT', '/api/admin/content', bigPayload);
+  log(big.status === 200, 'Large payload handled');
+  const bigVerify = await json('GET', '/api/content');
+  log(bigVerify.data?.sections?.length <= 30, `Section cap enforced: ${bigVerify.data?.sections?.length} <= 30`);
+}
+
+async function testLogout() {
+  console.log('\n🚪 Logout');
+
+  const logout = await json('POST', '/api/logout');
+  log(logout.status === 200, `POST /api/logout → ${logout.status}`);
+
+  const check = await json('GET', '/api/auth/check');
+  log(!check.data?.authenticated, 'Not authenticated after logout');
+}
+
+async function testSocialAPI() {
+  console.log('\n📱 Social API');
+
+  const status = await json('GET', '/social/api/status');
+  log(status.status === 200, `GET /social/api/status → ${status.status}`);
+  if (status.data) {
+    log('db' in status.data || 'redis' in status.data, 'Social status returns service info');
+  }
+}
+
+// ---- MAIN ----
+async function run() {
+  console.log('═══════════════════════════════════════');
+  console.log(' SNFX Online — Site Test Suite');
+  console.log('═══════════════════════════════════════');
+
+  try {
+    await testPublicEndpoints();
+    const authed = await testAuthFlow();
+    if (authed) {
+      await testSocialAPI();
+      await testSecurityHeaders();
+      await testAdminContent();
+      await testAdminDashboard();
+      await testContentValidation();
+      await testLogout();
+    }
+  } catch (e) {
+    console.error('\n💥 Test error:', e.message);
+    failed++;
+  }
+
+  console.log('\n═══════════════════════════════════════');
+  console.log(` Results: ${passed} passed, ${failed} failed`);
+  console.log('═══════════════════════════════════════');
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+run();

@@ -1,0 +1,594 @@
+================================================================================
+SNFX ONLINE — Project Documentation
+================================================================================
+
+OVERVIEW
+--------
+SNFX is a self-hosted personal website and portfolio platform for Joris
+Haverkort (CTO at Microsoft Netherlands). It serves as a feature-rich single-
+page application with an advanced admin interface, AI voice assistant, blog,
+social media scheduling, and a YouTube downloader sub-app.
+
+Domain: snfx.nl
+Environment: Node.js on Alpine Linux (Docker), reverse proxied via Synology NAS
+
+
+================================================================================
+TECHNOLOGY STACK
+================================================================================
+
+BACKEND
+-------
+- Runtime:          Node.js 24 (Alpine Linux in Docker)
+- Framework:        Express.js 5.2.1
+- Authentication:   bcrypt 6.0.0 (local passwords), Microsoft OIDC (OAuth/JWT)
+- Sessions:         express-session 1.19.0
+- Security:         helmet 8.1.0 (CSP, HSTS, clickjacking, XSS headers)
+- Rate Limiting:    express-rate-limit 7.5.0 (HTTP) + custom WS throttle
+- Compression:      compression 1.8.1 (gzip)
+- WebSocket:        ws 8.20.1 (rate-limited, per-IP connection caps)
+
+FRONTEND
+--------
+- 3D Graphics:      Three.js 0.170.0 (WebGL, GLTF/GLB loader, postprocessing)
+- Animations:       GSAP 3.12.2 + ScrollTrigger
+- Rich Text Editor: Quill.js 1.3.7
+- QR Codes:         qrcode 1.5.4 (via tubeqr sub-app)
+
+AI / MACHINE LEARNING
+---------------------
+- Wake Word:        ONNX Runtime Web (browser-side inference)
+- Speech-to-Text:   Whisper (via LocalAI backend)
+- Chat LLM:         Phi-3-mini / Dolphin-2.6-Mistral (via LocalAI)
+- Text-to-Speech:   Kokoro TTS (via LocalAI)
+- Training:         Python 3.9+, librosa, scikit-learn, openWakeWord
+
+DATA / STORAGE
+--------------
+- Primary:          PostgreSQL (users, blog posts, social scheduler)
+- Fallback:         JSON files (data/*.json) — kept in sync via DAL
+- Configuration:    JSON files (content.json, settings.json)
+- Job Queue:        BullMQ 5.77.6 (social publish pipeline)
+- Message Broker:   Redis 7-alpine (BullMQ backing store)
+- Data Access:      migrate/dal.js (dual-write JSON↔PostgreSQL)
+
+DEPLOYMENT
+----------
+- Containerization: Docker Compose (multi-stage Dockerfile build)
+- Healthchecks:     Node.js (/api/health) + Redis (redis-cli ping)
+- Reverse Proxy:    Synology NAS (HTTPS termination)
+
+
+================================================================================
+ARCHITECTURE
+================================================================================
+
+SERVER STARTUP SEQUENCE (server.js)
+-----------------------------------
+1. Load .env via dotenv
+2. Initialize JSON data (users, posts, content, settings)
+3. Mount Express middleware (helmet, compression, sessions, CSRF)
+4. Set up rate limiters (global, auth, upload, AI)
+5. Mount all API routes
+6. Initialize DAL (PostgreSQL dual-write layer)
+7. Initialize social module (PostgreSQL pool, migrations, WS handler, Redis)
+8. Set up WebSocket rate limiting (per-IP message throttle, connection caps)
+9. Serve static files from /public
+10. Listen on PORT (default 3000)
+
+MIDDLEWARE STACK
+----------------
+- helmet()            CSP headers, HSTS, clickjacking protection
+- compression()       gzip responses
+- express.json()      JSON body parsing (5MB limit)
+- express.urlencoded  Form data parsing (1MB limit)
+- cookieParser()      Cookie parsing
+- session()           Sessions: httpOnly, SameSite=strict, 8h maxAge
+- CSRF tokens         Crypto-random tokens per session
+- Request IDs         UUID per request (X-Request-Id header)
+- Content-Type guard  Enforces application/json for /api/* mutations
+
+RATE LIMITS
+-----------
+- Global HTTP:    1000 requests / 15 minutes per IP
+- Auth:           10 attempts / 15 minutes per IP
+- Uploads:        20 / 15 minutes per IP
+- AI:             30 / 1 minute per IP
+- WebSocket AI:   120 messages / minute per IP, max 5 concurrent connections
+- WebSocket Social: 60 messages / minute per user
+
+
+================================================================================
+AUTHENTICATION
+================================================================================
+
+LOCAL (username + password)
+---------------------------
+- Password stored as bcrypt hash in data/users.json + PostgreSQL (dual-write)
+- Timing-attack mitigation: hash dummy password on username miss
+- Session regenerated on login (prevent fixation)
+- 8-hour session lifetime, 24-hour absolute timeout
+- Password complexity enforced: uppercase, lowercase, number, special char
+
+MICROSOFT OAUTH 2.0 (OIDC)
+---------------------------
+- Frontend acquires idToken via MSAL PKCE flow
+- Backend verifies JWT signature using Microsoft's public OIDC keys (cached 1h)
+- Validates: signature (RS256), expiry (exp), issuer (whitelist)
+- Email must match configured ALLOWED_MS_EMAIL
+- Session cookie: __snfx_sid (renamed to avoid fingerprinting)
+
+
+================================================================================
+DATA STORAGE
+================================================================================
+
+POSTGRESQL (primary for structured data)
+-----------------------------------------
+  Host: 192.168.1.5:9999
+  Database: snfx
+  User: homeadmin
+
+  Tables (managed by social/db.js):
+    social_users       User profiles (session_username, password_hash, role)
+    social_accounts    OAuth tokens per platform (LinkedIn, Instagram)
+    social_posts       Draft/scheduled/published social content
+    publish_logs       Publish attempt audit trail
+    blog_posts         Blog articles (migrated from posts.json)
+
+  Tables (managed by migrate/schema.sql):
+    scheduled_jobs     Timed job execution queue
+    content_revisions  Content change history
+    migration_log      Migration execution audit trail
+
+JSON FILES (data/) — fallback & configuration
+----------------------------------------------
+  users.json        Admin credentials (username, bcrypt passwordHash)
+  posts.json        Blog articles (id, title, excerpt, content HTML, date, published)
+  content.json      Site sections: { hero: {...}, sections: [...] }
+  settings.json     Global config (theme, integrations, models, infra links)
+
+DATA ACCESS LAYER (migrate/dal.js)
+----------------------------------
+  - Reads prefer PostgreSQL when available (DAL_PREFER_PG=true)
+  - Writes can dual-write to both JSON + PG (DAL_DUAL_WRITE=true)
+  - Graceful fallback to JSON if PostgreSQL is unreachable
+  - Server.js hooks into DAL for posts.create/update/delete and users.update
+
+MIGRATION TOOLING (migrate/)
+-----------------------------
+  migrate/schema.sql   Idempotent DDL (ALTER TABLE for existing, CREATE for new)
+  migrate/run.js       CLI: --dry-run, --verify, --phase 1|2|3
+  migrate/dal.js       Data Access Layer for runtime dual-write
+  migrate/_inspect.js  Schema inspection utility
+
+  Commands:
+    npm run migrate:dry-run    Preview changes without writing
+    npm run migrate:run        Execute full migration
+    npm run migrate:verify     Verify data consistency
+    npm run migrate:phase1     Users + blog posts only
+    npm run migrate:phase2     Social publish logs + scheduled jobs
+    npm run migrate:phase3     Embeddings backfill (requires pgvector)
+
+CONTENT.JSON SCHEMA
+-------------------
+  {
+    hero: {
+      mainTitle: "...",      (HTML from Quill)
+      title: "...",          (HTML from Quill)
+      subtitle: "..."        (HTML from Quill)
+    },
+    sections: [
+      {
+        id: "about",         (URL-safe identifier)
+        label: "About",      (display name)
+        visible: true,       (show on public site)
+        authOnly: false,     (only visible when logged in)
+        sortOrder: 0,        (display order)
+        template: "default", (rendering template)
+        title: "...",        (HTML)
+        body: "...",         (HTML from Quill editor)
+        email: "...",        (contact section only)
+        socials: [...]       (contact section only)
+      }
+    ]
+  }
+
+SETTINGS.JSON SCHEMA
+--------------------
+  {
+    siteName, siteTagline, theme, accentColor,
+    mainModel (3D model filename),
+    glowingEyes (boolean),
+    defaults: { jellyfish, bubbles, snowflakes, music },
+    gaId (Google Analytics),
+    infraLinks: [{ name, url, icon }],
+    integrations: {
+      localaiUrl, localaiKey,
+      searxngUrl,
+      localaiChatModel, localaiWhisperModel,
+      localaiTtsModel, localaiTtsVoice,
+      localaiWakewordThreshold,
+      msClientId, msAllowedEmail
+    }
+  }
+
+REDIS (BullMQ job queue)
+------------------------
+  Host: redis (container) / 192.168.1.5:9998 (external)
+  Purpose: Async job processing for social media publishing
+  Config: appendonly persistence, 128MB max, allkeys-lru eviction
+
+
+================================================================================
+FEATURES & COMPONENTS
+================================================================================
+
+A. ADMIN PANEL (public/admin/)
+------------------------------
+- Dashboard with stats (posts, pages, uptime, memory usage)
+- Site Content editor (Quill WYSIWYG, per-section editing)
+- Page Manager (visibility toggles, authOnly locks, sort order)
+- Blog post management (create, edit, publish/draft, delete)
+- Infrastructure links dashboard
+- Integration settings (LocalAI, Searxng credentials)
+- Credential management (change password, OAuth config)
+- Font selection: 16 curated fonts (6 system + 10 Google Fonts)
+
+B. FROST AI ASSISTANT (public/js/frost/)
+-----------------------------------------
+Browser-side voice pipeline with custom wake word detection.
+
+Files:
+  config.js             Dynamic config from /api/ai/config
+  Frost.js              UI controller & state management
+  VoiceController.js    Audio recording, WebSocket streaming, TTS playback
+  WakeWordDetector.js   ONNX-based wake word inference
+  wake-word-processor.js AudioWorklet for real-time audio chunking
+
+Wake Word Pipeline:
+  1. Audio Capture: 16kHz mono via AudioWorklet (80ms chunks)
+  2. Mel-Spectrogram: melspectrogram.onnx -> 32 mel bands
+  3. Embedding: embedding_model.onnx -> contextual embeddings
+  4. Classification: frost.onnx -> detection score (0-1)
+  5. Threshold: trigger on score > 0.85 (configurable)
+  6. Cooldown: 2000ms between detections
+
+Voice Modes:
+  - Real-time (WebSocket): stream audio -> Whisper -> LLM -> TTS
+  - HTTP fallback: POST /api/ai/transcribe, /chat, /tts
+
+C. TUBEQR — YouTube Downloader (apps/tubeqr/)
+----------------------------------------------
+- Requires authentication (behind requireAuth middleware)
+- Download YouTube videos (audio MP3 or video MP4)
+- Quality selection (360p - 2160p, or best)
+- FFmpeg post-processing (H.264 + AAC for compatibility)
+- QR code generation for arbitrary URLs
+- Progress tracking via SSE or polling
+
+Endpoints (all require auth):
+  POST /tubeqr/api/video/info              Get video metadata
+  POST /tubeqr/api/video/download/start    Start download job
+  GET  /tubeqr/api/video/download/progress/:id  SSE progress
+  GET  /tubeqr/api/video/download/status/:id    JSON poll
+  GET  /tubeqr/api/video/download/file/:id      Serve file
+  POST /tubeqr/api/qr/generate             Generate QR code
+
+D. SOCIAL SCHEDULER (social/)
+-----------------------------
+- Schedule posts to LinkedIn, Instagram, Facebook
+- OAuth credential management per provider (encrypted at rest)
+- BullMQ queue: concurrency 3, exponential backoff, 5 retries
+- Real-time status via WebSocket (/social/ws) — rate-limited
+- PostgreSQL persistence for posts, accounts, publish history
+
+Module files:
+  social/index.js          Init & exports
+  social/router.js         API endpoints (auth-gated)
+  social/db.js             PostgreSQL pool & migrations
+  social/queue.js          BullMQ job worker (concurrency: 3)
+  social/ws.js             WebSocket handler (rate-limited)
+  social/crypto.js         OAuth token encryption at rest
+  social/providers/        Platform-specific API integrations
+
+E. BLOG SYSTEM
+--------------
+- Dual-storage: PostgreSQL (primary) + JSON (fallback)
+- Draft/publish toggle
+- Quill WYSIWYG editing (100KB content limit)
+- LinkedIn URL validation for cross-posting
+- Public listing on homepage
+
+F. 3D SCENE (public/js/scene.js, FoxHead.js)
+---------------------------------------------
+- Three.js WebGL renderer with post-processing
+- Custom shaders: ChromaticAberration, UnrealBloom
+- GLB/GLTF model loading (arctic fox mascot)
+- Mobile detection: reduced pixel ratio & geometry LOD
+- Responsive camera
+
+
+================================================================================
+SECURITY MEASURES
+================================================================================
+
+NETWORK & TRANSPORT
+-------------------
+- Reverse proxy:    HTTPS termination at Synology NAS
+- Frame-Ancestors:  'none' (prevent embedding/clickjacking)
+- HSTS:            Disabled (HTTP on internal network, HTTPS via proxy)
+- X-Powered-By:    Disabled
+
+AUTHENTICATION & SESSIONS
+--------------------------
+- bcrypt:           12-round password hashing
+- Session:          httpOnly, SameSite=strict, secure auto-detect
+- Fixation:         Session regenerated on login
+- Timeout:          8h idle, 24h absolute lifetime
+- Cookie name:      __snfx_sid (avoid fingerprinting)
+- OIDC JWT:         RS256 signature verification with cached Microsoft keys
+
+INPUT VALIDATION
+-----------------
+- Helmet CSP:       Script/style/img/connect source whitelists
+- CSRF Protection:  Crypto-random tokens, timing-safe comparison
+- Content-Type:     Enforced on all API mutations
+- Body limits:      5MB JSON, 1MB URL-encoded, 100KB blog content
+- Path traversal:   Basename extraction + startsWith guard
+- URL validation:   Protocol + hostname whitelist (LinkedIn, YouTube)
+- File uploads:     Extension whitelist, MIME match, magic byte check, 5MB max
+
+RATE LIMITING
+--------------
+- HTTP endpoints:   Per-IP limits (global, auth, upload, AI)
+- WebSocket AI:     120 msg/min per IP, 5 concurrent connections max
+- WebSocket Social: 60 msg/min per user, auto-disconnect on breach
+- Stale cleanup:    Rate limit entries garbage-collected every 5 minutes
+
+INFRASTRUCTURE
+--------------
+- Docker:           Non-root user (snfx), no-new-privileges
+- Healthchecks:     Node (/api/health) + Redis (redis-cli ping)
+- Memory limits:    1GB Node, 256MB Redis
+- Logging:          Size-capped JSON driver (10MB x 3)
+- Error handling:   Generic messages to client, details to server log
+
+
+================================================================================
+DEPLOYMENT
+================================================================================
+
+DOCKER COMPOSE (Deployment/docker-compose.yml)
+----------------------------------------------
+Services:
+  snfx-online (Node.js app)
+    - Build: Multi-stage Dockerfile (deps at build time, non-root user)
+    - Port: 8000:3000
+    - Healthcheck: wget /api/health every 30s (3 retries, 30s grace)
+    - Volumes: data/ (read-write), .env (read-only)
+    - Memory: 1GB limit, 256MB reservation
+    - Logging: 10MB x 3 files max
+    - Security: no-new-privileges, runs as 'snfx' user
+
+  redis (BullMQ backing store)
+    - Image: redis:7-alpine
+    - Port: 9998:6379
+    - Healthcheck: redis-cli ping every 15s
+    - Persistent: appendonly yes
+    - Memory: 128MB max, allkeys-lru eviction
+    - Depends: snfx-online waits for redis healthy
+
+DOCKERFILE (Deployment/Dockerfile)
+----------------------------------
+  Stage 1 (deps):   npm ci --omit=dev in node:24-alpine
+  Stage 2 (runtime): Install python3/ffmpeg/yt-dlp, copy node_modules,
+                     copy app code, create non-root user, expose 3000
+
+  Benefits vs. previous approach:
+    - 2-second startup (vs 30-60s with npm install at runtime)
+    - Reproducible builds (pinned via package-lock.json)
+    - Offline-safe (no network required at container start)
+    - Smaller attack surface (non-root, no build tools at runtime)
+
+DEPLOYMENT FOLDER STRUCTURE
+---------------------------
+  Deployment/
+    Dockerfile              Multi-stage production build
+    .dockerignore           Excludes dev files from build context
+    docker-compose.yml      Container orchestration
+    package.json            Dependencies
+    package-lock.json       Pinned versions
+    server.js               Express entry point
+    .env                    Environment variables (git-ignored)
+    apps/tubeqr/            YouTube downloader module
+    data/                   JSON data files
+    migrate/                Migration tooling & DAL
+    public/                 All frontend assets
+    social/                 Social scheduler module
+
+BUILD & DEPLOY
+--------------
+  cd Deployment
+  docker compose build          # Build image (installs deps)
+  docker compose up -d          # Start containers
+  docker compose logs -f        # Watch logs
+  docker compose restart        # Restart after code changes
+
+
+================================================================================
+ENVIRONMENT VARIABLES
+================================================================================
+
+Variable                  Default              Purpose
+--------                  -------              -------
+NODE_ENV                  development          Production mode toggle
+PORT                      3000                 HTTP listen port
+SESSION_SECRET            (random on start)    Session encryption key
+INITIAL_ADMIN_PASSWORD    ChangeMe!2024        First-boot admin password
+ALLOWED_ORIGINS           http://localhost:3000 WebSocket origin whitelist
+REDIS_HOST                redis                Redis server address (container)
+REDIS_PORT                9998                 Redis port
+PG_HOST                   192.168.1.5          PostgreSQL server
+PG_PORT                   9999                 PostgreSQL port
+PG_DATABASE               snfx                 Database name
+PG_USER                   homeadmin            PostgreSQL user
+PG_PASSWORD               (from .env)          PostgreSQL password
+DAL_PREFER_PG             true                 Use PostgreSQL for reads
+DAL_DUAL_WRITE            false                Write to both JSON + PG
+LOCALAI_BASE_URL          (from settings)      LocalAI chat API endpoint
+LOCALAI_API_KEY           (from settings)      LocalAI auth key
+SEARXNG_BASE_URL          (from settings)      Meta-search engine URL
+
+
+================================================================================
+WAKE WORD TRAINING PIPELINE (wakeword/)
+================================================================================
+
+Dev-only tooling for training custom wake word models.
+
+SCRIPTS
+-------
+  frost-collect.js    Record positive/negative audio samples
+  frost-train.js      Full pipeline: augment -> preprocess -> train -> export
+  frost-export.js     Copy trained ONNX models to public/models/wakeword/
+
+PYTHON TRAINING (wakeword/training/)
+-------------------------------------
+  preprocess.py           Audio -> mel-spectrograms + embeddings
+  augment.py              Time-stretch, pitch-shift, noise injection
+  generate_synthetic.py   Clone positive samples via audio synthesis
+  train.py                RandomForest classifier on embedding context
+  requirements.txt        librosa, scipy, numpy, scikit-learn, onnx
+
+DATA DIRECTORY
+--------------
+  wakeword/data/
+    positive/             "Frost" wake word recordings (20+ clips)
+    negative/             Background noise & speech (50+ clips)
+    positive_augmented/   Augmented positive clips
+    features/             Preprocessed features (X_train.npy, y_train.npy)
+
+MODELS OUTPUT
+-------------
+  wakeword/models/frost.onnx  -> copied to public/models/wakeword/frost.onnx
+
+
+================================================================================
+PROJECT FILE STRUCTURE
+================================================================================
+
+snfx-online/
+  server.js                   Express app entry point
+  package.json                Dependencies & scripts
+  .env                        Environment variables (git-ignored)
+  readme.txt                  This file
+
+  apps/
+    tubeqr/
+      router.js               YouTube downloader sub-app (auth-gated)
+
+  bin/
+    yt-dlp.exe                YouTube download binary
+    ffmpeg.exe                Video/audio processing binary
+    downloads/                Completed downloads (auto-cleaned)
+    temp/                     Temp files & server logs
+
+  data/
+    users.json                Admin credentials
+    posts.json                Blog articles
+    content.json              Site page sections
+    settings.json             Global configuration
+
+  migrate/
+    schema.sql                Idempotent PostgreSQL DDL
+    run.js                    Migration CLI (dry-run, verify, phased)
+    dal.js                    Data Access Layer (dual-write)
+    _inspect.js               Schema inspection utility
+
+  public/
+    index.html                Main SPA entry point
+    auth-redirect.html        Microsoft OAuth callback page
+    admin/
+      index.html              Admin panel SPA
+    apps/tubeqr/
+      index.html              TubeQR interface
+      tubeqr.css              TubeQR styles
+      tubeqr.js               TubeQR client logic
+    audio/                    Background music tracks
+    css/
+      style.css               Main site styles
+      admin.css               Admin panel styles
+    images/                   Static images
+    js/
+      app.js                  Public site logic
+      admin.js                Admin panel logic
+      scene.js                Three.js 3D scene
+      FoxHead.js              Fox model controller
+      frost/
+        config.js             AI config loader
+        Frost.js              Frost UI controller
+        VoiceController.js    Voice recording & playback
+        WakeWordDetector.js   ONNX wake word inference
+        wake-word-processor.js AudioWorklet processor
+    models/
+      wakeword/
+        melspectrogram.onnx   Mel-frequency model
+        embedding_model.onnx  Feature extractor
+        frost.onnx            Wake word classifier
+    uploads/                  User-uploaded files
+
+  social/
+    index.js                  Social module init
+    router.js                 Social API routes (auth-gated)
+    db.js                     PostgreSQL pool & schema migrations
+    queue.js                  BullMQ worker (concurrency: 3)
+    ws.js                     WebSocket handler (rate-limited)
+    crypto.js                 OAuth token encryption at rest
+    providers/                Platform integrations (LinkedIn, Instagram)
+
+  src/
+    audio/
+      frostWakeword.js        Wake word audio utilities
+
+  wakeword/
+    frost-collect.js          Data collection script
+    frost-train.js            Training pipeline
+    frost-export.js           Model export to public/
+    package.json              Training dependencies
+    data/                     Training data
+    models/                   Trained models
+    training/                 Python scripts
+
+  Deployment/                 Production-ready Docker deployment
+    Dockerfile                Multi-stage build
+    .dockerignore             Build context filter
+    docker-compose.yml        Container orchestration
+    (mirrors root structure)
+
+
+================================================================================
+RUNNING LOCALLY
+================================================================================
+
+1. Install dependencies:
+     npm install
+
+2. Create .env with required variables (see Environment Variables above)
+
+3. Start the server:
+     node server.js
+
+4. Access at http://localhost:3000
+   Admin panel at http://localhost:3000/admin
+
+5. (Optional) Start Redis for social scheduler:
+     docker run -d -p 9998:6379 redis:7-alpine
+
+6. PostgreSQL at 192.168.1.5:9999 (database: snfx, user: homeadmin)
+
+7. Run data migration:
+     npm run migrate:run
+
+
+================================================================================

@@ -1,0 +1,1636 @@
+// --- Load environment variables from .env file ---
+require('dotenv').config();
+
+const express = require('express');
+const http = require('http');
+const { WebSocket } = require('ws');
+const session = require('express-session');
+const bcrypt = require('bcrypt');
+const helmet = require('helmet');
+const cookieParser = require('cookie-parser');
+const crypto = require('crypto');
+const path = require('path');
+const fs = require('fs');
+const { readFile, writeFile, mkdir } = require('fs/promises');
+const rateLimit = require('express-rate-limit');
+const compression = require('compression');
+const tubeqrRouter = require('./apps/tubeqr/router');
+const social = require('./social');
+const dal = require('./migrate/dal');
+const logger = require('./lib/logger');
+const app = express();
+const PORT = process.env.PORT || 3000;
+const DATA_DIR = path.join(__dirname, 'data');
+
+// --- SECURITY: Trust first proxy (Synology reverse proxy) for correct IP detection ---
+app.set('trust proxy', 1);
+
+// --- SECURITY: Rate limiters ---
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 1000,                 // 1000 requests per window per IP (dev-friendly)
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later' },
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,                   // 10 login attempts per 15 min per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts, please try again later' },
+});
+
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,                   // 20 uploads per 15 min
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Upload limit reached, please try again later' },
+});
+
+// --- SECURITY: Apply global rate limiter ---
+app.use(globalLimiter);
+
+// --- PERFORMANCE: Gzip/Brotli compression for all responses ---
+app.use(compression());
+
+// ---- HELPERS ----
+// --- PERFORMANCE: In-memory cache for JSON data (avoids repeated disk reads) ---
+const jsonCache = new Map();
+
+function readJSON(file) {
+  // --- SECURITY: Whitelist allowed filenames to prevent path traversal ---
+  const ALLOWED_FILES = ['users.json', 'content.json', 'posts.json', 'settings.json'];
+  if (!ALLOWED_FILES.includes(file)) return null;
+  if (jsonCache.has(file)) return jsonCache.get(file);
+  const filepath = path.join(DATA_DIR, file);
+  if (!fs.existsSync(filepath)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(filepath, 'utf8'));
+    jsonCache.set(file, data);
+    return data;
+  } catch (e) {
+    console.error(`Failed to parse ${file}:`, e.message);
+    return null;
+  }
+}
+
+function writeJSON(file, data) {
+  fs.writeFileSync(path.join(DATA_DIR, file), JSON.stringify(data, null, 2));
+  // --- PERFORMANCE: Invalidate cache on write ---
+  jsonCache.set(file, data);
+}
+
+// --- SECURITY: Validate LinkedIn URLs — only allow linkedin.com origins ---
+function validateLinkedInUrl(url) {
+  if (!url) return '';
+  const str = String(url).slice(0, 500).trim();
+  if (!str) return '';
+  try {
+    const parsed = new URL(str);
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.hostname === 'www.linkedin.com' || parsed.hostname === 'linkedin.com') {
+      return str;
+    }
+  } catch {}
+  return '';
+}
+
+// ---- INIT DATA ----
+async function initData() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+  // Initialize users
+  if (!readJSON('users.json')) {
+    const defaultPw = process.env.INITIAL_ADMIN_PASSWORD || 'ChangeMe!2024';
+    if (!process.env.INITIAL_ADMIN_PASSWORD) {
+      console.warn('⚠️  INITIAL_ADMIN_PASSWORD not set — using temporary default. Change immediately!');
+    }
+    const hash = await bcrypt.hash(defaultPw, 12);
+    writeJSON('users.json', {
+      username: 'homeadmin',
+      passwordHash: hash,
+    });
+  }
+
+  // Initialize site content
+  if (!readJSON('content.json')) {
+    writeJSON('content.json', {
+      heroTitle: 'SNFX Joris Haverkort',
+      heroSubtitle: 'Strategy • AI Transformation • Innovation',
+      about: {
+        title: 'Who I Am',
+        bio: `<p>I'm Joris Haverkort — Chief Technology Officer at Microsoft Netherlands, where I lead technology strategy, drive innovation, and manage the Microsoft technical community both within the organization and beyond.</p>
+<p>At my core, I'm someone who believes deeply in the positive impact technology can have on society. I work closely with customers, partners, and public organizations to promote the responsible use of technology and accelerate sustainable digital transformation.</p>
+<p>On a day-to-day basis, my teams and I support Microsoft's top-tier clients in innovating across the full breadth of the Microsoft platform — from digital, cloud, and industry transformation to artificial intelligence and cybersecurity. We help organizations translate vision into architecture and tangible, real-world solutions.</p>
+<p>I bring deep experience in guiding organizations through complex change. Before Microsoft, I spent eight years at Atos as Vice President of Global Cloud Engineering, leading the global cloud engineering organization and overseeing the development of the Atos cloud portfolio.</p>
+<p>I have an entrepreneurial spirit — I've founded several startups — and I hold an engineering degree in Human Technology. I'm actively involved in sustainability initiatives and innovation programs, and I'm a frequent keynote speaker on the impact of technology on business and society.</p>`,
+      },
+      shop: {
+        title: 'Shop',
+        message: 'Coming soon — curated tech & innovation products.',
+      },
+      contact: {
+        title: 'Get in Touch',
+        email: 'hello@snfx.studio',
+        socials: [
+          { name: 'LinkedIn', url: 'https://www.linkedin.com/in/jorishaverkort/' },
+          { name: 'Twitter', url: '#' },
+          { name: 'GitHub', url: '#' },
+        ],
+      },
+    });
+  }
+
+  // Initialize blog posts
+  if (!readJSON('posts.json')) {
+    writeJSON('posts.json', [
+      {
+        id: '1',
+        title: 'The Future of AI in Enterprise',
+        excerpt: 'How AI is reshaping the way enterprises think about strategy and innovation.',
+        content: '<p>Artificial intelligence is no longer a future promise — it is here, transforming how enterprises operate at every level...</p>',
+        date: '2026-05-01',
+        published: true,
+      },
+    ]);
+  }
+
+  // Initialize settings
+  if (!readJSON('settings.json')) {
+    writeJSON('settings.json', {
+      siteName: 'SNFX',
+      siteTagline: 'Joris Haverkort — Digital Experience',
+      infraLinks: [
+        { name: 'NAS', url: 'https://nas.o2cloud.nl', icon: '💾' },
+        { name: 'Unraid', url: 'https://unraid.o2cloud.nl', icon: '🖥️' },
+        { name: '', url: '', icon: '➕' },
+        { name: '', url: '', icon: '➕' },
+        { name: '', url: '', icon: '➕' },
+        { name: '', url: '', icon: '➕' },
+      ],
+      theme: 'dark',
+      accentColor: '#6c63ff',
+      mainModel: '',
+      spineModel: '',
+    });
+  } else {
+    // Ensure model fields exist in existing settings
+    const s = readJSON('settings.json');
+    let changed = false;
+    if (!s.mainModel && s.mainModel !== '' || !s.spineModel && s.spineModel !== '') {
+      if (s.mainModel === undefined) s.mainModel = '';
+      if (s.spineModel === undefined) s.spineModel = '';
+      changed = true;
+    }
+    // Seed integrations from .env if not yet stored
+    if (!s.integrations) {
+      s.integrations = {
+        localaiUrl: process.env.LOCALAI_BASE_URL || '',
+        localaiKey: process.env.LOCALAI_API_KEY || '',
+        searxngUrl: process.env.SEARXNG_BASE_URL || '',
+        localaiChatModel: '',
+        localaiWhisperModel: '',
+        localaiTtsModel: '',
+        localaiTtsVoice: '',
+        msClientId: '',
+        msAllowedEmail: '',
+        gaId: s.gaId || '',
+      };
+      changed = true;
+    }
+    if (changed) writeJSON('settings.json', s);
+  }
+}
+
+// ---- MIDDLEWARE ----
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+if (!process.env.SESSION_SECRET) {
+  console.warn('\u26a0\ufe0f  SESSION_SECRET not set \u2014 sessions will not persist across restarts');
+}
+
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      // --- SECURITY: Disable upgrade-insecure-requests (no HTTPS on local network) ---
+      upgradeInsecureRequests: null,
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com"],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
+      fontSrc: ["'self'", "fonts.gstatic.com"],
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com"],
+      mediaSrc: ["'self'", "blob:"],
+      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://www.linkedin.com", "https://www.facebook.com"],
+      // --- SECURITY: Allow LinkedIn embed iframes ---
+      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
+      // --- SECURITY: Prevent embedding in iframes (clickjacking) ---
+      frameAncestors: ["'none'"],
+      // --- SECURITY: Block all form submissions to external origins ---
+      formAction: ["'self'"],
+      // --- SECURITY: Only allow same-origin base URIs ---
+      baseUri: ["'self'"],
+      // --- SECURITY: Allow AudioWorklet and WASM workers ---
+      workerSrc: ["'self'", "blob:"],
+    },
+  },
+  // --- SECURITY: Additional Helmet protections ---
+  crossOriginEmbedderPolicy: false, // needed for CDN resources
+  crossOriginOpenerPolicy: false, // disabled — causes issues on HTTP without reverse proxy
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  // --- SECURITY: Only enable HSTS when behind HTTPS reverse proxy ---
+  hsts: false,
+  permissionsPolicy: {
+    microphone: ['self'], // needed for Frost voice input
+    camera: [],
+    geolocation: [],
+  },
+}));
+
+// --- SECURITY: Disable X-Powered-By (also done by helmet, belt-and-suspenders) ---
+app.disable('x-powered-by');
+
+// --- SECURITY: Reduced body size limit — 5MB is sufficient for base64 uploads ---
+app.use(express.json({ limit: '5mb' }));
+// --- SECURITY: Limit URL-encoded body size ---
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(cookieParser());
+
+// --- SECURITY: Request ID for traceability ---
+app.use((req, res, next) => {
+  req.id = crypto.randomUUID();
+  res.setHeader('X-Request-Id', req.id);
+  next();
+});
+
+// --- SECURITY: Enforce Content-Type on JSON endpoints ---
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.path.startsWith('/api/')) {
+    // Skip Content-Type check for endpoints that don't require a body
+    if (req.path === '/api/logout') return next();
+    const ct = req.headers['content-type'] || '';
+    if (!ct.includes('application/json') && !ct.includes('application/x-www-form-urlencoded')) {
+      return res.status(415).json({ error: 'Unsupported Content-Type' });
+    }
+  }
+  next();
+});
+
+app.use(session({
+  secret: SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  // --- SECURITY: Rename session cookie to avoid fingerprinting ---
+  name: '__snfx_sid',
+  cookie: {
+    httpOnly: true,
+    // --- SECURITY: 'auto' detects HTTPS from X-Forwarded-Proto via trust proxy ---
+    // When behind Synology reverse proxy (HTTPS), cookie is secure automatically
+    secure: 'auto',
+    maxAge: 8 * 60 * 60 * 1000, // --- SECURITY: Reduced to 8 hours ---
+    sameSite: 'strict',
+  },
+}));
+
+// Generate CSRF token and track session creation
+app.use((req, res, next) => {
+  if (!req.session.csrfToken) {
+    req.session.csrfToken = crypto.randomBytes(32).toString('hex');
+  }
+  // --- SECURITY: Track session creation time for absolute timeout ---
+  if (!req.session.createdAt) {
+    req.session.createdAt = Date.now();
+  }
+  next();
+});
+
+// Static files
+const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+// --- SECURITY: Static files with cache headers, no directory listing ---
+// --- PERFORMANCE: Long-lived cache for immutable assets (JS/CSS/models/images) ---
+app.use(express.static(path.join(__dirname, 'public'), {
+  dotfiles: 'deny',
+  maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
+  immutable: process.env.NODE_ENV === 'production',
+  index: false,
+  // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.svg')) {
+      res.setHeader('Content-Type', 'image/svg+xml');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+    // Prevent uploads from being treated as HTML
+    if (filePath.includes('uploads')) {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'inline');
+    }
+  },
+}));
+// Explicitly serve index.html for root
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// ---- AUTH MIDDLEWARE ----
+function requireAuth(req, res, next) {
+  if (!req.session || !req.session.authenticated) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  // --- SECURITY: Absolute session timeout (24 hours) regardless of activity ---
+  const MAX_SESSION_AGE = 24 * 60 * 60 * 1000;
+  if (req.session.createdAt && Date.now() - req.session.createdAt > MAX_SESSION_AGE) {
+    req.session.destroy(() => {});
+    return res.status(401).json({ error: 'Session expired' });
+  }
+  next();
+}
+
+function verifyCsrf(req, res, next) {
+  const token = req.headers['x-csrf-token'] || req.body._csrf;
+  // --- SECURITY: Use timing-safe comparison to prevent timing attacks ---
+  if (!token || !req.session.csrfToken) {
+    return res.status(403).json({ error: 'Invalid CSRF token' });
+  }
+  const tokenBuf = Buffer.from(String(token));
+  const csrfBuf = Buffer.from(String(req.session.csrfToken));
+  if (tokenBuf.length !== csrfBuf.length || !crypto.timingSafeEqual(tokenBuf, csrfBuf)) {
+    return res.status(403).json({ error: 'Invalid CSRF token' });
+  }
+  next();
+}
+
+// ---- PUBLIC API ----
+app.get('/api/content', (req, res) => {
+  const content = readJSON('content.json');
+  res.json(content);
+});
+
+// Public settings (non-sensitive, for frontend)
+app.get('/api/settings/public', (req, res) => {
+  const settings = readJSON('settings.json');
+  const defaults = settings.defaults || { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: true };
+  res.json({
+    gaId: settings.gaId || '',
+    siteName: settings.siteName,
+    siteTagline: settings.siteTagline,
+    accentColor: settings.accentColor,
+    theme: settings.theme || 'dark',
+    mainModel: settings.mainModel != null ? settings.mainModel : '',
+    spineModel: settings.spineModel != null ? settings.spineModel : '',
+    glowingEyes: settings.glowingEyes !== false,
+    modelTexture: settings.modelTexture || '',
+    defaults: defaults,
+  });
+});
+
+// SEO: Sitemap
+app.get('/sitemap.xml', (req, res) => {
+  const content = readJSON('content.json') || {};
+  const sections = content.sections || [
+    { id: 'about', visible: true }, { id: 'blog', visible: true },
+    { id: 'shop', visible: true }, { id: 'contact', visible: true },
+  ];
+  const base = `${req.protocol}://${req.get('host')}`;
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
+  xml += `  <url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n`;
+  sections.filter(p => p.visible && !p.authOnly).forEach(p => {
+    xml += `  <url><loc>${base}/#${p.id}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>\n`;
+  });
+  xml += '</urlset>';
+  res.set('Content-Type', 'application/xml');
+  res.send(xml);
+});
+
+// SEO: robots.txt
+app.get('/robots.txt', (req, res) => {
+  const base = `${req.protocol}://${req.get('host')}`;
+  res.set('Content-Type', 'text/plain');
+  res.send(`User-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
+});
+
+app.get('/api/posts', (req, res) => {
+  const posts = readJSON('posts.json') || [];
+  const published = posts.filter(p => p.published);
+  res.json(published);
+});
+
+// Infra links (requires authentication)
+app.get('/api/infra', requireAuth, (req, res) => {
+  const settings = readJSON('settings.json');
+  const links = (settings.infraLinks || []).filter(l => l.name && l.url);
+  res.json(links);
+});
+
+// List available songs
+app.get('/api/songs', (req, res) => {
+  const audioDir = path.join(__dirname, 'public', 'audio');
+  try {
+    const files = fs.readdirSync(audioDir).filter(f => /\.mp3$/i.test(f));
+    res.json(files);
+  } catch { res.json([]); }
+});
+
+// List available 3D models
+app.get('/api/models', (req, res) => {
+  const modelsDir = path.join(__dirname, 'public', 'models');
+  try {
+    const files = fs.readdirSync(modelsDir).filter(f => /\.(glb|gltf|obj|stl)$/i.test(f));
+    res.json(files);
+  } catch {
+    res.json([]);
+  }
+});
+
+app.get('/api/textures', (req, res) => {
+  const textureDir = path.join(__dirname, 'public', 'model-texture');
+  try {
+    const files = fs.readdirSync(textureDir).filter(f => /\.(png|jpg|jpeg|webp)$/i.test(f));
+    res.json(files);
+  } catch {
+    res.json([]);
+  }
+});
+
+// ---- AUTH ROUTES ----
+app.get('/api/csrf', (req, res) => {
+  res.json({ token: req.session.csrfToken });
+});
+
+// --- SECURITY: Rate-limited login endpoint ---
+app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
+  const { username, password } = req.body;
+  const users = readJSON('users.json');
+
+  if (!users || username !== users.username) {
+    logger.security('warn', 'Login failed: invalid username', { username, ip: req.ip }, req.ip);
+    // --- SECURITY: Still run bcrypt to prevent timing-based username enumeration ---
+    await bcrypt.hash('dummy', 12);
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
+
+  const valid = await bcrypt.compare(password, users.passwordHash);
+  if (!valid) {
+    logger.security('warn', 'Login failed: invalid password', { username, ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
+
+  // --- SECURITY: Regenerate session ID on login to prevent session fixation ---
+  const oldCsrf = req.session.csrfToken;
+  req.session.regenerate((err) => {
+    if (err) {
+      console.error('Session regeneration failed:', err.message);
+      return res.status(500).json({ error: 'Internal server error' });
+    }
+    req.session.authenticated = true;
+    req.session.username = username;
+    req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
+    console.log(`[AUTH] Login successful: ${username}`);
+    res.json({ success: true });
+  });
+});
+
+app.post('/api/logout', (req, res) => {
+  const user = req.session.username || 'unknown';
+  console.log(`[AUTH] Logout request from: ${user}, session authenticated: ${req.session.authenticated}`);
+  // Clear auth data before destroy to prevent race with session auto-save
+  req.session.authenticated = false;
+  req.session.username = null;
+  req.session.save((saveErr) => {
+    if (saveErr) console.error('Session save before destroy failed:', saveErr.message);
+    req.session.destroy((err) => {
+      if (err) console.error('Session destroy failed:', err.message);
+      console.log(`[AUTH] Logout complete: ${user}, cookie cleared`);
+      // --- SECURITY: Clear session cookie on logout ---
+      res.clearCookie('__snfx_sid', { path: '/' });
+      res.json({ success: true });
+    });
+  });
+});
+
+app.get('/api/auth/check', (req, res) => {
+  res.json({ authenticated: !!req.session.authenticated });
+});
+
+// --- Microsoft Live ID login ---
+const ALLOWED_MS_EMAIL = 'joris.haverkort@live.com';
+// --- SECURITY: Microsoft OIDC public key cache for JWT signature verification ---
+let msOidcKeys = null;
+let msOidcKeysExpiry = 0;
+
+async function getMsOidcKeys() {
+  if (msOidcKeys && Date.now() < msOidcKeysExpiry) return msOidcKeys;
+  try {
+    const discovery = await fetch('https://login.microsoftonline.com/consumers/v2.0/.well-known/openid-configuration');
+    const config = await discovery.json();
+    const jwksResp = await fetch(config.jwks_uri);
+    const jwks = await jwksResp.json();
+    msOidcKeys = jwks.keys;
+    msOidcKeysExpiry = Date.now() + 60 * 60 * 1000; // cache 1 hour
+    return msOidcKeys;
+  } catch (e) {
+    console.error('[AUTH] Failed to fetch MS OIDC keys:', e.message);
+    return null;
+  }
+}
+
+function base64urlDecode(str) {
+  const padded = str + '='.repeat((4 - str.length % 4) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+async function verifyMsIdToken(idToken) {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) throw new Error('Invalid token format');
+
+  const header = JSON.parse(base64urlDecode(parts[0]).toString());
+  const payload = JSON.parse(base64urlDecode(parts[1]).toString());
+
+  // --- SECURITY: Verify token signature using Microsoft's public keys ---
+  const keys = await getMsOidcKeys();
+  if (!keys) throw new Error('Cannot fetch signing keys');
+
+  const key = keys.find(k => k.kid === header.kid && k.kty === 'RSA');
+  if (!key) throw new Error('Signing key not found');
+
+  // Build RSA public key from JWK
+  const publicKey = crypto.createPublicKey({ key: { kty: key.kty, n: key.n, e: key.e }, format: 'jwk' });
+  const signatureValid = crypto.verify(
+    header.alg === 'RS256' ? 'sha256' : 'sha384',
+    Buffer.from(parts[0] + '.' + parts[1]),
+    publicKey,
+    base64urlDecode(parts[2])
+  );
+  if (!signatureValid) throw new Error('Invalid signature');
+
+  // --- SECURITY: Verify token claims ---
+  if (payload.exp && payload.exp * 1000 < Date.now()) throw new Error('Token expired');
+  if (payload.iat && payload.iat * 1000 > Date.now() + 300000) throw new Error('Token issued in future');
+  // Verify issuer matches Microsoft consumer accounts
+  const validIssuers = [
+    'https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0',
+    'https://login.microsoftonline.com/consumers/v2.0',
+  ];
+  if (!validIssuers.includes(payload.iss)) throw new Error('Invalid issuer: ' + payload.iss);
+
+  return payload;
+}
+
+app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
+  const { idToken } = req.body;
+  if (!idToken || typeof idToken !== 'string' || idToken.length > 10000) {
+    return res.status(400).json({ error: 'Missing or invalid token' });
+  }
+
+  try {
+    // --- SECURITY: Verify JWT signature against Microsoft's public keys ---
+    const payload = await verifyMsIdToken(idToken);
+
+    // Get email from verified token claims
+    const email = (payload.email || payload.preferred_username || '').toLowerCase();
+    if (email !== ALLOWED_MS_EMAIL) {
+      // Check additional allowed users
+      const users = readJSON('users.json');
+      const allowedEmails = (users.allowedEmails || []).map(u => u.email);
+      if (!allowedEmails.includes(email)) {
+        logger.security('warn', 'MS login rejected: unauthorized email', { email, ip: req.ip }, req.ip);
+        return res.status(403).json({ error: 'This Microsoft account is not authorized' });
+      }
+    }
+
+    // Create session
+    const oldCsrf = req.session.csrfToken;
+    req.session.regenerate((err) => {
+      if (err) {
+        console.error('Session regeneration failed:', err.message);
+        return res.status(500).json({ error: 'Internal server error' });
+      }
+      req.session.authenticated = true;
+      req.session.username = email;
+      req.session.csrfToken = oldCsrf;
+      console.log(`[AUTH] Microsoft login successful: ${email}`);
+      res.json({ success: true });
+    });
+  } catch (err) {
+    logger.error('app', 'MS auth error', { message: err.message, ip: req.ip }, req.ip);
+    res.status(401).json({ error: 'Authentication failed' });
+  }
+});
+
+// ---- ADMIN API ----
+app.get('/api/admin/dashboard', requireAuth, (req, res) => {
+  const posts = readJSON('posts.json');
+  const settings = readJSON('settings.json');
+  const content = readJSON('content.json');
+  const sections = content.sections || [];
+  const uptimeSec = process.uptime();
+  const infraConfigured = (settings.infraLinks || []).filter(l => l.name && l.url).length;
+  const memUsage = process.memoryUsage();
+  res.json({
+    posts: {
+      total: posts.length,
+      published: posts.filter(p => p.published).length,
+      drafts: posts.filter(p => !p.published).length,
+      latest: posts.sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5).map(p => ({
+        id: p.id, title: p.title, date: p.date, published: p.published,
+      })),
+    },
+    pages: { total: sections.length, visible: sections.filter(p => p.visible).length, hidden: sections.filter(p => !p.visible).length },
+    infra: { configured: infraConfigured, total: Math.max((settings.infraLinks || []).length, 1) },
+    server: {
+      uptime: uptimeSec,
+      nodeVersion: process.version,
+      memHeapUsed: Math.round(memUsage.heapUsed / 1024 / 1024),
+      memHeapTotal: Math.round(memUsage.heapTotal / 1024 / 1024),
+      memRss: Math.round(memUsage.rss / 1024 / 1024),
+      platform: process.platform,
+      cpuArch: process.arch,
+    },
+    site: { name: settings.siteName, tagline: settings.siteTagline },
+  });
+});
+
+app.get('/api/admin/settings', requireAuth, (req, res) => {
+  res.json(readJSON('settings.json'));
+});
+
+app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
+  const current = readJSON('settings.json');
+  // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
+  const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'gaId', 'modelTexture'];
+  const updated = { ...current };
+  for (const key of ALLOWED_SETTINGS_KEYS) {
+    if (key in req.body) updated[key] = req.body[key];
+  }
+  // Sanitize string fields
+  if ('siteName' in req.body) updated.siteName = String(req.body.siteName || '').slice(0, 100);
+  if ('siteTagline' in req.body) updated.siteTagline = String(req.body.siteTagline || '').slice(0, 200);
+  if ('accentColor' in req.body) {
+    const color = String(req.body.accentColor || '').slice(0, 20);
+    updated.accentColor = /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : current.accentColor;
+  }
+  // Sanitize infra links
+  if (updated.infraLinks) {
+    updated.infraLinks = updated.infraLinks.slice(0, 50).map(link => {
+      // --- SECURITY: Validate infra link URLs —  allow only http(s) ---
+      let url = String(link.url || '').slice(0, 200);
+      if (url && !/^https?:\/\//i.test(url)) url = '';
+      return {
+        name: String(link.name || '').slice(0, 50),
+        url,
+        icon: String(link.icon || '\u2795').slice(0, 4),
+      };
+    });
+  }
+  // Sanitize model selections — must be filenames only (no path traversal)
+  if ('mainModel' in req.body) {
+    updated.mainModel = req.body.mainModel ? path.basename(String(req.body.mainModel)).slice(0, 100) : '';
+  }
+  if ('spineModel' in req.body) {
+    updated.spineModel = req.body.spineModel ? path.basename(String(req.body.spineModel)).slice(0, 100) : '';
+  }
+  // Sanitize glowing eyes toggle
+  if ('glowingEyes' in req.body) {
+    updated.glowingEyes = !!req.body.glowingEyes;
+  }
+  // Sanitize theme
+  if ('theme' in req.body) {
+    updated.theme = ['light', 'dark', 'auto'].includes(req.body.theme) ? req.body.theme : 'dark';
+  }
+  // Sanitize defaults
+  if ('defaults' in req.body && typeof req.body.defaults === 'object') {
+    const musicVal = String(req.body.defaults.music || 'off').slice(0, 100);
+    updated.defaults = {
+      jellyfish: !!req.body.defaults.jellyfish,
+      bubbles: !!req.body.defaults.bubbles,
+      snowflakes: !!req.body.defaults.snowflakes,
+      theme: ['light', 'dark', 'auto'].includes(req.body.defaults.theme) ? req.body.defaults.theme : 'dark',
+      music: musicVal,
+    };
+  }
+  // Sanitize modelTexture — must be a filename only
+  if ('modelTexture' in req.body) {
+    updated.modelTexture = req.body.modelTexture ? path.basename(String(req.body.modelTexture)).slice(0, 100) : '';
+  }
+  // Sanitize Google Analytics ID (format: G-XXXXXXXXXX or UA-XXXXX-X)
+  if ('gaId' in req.body) {
+    const gaId = String(req.body.gaId || '').slice(0, 30);
+    updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/.test(gaId) ? gaId : '';
+  }
+  writeJSON('settings.json', updated);
+  console.log(`[ADMIN] Settings updated by ${req.session.username}`);
+  res.json({ success: true });
+});
+
+app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
+  // --- SECURITY: Only allow known content fields (mass assignment prevention) ---
+  const content = {
+    hero: {
+      mainTitle: String(req.body.hero?.mainTitle || ''),
+      title: String(req.body.hero?.title || ''),
+      subtitle: String(req.body.hero?.subtitle || ''),
+    },
+    sections: [],
+  };
+
+  // --- Validate sections array ---
+  if (Array.isArray(req.body.sections)) {
+    content.sections = req.body.sections.slice(0, 30).map((s, i) => {
+      const section = {
+        id: String(s.id || '').slice(0, 50).replace(/[^a-z0-9_-]/gi, ''),
+        label: String(s.label || '').slice(0, 50),
+        visible: !!s.visible,
+        authOnly: !!s.authOnly,
+        sortOrder: typeof s.sortOrder === 'number' ? s.sortOrder : i,
+        template: String(s.template || 'text').slice(0, 20),
+        title: String(s.title || '').slice(0, 500),
+        body: String(s.body || '').slice(0, 50000),
+      };
+      // Template-specific fields
+      if (s.email !== undefined) {
+        section.email = String(s.email || '').slice(0, 100);
+      }
+      if (Array.isArray(s.socials)) {
+        section.socials = s.socials.slice(0, 10).map(soc => ({
+          name: String(soc.name || '').slice(0, 50),
+          url: String(soc.url || '').slice(0, 200),
+        }));
+      }
+      return section;
+    });
+  }
+
+  console.log(`[ADMIN] Content updated by ${req.session.username}`);
+  writeJSON('content.json', content);
+  res.json({ success: true });
+});
+
+app.get('/api/admin/posts', requireAuth, (req, res) => {
+  res.json(readJSON('posts.json') || []);
+});
+
+app.post('/api/admin/posts', requireAuth, verifyCsrf, (req, res) => {
+  const posts = readJSON('posts.json') || [];
+  const newPost = {
+    id: crypto.randomUUID(),
+    title: String(req.body.title || '').slice(0, 200),
+    excerpt: String(req.body.excerpt || '').slice(0, 500),
+    content: String(req.body.content || '').slice(0, 100000),
+    // --- SECURITY: Validate LinkedIn URL format ---
+    linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
+    date: new Date().toISOString().split('T')[0],
+    published: !!req.body.published,
+  };
+  console.log(`[ADMIN] Post created: ${newPost.id} by ${req.session.username}`);
+  posts.unshift(newPost);
+  writeJSON('posts.json', posts);
+  // Dual-write to PostgreSQL
+  dal.posts.create(newPost).catch(err => console.error('[DAL] posts.create:', err.message));
+  res.json(newPost);
+});
+
+app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, (req, res) => {
+  const posts = readJSON('posts.json') || [];
+  const idx = posts.findIndex(p => p.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Not found' });
+
+  posts[idx] = {
+    ...posts[idx],
+    title: String(req.body.title || '').slice(0, 200),
+    excerpt: String(req.body.excerpt || '').slice(0, 500),
+    content: String(req.body.content || '').slice(0, 100000),
+    // --- SECURITY: Validate LinkedIn URL format ---
+    linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
+    published: !!req.body.published,
+  };
+  console.log(`[ADMIN] Post updated: ${req.params.id} by ${req.session.username}`);
+  writeJSON('posts.json', posts);
+  // Dual-write to PostgreSQL
+  dal.posts.update(req.params.id, posts[idx]).catch(err => console.error('[DAL] posts.update:', err.message));
+  res.json(posts[idx]);
+});
+
+// ---- MEDIA UPLOAD ----
+// --- SECURITY: Rate-limited upload endpoint ---
+app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res) => {
+  const { data, filename } = req.body;
+  if (!data || !filename) {
+    return res.status(400).json({ error: 'Missing data or filename' });
+  }
+
+  // Validate file extension
+  const ext = path.extname(filename).toLowerCase();
+  const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.mp4', '.webm', '.ogg', '.mov'];
+  if (!allowed.includes(ext)) {
+    return res.status(400).json({ error: 'File type not allowed' });
+  }
+
+  // Extract base64 content
+  const matches = data.match(/^data:([^;]+);base64,(.+)$/);
+  if (!matches) {
+    return res.status(400).json({ error: 'Invalid data format' });
+  }
+
+  // --- SECURITY: Validate MIME type matches extension ---
+  const mimeType = matches[1].toLowerCase();
+  const mimeAllowed = {
+    '.jpg': ['image/jpeg'], '.jpeg': ['image/jpeg'],
+    '.png': ['image/png'], '.gif': ['image/gif'],
+    '.webp': ['image/webp'], '.svg': ['image/svg+xml'],
+    '.mp4': ['video/mp4'], '.webm': ['video/webm'],
+    '.ogg': ['video/ogg', 'audio/ogg'], '.mov': ['video/quicktime'],
+  };
+  if (!mimeAllowed[ext] || !mimeAllowed[ext].includes(mimeType)) {
+    return res.status(400).json({ error: 'MIME type does not match file extension' });
+  }
+
+  const buffer = Buffer.from(matches[2], 'base64');
+
+  // --- SECURITY: Validate magic bytes for common image formats ---
+  const magicBytes = {
+    '.jpg': [0xFF, 0xD8, 0xFF],
+    '.jpeg': [0xFF, 0xD8, 0xFF],
+    '.png': [0x89, 0x50, 0x4E, 0x47],
+    '.gif': [0x47, 0x49, 0x46],
+    '.webp': null, // RIFF header checked separately
+  };
+  const expectedMagic = magicBytes[ext];
+  if (expectedMagic && buffer.length >= expectedMagic.length) {
+    const matches = expectedMagic.every((b, i) => buffer[i] === b);
+    if (!matches) {
+      return res.status(400).json({ error: 'File content does not match expected format' });
+    }
+  }
+  if (ext === '.webp' && buffer.length >= 12) {
+    if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') {
+      return res.status(400).json({ error: 'File content does not match expected format' });
+    }
+  }
+
+  // --- SECURITY: Reduced file size limit to 5MB ---
+  if (buffer.length > 5 * 1024 * 1024) {
+    return res.status(400).json({ error: 'File too large (max 5MB)' });
+  }
+
+  // Generate unique filename (sanitized)
+  const safeName = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  const uniqueName = Date.now() + '-' + safeName;
+  const filePath = path.join(UPLOADS_DIR, uniqueName);
+
+  // Prevent path traversal
+  if (!filePath.startsWith(UPLOADS_DIR)) {
+    return res.status(400).json({ error: 'Invalid filename' });
+  }
+
+  fs.writeFileSync(filePath, buffer);
+  console.log(`[ADMIN] File uploaded: ${uniqueName} by ${req.session.username}`);
+  res.json({ url: '/uploads/' + uniqueName });
+});
+
+app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, (req, res) => {
+  let posts = readJSON('posts.json') || [];
+  posts = posts.filter(p => p.id !== req.params.id);
+  writeJSON('posts.json', posts);
+  // Dual-write to PostgreSQL
+  dal.posts.delete(req.params.id).catch(err => console.error('[DAL] posts.delete:', err.message));
+  console.log(`[ADMIN] Post deleted: ${req.params.id} by ${req.session.username}`);
+  res.json({ success: true });
+});
+
+// Change credentials
+// --- SECURITY: Rate-limit credential changes ---
+app.put('/api/admin/credentials', authLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  const { currentPassword, newUsername, newPassword } = req.body;
+  const users = readJSON('users.json');
+
+  const valid = await bcrypt.compare(currentPassword, users.passwordHash);
+  if (!valid) {
+    return res.status(401).json({ error: 'Current password is incorrect' });
+  }
+
+  if (newUsername) users.username = String(newUsername).slice(0, 50);
+  if (newPassword) {
+    if (newPassword.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+    // --- SECURITY: Enforce password complexity ---
+    if (!/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) ||
+        !/[0-9]/.test(newPassword) || !/[^A-Za-z0-9]/.test(newPassword)) {
+      return res.status(400).json({ error: 'Password must include uppercase, lowercase, number, and special character' });
+    }
+    users.passwordHash = await bcrypt.hash(newPassword, 12);
+  }
+
+  writeJSON('users.json', users);
+  // Dual-write to PostgreSQL
+  dal.users.update({ username: users.username, passwordHash: users.passwordHash })
+    .catch(err => console.error('[DAL] users.update:', err.message));
+  req.session.username = users.username;
+  console.log(`[AUTH] Credentials updated by ${users.username}`);
+  res.json({ success: true });
+});
+
+// ---- USER MANAGEMENT ----
+app.get('/api/admin/users', requireAuth, (req, res) => {
+  const users = readJSON('users.json');
+  const allowedEmails = users.allowedEmails || [];
+  res.json({ allowedEmails });
+});
+
+app.post('/api/admin/users', requireAuth, verifyCsrf, (req, res) => {
+  const { email } = req.body;
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Invalid email address' });
+  }
+  const users = readJSON('users.json');
+  if (!users.allowedEmails) users.allowedEmails = [];
+  const normalized = email.toLowerCase().trim();
+  if (users.allowedEmails.find(u => u.email === normalized)) {
+    return res.status(409).json({ error: 'User already exists' });
+  }
+  users.allowedEmails.push({ email: normalized, addedAt: new Date().toISOString() });
+  writeJSON('users.json', users);
+  console.log(`[AUTH] Added allowed user: ${normalized}`);
+  res.json({ success: true });
+});
+
+app.delete('/api/admin/users/:email', requireAuth, verifyCsrf, (req, res) => {
+  const emailToRemove = decodeURIComponent(req.params.email).toLowerCase().trim();
+  const users = readJSON('users.json');
+  if (!users.allowedEmails) return res.status(404).json({ error: 'User not found' });
+  const idx = users.allowedEmails.findIndex(u => u.email === emailToRemove);
+  if (idx === -1) return res.status(404).json({ error: 'User not found' });
+  users.allowedEmails.splice(idx, 1);
+  writeJSON('users.json', users);
+  console.log(`[AUTH] Removed allowed user: ${emailToRemove}`);
+  res.json({ success: true });
+});
+
+// ---- DATABASE STATS ----
+app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
+  try {
+    const pool = dal.getPool ? dal.getPool() : null;
+    if (!pool) return res.json({ available: false });
+
+    const sizeResult = await pool.query(`SELECT pg_database_size(current_database()) as size`);
+    const tablesResult = await pool.query(`
+      SELECT relname as name,
+             pg_total_relation_size(relid) as total_bytes,
+             pg_relation_size(relid) as table_bytes,
+             pg_indexes_size(relid) as index_bytes,
+             n_live_tup as row_count
+      FROM pg_stat_user_tables
+      ORDER BY pg_total_relation_size(relid) DESC
+    `);
+
+    const totalSize = parseInt(sizeResult.rows[0].size);
+    let totalTableBytes = 0;
+    let totalIndexBytes = 0;
+    const tables = tablesResult.rows.map(t => {
+      totalTableBytes += parseInt(t.table_bytes);
+      totalIndexBytes += parseInt(t.index_bytes);
+      return {
+        name: t.name,
+        totalBytes: parseInt(t.total_bytes),
+        tableBytes: parseInt(t.table_bytes),
+        indexBytes: parseInt(t.index_bytes),
+        rows: parseInt(t.row_count),
+      };
+    });
+
+    res.json({
+      available: true,
+      totalSize,
+      totalTableBytes,
+      totalIndexBytes,
+      tables,
+    });
+  } catch (err) {
+    console.error('[DB-STATS]', err.message);
+    res.json({ available: false, error: err.message });
+  }
+});
+
+// ---- ADMIN LOGS API ----
+app.get('/api/admin/logs', requireAuth, async (req, res) => {
+  try {
+    const pool = dal.getPool ? dal.getPool() : null;
+    if (!pool || !logger.isReady) return res.json({ available: false, entries: [] });
+
+    const { level, category, search, limit = 100, offset = 0 } = req.query;
+    const conditions = [];
+    const params = [];
+    let idx = 1;
+
+    if (level) { conditions.push(`level = $${idx++}`); params.push(level); }
+    if (category) { conditions.push(`category = $${idx++}`); params.push(category); }
+    if (search) { conditions.push(`message ILIKE $${idx++}`); params.push(`%${search}%`); }
+
+    const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+    const rows = await pool.query(
+      `SELECT id, level, category, message, metadata, ip, created_at FROM logs ${where} ORDER BY created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
+      [...params, Math.min(parseInt(limit) || 100, 500), parseInt(offset) || 0]
+    );
+    const countResult = await pool.query(`SELECT COUNT(*) as total FROM logs ${where}`, params);
+
+    res.json({
+      available: true,
+      entries: rows.rows,
+      total: parseInt(countResult.rows[0].total),
+    });
+  } catch (err) {
+    res.json({ available: false, entries: [], error: err.message });
+  }
+});
+
+app.delete('/api/admin/logs', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const pool = dal.getPool ? dal.getPool() : null;
+    if (!pool) return res.status(503).json({ error: 'Database unavailable' });
+
+    const { before, category } = req.body || {};
+    const conditions = [];
+    const params = [];
+    let idx = 1;
+
+    if (before) { conditions.push(`created_at < $${idx++}`); params.push(before); }
+    if (category) { conditions.push(`category = $${idx++}`); params.push(category); }
+
+    const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+    const result = await pool.query(`DELETE FROM logs ${where} RETURNING id`, params);
+
+    logger.info('app', `Logs cleared: ${result.rowCount} entries removed`, { category, before });
+    res.json({ success: true, deleted: result.rowCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SPA fallback for admin
+app.get('/myspace', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+});
+
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+});
+
+app.get('/myspace/:path', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+});
+
+// ---- TUBEQR API ----
+app.use('/tubeqr', requireAuth, tubeqrRouter);
+
+// ---- INTEGRATIONS CONFIG ----
+// GET integrations (masked secrets)
+app.get('/api/admin/integrations', requireAuth, (req, res) => {
+  const settings = readJSON('settings.json');
+  const integrations = settings.integrations || {};
+  // Mask API keys — only show last 4 chars
+  const masked = { ...integrations };
+  if (masked.localaiKey) {
+    masked.localaiKey = masked.localaiKey.length > 4
+      ? '••••••••' + masked.localaiKey.slice(-4)
+      : '••••';
+  }
+  res.json(masked);
+});
+
+// PUT integrations (save config)
+app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
+  const settings = readJSON('settings.json');
+  const current = settings.integrations || {};
+  const body = req.body;
+
+  const updated = { ...current };
+
+  // LocalAI
+  if ('localaiUrl' in body) {
+    const url = String(body.localaiUrl || '').slice(0, 300).trim();
+    updated.localaiUrl = url && /^https?:\/\//i.test(url) ? url : '';
+  }
+  if ('localaiKey' in body) {
+    const key = String(body.localaiKey || '').slice(0, 500).trim();
+    // Only update if user provided a new key (not the masked placeholder)
+    if (key && !key.startsWith('••')) {
+      updated.localaiKey = key;
+    }
+  }
+  if ('localaiChatModel' in body) updated.localaiChatModel = String(body.localaiChatModel || '').slice(0, 200).trim();
+  if ('localaiWhisperModel' in body) updated.localaiWhisperModel = String(body.localaiWhisperModel || '').slice(0, 200).trim();
+  if ('localaiTtsModel' in body) updated.localaiTtsModel = String(body.localaiTtsModel || '').slice(0, 200).trim();
+  if ('localaiTtsVoice' in body) updated.localaiTtsVoice = String(body.localaiTtsVoice || '').slice(0, 100).trim();
+  if ('localaiTtsUrl' in body) {
+    const url = String(body.localaiTtsUrl || '').slice(0, 300).trim();
+    updated.localaiTtsUrl = url && /^https?:\/\//i.test(url) ? url : '';
+  }
+  if ('localaiSpeechSpeed' in body) updated.localaiSpeechSpeed = String(body.localaiSpeechSpeed || '').slice(0, 10).trim();
+  if ('localaiWakewordThreshold' in body) updated.localaiWakewordThreshold = String(body.localaiWakewordThreshold || '').slice(0, 10).trim();
+  if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
+  if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
+
+  // SearXNG
+  if ('searxngUrl' in body) {
+    const url = String(body.searxngUrl || '').slice(0, 300).trim();
+    updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
+  }
+
+  // Microsoft Auth
+  if ('msClientId' in body) {
+    const id = String(body.msClientId || '').slice(0, 100).trim();
+    updated.msClientId = /^[0-9a-f-]{36}$/i.test(id) ? id : (id || current.msClientId || '');
+  }
+  if ('msAllowedEmail' in body) {
+    updated.msAllowedEmail = String(body.msAllowedEmail || '').slice(0, 200).trim().toLowerCase();
+  }
+
+  // Google Analytics
+  if ('gaId' in body) {
+    const gaId = String(body.gaId || '').slice(0, 30).trim();
+    updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/i.test(gaId) ? gaId : '';
+  }
+
+  settings.integrations = updated;
+  writeJSON('settings.json', settings);
+
+  // Update runtime variables so changes take effect without restart
+  if (updated.localaiUrl) process.env.LOCALAI_BASE_URL = updated.localaiUrl;
+  if (updated.localaiKey) process.env.LOCALAI_API_KEY = updated.localaiKey;
+  if (updated.searxngUrl) process.env.SEARXNG_BASE_URL = updated.searxngUrl;
+
+  console.log(`[ADMIN] Integrations updated by ${req.session.username}`);
+  res.json({ success: true });
+});
+
+// Test LocalAI connection
+app.post('/api/admin/integrations/test-localai', requireAuth, async (req, res) => {
+  const settings = readJSON('settings.json');
+  const integrations = settings.integrations || {};
+  const baseUrl = integrations.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
+  const apiKey = integrations.localaiKey || process.env.LOCALAI_API_KEY || '';
+  try {
+    const resp = await fetch(baseUrl + '/v1/models', {
+      headers: apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {},
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return res.json({ ok: false, error: `HTTP ${resp.status}` });
+    const data = await resp.json();
+    const models = (data.data || data || []).map(m => m.id || m).slice(0, 20);
+    res.json({ ok: true, models });
+  } catch (e) {
+    res.json({ ok: false, error: e.message || 'Connection failed' });
+  }
+});
+
+// Test SearXNG connection
+app.post('/api/admin/integrations/test-searxng', requireAuth, async (req, res) => {
+  const settings = readJSON('settings.json');
+  const integrations = settings.integrations || {};
+  const baseUrl = integrations.searxngUrl || process.env.SEARXNG_BASE_URL || 'http://192.168.1.5:10002';
+  try {
+    const resp = await fetch(baseUrl + '/search?q=test&format=json&categories=general&pageno=1', {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return res.json({ ok: false, error: `HTTP ${resp.status}` });
+    res.json({ ok: true });
+  } catch (e) {
+    res.json({ ok: false, error: e.message || 'Connection failed' });
+  }
+});
+
+// Test Redis connection
+app.post('/api/admin/integrations/test-redis', requireAuth, async (req, res) => {
+  const { host, port } = req.body || {};
+  const redisHost = host || process.env.REDIS_HOST || '127.0.0.1';
+  const redisPort = parseInt(port || process.env.REDIS_PORT || '6379', 10);
+  const net = require('net');
+  try {
+    await new Promise((resolve, reject) => {
+      const sock = net.createConnection(redisPort, redisHost);
+      sock.setTimeout(5000);
+      sock.on('connect', () => {
+        // Send PING command
+        sock.write('PING\r\n');
+      });
+      sock.on('data', (data) => {
+        const response = data.toString().trim();
+        sock.destroy();
+        if (response.includes('PONG')) resolve();
+        else reject(new Error('Unexpected response: ' + response));
+      });
+      sock.on('timeout', () => { sock.destroy(); reject(new Error('Connection timed out')); });
+      sock.on('error', (err) => reject(err));
+    });
+    res.json({ ok: true });
+  } catch (e) {
+    res.json({ ok: false, error: e.message || 'Connection failed' });
+  }
+});
+
+// ---- AI CHAT PROXY (Frost) ----
+// Dynamic getters — pick integrations config or fall back to env
+function getLocalAIBase() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
+}
+function getLocalAIKey() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.localaiKey) || process.env.LOCALAI_API_KEY || '';
+}
+function getSearxngBase() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.searxngUrl) || process.env.SEARXNG_BASE_URL || 'http://192.168.1.5:10002';
+}
+
+const aiLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many AI requests, please slow down' },
+});
+
+// AI config endpoint — provides Frost frontend with configured model names
+app.get('/api/ai/config', requireAuth, (req, res) => {
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  res.json({
+    pipelineModel: int.localaiPipelineModel || 'AIpipeline',
+    chatModel: int.localaiChatModel || 'dolphin-2.6-mistral-7b',
+    whisperModel: int.localaiWhisperModel || 'whisper-small',
+    ttsModel: int.localaiTtsModel || 'kokoro',
+    vadModel: int.localaiVadModel || 'silero-vad-ggml',
+    ttsVoice: int.localaiTtsVoice || 'af',
+    speechSpeed: parseFloat(int.localaiSpeechSpeed) || 0.95,
+    wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.5,
+  });
+});
+
+// List available models
+app.get('/api/ai/models', requireAuth, async (req, res) => {
+  try {
+    const LOCALAI_BASE = getLocalAIBase();
+    const LOCALAI_API_KEY = getLocalAIKey();
+    const resp = await fetch(LOCALAI_BASE + '/v1/models', {
+      headers: LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {},
+    });
+    if (!resp.ok) return res.status(502).json({ error: 'LocalAI unreachable' });
+    const data = await resp.json();
+    res.json(data);
+  } catch (e) {
+    res.status(502).json({ error: 'Cannot reach LocalAI' });
+  }
+});
+
+// Web search via SearXNG
+app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
+  const query = String(req.body.query || '').slice(0, 500).trim();
+  if (!query) return res.status(400).json({ error: 'Missing query' });
+  try {
+    const SEARXNG_BASE = getSearxngBase();
+    const url = SEARXNG_BASE + '/search?q=' + encodeURIComponent(query) + '&format=json&categories=general&engines=google,duckduckgo,brave&language=en&pageno=1';
+    const resp = await fetch(url);
+    if (!resp.ok) return res.status(502).json({ error: 'SearXNG unreachable' });
+    const data = await resp.json();
+    // Return top 5 results only
+    const results = (data.results || []).slice(0, 5).map(r => ({
+      title: r.title,
+      url: r.url,
+      content: (r.content || '').slice(0, 300),
+    }));
+    res.json({ results });
+  } catch (e) {
+    res.status(502).json({ error: 'Cannot reach SearXNG' });
+  }
+});
+
+// Chat completions — streaming proxy
+app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
+  const messages = req.body.messages;
+  const model = String(req.body.model || 'Phi-3-mini-4k-instruct-gguf').slice(0, 200);
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return res.status(400).json({ error: 'Missing messages' });
+  }
+  // Sanitize messages — only allow role + content strings
+  const clean = messages.slice(-30).map(m => ({
+    role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
+    content: String(m.content || '').slice(0, 10000),
+  }));
+  try {
+    const LOCALAI_BASE = getLocalAIBase();
+    const LOCALAI_API_KEY = getLocalAIKey();
+    const resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+      },
+      body: JSON.stringify({ model, messages: clean, stream: true }),
+    });
+    if (!resp.ok) {
+      const err = await resp.text().catch(() => 'unknown');
+      console.error('[AI] LocalAI error:', resp.status, err.slice(0, 200));
+      return res.status(502).json({ error: 'AI service temporarily unavailable' });
+    }
+    // Stream SSE through to client
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    // resp.body is a Web ReadableStream — use getReader() to pipe chunks
+    const reader = resp.body.getReader();
+    function pump() {
+      reader.read().then(function({ done, value }) {
+        if (done) { res.end(); return; }
+        res.write(value);
+        pump();
+      }).catch(function() { res.end(); });
+    }
+    pump();
+    req.on('close', function() { reader.cancel(); });
+  } catch (e) {
+    res.status(502).json({ error: 'Cannot reach LocalAI' });
+  }
+});
+
+// Audio transcription — proxy to LocalAI Whisper
+app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
+  const { audio, model, language } = req.body;
+  if (!audio) return res.status(400).json({ error: 'Missing audio data' });
+
+  try {
+    // Convert base64 audio to buffer
+    const audioBuffer = Buffer.from(audio, 'base64');
+
+    // Build multipart form data manually
+    const boundary = '----snfx' + Date.now();
+    const modelName = String(model || 'whisper-small').slice(0, 200);
+    const lang = String(language || 'en').slice(0, 10);
+    const parts = [
+      `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${modelName}\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${lang}\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
+    ];
+
+    const header = Buffer.from(parts[0] + parts[1] + parts[2]);
+    const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const body = Buffer.concat([header, audioBuffer, footer]);
+
+    const LOCALAI_BASE = getLocalAIBase();
+    const LOCALAI_API_KEY = getLocalAIKey();
+    const aiRes = await fetch(LOCALAI_BASE + '/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': body.length.toString(),
+        ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+      },
+      body: body,
+    });
+
+    const data = await aiRes.json();
+    if (!aiRes.ok) {
+      console.log('[AI] Whisper error:', data.error || aiRes.status);
+      return res.status(502).json({ error: 'Transcription failed' });
+    }
+    res.json({ text: data.text || '' });
+  } catch (e) {
+    console.error('[AI] Whisper proxy error:', e.message);
+    res.status(502).json({ error: 'Cannot reach LocalAI' });
+  }
+});
+
+// Text-to-speech — proxy to LocalAI
+app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
+  const { model, input, voice, speed } = req.body;
+  if (!input) return res.status(400).json({ error: 'Missing input text' });
+  let debugEndpoint = '';
+  try {
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    const ttsUrl = (int.localaiTtsUrl || '').replace(/\/$/, '');
+    const LOCALAI_BASE = getLocalAIBase();
+    const LOCALAI_API_KEY = getLocalAIKey();
+
+    // Determine TTS target: dedicated Kokoro URL or LocalAI
+    const targetUrl = ttsUrl || (LOCALAI_BASE + '/v1/audio/speech');
+    const isKokoro = ttsUrl && ttsUrl.includes(':5001');
+
+    const requestBody = isKokoro
+      ? {
+          text: String(input).slice(0, 5000),
+          voice_id: String(voice || 'af').slice(0, 50),
+          speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
+        }
+      : {
+          model: String(model || 'kokoro').slice(0, 200),
+          input: String(input).slice(0, 5000),
+          voice: String(voice || 'af').slice(0, 50),
+          speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
+        };
+
+    const endpoint = isKokoro ? targetUrl + '/synthesize' : targetUrl;
+    debugEndpoint = endpoint;
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(!isKokoro && LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+      },
+      body: JSON.stringify(requestBody),
+    });
+    if (!resp.ok) {
+      const err = await resp.text().catch(() => 'unknown');
+      return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
+    }
+    res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
+    res.setHeader('Cache-Control', 'no-cache');
+    const reader = resp.body.getReader();
+    function pump() {
+      reader.read().then(function({ done, value }) {
+        if (done) { res.end(); return; }
+        res.write(value);
+        pump();
+      }).catch(function() { res.end(); });
+    }
+    pump();
+    req.on('close', function() { reader.cancel(); });
+  } catch (e) {
+    console.error('[AI] TTS proxy error:', e.message, '| cause:', e.cause?.message || 'none', '| endpoint:', debugEndpoint || 'unknown');
+    res.status(502).json({ error: 'Cannot reach TTS service' });
+  }
+});
+
+// ---- SOCIAL MODULE ----
+app.use('/social', social.router);
+
+// ---- HEALTH CHECK (for Docker/orchestration probes) ----
+app.get('/api/health', (req, res) => {
+  res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
+});
+
+// SPA fallback — only for routes without file extensions (not static assets)
+app.use((req, res, next) => {
+  if (path.extname(req.path)) {
+    return res.status(404).end();
+  }
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// --- LOGGING: Express error handler — logs to PG before responding ---
+app.use(logger.expressErrorHandler());
+
+// --- SECURITY: Global error handler — never leak stack traces ---
+app.use((err, req, res, next) => {
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+// ---- START ----
+initData().then(async () => {
+  // Initialize Data Access Layer (PostgreSQL dual-write)
+  try {
+    const { pgAvailable } = await dal.init();
+    if (pgAvailable) console.log('[DAL] PostgreSQL dual-write active');
+    else console.log('[DAL] PostgreSQL unavailable — JSON-only mode');
+    // Initialize logger with PG pool
+    await logger.init(dal.getPool());
+  } catch (err) {
+    console.warn('[DAL] Init failed — continuing with JSON-only:', err.message);
+  }
+
+  const server = http.createServer(app);
+
+  // Session parser for WebSocket auth
+  const sessionParser = session({
+    secret: SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    name: '__snfx_sid',
+    cookie: { httpOnly: true, secure: 'auto', maxAge: 8 * 60 * 60 * 1000, sameSite: 'strict' },
+  });
+
+  // Initialize Social module (WebSocket + worker + DB)
+  social.init(server, sessionParser).catch(err => {
+    console.warn('[Social] Init warning:', err.message);
+  });
+
+  // WebSocket proxy for /api/ai/realtime → LocalAI realtime pipeline
+  const { WebSocketServer } = require('ws');
+  const wss = new WebSocketServer({ noServer: true });
+
+  // --- WS Rate Limiting (per-IP message throttle) ---
+  const wsRateLimits = new Map(); // ip -> { count, resetAt }
+  const WS_MAX_MESSAGES = 120;    // max messages per window per IP
+  const WS_WINDOW_MS = 60000;     // 1 minute window
+  const WS_MAX_CONNECTIONS = 5;   // max concurrent WS connections per IP
+  const wsConnectionCounts = new Map(); // ip -> count
+
+  function wsRateCheck(ip) {
+    const now = Date.now();
+    let entry = wsRateLimits.get(ip);
+    if (!entry || now > entry.resetAt) {
+      entry = { count: 0, resetAt: now + WS_WINDOW_MS };
+      wsRateLimits.set(ip, entry);
+    }
+    entry.count++;
+    return entry.count <= WS_MAX_MESSAGES;
+  }
+
+  // Cleanup stale rate limit entries every 5 minutes
+  setInterval(() => {
+    const now = Date.now();
+    for (const [ip, entry] of wsRateLimits) {
+      if (now > entry.resetAt) wsRateLimits.delete(ip);
+    }
+  }, 300000).unref();
+
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+
+    // Social WS is handled by social/ws.js via its own listener — skip here
+    if (url.pathname === '/social/ws') return;
+
+    if (url.pathname !== '/api/ai/realtime') {
+      socket.destroy();
+      return;
+    }
+
+    // --- SECURITY: Validate WebSocket origin ---
+    const origin = req.headers.origin || '';
+    const allowedOrigins = (process.env.ALLOWED_ORIGINS || `http://localhost:${PORT}`).split(',');
+    if (origin && !allowedOrigins.some(o => origin.startsWith(o.trim()))) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    // Auth check: require session cookie
+    const cookieHeader = req.headers.cookie || '';
+    if (!cookieHeader.includes('__snfx_sid')) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    // --- WS connection limit per IP ---
+    const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+    const currentConns = wsConnectionCounts.get(clientIp) || 0;
+    if (currentConns >= WS_MAX_CONNECTIONS) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    wsConnectionCounts.set(clientIp, currentConns + 1);
+
+    wss.handleUpgrade(req, socket, head, (clientWs) => {
+      const model = url.searchParams.get('model') || 'gpt-realtime';
+      const wsBase = getLocalAIBase().replace(/^http/, 'ws');
+      const LOCALAI_API_KEY = getLocalAIKey();
+      const targetUrl = `${wsBase}/v1/realtime?model=${encodeURIComponent(model)}`;
+
+      const upstream = new WebSocket(targetUrl, {
+        headers: LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {},
+      });
+
+      upstream.on('open', () => {
+        console.log('[WS] Realtime pipeline connected to LocalAI');
+
+        clientWs.on('message', (data, isBinary) => {
+          // --- WS message rate limit ---
+          if (!wsRateCheck(clientIp)) {
+            clientWs.close(1008, 'Rate limit exceeded');
+            return;
+          }
+          if (upstream.readyState === WebSocket.OPEN) {
+            upstream.send(data, { binary: isBinary });
+          }
+        });
+
+        upstream.on('message', (data, isBinary) => {
+          if (clientWs.readyState === WebSocket.OPEN) {
+            clientWs.send(data, { binary: isBinary });
+          }
+        });
+      });
+
+      clientWs.on('close', () => {
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        upstream.close();
+      });
+      clientWs.on('error', () => upstream.close());
+      upstream.on('close', () => { if (clientWs.readyState === WebSocket.OPEN) clientWs.close(); });
+      upstream.on('error', (err) => {
+        console.error('[WS] Upstream error:', err.message);
+        if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, 'Upstream error');
+      });
+    });
+  });
+
+  server.listen(PORT, () => {
+    console.log(`SNFX server running at http://localhost:${PORT}`);
+  });
+});

@@ -1,0 +1,281 @@
+import { VoiceController } from './VoiceController.js';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js';
+
+// ---- FROST VOICE INTEGRATION ----
+// Connects the modular VoiceController (wake word, STT, TTS) to the existing
+// Frost chat panel built by app.js.
+
+(async function initFrostVoice() {
+  const isAuthenticated = await checkAuth();
+
+  if (isAuthenticated) {
+    await loadVoiceConfig(); // Load model config from admin integrations
+    await setupVoice();
+  }
+
+  // Also listen for login events dispatched by the site
+  document.addEventListener('snfx-auth', async (e) => {
+    if (e.detail && e.detail.authenticated && !window.Frost) {
+      await loadVoiceConfig();
+      await setupVoice();
+    }
+  });
+})();
+
+function checkAuth() {
+  return fetch('/api/auth/check')
+    .then(r => r.json())
+    .then(data => !!data.authenticated)
+    .catch(() => false);
+}
+
+// Helper: append a full message to the chat panel
+function appendMessageToChat(panel, role, text) {
+  const messagesEl = panel.querySelector('.frost-messages');
+  if (!messagesEl) return;
+  const div = document.createElement('div');
+  div.className = `frost-msg frost-msg-${role}`;
+  div.textContent = text;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+// Helper: append streaming text delta to the last assistant message (or create one)
+let _currentAssistantMsg = null;
+function appendDeltaToChat(panel, delta) {
+  const messagesEl = panel.querySelector('.frost-messages');
+  if (!messagesEl) return;
+
+  if (!_currentAssistantMsg || !messagesEl.contains(_currentAssistantMsg)) {
+    _currentAssistantMsg = document.createElement('div');
+    _currentAssistantMsg.className = 'frost-msg frost-msg-assistant';
+    messagesEl.appendChild(_currentAssistantMsg);
+  }
+  _currentAssistantMsg.textContent += delta;
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+// Reset assistant message accumulator when a new response starts
+function resetAssistantDelta() {
+  _currentAssistantMsg = null;
+}
+
+async function setupVoice() {
+  // Wait for the Frost panel to exist (built by app.js after auth)
+  let panel, orb;
+  try {
+    panel = await waitForElement('.frost-panel');
+    orb = document.querySelector('.frost-orb');
+  } catch {
+    console.warn('[Frost] Chat panel not found — voice integration skipped');
+    return;
+  }
+
+  const statusEl = panel.querySelector('.frost-header-status');
+  const micBtn = panel.querySelector('.frost-mic-btn');
+  const inputEl = panel.querySelector('.frost-input');
+  const sendBtn = panel.querySelector('.frost-send-btn');
+  const closeBtn = panel.querySelector('.frost-close-btn');
+
+  // Create mic level indicator on the orb
+  let micLevelRing = null;
+  if (orb) {
+    const orbCloud = orb.querySelector('.frost-orb-cloud');
+    if (orbCloud) {
+      micLevelRing = document.createElement('div');
+      micLevelRing.className = 'frost-mic-level-ring';
+      orbCloud.appendChild(micLevelRing);
+    }
+  }
+
+  // Track whether the current response was triggered by voice (so we know to speak it)
+  let voiceTriggered = false;
+
+  const voiceController = new VoiceController(VOICE_CONFIG, {
+    onStateChange: (state) => {
+      if (!statusEl) return;
+      const mic = panel.querySelector('.frost-mic-btn');
+      const micIcon = panel.querySelector('.frost-mic-icon');
+
+      if (state.isSpeaking) {
+        statusEl.textContent = '🔊 Speaking...';
+        if (mic) mic.classList.add('active');
+        if (window._frostSetSpeaking) window._frostSetSpeaking(true);
+        if (window._frostSetListening) window._frostSetListening(false);
+      } else if (state.isProcessing) {
+        statusEl.textContent = '⚡ Processing...';
+        if (mic) mic.classList.add('active');
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
+      } else if (state.isRecording) {
+        statusEl.textContent = '🎙️ Listening...';
+        if (mic) mic.classList.add('active');
+        if (micIcon) micIcon.textContent = '⏹️';
+        if (window._frostSetListening) window._frostSetListening(true);
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        resetAssistantDelta(); // New turn — next response gets fresh message
+      } else if (state.conversationActive) {
+        statusEl.textContent = '⏳ Waiting for Frost...';
+        if (mic) mic.classList.add('active');
+      } else {
+        statusEl.textContent = 'Online — LocalAI';
+        if (mic) mic.classList.remove('active');
+        if (micIcon) micIcon.textContent = '🎙️';
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
+        if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
+      }
+    },
+
+    onWakeWord: () => {
+      // Open the chat panel on wake word
+      if (panel && orb) {
+        panel.classList.add('open');
+        orb.style.opacity = '0';
+        orb.style.transform = 'scale(0.5)';
+        orb.style.pointerEvents = 'none';
+      }
+      voiceController.conversationActive = true;
+      if (window._frostSetSpeaking) window._frostSetSpeaking(true);
+      if (statusEl) statusEl.textContent = '✨ Wake detected!';
+
+      // Speak a greeting, then start listening for user input
+      voiceController.speak('Hey! What can I help you with?');
+    },
+
+    onTranscript: (text) => {
+      if (!text || text === '[BLANK_AUDIO]') {
+        return; // Realtime pipeline handles silence via VAD
+      }
+      // Display user transcript in chat (for both realtime and HTTP fallback)
+      appendMessageToChat(panel, 'user', text);
+    },
+
+    onResponse: (textDelta) => {
+      // Realtime pipeline streams text — append to assistant message
+      appendDeltaToChat(panel, textDelta);
+    },
+
+    onError: (msg) => {
+      console.warn('[Frost]', msg);
+      if (statusEl) {
+        statusEl.textContent = '⚠️ ' + msg;
+        setTimeout(() => { statusEl.textContent = 'Online — LocalAI'; }, 5000);
+      }
+      voiceController.conversationActive = false;
+      const mic = panel.querySelector('.frost-mic-btn');
+      const micIcon = panel.querySelector('.frost-mic-icon');
+      if (mic) mic.classList.remove('active');
+      if (micIcon) micIcon.textContent = '🎙️';
+    },
+
+    onAudioLevel: (level) => {
+      // Visualize mic input level on the orb ring
+      if (micLevelRing) {
+        const scale = 1 + level * 0.4;
+        const opacity = 0.2 + level * 0.8;
+        micLevelRing.style.transform = `translate(-50%, -50%) scale(${scale})`;
+        micLevelRing.style.opacity = opacity;
+        micLevelRing.style.borderColor = level > 0.5
+          ? 'rgba(108, 255, 160, 0.8)'
+          : 'rgba(108, 140, 255, 0.6)';
+      }
+      if (window._frostSetAudioLevel) window._frostSetAudioLevel(level);
+    },
+  });
+
+  // When panel mic is clicked, mark as voice-triggered so TTS plays the response
+  if (micBtn) {
+    micBtn.addEventListener('click', () => {
+      voiceTriggered = true;
+    });
+  }
+
+  // When the chat panel closes, end conversation but keep wake word alive
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      voiceController.conversationActive = false;
+      voiceController.endRealtimeSession();
+      voiceController.stopRecording();
+      voiceController.resumeListening();
+    });
+  }
+
+  // Listen for completed chat responses (dispatched by app.js after streaming finishes)
+  // Triggers TTS when the response was voice-initiated (panel mic or wake word via app.js)
+  document.addEventListener('frost-response', (e) => {
+    if (voiceTriggered && e.detail && e.detail.text) {
+      voiceTriggered = false;
+      const clean = e.detail.text
+        .replace(/```[\s\S]*?```/g, '')
+        .replace(/<[^>]+>/g, '')
+        .replace(/\*\*(.+?)\*\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/#{1,6}\s*/g, '')
+        .trim();
+      if (clean) {
+        voiceController.speak(clean);
+      }
+    } else {
+      voiceTriggered = false;
+    }
+  });
+
+  // Listen for wake word event dispatched by WakeWordDetector (for WebGL/frontend hooks)
+  window.addEventListener('wakeword', (e) => {
+    console.log(`[Frost] Wake word "${e.detail}" detected via browser event`);
+  });
+
+  // Initialize wake word detection — request mic permission if needed
+  try {
+    let permState = 'prompt';
+    if (navigator.permissions) {
+      try {
+        const perm = await navigator.permissions.query({ name: 'microphone' });
+        permState = perm.state;
+      } catch {
+        // permissions API not available — try anyway
+      }
+    }
+
+    if (permState === 'granted') {
+      await voiceController.initialize();
+    } else if (permState === 'prompt') {
+      // Request mic permission by briefly getting a stream, then release it
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach(t => t.stop());
+        await voiceController.initialize();
+      } catch (e) {
+        console.warn('[Frost] Mic permission denied:', e.message);
+      }
+    }
+  } catch (e) {
+    console.warn('[Frost] Voice initialization failed:', e.message);
+  }
+
+  window.Frost = { voiceController, config: VOICE_CONFIG };
+  console.log('[Frost] Voice integration ready');
+}
+
+function waitForElement(selector, timeout = 10000) {
+  return new Promise((resolve, reject) => {
+    const el = document.querySelector(selector);
+    if (el) return resolve(el);
+
+    const observer = new MutationObserver(() => {
+      const el = document.querySelector(selector);
+      if (el) {
+        observer.disconnect();
+        resolve(el);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    setTimeout(() => {
+      observer.disconnect();
+      reject(new Error('Element not found: ' + selector));
+    }, timeout);
+  });
+}

@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets — NEVER commit these
+.env
+.env.*
+!.env.example
+
+# Sensitive user data
+data/users.json
+
+# Build / dist artifacts
+dist/
+build/
+
+# Binary downloads and temp files
+bin/
+
+# Deployment bundle (built separately)
+Deployment/
+
+# Logs
+*.log
+logs/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+.vscode/settings.json
+*.swp
+*.swo
+
+# Wakeword training data (large binary)
+wakeword/data/
+wakeword/models/
+
+# ONNX models (large, track via releases or LFS if needed)
+public/models/wakeword/*.onnx
+
+# Temp / uploads managed at runtime
+public/uploads/*
+!public/uploads/.gitkeep

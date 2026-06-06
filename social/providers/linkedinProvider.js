@@ -1,0 +1,257 @@
+'use strict';
+
+/**
+ * LinkedIn OAuth + Publishing Provider
+ * 
+ * Implements:
+ * - OAuth 2.0 3-legged flow
+ * - Token refresh
+ * - Text posts
+ * - Image posts (upload + publish)
+ */
+
+const LINKEDIN_AUTH_URL = 'https://www.linkedin.com/oauth/v2/authorization';
+const LINKEDIN_TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken';
+const LINKEDIN_API_BASE = 'https://api.linkedin.com/v2';
+const LINKEDIN_RESTLI_BASE = 'https://api.linkedin.com/rest';
+
+class LinkedInProvider {
+  constructor(config) {
+    this.clientId = config.clientId || '';
+    this.clientSecret = config.clientSecret || '';
+    this.redirectUri = config.redirectUri || '';
+  }
+
+  /**
+   * Generate OAuth authorization URL
+   */
+  getAuthUrl(state) {
+    const scopes = ['openid', 'profile', 'w_member_social'];
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: this.clientId,
+      redirect_uri: this.redirectUri,
+      state: state,
+      scope: scopes.join(' '),
+    });
+    return `${LINKEDIN_AUTH_URL}?${params.toString()}`;
+  }
+
+  /**
+   * Exchange authorization code for access token
+   */
+  async exchangeCode(code) {
+    const body = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: code,
+      redirect_uri: this.redirectUri,
+      client_id: this.clientId,
+      client_secret: this.clientSecret,
+    });
+
+    const resp = await fetch(LINKEDIN_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.text();
+      throw new Error(`LinkedIn token exchange failed: ${err}`);
+    }
+
+    const data = await resp.json();
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || null,
+      expiresIn: data.expires_in,
+      scope: data.scope,
+    };
+  }
+
+  /**
+   * Refresh an expired access token
+   */
+  async refreshToken(refreshToken) {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: this.clientId,
+      client_secret: this.clientSecret,
+    });
+
+    const resp = await fetch(LINKEDIN_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.text();
+      throw new Error(`LinkedIn token refresh failed: ${err}`);
+    }
+
+    const data = await resp.json();
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || refreshToken,
+      expiresIn: data.expires_in,
+    };
+  }
+
+  /**
+   * Get the authenticated user's LinkedIn profile (person URN)
+   */
+  async getProfile(accessToken) {
+    const resp = await fetch(`${LINKEDIN_API_BASE}/userinfo`, {
+      headers: { 'Authorization': `Bearer ${accessToken}` },
+    });
+
+    if (!resp.ok) throw new Error(`LinkedIn profile fetch failed: ${resp.status}`);
+    const data = await resp.json();
+    return {
+      id: data.sub,
+      name: data.name,
+      email: data.email,
+      picture: data.picture,
+    };
+  }
+
+  /**
+   * Create a text-only post
+   */
+  async createTextPost(accessToken, personUrn, text) {
+    const payload = {
+      author: `urn:li:person:${personUrn}`,
+      lifecycleState: 'PUBLISHED',
+      specificContent: {
+        'com.linkedin.ugc.ShareContent': {
+          shareCommentary: { text },
+          shareMediaCategory: 'NONE',
+        },
+      },
+      visibility: {
+        'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
+      },
+    };
+
+    const resp = await fetch(`${LINKEDIN_API_BASE}/ugcPosts`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.text();
+      throw new Error(`LinkedIn post failed: ${err}`);
+    }
+
+    const location = resp.headers.get('x-restli-id') || resp.headers.get('location');
+    return { postId: location, platform: 'linkedin' };
+  }
+
+  /**
+   * Upload an image and create an image post
+   */
+  async createImagePost(accessToken, personUrn, text, imageBuffer, mimeType) {
+    // Step 1: Register upload
+    const registerPayload = {
+      registerUploadRequest: {
+        recipes: ['urn:li:digitalmediaRecipe:feedshare-image'],
+        owner: `urn:li:person:${personUrn}`,
+        serviceRelationships: [{
+          relationshipType: 'OWNER',
+          identifier: 'urn:li:userGeneratedContent',
+        }],
+      },
+    };
+
+    const registerResp = await fetch(`${LINKEDIN_API_BASE}/assets?action=registerUpload`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(registerPayload),
+    });
+
+    if (!registerResp.ok) {
+      const err = await registerResp.text();
+      throw new Error(`LinkedIn image register failed: ${err}`);
+    }
+
+    const registerData = await registerResp.json();
+    const uploadUrl = registerData.value.uploadMechanism['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest'].uploadUrl;
+    const asset = registerData.value.asset;
+
+    // Step 2: Upload binary
+    const uploadResp = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': mimeType || 'image/jpeg',
+      },
+      body: imageBuffer,
+    });
+
+    if (!uploadResp.ok) {
+      throw new Error(`LinkedIn image upload failed: ${uploadResp.status}`);
+    }
+
+    // Step 3: Create post with image
+    const postPayload = {
+      author: `urn:li:person:${personUrn}`,
+      lifecycleState: 'PUBLISHED',
+      specificContent: {
+        'com.linkedin.ugc.ShareContent': {
+          shareCommentary: { text },
+          shareMediaCategory: 'IMAGE',
+          media: [{
+            status: 'READY',
+            media: asset,
+          }],
+        },
+      },
+      visibility: {
+        'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
+      },
+    };
+
+    const postResp = await fetch(`${LINKEDIN_API_BASE}/ugcPosts`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+      body: JSON.stringify(postPayload),
+    });
+
+    if (!postResp.ok) {
+      const err = await postResp.text();
+      throw new Error(`LinkedIn image post failed: ${err}`);
+    }
+
+    const location = postResp.headers.get('x-restli-id') || postResp.headers.get('location');
+    return { postId: location, platform: 'linkedin' };
+  }
+
+  /**
+   * Publish a post (unified interface)
+   */
+  async publishPost(account, post, mediaBuffer) {
+    const personUrn = account.provider_account_id;
+    const accessToken = account.access_token;
+
+    if (mediaBuffer && post.media_urls && post.media_urls.length > 0) {
+      return this.createImagePost(accessToken, personUrn, post.content, mediaBuffer, 'image/jpeg');
+    }
+    return this.createTextPost(accessToken, personUrn, post.content);
+  }
+}
+
+module.exports = LinkedInProvider;

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Authenticating...</title>
+  <style>
+    .auth-msg { font-family: sans-serif; text-align: center; margin-top: 40vh; color: #888; }
+  </style>
+</head>
+<body>
+  <p class="auth-msg">Completing sign-in...</p>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.hash.substring(1));
+      const code = params.get('code');
+      const state = params.get('state');
+      const error = params.get('error');
+      // Must use localStorage (not sessionStorage) — sessionStorage is per-window
+      // and the parent window cannot read the popup's sessionStorage.
+      // The parent immediately removes this entry after reading.
+      localStorage.setItem('ms_auth_result', JSON.stringify({ code: code, state: state, error: error }));
+      // Clear URL fragment to prevent token leakage in referer
+      window.history.replaceState(null, '', window.location.pathname);
+      window.close();
+    })();
+  </script>
+</body>
+</html>

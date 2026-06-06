@@ -1,0 +1,68 @@
+{
+  "siteName": "SNFX",
+  "siteTagline": "Joris Haverkort — Digital Experience",
+  "infraLinks": [
+    {
+      "name": "NAS",
+      "url": "https://nas.o2cloud.nl",
+      "icon": "💾"
+    },
+    {
+      "name": "OpenwebUI",
+      "url": "https://ai.o2cloud.nl",
+      "icon": "🤖"
+    },
+    {
+      "name": "Unraid",
+      "url": "https://unraid.o2cloud.nl",
+      "icon": "🖥️"
+    },
+    {
+      "name": "Plex",
+      "url": "https://plex.o2cloud.nl",
+      "icon": "🎬"
+    },
+    {
+      "name": "Radarr",
+      "url": "https://radarr.o2cloud.nl",
+      "icon": "🍿"
+    },
+    {
+      "name": "Sonarr",
+      "url": "https://sonarr.o2cloud.nl",
+      "icon": "📺"
+    }
+  ],
+  "theme": "dark",
+  "accentColor": "#6c63ff",
+  "mainModel": "fox.glb",
+  "spineModel": "",
+  "foxImage": "fox-head-3d-2.png",
+  "defaults": {
+    "jellyfish": false,
+    "bubbles": true,
+    "snowflakes": false,
+    "theme": "dark",
+    "music": "random"
+  },
+  "glowingEyes": true,
+  "integrations": {
+    "localaiUrl": "http://192.168.1.5:10000",
+    "localaiKey": "lai-135855168a85058166822f6b4bb70902cd5a7da81eeb8bd6a6ed4a326a302ffe",
+    "searxngUrl": "http://192.168.1.5:10002",
+    "localaiChatModel": "Phi-3-mini-4k-instruct-gguf",
+    "localaiWhisperModel": "whisper-small",
+    "localaiTtsModel": "voice-en_GB-northern_english_male-medium",
+    "localaiTtsUrl": "",
+    "localaiTtsVoice": "af_heart",
+    "msClientId": "",
+    "msAllowedEmail": "",
+    "gaId": "",
+    "localaiPipelineModel": "AI-pipeline2",
+    "localaiVadModel": "silero-vad-ggml",
+    "localaiSpeechSpeed": "",
+    "localaiWakewordThreshold": ""
+  },
+  "gaId": "",
+  "modelTexture": "fox.png"
+}

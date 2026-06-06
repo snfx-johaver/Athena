@@ -1,0 +1,787 @@
+import { VOICE_CONFIG } from './config.js';
+import { WakeWordDetector } from './WakeWordDetector.js';
+
+export class VoiceController {
+  constructor(config = VOICE_CONFIG, callbacks = {}) {
+    this.config = config;
+    this.onStateChange = callbacks.onStateChange || (() => {});
+    this.onTranscript = callbacks.onTranscript || (() => {});
+    this.onResponse = callbacks.onResponse || (() => {});
+    this.onError = callbacks.onError || (() => {});
+    this.onWakeWord = callbacks.onWakeWord || (() => {});
+    this.onAudioLevel = callbacks.onAudioLevel || null;
+
+    this.isListening = false;
+    this.isRecording = false;
+    this.isProcessing = false;
+    this.isSpeaking = false;
+    this.conversationActive = false;
+
+    this.chatHistory = [];
+    this.wakeWordDetector = null;
+    this.muted = false; // When true, resumeListening() is suppressed
+    this.mediaStream = null;
+    this.mediaRecorder = null;
+    this.audioContext = null;
+    this.currentAudio = null;
+    this.silenceTimer = null;
+    this.maxTimer = null;
+
+    // Realtime WebSocket pipeline
+    this.realtimeWs = null;
+    this.realtimeAudioCtx = null;
+    this.realtimeStream = null;
+    this.realtimeProcessor = null;
+    this.audioQueue = [];
+    this.isPlayingAudio = false;
+  }
+
+  _setState(key, value) {
+    this[key] = value;
+    this.onStateChange({
+      isListening: this.isListening,
+      isRecording: this.isRecording,
+      isProcessing: this.isProcessing,
+      isSpeaking: this.isSpeaking,
+      conversationActive: this.conversationActive,
+    });
+  }
+
+  _resetState() {
+    this.isListening = false;
+    this.isRecording = false;
+    this.isProcessing = false;
+    this.isSpeaking = false;
+    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isSpeaking: false, conversationActive: false });
+  }
+
+  _fetchWithTimeout(url, options, timeoutMs = 30000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+  }
+
+  async _fetchWithRetry(url, options, { timeoutMs = 30000, maxRetries = 2, baseDelayMs = 500 } = {}) {
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const res = await this._fetchWithTimeout(url, options, timeoutMs);
+        if (res.ok) return res;
+        if (attempt >= maxRetries) return res;
+      } catch (err) {
+        if (attempt >= maxRetries) throw err;
+      }
+      await new Promise(r => setTimeout(r, baseDelayMs * attempt));
+    }
+  }
+
+  // ---- Wake Word ----
+
+  async initialize() {
+    try {
+      this.wakeWordDetector = new WakeWordDetector({
+        threshold: this.config.WAKE_WORD_THRESHOLD,
+        onDetected: (confidence) => {
+          console.log('[Frost] Wake word detected, confidence:', confidence);
+          this.onWakeWord(confidence);
+        },
+        onAudioLevel: this.onAudioLevel,
+      });
+      await this.wakeWordDetector.initialize();
+      this._setState('isListening', true);
+      console.log('[Frost] Voice ready — listening for wake word');
+    } catch (err) {
+      console.warn('[Frost] Wake word unavailable:', err.message);
+      this._setState('isListening', false);
+    }
+  }
+
+  async resumeListening() {
+    if (this.muted) return; // Respect mute state
+    try {
+      if (this.wakeWordDetector && this.wakeWordDetector.modelsLoaded) {
+        this.wakeWordDetector.resume();
+        this._setState('isListening', true);
+      } else {
+        await this.initialize();
+      }
+    } catch {
+      this._setState('isListening', false);
+    }
+  }
+
+  // ---- Realtime WebSocket Pipeline ----
+
+  async startRealtimeSession() {
+    if (this.realtimeWs) return;
+
+    try {
+      if (this.wakeWordDetector) this.wakeWordDetector.pause();
+
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}${this.config.REALTIME_ENDPOINT}?model=${encodeURIComponent(this.config.REALTIME_MODEL)}`;
+
+      console.log('[Frost] Connecting realtime pipeline...');
+      const ws = new WebSocket(wsUrl);
+      this.realtimeWs = ws;
+
+      ws.onopen = () => {
+        console.log('[Frost] Realtime pipeline connected');
+
+        // Configure the session
+        ws.send(JSON.stringify({
+          type: 'session.update',
+          session: {
+            instructions: this.config.SYSTEM_PROMPT,
+            voice: this.config.VOICE_ID || 'af_heart',
+            input_audio_format: 'pcm16',
+            output_audio_format: 'pcm16',
+            turn_detection: { type: 'server_vad' },
+          },
+        }));
+
+        // Start streaming mic audio
+        this._startRealtimeMic();
+      };
+
+      ws.onmessage = (event) => {
+        this._handleRealtimeEvent(event.data);
+      };
+
+      ws.onclose = () => {
+        console.log('[Frost] Realtime pipeline disconnected');
+        this._cleanupRealtime();
+        if (this.conversationActive) {
+          this._setState('isRecording', false);
+          this._setState('isSpeaking', false);
+          this.conversationActive = false;
+          this.resumeListening();
+        }
+      };
+
+      ws.onerror = () => {
+        console.error('[Frost] Realtime WebSocket error');
+        this.onError('Realtime connection failed — falling back to HTTP.');
+        this._cleanupRealtime();
+        if (this.conversationActive) {
+          this.startRecording();
+        }
+      };
+    } catch (err) {
+      console.error('[Frost] Failed to start realtime session:', err.message);
+      this.onError('Realtime pipeline unavailable.');
+      if (this.conversationActive) {
+        this.startRecording();
+      }
+    }
+  }
+
+  async _startRealtimeMic() {
+    try {
+      this.realtimeStream = await navigator.mediaDevices.getUserMedia({
+        audio: { sampleRate: 24000, channelCount: 1 },
+      });
+      try {
+        this.realtimeAudioCtx = new AudioContext({ sampleRate: 24000 });
+      } catch {
+        this.realtimeAudioCtx = new AudioContext();
+      }
+      const source = this.realtimeAudioCtx.createMediaStreamSource(this.realtimeStream);
+
+      const processor = this.realtimeAudioCtx.createScriptProcessor(4096, 1, 1);
+      this.realtimeProcessor = processor;
+
+      processor.onaudioprocess = (e) => {
+        if (!this.realtimeWs || this.realtimeWs.readyState !== WebSocket.OPEN) return;
+        if (this.isSpeaking) return;
+
+        const pcmFloat = e.inputBuffer.getChannelData(0);
+        const pcm16 = new Int16Array(pcmFloat.length);
+        for (let i = 0; i < pcmFloat.length; i++) {
+          const s = Math.max(-1, Math.min(1, pcmFloat[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        }
+
+        const b64 = this._arrayBufferToBase64(pcm16.buffer);
+        this.realtimeWs.send(JSON.stringify({
+          type: 'input_audio_buffer.append',
+          audio: b64,
+        }));
+      };
+
+      source.connect(processor);
+      processor.connect(this.realtimeAudioCtx.destination);
+
+      this._setState('isRecording', true);
+      console.log('[Frost] Realtime mic streaming started');
+    } catch (err) {
+      console.error('[Frost] Realtime mic error:', err.message);
+      this.onError('Microphone access failed.');
+    }
+  }
+
+  _handleRealtimeEvent(rawData) {
+    let event;
+    try {
+      event = JSON.parse(rawData);
+    } catch {
+      return;
+    }
+
+    switch (event.type) {
+      case 'input_audio_buffer.speech_started':
+        this._setState('isRecording', true);
+        this._setState('isSpeaking', false);
+        this._stopAudioPlayback();
+        if (window._frostSetListening) window._frostSetListening(true);
+        break;
+
+      case 'input_audio_buffer.speech_stopped':
+        this._setState('isProcessing', true);
+        if (window._frostSetListening) window._frostSetListening(false);
+        break;
+
+      case 'conversation.item.input_audio_transcription.completed':
+        if (event.transcript) {
+          console.log('[Frost] User said:', event.transcript);
+          this.onTranscript(event.transcript);
+        }
+        break;
+
+      case 'response.audio.delta':
+        if (event.delta) {
+          this.audioQueue.push(event.delta);
+          if (!this.isPlayingAudio) {
+            this._setState('isSpeaking', true);
+            this._setState('isProcessing', false);
+            if (window._frostSetSpeaking) window._frostSetSpeaking(true);
+            this._playAudioQueue();
+          }
+        }
+        break;
+
+      case 'response.audio.done':
+        this.audioQueue.push(null);
+        break;
+
+      case 'response.audio_transcript.delta':
+        if (event.delta) {
+          this.onResponse(event.delta);
+        }
+        break;
+
+      case 'response.done':
+        this._setState('isProcessing', false);
+        break;
+
+      case 'error':
+        console.error('[Frost] Realtime error:', event.error);
+        this.onError(event.error?.message || 'Pipeline error');
+        break;
+    }
+  }
+
+  async _playAudioQueue() {
+    this.isPlayingAudio = true;
+
+    if (!this.realtimeAudioCtx || this.realtimeAudioCtx.state === 'closed') {
+      try {
+        this.realtimeAudioCtx = new AudioContext({ sampleRate: 24000 });
+      } catch {
+        this.realtimeAudioCtx = new AudioContext();
+      }
+    }
+    const ctx = this.realtimeAudioCtx;
+
+    let scheduledTime = ctx.currentTime;
+
+    const processQueue = () => {
+      while (this.audioQueue.length > 0) {
+        const chunk = this.audioQueue.shift();
+        if (chunk === null) {
+          const delay = Math.max(0, scheduledTime - ctx.currentTime);
+          setTimeout(() => {
+            this.isPlayingAudio = false;
+            this._setState('isSpeaking', false);
+            if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+            if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
+          }, delay * 1000 + 200);
+          return;
+        }
+
+        const pcm16 = new Int16Array(this._base64ToArrayBuffer(chunk));
+        const float32 = new Float32Array(pcm16.length);
+        for (let i = 0; i < pcm16.length; i++) {
+          float32[i] = pcm16[i] / 32768;
+        }
+
+        const buffer = ctx.createBuffer(1, float32.length, 24000);
+        buffer.getChannelData(0).set(float32);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+
+        if (scheduledTime < ctx.currentTime) scheduledTime = ctx.currentTime;
+        source.start(scheduledTime);
+        scheduledTime += buffer.duration;
+
+        const level = Math.min(1, Math.max(...float32.map(Math.abs)) * 2);
+        if (window._frostSetAudioLevel) window._frostSetAudioLevel(level);
+      }
+
+      if (this.isPlayingAudio) {
+        setTimeout(processQueue, 50);
+      }
+    };
+
+    processQueue();
+  }
+
+  _stopAudioPlayback() {
+    this.audioQueue = [];
+    this.isPlayingAudio = false;
+    if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+    if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
+  }
+
+  _cleanupRealtime() {
+    if (this.realtimeProcessor) {
+      this.realtimeProcessor.disconnect();
+      this.realtimeProcessor = null;
+    }
+    if (this.realtimeStream) {
+      this.realtimeStream.getTracks().forEach(t => t.stop());
+      this.realtimeStream = null;
+    }
+    if (this.realtimeAudioCtx && this.realtimeAudioCtx.state !== 'closed') {
+      this.realtimeAudioCtx.close().catch(() => {});
+    }
+    this.realtimeAudioCtx = null;
+    if (this.realtimeWs) {
+      this.realtimeWs.close();
+      this.realtimeWs = null;
+    }
+    this.audioQueue = [];
+    this.isPlayingAudio = false;
+  }
+
+  endRealtimeSession() {
+    this._cleanupRealtime();
+    this._setState('isRecording', false);
+    this._setState('isSpeaking', false);
+    this.conversationActive = false;
+    this.resumeListening();
+  }
+
+  // ---- HTTP Fallback: Record + Transcribe ----
+
+  async startRecording() {
+    if (this.isRecording) return;
+
+    try {
+      if (this.wakeWordDetector) this.wakeWordDetector.pause();
+
+      this._setState('isListening', false);
+      this._setState('isRecording', true);
+
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this.audioContext = new AudioContext();
+      const source = this.audioContext.createMediaStreamSource(this.mediaStream);
+      const analyser = this.audioContext.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+
+      const mediaRecorder = new MediaRecorder(this.mediaStream);
+      this.mediaRecorder = mediaRecorder;
+      const chunks = [];
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        this._cleanupRecording();
+
+        if (chunks.length === 0) {
+          this.resumeListening();
+          return;
+        }
+
+        const audioBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+        const wavBlob = await this._convertToWav(audioBlob);
+        await this._transcribeAudio(wavBlob);
+      };
+
+      mediaRecorder.start();
+
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      let lastSoundTime = Date.now();
+
+      const checkSilence = () => {
+        if (!this.isRecording) return;
+        analyser.getByteTimeDomainData(dataArray);
+
+        let maxAmplitude = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          const amplitude = Math.abs(dataArray[i] - 128);
+          if (amplitude > maxAmplitude) maxAmplitude = amplitude;
+        }
+
+        if (maxAmplitude > 10) lastSoundTime = Date.now();
+
+        if (Date.now() - lastSoundTime > 4000) {
+          this._stopRecorder();
+          return;
+        }
+
+        this.silenceTimer = requestAnimationFrame(checkSilence);
+      };
+      checkSilence();
+
+      this.maxTimer = setTimeout(() => this._stopRecorder(), 10000);
+    } catch (err) {
+      console.error('[Frost] Mic error:', err.name, err.message);
+      this.onError('Mic access denied — check browser permissions.');
+      this._cleanupRecording();
+      this.resumeListening();
+    }
+  }
+
+  stopRecording() {
+    this._stopRecorder();
+  }
+
+  _stopRecorder() {
+    if (this.silenceTimer) { cancelAnimationFrame(this.silenceTimer); this.silenceTimer = null; }
+    if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
+    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') this.mediaRecorder.stop();
+  }
+
+  _cleanupRecording() {
+    this._setState('isRecording', false);
+    if (this.silenceTimer) { cancelAnimationFrame(this.silenceTimer); this.silenceTimer = null; }
+    if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
+    if (this.mediaStream) { this.mediaStream.getTracks().forEach(t => t.stop()); this.mediaStream = null; }
+    if (this.audioContext) { this.audioContext.close().catch(() => {}); this.audioContext = null; }
+    this.mediaRecorder = null;
+  }
+
+  async _transcribeAudio(audioBlob) {
+    try {
+      this._setState('isProcessing', true);
+
+      const base64 = await this._blobToBase64(audioBlob);
+
+      const res = await this._fetchWithRetry(this.config.WHISPER_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audio: base64,
+          model: this.config.WHISPER_MODEL,
+          language: this.config.WHISPER_LANGUAGE || 'en',
+        }),
+      }, { timeoutMs: 15000, maxRetries: 2 });
+
+      const data = await res.json();
+      const text = (data.text || '').trim();
+
+      this._setState('isProcessing', false);
+
+      if (!text || text === '[BLANK_AUDIO]') {
+        this.onTranscript('');
+        return;
+      }
+
+      console.log('[Frost] Transcript:', text);
+      this.onTranscript(text);
+
+      // Full pipeline: if conversation is active, run chat → TTS → resume listening
+      if (this.conversationActive) {
+        await this._doChat(text);
+      }
+    } catch (err) {
+      this.onError('Transcription failed.');
+      this._setState('isProcessing', false);
+      this.resumeListening();
+    }
+  }
+
+  // ---- LLM Chat (Dolphin via server proxy) ----
+
+  async _doChat(userText) {
+    try {
+      this._setState('isProcessing', true);
+
+      this.chatHistory.push({ role: 'user', content: userText });
+
+      // Include system prompt if this is the first message
+      const messages = [];
+      if (this.config.SYSTEM_PROMPT) {
+        messages.push({ role: 'system', content: this.config.SYSTEM_PROMPT });
+      }
+      messages.push(...this.chatHistory);
+
+      const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.config.CHAT_MODEL,
+          messages,
+        }),
+      }, { timeoutMs: 30000, maxRetries: 2 });
+
+      if (!res.ok) {
+        throw new Error('Chat returned ' + res.status);
+      }
+
+      // Parse SSE streaming response
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let assistantText = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        const lines = chunk.split('\n');
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed === 'data: [DONE]') continue;
+          if (trimmed.startsWith('data: ')) {
+            try {
+              const json = JSON.parse(trimmed.slice(6));
+              const delta = json.choices?.[0]?.delta;
+              if (delta?.content) {
+                assistantText += delta.content;
+                this.onResponse(delta.content);
+              }
+            } catch (e) { /* skip malformed chunk */ }
+          }
+        }
+      }
+
+      this.chatHistory.push({ role: 'assistant', content: assistantText });
+      this._setState('isProcessing', false);
+
+      // Speak the response, then loop back to listening
+      if (assistantText.trim()) {
+        const clean = assistantText
+          .replace(/```[\s\S]*?```/g, '')
+          .replace(/<[^>]+>/g, '')
+          .replace(/\*\*(.+?)\*\*/g, '$1')
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/#{1,6}\s*/g, '')
+          .trim();
+        if (clean) {
+          await this.speak(clean);
+        } else {
+          // No speakable content — go back to recording
+          setTimeout(() => this.startRecording(), 300);
+        }
+      } else {
+        setTimeout(() => this.startRecording(), 300);
+      }
+    } catch (err) {
+      console.error('[Frost] Chat error:', err.message);
+      this.onError('Chat failed — check LocalAI connection.');
+      this._setState('isProcessing', false);
+      this.resumeListening();
+    }
+  }
+
+  // ---- HTTP TTS (for greeting and fallback) ----
+
+  async speak(text) {
+    if (!text) return;
+
+    try {
+      if (this.wakeWordDetector) this.wakeWordDetector.pause();
+      this._setState('isSpeaking', true);
+      console.log('[Frost] TTS speaking:', text.slice(0, 80) + (text.length > 80 ? '...' : ''));
+
+      const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.config.TTS_MODEL,
+          input: text,
+          voice: this.config.VOICE_ID,
+          speed: this.config.SPEECH_SPEED,
+        }),
+      }, { timeoutMs: 30000, maxRetries: 2 });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
+        throw new Error('TTS returned ' + res.status);
+      }
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('audio')) {
+        throw new Error('TTS returned non-audio response');
+      }
+
+      const audioBlob = await res.blob();
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const audio = new Audio(audioUrl);
+      this.currentAudio = audio;
+
+      let analyserInterval = null;
+      try {
+        const actx = new (window.AudioContext || window.webkitAudioContext)();
+        // Must resume — AudioContext starts suspended when not in a direct user gesture
+        if (actx.state === 'suspended') await actx.resume();
+        const source = actx.createMediaElementSource(audio);
+        const analyser = actx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        analyser.connect(actx.destination);
+        const dataArr = new Uint8Array(analyser.frequencyBinCount);
+        analyserInterval = setInterval(() => {
+          analyser.getByteFrequencyData(dataArr);
+          let sum = 0;
+          for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
+          const level = (sum / dataArr.length) / 255;
+          if (window._frostSetAudioLevel) window._frostSetAudioLevel(level);
+        }, 50);
+      } catch (e) {
+        // AudioContext failed — audio will play directly without analyser
+        console.warn('[Frost] AudioContext unavailable for analyser:', e.message);
+      }
+
+      await new Promise((resolve, reject) => {
+        audio.onended = resolve;
+        audio.onerror = reject;
+        audio.play().catch(reject);
+      });
+
+      if (analyserInterval) clearInterval(analyserInterval);
+      if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
+      URL.revokeObjectURL(audioUrl);
+      this.currentAudio = null;
+      this._setState('isSpeaking', false);
+
+      // After speaking, resume listening for next turn
+      if (this.conversationActive) {
+        // Continue conversation loop: record next user input
+        setTimeout(() => this.startRecording(), 400);
+      } else {
+        this.resumeListening();
+      }
+    } catch (err) {
+      console.error('[Frost] TTS error:', err.message);
+      this.currentAudio = null;
+      this._setState('isSpeaking', false);
+      if (this.conversationActive) {
+        setTimeout(() => this.startRecording(), 400);
+      } else {
+        this.resumeListening();
+      }
+    }
+  }
+
+  // ---- Utility ----
+
+  _arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  }
+
+  _base64ToArrayBuffer(base64) {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+
+  async _convertToWav(blob) {
+    const arrayBuffer = await blob.arrayBuffer();
+    let audioBuffer;
+    try {
+      const audioCtx = new OfflineAudioContext(1, 1, 16000);
+      audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+    } catch {
+      return blob;
+    }
+
+    const offlineCtx = new OfflineAudioContext(1, Math.ceil(audioBuffer.duration * 16000), 16000);
+    const bufferSource = offlineCtx.createBufferSource();
+    bufferSource.buffer = audioBuffer;
+    bufferSource.connect(offlineCtx.destination);
+    bufferSource.start(0);
+
+    const rendered = await offlineCtx.startRendering();
+    const pcmData = rendered.getChannelData(0);
+    const wavBuffer = this._encodeWav(pcmData, 16000);
+    return new Blob([wavBuffer], { type: 'audio/wav' });
+  }
+
+  _encodeWav(samples, sampleRate) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeString = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+
+    return buffer;
+  }
+
+  _blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  // ---- Stop Everything ----
+
+  stop() {
+    this._cleanupRealtime();
+
+    if (this.wakeWordDetector) {
+      this.wakeWordDetector.stop();
+      this.wakeWordDetector = null;
+    }
+
+    this._stopRecorder();
+    this._cleanupRecording();
+
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio = null;
+    }
+
+    this._resetState();
+    this.conversationActive = false;
+    this.chatHistory = [];
+    console.log('[Frost] Voice stopped');
+  }
+}

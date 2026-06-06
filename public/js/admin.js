@@ -1,0 +1,3243 @@
+// ============================================
+// SNFX Admin — My Space JavaScript
+// ============================================
+
+(function() {
+  let csrfToken = '';
+  let aboutEditor = null;
+  let postEditor = null;
+  let heroMainTitleEditor = null;
+  let heroTitleEditor = null;
+  let heroSubtitleEditor = null;
+  let aboutTitleEditor = null;
+  const customEditors = {};  // { pageId: { title: QuillInstance, body: QuillInstance } }
+
+  // ---- CSRF ----
+  async function fetchCsrf() {
+    const res = await fetch('/api/csrf');
+    const data = await res.json();
+    csrfToken = data.token;
+  }
+
+  function headers() {
+    return { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken };
+  }
+
+  // ---- AUTH CHECK ----
+  async function checkAuth() {
+    const res = await fetch('/api/auth/check');
+    const data = await res.json();
+    if (data.authenticated) {
+      showDashboard();
+    }
+  }
+
+  function showDashboard() {
+    document.getElementById('login-screen').classList.add('hidden');
+    document.getElementById('admin-dashboard').classList.remove('hidden');
+    loadDashboard();
+    loadContent();
+    loadPosts();
+    loadSettings();
+    loadInfraPanel();
+    loadIntegrations();
+    loadUsers();
+  }
+
+  // ---- LOGIN ----
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById('login-error');
+    errorEl.textContent = '';
+
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value;
+
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showDashboard();
+      } else {
+        errorEl.textContent = data.error || 'Login failed';
+      }
+    } catch {
+      errorEl.textContent = 'Connection error';
+    }
+  });
+
+  // ---- MICROSOFT LOGIN (OAuth2 PKCE) ----
+  const msBtn = document.getElementById('login-ms-btn');
+  if (msBtn) {
+    const MS_CLIENT_ID = 'b2174432-31b8-4677-af39-6a13015a612a';
+    const MS_REDIRECT_URI = window.location.origin + '/auth-redirect.html';
+    const MS_AUTH_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize';
+
+    function generateRandomString(len) {
+      const arr = new Uint8Array(len);
+      crypto.getRandomValues(arr);
+      return Array.from(arr, b => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~'[b % 66]).join('');
+    }
+
+    async function generatePKCE() {
+      const verifier = generateRandomString(64);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return { verifier, challenge };
+    }
+
+    msBtn.addEventListener('click', async () => {
+      const errorEl = document.getElementById('login-error');
+      errorEl.textContent = '';
+      try {
+        const { verifier, challenge } = await generatePKCE();
+        const state = generateRandomString(32);
+
+        sessionStorage.setItem('ms_pkce_verifier', verifier);
+        sessionStorage.setItem('ms_pkce_state', state);
+
+        const params = new URLSearchParams({
+          client_id: MS_CLIENT_ID,
+          response_type: 'code',
+          redirect_uri: MS_REDIRECT_URI,
+          response_mode: 'fragment',
+          scope: 'openid profile email',
+          state: state,
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+        });
+
+        const popup = window.open(
+          MS_AUTH_URL + '?' + params.toString(),
+          'msLogin',
+          'width=500,height=700,left=200,top=100'
+        );
+
+        const handleResult = async (result) => {
+          localStorage.removeItem('ms_auth_result');
+          const { code, state: returnedState, error } = result;
+          if (error) {
+            errorEl.textContent = error === 'access_denied' ? 'Login cancelled' : 'Microsoft login failed';
+            return;
+          }
+
+          const savedState = sessionStorage.getItem('ms_pkce_state');
+          const savedVerifier = sessionStorage.getItem('ms_pkce_verifier');
+          sessionStorage.removeItem('ms_pkce_verifier');
+          sessionStorage.removeItem('ms_pkce_state');
+
+          if (returnedState !== savedState) {
+            errorEl.textContent = 'Security check failed';
+            return;
+          }
+
+          const tokenRes = await fetch('https://login.microsoftonline.com/consumers/oauth2/v2.0/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              client_id: MS_CLIENT_ID,
+              grant_type: 'authorization_code',
+              code,
+              redirect_uri: MS_REDIRECT_URI,
+              code_verifier: savedVerifier,
+            }).toString(),
+          });
+          const tokenData = await tokenRes.json();
+          if (!tokenRes.ok || !tokenData.id_token) {
+            errorEl.textContent = 'Microsoft login failed';
+            return;
+          }
+
+          await fetchCsrf();
+          const res = await fetch('/api/auth/microsoft', {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify({ idToken: tokenData.id_token }),
+          });
+          const data = await res.json();
+          if (res.ok) {
+            showDashboard();
+          } else {
+            errorEl.textContent = data.error || 'Microsoft login failed';
+          }
+        };
+
+        const storageHandler = (e) => {
+          if (e.key !== 'ms_auth_result' || !e.newValue) return;
+          window.removeEventListener('storage', storageHandler);
+          clearInterval(pollTimer);
+          handleResult(JSON.parse(e.newValue));
+        };
+        window.addEventListener('storage', storageHandler);
+
+        const pollTimer = setInterval(() => {
+          const raw = localStorage.getItem('ms_auth_result');
+          if (raw) {
+            clearInterval(pollTimer);
+            window.removeEventListener('storage', storageHandler);
+            handleResult(JSON.parse(raw));
+          }
+          if (popup && popup.closed && !localStorage.getItem('ms_auth_result')) {
+            clearInterval(pollTimer);
+            window.removeEventListener('storage', storageHandler);
+          }
+        }, 500);
+      } catch (err) {
+        console.error('[MS Auth]', err);
+        errorEl.textContent = 'Microsoft login failed';
+      }
+    });
+  }
+
+  // ---- LOGOUT ----
+  document.getElementById('logout-btn').addEventListener('click', async () => {
+    await fetch('/api/logout', { method: 'POST' });
+    window.location.reload();
+  });
+
+  // ---- SIDEBAR NAV ----
+  document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const panel = link.dataset.panel;
+      document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
+      link.classList.add('active');
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.getElementById(`panel-${panel}`).classList.add('active');
+    });
+  });
+
+  // ---- DASHBOARD ----
+  let meshAnimId = null;
+  let contentChart = null;
+
+  async function loadDashboard() {
+    try {
+      const data = await (await fetch('/api/admin/dashboard', { headers: headers() })).json();
+
+      // ---- Animated counters ----
+      animateCounter('ds-posts', data.posts.total);
+      animateCounter('ds-published', data.posts.published);
+      animateCounter('ds-drafts', data.posts.drafts);
+      animateCounter('ds-pages', data.pages.total);
+
+      // ---- Ring progress (fraction of max for visual) ----
+      const maxPosts = Math.max(data.posts.total, 1);
+      setRing('ring-posts', 1); // full ring
+      setRing('ring-published', data.posts.published / maxPosts);
+      setRing('ring-drafts', data.posts.drafts / maxPosts);
+      setRing('ring-pages', data.pages.visible / Math.max(data.pages.total, 1));
+
+      // ---- Sparklines ----
+      drawSparkline('spark-posts', generateSparkData(data.posts.total, 8), '#6c63ff');
+      drawSparkline('spark-published', generateSparkData(data.posts.published, 8), '#4ade80');
+      drawSparkline('spark-drafts', generateSparkData(data.posts.drafts, 8), '#f59e0b');
+      drawSparkline('spark-pages', generateSparkData(data.pages.total, 8), '#38bdf8');
+
+      // ---- Uptime ----
+      const sec = Math.floor(data.server.uptime);
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      document.getElementById('dash-uptime').textContent = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+
+      // ---- Server info chips ----
+      document.getElementById('ds-node').textContent = data.server.nodeVersion;
+      document.getElementById('ds-platform').textContent = data.server.platform;
+      document.getElementById('ds-arch').textContent = data.server.cpuArch;
+      document.getElementById('ds-infra').textContent = data.infra.configured;
+
+      // ---- Resource bars ----
+      const heapPct = Math.min((data.server.memHeapUsed / data.server.memHeapTotal) * 100, 100);
+      const rssPct = Math.min((data.server.memRss / 512) * 100, 100); // 512MB scale
+      const infraPct = (data.infra.configured / data.infra.total) * 100;
+      animateBar('bar-heap', heapPct);
+      animateBar('bar-rss', rssPct);
+      animateBar('bar-infra', infraPct);
+      document.getElementById('bar-heap-label').textContent = `${data.server.memHeapUsed} / ${data.server.memHeapTotal} MB`;
+      document.getElementById('bar-rss-label').textContent = `${data.server.memRss} MB`;
+      document.getElementById('bar-infra-label').textContent = `${data.infra.configured} / ${data.infra.total}`;
+
+      // ---- Content donut chart ----
+      const ctx = document.getElementById('chart-content-donut');
+      if (ctx) {
+        if (contentChart) contentChart.destroy();
+        contentChart = new Chart(ctx, {
+          type: 'doughnut',
+          data: {
+            labels: ['Published', 'Drafts', 'Pages Visible', 'Pages Hidden'],
+            datasets: [{
+              data: [data.posts.published, data.posts.drafts, data.pages.visible, data.pages.hidden],
+              backgroundColor: [
+                'rgba(74, 222, 128, 0.8)',
+                'rgba(245, 158, 11, 0.8)',
+                'rgba(56, 189, 248, 0.8)',
+                'rgba(108, 99, 255, 0.4)',
+              ],
+              borderColor: 'rgba(12, 12, 20, 0.8)',
+              borderWidth: 3,
+              hoverOffset: 8,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '65%',
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
+              },
+            },
+            animation: { animateRotate: true, duration: 1200, easing: 'easeOutQuart' },
+          },
+        });
+      }
+
+      // ---- Recent posts ----
+      const listEl = document.getElementById('dash-recent-posts');
+      if (data.posts.latest.length === 0) {
+        listEl.innerHTML = '<div class="dash-empty">No posts yet — create your first one!</div>';
+      } else {
+        listEl.innerHTML = data.posts.latest.map((p, i) => `
+          <div class="dash-recent-item" style="animation-delay: ${i * 80}ms">
+            <span class="dash-recent-dot ${p.published ? 'live' : 'draft'}"></span>
+            <span class="dash-recent-title">${escapeHtml(p.title)}</span>
+            <span class="dash-recent-date">${p.date || '—'}</span>
+          </div>
+        `).join('');
+      }
+
+      // ---- Animated mesh background ----
+      initMeshBackground();
+
+      // ---- 3D tilt on cards ----
+      initCardTilt();
+
+      // ---- Database & Services status ----
+      loadDashboardDbStatus();
+
+      // ---- Database storage info ----
+      loadDashboardDbStorage();
+
+    } catch (e) {
+      console.error('Dashboard load error:', e);
+    }
+  }
+
+  async function loadDashboardDbStatus() {
+    const pgEl = document.getElementById('dash-db-pg');
+    const pgDot = document.getElementById('dash-db-pg-dot');
+    const redisEl = document.getElementById('dash-db-redis');
+    const redisDot = document.getElementById('dash-db-redis-dot');
+    const postsEl = document.getElementById('dash-db-posts');
+    const accountsEl = document.getElementById('dash-db-accounts');
+    if (!pgEl) return;
+
+    try {
+      const res = await fetch('/social/api/status', { headers: headers() });
+      if (!res.ok) throw new Error('Failed');
+      const status = await res.json();
+
+      if (status.postgres && status.tables) {
+        pgEl.textContent = 'Connected & migrated';
+        pgDot.className = 'dash-db-dot green';
+      } else if (status.postgres) {
+        pgEl.textContent = 'Connected — needs migration';
+        pgDot.className = 'dash-db-dot yellow';
+      } else {
+        pgEl.textContent = 'Not connected';
+        pgDot.className = 'dash-db-dot red';
+      }
+
+      if (status.redis) {
+        redisEl.textContent = 'Connected';
+        redisDot.className = 'dash-db-dot green';
+      } else {
+        redisEl.textContent = 'Not running';
+        redisDot.className = 'dash-db-dot yellow';
+      }
+
+      if (status.counts) {
+        postsEl.textContent = status.counts.posts != null ? `${status.counts.posts} scheduled` : 'Tables not ready';
+        accountsEl.textContent = status.counts.accounts != null ? `${status.counts.accounts} linked` : 'Tables not ready';
+      } else {
+        postsEl.textContent = 'Unavailable';
+        accountsEl.textContent = 'Unavailable';
+      }
+    } catch {
+      pgEl.textContent = 'Unable to check';
+      pgDot.className = 'dash-db-dot red';
+      redisEl.textContent = 'Unable to check';
+      redisDot.className = 'dash-db-dot red';
+      postsEl.textContent = '—';
+      accountsEl.textContent = '—';
+    }
+  }
+
+  // Animated number counter
+  function animateCounter(id, target) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const duration = 1200;
+    const start = performance.now();
+    const from = 0;
+    function tick(now) {
+      const t = Math.min((now - start) / duration, 1);
+      const ease = 1 - Math.pow(1 - t, 3); // easeOutCubic
+      el.textContent = Math.round(from + (target - from) * ease);
+      if (t < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // SVG ring animation
+  function setRing(id, fraction) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const circumference = 2 * Math.PI * 17; // r=17
+    const offset = circumference * (1 - Math.max(0, Math.min(1, fraction)));
+    el.style.strokeDasharray = circumference;
+    el.style.strokeDashoffset = circumference; // start empty
+    requestAnimationFrame(() => {
+      el.style.transition = 'stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1)';
+      el.style.strokeDashoffset = offset;
+    });
+  }
+
+  // Mini sparkline canvas
+  function drawSparkline(canvasId, data, color) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const max = Math.max(...data, 1);
+    const step = w / (data.length - 1);
+    // Gradient fill
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, color + '40');
+    grad.addColorStop(1, color + '00');
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    data.forEach((v, i) => {
+      const x = i * step;
+      const y = h - (v / max) * (h - 4) - 2;
+      if (i === 0) ctx.lineTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    // Line
+    ctx.beginPath();
+    data.forEach((v, i) => {
+      const x = i * step;
+      const y = h - (v / max) * (h - 4) - 2;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  function generateSparkData(current, count) {
+    const data = [];
+    for (let i = 0; i < count - 1; i++) {
+      data.push(Math.max(0, current - Math.floor(Math.random() * 3)));
+    }
+    data.push(current);
+    return data;
+  }
+
+  // Animated progress bar
+  function animateBar(id, pct) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.width = '0%';
+    requestAnimationFrame(() => {
+      el.style.transition = 'width 1.2s cubic-bezier(0.4, 0, 0.2, 1)';
+      el.style.width = Math.min(pct, 100) + '%';
+    });
+  }
+
+  // Animated gradient mesh background
+  function initMeshBackground() {
+    const canvas = document.getElementById('dash-mesh-bg');
+    if (!canvas || meshAnimId) return;
+    const ctx = canvas.getContext('2d');
+    const particles = [];
+    const count = 40;
+
+    function resize() {
+      canvas.width = canvas.offsetWidth * window.devicePixelRatio;
+      canvas.height = canvas.offsetHeight * window.devicePixelRatio;
+      ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: Math.random() * canvas.offsetWidth,
+        y: Math.random() * canvas.offsetHeight,
+        vx: (Math.random() - 0.5) * 0.3,
+        vy: (Math.random() - 0.5) * 0.3,
+        r: Math.random() * 2 + 1,
+        color: ['#6c63ff', '#00d4aa', '#38bdf8', '#f59e0b'][Math.floor(Math.random() * 4)],
+      });
+    }
+
+    function draw() {
+      const w = canvas.offsetWidth;
+      const h = canvas.offsetHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      // Update & draw particles
+      particles.forEach(p => {
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.x < 0 || p.x > w) p.vx *= -1;
+        if (p.y < 0 || p.y > h) p.vy *= -1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.color + '60';
+        ctx.fill();
+      });
+
+      // Draw connecting lines
+      for (let i = 0; i < particles.length; i++) {
+        for (let j = i + 1; j < particles.length; j++) {
+          const dx = particles[i].x - particles[j].x;
+          const dy = particles[i].y - particles[j].y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < 120) {
+            ctx.beginPath();
+            ctx.moveTo(particles[i].x, particles[i].y);
+            ctx.lineTo(particles[j].x, particles[j].y);
+            ctx.strokeStyle = `rgba(108, 99, 255, ${0.12 * (1 - dist / 120)})`;
+            ctx.lineWidth = 0.5;
+            ctx.stroke();
+          }
+        }
+      }
+
+      meshAnimId = requestAnimationFrame(draw);
+    }
+    draw();
+  }
+
+  // 3D tilt effect on hover
+  function initCardTilt() {
+    document.querySelectorAll('[data-tilt]').forEach(card => {
+      card.addEventListener('mousemove', (e) => {
+        const rect = card.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width - 0.5;
+        const y = (e.clientY - rect.top) / rect.height - 0.5;
+        card.style.transform = `perspective(600px) rotateX(${-y * 8}deg) rotateY(${x * 8}deg) scale(1.02)`;
+      });
+      card.addEventListener('mouseleave', () => {
+        card.style.transform = 'perspective(600px) rotateX(0) rotateY(0) scale(1)';
+      });
+    });
+  }
+
+  // Quick action buttons → navigate to panels
+  document.querySelectorAll('.dash-quick-btn[data-goto], .dash-action-btn[data-goto]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const panel = btn.dataset.goto;
+      document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
+      const target = document.querySelector(`.sidebar-link[data-panel="${panel}"]`);
+      if (target) target.classList.add('active');
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      const panelEl = document.getElementById(`panel-${panel}`);
+      if (panelEl) panelEl.classList.add('active');
+      if (panel === 'blog') {
+        document.getElementById('new-post-btn').click();
+      }
+    });
+  });
+
+  // ---- CONTENT EDITOR ----
+
+  // Register pixel-based font sizes instead of Quill's default small/normal/large/huge
+  const SizeStyle = Quill.import('attributors/style/size');
+  SizeStyle.whitelist = [
+    '10px', '12px', '14px', '16px', '18px', '20px', '24px', '28px',
+    '32px', '36px', '42px', '48px', '56px', '64px', '72px', '84px', '96px',
+  ];
+  Quill.register(SizeStyle, true);
+
+  // Register font families via style attributor (renders as inline font-family)
+  const FontStyle = Quill.import('attributors/style/font');
+  const fontList = [
+    'Arial', 'Georgia', 'Helvetica', 'Times New Roman', 'Courier New', 'Verdana',
+    'Inter', 'Roboto', 'Open Sans', 'Montserrat', 'Poppins', 'Lato',
+    'Space Grotesk', 'Playfair Display', 'DM Sans', 'JetBrains Mono',
+  ];
+  FontStyle.whitelist = fontList;
+  Quill.register(FontStyle, true);
+
+  // Load Google Fonts for the editor
+  if (!document.getElementById('quill-google-fonts')) {
+    const link = document.createElement('link');
+    link.id = 'quill-google-fonts';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Inter&family=Roboto&family=Open+Sans&family=Montserrat&family=Poppins&family=Lato&family=Space+Grotesk&family=Playfair+Display&family=DM+Sans&family=JetBrains+Mono&display=swap';
+    document.head.appendChild(link);
+  }
+
+  // Register custom "gradient" inline format
+  const Inline = Quill.import('blots/inline');
+  class GradientBlot extends Inline {
+    static create() {
+      const node = super.create();
+      node.classList.add('text-gradient');
+      return node;
+    }
+    static formats(node) {
+      return node.classList.contains('text-gradient') || undefined;
+    }
+  }
+  GradientBlot.blotName = 'gradient';
+  GradientBlot.tagName = 'span';
+  GradientBlot.className = 'text-gradient';
+  Quill.register(GradientBlot);
+
+  const quillToolbar = {
+    container: [
+      [{ font: fontList }],
+      [{ size: SizeStyle.whitelist }],
+      ['bold', 'italic', 'underline', 'strike'],
+      [{ color: [] }, { background: [] }],
+      ['gradient'],
+      [{ header: [1, 2, 3, 4, false] }],
+      [{ align: [] }],
+      [{ list: 'ordered' }, { list: 'bullet' }],
+      ['link'],
+      ['clean'],
+    ],
+    handlers: {
+      gradient: function() {
+        const range = this.quill.getSelection();
+        if (!range) return;
+        const format = this.quill.getFormat(range);
+        this.quill.format('gradient', !format.gradient);
+      },
+    },
+  };
+
+  function createQuillEditor(selector, content, opts = {}) {
+    let modules;
+    if (opts.toolbarSelector) {
+      // Use a shared external toolbar
+      modules = { toolbar: opts.toolbarSelector };
+    } else if (opts.noToolbar) {
+      modules = { toolbar: false };
+    } else {
+      modules = { toolbar: quillToolbar };
+    }
+    const editor = new Quill(selector, {
+      theme: 'snow',
+      modules,
+    });
+    // Label the gradient button (only if this editor owns the toolbar)
+    if (!opts.noToolbar) {
+      const toolbar = editor.getModule('toolbar');
+      if (toolbar && toolbar.container) {
+        const btn = toolbar.container.querySelector('.ql-gradient');
+        if (btn) {
+          btn.innerHTML = '<svg viewBox="0 0 18 18"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6c63ff"/><stop offset="100%" stop-color="#00d4aa"/></linearGradient></defs><text x="2" y="14" font-size="14" font-weight="bold" fill="url(#gg)">G</text></svg>';
+          btn.title = 'Gradient text';
+        }
+      }
+    }
+    editor.root.innerHTML = content || '';
+    return editor;
+  }
+
+  // Create a section with one shared toolbar and multiple editors
+  function createSectionEditors(toolbarContainerSelector, editorConfigs) {
+    const editors = [];
+
+    // First editor gets its own toolbar, then we move it into the section container
+    const firstEditor = createQuillEditor(editorConfigs[0].selector, editorConfigs[0].content);
+    editors.push(firstEditor);
+
+    // Move the toolbar from inside the editor div into the section toolbar container
+    const toolbarContainer = document.querySelector(toolbarContainerSelector);
+    const editorWrapper = document.querySelector(editorConfigs[0].selector);
+    const generatedToolbar = editorWrapper.querySelector('.ql-toolbar');
+    if (toolbarContainer && generatedToolbar) {
+      toolbarContainer.appendChild(generatedToolbar);
+    }
+
+    // Create remaining editors without toolbars
+    for (let i = 1; i < editorConfigs.length; i++) {
+      const editor = createQuillEditor(editorConfigs[i].selector, editorConfigs[i].content, { noToolbar: true });
+      editors.push(editor);
+    }
+
+    // On focus, rebind the shared toolbar to the focused editor
+    const toolbar = firstEditor.getModule('toolbar');
+    editors.forEach((editor) => {
+      editor.on('selection-change', (range) => {
+        if (range && toolbar) {
+          toolbar.quill = editor;
+        }
+      });
+    });
+
+    return editors;
+  }
+
+  async function loadContent() {
+    const content = await (await fetch('/api/content')).json();
+    const hero = content.hero || {};
+    const sections = content.sections || [
+      { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about', title: '', body: '' },
+      { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin', title: '', body: '' },
+      { id: 'shop', label: 'Shop', visible: true, sortOrder: 2, template: 'shop', title: '', body: '' },
+      { id: 'contact', label: 'Contact', visible: true, sortOrder: 3, template: 'contact', title: '', body: '' },
+    ];
+
+    // Sort by sortOrder
+    sections.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+
+    // Build page list for the page manager
+    const pageList = sections.map(s => ({
+      id: s.id,
+      label: s.label,
+      visible: s.visible,
+      authOnly: s.authOnly || false,
+      template: s.template,
+    }));
+    renderPageManager(pageList);
+
+    // Set inline visibility toggles for content blocks
+    const aboutSection = sections.find(s => s.id === 'about') || {};
+    const aboutVis = document.getElementById('ce-vis-about');
+    if (aboutVis) {
+      aboutVis.checked = aboutSection.visible !== false;
+      const aboutBlock = document.getElementById('ce-section-about');
+      if (aboutBlock && !aboutSection.visible) aboutBlock.classList.add('section-hidden');
+    }
+
+    // Create Quill editors for builtin fields (hero + about)
+    if (!heroMainTitleEditor) {
+      const heroEditors = createSectionEditors('#ce-hero-toolbar', [
+        { selector: '#ce-hero-main-title', content: hero.mainTitle },
+        { selector: '#ce-hero-title', content: hero.title },
+        { selector: '#ce-hero-subtitle', content: hero.subtitle },
+      ]);
+      heroMainTitleEditor = heroEditors[0];
+      heroTitleEditor = heroEditors[1];
+      heroSubtitleEditor = heroEditors[2];
+
+      const aboutEditors = createSectionEditors('#ce-about-toolbar', [
+        { selector: '#ce-about-title', content: aboutSection.title || '' },
+        { selector: '#ce-about-editor', content: aboutSection.body || '' },
+      ]);
+      aboutTitleEditor = aboutEditors[0];
+      aboutEditor = aboutEditors[1];
+    } else {
+      heroMainTitleEditor.root.innerHTML = hero.mainTitle || '';
+      heroTitleEditor.root.innerHTML = hero.title || '';
+      heroSubtitleEditor.root.innerHTML = hero.subtitle || '';
+      aboutTitleEditor.root.innerHTML = aboutSection.title || '';
+      aboutEditor.root.innerHTML = aboutSection.body || '';
+    }
+
+    // Build customPages map from sections (non-builtin)
+    currentCustomPages = {};
+    sections.forEach(s => {
+      if (builtinPages.has(s.id)) return;
+      currentCustomPages[s.id] = {
+        title: s.title || '',
+        body: s.body || '',
+        template: s.template || 'text',
+        ...(s.email !== undefined ? { email: s.email } : {}),
+        ...(s.socials ? { socials: s.socials } : {}),
+      };
+    });
+
+    renderCustomPageEditors(currentCustomPages);
+
+    // Set inline visibility toggles for dynamically created custom pages
+    sections.forEach(s => {
+      if (s.id === 'about') return; // already handled above
+      const toggle = document.getElementById('ce-vis-' + s.id);
+      if (toggle) {
+        toggle.checked = s.visible;
+        if (!s.visible) {
+          const block = document.getElementById('custom-block-' + s.id);
+          if (block) block.classList.add('section-hidden');
+        }
+      }
+    });
+  }
+
+  // ---- PAGE MANAGER ----
+  const builtinPages = new Set(['about']);  // Only 'about' is truly undeletable (hero+about are core)
+  const pageIcons = { about: '👤', blog: '📰', shop: '🛒', tubeqr: '▶️', contact: '📬', infra: '🖥️', social: '📱' };
+
+  const templateDefaults = {
+    text: {
+      title: '<p>New Section</p>',
+      body: '<p>Add your content here...</p>',
+    },
+    highlight: {
+      title: '<h1><span style="font-size: 56px;">Your Big Statement</span></h1>',
+      body: '<p>A supporting line beneath the headline.</p>',
+    },
+    split: {
+      title: '<p>Section Title</p>',
+      body: '<h3>Left Column</h3><p>Content for the left side.</p><hr><h3>Right Column</h3><p>Content for the right side.</p>',
+    },
+    cards: {
+      title: '<p>Features</p>',
+      body: '<h3>⚡ Card One</h3><p>Description of the first feature.</p><h3>🎯 Card Two</h3><p>Description of the second feature.</p><h3>🚀 Card Three</h3><p>Description of the third feature.</p>',
+    },
+    gallery: {
+      title: '<p>Gallery</p>',
+      body: '<p>Add images using the toolbar. Arrange your visual showcase here.</p>',
+    },
+    timeline: {
+      title: '<p>Timeline</p>',
+      body: '<h3>2024</h3><p>First milestone or event.</p><h3>2023</h3><p>Second milestone or event.</p><h3>2022</h3><p>Third milestone or event.</p>',
+    },
+    shop: {
+      title: '<p>Shop</p>',
+      body: '<p>Coming soon — check back later for products and merch.</p>',
+    },
+    contact: {
+      title: '<p>Get In Touch</p>',
+      body: '',
+      email: '',
+      socials: [],
+    },
+    blog: {
+      title: '',
+      body: '',
+    },
+    tubeqr: {
+      title: '',
+      body: '',
+    },
+    infra: {
+      title: '',
+      body: '',
+    },
+    social: {
+      title: '',
+      body: '',
+    },
+  };
+
+  let currentCustomPages = {};  // content.customPages
+
+  function renderPageManager(pages) {
+    const container = document.getElementById('page-manager');
+    container.innerHTML = `
+      <div class="page-row page-row--header">
+        <div class="page-row-left">
+          <span class="page-header-label">Section</span>
+        </div>
+        <div class="page-row-right">
+          <span class="page-header-col page-col-move">Order</span>
+          <span class="page-header-col page-col-vis">Visible</span>
+          <span class="page-header-col page-col-auth">Admin</span>
+          <span class="page-header-col page-col-del"></span>
+        </div>
+      </div>
+    ` + pages.map((p, i) => `
+      <div class="page-row${p.visible ? '' : ' page-hidden'}" data-page-id="${escapeHtml(p.id)}" data-page-template="${escapeHtml(p.template || '')}" data-page-authonly="${p.authOnly ? '1' : ''}" data-page-idx="${i}" draggable="true">
+        <div class="page-row-left">
+          <span class="page-drag-handle" title="Drag to reorder">⠿</span>
+          <span class="page-icon">${pageIcons[p.id] || '📄'}</span>
+          <span class="page-label">${escapeHtml(p.label)}</span>
+          ${p.template ? `<span class="page-template-badge">${escapeHtml(p.template)}</span>` : ''}
+        </div>
+        <div class="page-row-right">
+          <div class="page-col-move">
+            <button class="btn-icon" title="Move up" onclick="movePageUp(${i})"${i === 0 ? ' disabled' : ''}>▲</button>
+            <button class="btn-icon" title="Move down" onclick="movePageDown(${i})"${i === pages.length - 1 ? ' disabled' : ''}>▼</button>
+          </div>
+          <div class="page-col-vis">
+            <button class="btn-icon-toggle btn-eye${p.visible ? ' active' : ''}" title="${p.visible ? 'Visible — click to hide' : 'Hidden — click to show'}" onclick="togglePageVisibility(${i})">
+              ${p.visible
+                ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
+                : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'}
+            </button>
+          </div>
+          <div class="page-col-auth">
+            <button class="btn-icon-toggle btn-lock${p.authOnly ? ' active' : ''}" title="${p.authOnly ? 'Admin only — click to make public' : 'Public — click to restrict to admin'}" onclick="togglePageAuthOnly(${i})">
+              ${p.authOnly
+                ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'
+                : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>'}
+            </button>
+          </div>
+          <div class="page-col-del">
+            ${!builtinPages.has(p.id) ? `<button class="btn-icon btn-icon--danger" title="Delete page" onclick="deletePage('${escapeHtml(p.id)}')">🗑</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `).join('');
+
+    // Wire up drag-and-drop
+    initPageDrag(container, pages);
+
+    // Wire click-to-scroll on page labels
+    container.querySelectorAll('.page-row[data-page-id] .page-row-left').forEach(left => {
+      left.style.cursor = 'pointer';
+      left.addEventListener('click', (e) => {
+        if (e.target.closest('.page-drag-handle')) return;
+        const pageId = left.closest('.page-row').dataset.pageId;
+        // Custom editor block (gallery, timeline, etc.)
+        const customBlock = document.getElementById('custom-block-' + pageId);
+        if (customBlock) {
+          customBlock.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          customBlock.classList.add('highlight-flash');
+          setTimeout(() => customBlock.classList.remove('highlight-flash'), 1500);
+          return;
+        }
+        // Built-in section within content panel
+        const section = document.getElementById('ce-section-' + pageId);
+        if (section) {
+          section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          section.classList.add('highlight-flash');
+          setTimeout(() => section.classList.remove('highlight-flash'), 1500);
+          return;
+        }
+        // Separate panel (blog, tubeqr, etc.) — switch to that panel
+        const panel = document.getElementById('panel-' + pageId);
+        if (panel) {
+          document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+          panel.classList.add('active');
+          document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
+          const link = document.querySelector('.sidebar-link[data-panel="' + pageId + '"]');
+          if (link) link.classList.add('active');
+        }
+      });
+    });
+
+    // Sync inline content-block visibility toggles
+    pages.forEach(p => {
+      const toggle = document.getElementById('ce-vis-' + p.id);
+      if (toggle) toggle.checked = p.visible;
+      const block = document.getElementById('custom-block-' + p.id) || document.getElementById('ce-section-' + p.id);
+      if (block) block.classList.toggle('section-hidden', !p.visible);
+    });
+  }
+
+  function initPageDrag(container, pages) {
+    let dragIdx = null;
+    const rows = container.querySelectorAll('.page-row[data-page-id]');
+
+    rows.forEach(row => {
+      row.addEventListener('dragstart', (e) => {
+        dragIdx = parseInt(row.dataset.pageIdx);
+        row.classList.add('page-row--dragging');
+        e.dataTransfer.effectAllowed = 'move';
+      });
+
+      row.addEventListener('dragend', () => {
+        row.classList.remove('page-row--dragging');
+        container.querySelectorAll('.page-row--drag-over').forEach(r => r.classList.remove('page-row--drag-over'));
+        dragIdx = null;
+      });
+
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const targetIdx = parseInt(row.dataset.pageIdx);
+        if (targetIdx !== dragIdx) {
+          row.classList.add('page-row--drag-over');
+        }
+      });
+
+      row.addEventListener('dragleave', () => {
+        row.classList.remove('page-row--drag-over');
+      });
+
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        row.classList.remove('page-row--drag-over');
+        const targetIdx = parseInt(row.dataset.pageIdx);
+        if (dragIdx === null || dragIdx === targetIdx) return;
+
+        const currentPages = getPageData();
+        const [moved] = currentPages.splice(dragIdx, 1);
+        currentPages.splice(targetIdx, 0, moved);
+        renderPageManager(currentPages);
+      });
+    });
+  }
+
+  function getPageData() {
+    const rows = document.querySelectorAll('.page-row[data-page-id]');
+    return Array.from(rows).map(row => {
+      const data = {
+        id: row.dataset.pageId,
+        label: row.querySelector('.page-label').textContent,
+        visible: row.querySelector('.btn-eye') ? row.querySelector('.btn-eye').classList.contains('active') : true,
+        authOnly: row.querySelector('.btn-lock') ? row.querySelector('.btn-lock').classList.contains('active') : false,
+      };
+      if (row.dataset.pageTemplate) data.template = row.dataset.pageTemplate;
+      return data;
+    });
+  }
+
+  window.movePageUp = function(idx) {
+    const pages = getPageData();
+    if (idx <= 0) return;
+    [pages[idx - 1], pages[idx]] = [pages[idx], pages[idx - 1]];
+    renderPageManager(pages);
+  };
+
+  window.movePageDown = function(idx) {
+    const pages = getPageData();
+    if (idx >= pages.length - 1) return;
+    [pages[idx], pages[idx + 1]] = [pages[idx + 1], pages[idx]];
+    renderPageManager(pages);
+  };
+
+  window.togglePageVisibility = function(idx) {
+    const pages = getPageData();
+    pages[idx].visible = !pages[idx].visible;
+    renderPageManager(pages);
+    // Sync the inline content-block toggle
+    const page = pages[idx];
+    if (page) {
+      const inlineToggle = document.getElementById('ce-vis-' + page.id);
+      if (inlineToggle) inlineToggle.checked = page.visible;
+    }
+  };
+
+  window.togglePageAuthOnly = function(idx) {
+    const pages = getPageData();
+    pages[idx].authOnly = !pages[idx].authOnly;
+    renderPageManager(pages);
+  };
+
+  // Toggle section visibility from inline content-block switch
+  window.toggleSectionVisibility = function(id, visible) {
+    // Sync page manager checkbox
+    const row = document.querySelector(`.page-row[data-page-id="${id}"]`);
+    if (row) {
+      const cb = row.querySelector('input[type="checkbox"]');
+      if (cb) cb.checked = visible;
+      const pages = getPageData();
+      renderPageManager(pages);
+    }
+    // Dim the content block when hidden
+    const block = document.getElementById('custom-block-' + id) || document.getElementById('ce-section-' + id);
+    if (block) {
+      block.classList.toggle('section-hidden', !visible);
+    }
+  };
+
+  window.deletePage = function(id) {
+    if (builtinPages.has(id)) return;
+    if (!confirm('Delete this page? This cannot be undone.')) return;
+    // Remove from page manager
+    const pages = getPageData().filter(p => p.id !== id);
+    renderPageManager(pages);
+    // Remove editor block
+    const editorBlock = document.getElementById('custom-block-' + id);
+    if (editorBlock) editorBlock.remove();
+    // Remove from customEditors
+    delete customEditors[id];
+    delete currentCustomPages[id];
+  };
+
+  // ---- TEMPLATE MODAL ----
+  document.getElementById('add-page-btn').addEventListener('click', () => {
+    document.getElementById('new-page-name').value = '';
+    document.getElementById('template-modal').classList.remove('hidden');
+    document.querySelectorAll('.template-card').forEach(c => c.classList.remove('selected'));
+  });
+
+  document.getElementById('template-modal-close').addEventListener('click', () => {
+    document.getElementById('template-modal').classList.add('hidden');
+  });
+
+  document.getElementById('template-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'template-modal') {
+      document.getElementById('template-modal').classList.add('hidden');
+    }
+  });
+
+  document.querySelectorAll('.template-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const template = card.dataset.template;
+      const builtinId = card.dataset.builtinId; // e.g. 'blog', 'tubeqr', 'infra', 'social'
+      const builtinTemplates = new Set(['blog', 'tubeqr', 'infra', 'social']);
+
+      let id, name;
+      if (builtinId) {
+        // Builtin section — use fixed ID and label
+        id = builtinId;
+        name = card.querySelector('.template-name').textContent;
+        // Check if already exists
+        const pages = getPageData();
+        if (pages.find(p => p.id === id)) {
+          alert(`"${name}" section already exists. Remove it first if you want to re-add it.`);
+          return;
+        }
+      } else {
+        name = document.getElementById('new-page-name').value.trim();
+        if (!name) {
+          document.getElementById('new-page-name').focus();
+          document.getElementById('new-page-name').style.borderColor = '#ff4444';
+          setTimeout(() => document.getElementById('new-page-name').style.borderColor = '', 1500);
+          return;
+        }
+        id = 'page-' + Date.now();
+      }
+
+      const defaults = templateDefaults[template] || templateDefaults.text;
+
+      // Add to page manager
+      const pages = getPageData();
+      const newPage = { id, label: name, visible: true, template };
+      // Builtin sections default to authOnly
+      if (builtinTemplates.has(template)) newPage.authOnly = true;
+      pages.push(newPage);
+      renderPageManager(pages);
+
+      // Store custom page content (only for non-builtin templates)
+      if (!builtinId) {
+        currentCustomPages[id] = {
+          title: defaults.title,
+          body: defaults.body,
+          template: template,
+        };
+        // Create editor block
+        createCustomPageEditor(id, name, template, currentCustomPages[id]);
+      }
+
+      // Close modal and scroll to new entry
+      document.getElementById('template-modal').classList.add('hidden');
+      setTimeout(() => {
+        const block = document.getElementById('custom-block-' + id);
+        if (block) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 100);
+    });
+  });
+
+  // ---- CUSTOM PAGE EDITORS ----
+  function parseTimelineItems(html) {
+    const temp = document.createElement('div');
+    temp.innerHTML = html || '';
+    const items = [];
+    const headings = temp.querySelectorAll('h3');
+    headings.forEach(h3 => {
+      const year = h3.textContent.trim();
+      let desc = '';
+      let el = h3.nextElementSibling;
+      while (el && el.tagName !== 'H3') {
+        desc += el.outerHTML;
+        el = el.nextElementSibling;
+      }
+      items.push({ year, desc });
+    });
+    if (items.length === 0) items.push({ year: '', desc: '' });
+    return items;
+  }
+
+  function renderTimelineEditor(containerId, items) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    items.forEach((item, i) => {
+      container.insertAdjacentHTML('beforeend', `
+        <div class="timeline-item-row" data-idx="${i}">
+          <div class="timeline-item-fields">
+            <input type="text" class="input timeline-year" value="${escapeHtml(item.year)}" placeholder="Year / Date" />
+            <textarea class="input timeline-desc" rows="2" placeholder="Description">${escapeHtml(item.desc.replace(/<[^>]*>/g, ''))}</textarea>
+          </div>
+          <button class="btn btn-danger btn-sm" onclick="removeTimelineItem('${containerId}', ${i})">✕</button>
+        </div>
+      `);
+    });
+  }
+
+  window.removeTimelineItem = function(containerId, idx) {
+    const container = document.getElementById(containerId);
+    const rows = container.querySelectorAll('.timeline-item-row');
+    if (rows.length <= 1) return; // keep at least one
+    rows[idx].remove();
+  };
+
+  window.addTimelineItem = function(containerId) {
+    const container = document.getElementById(containerId);
+    const idx = container.querySelectorAll('.timeline-item-row').length;
+    container.insertAdjacentHTML('beforeend', `
+      <div class="timeline-item-row" data-idx="${idx}">
+        <div class="timeline-item-fields">
+          <input type="text" class="input timeline-year" value="" placeholder="Year / Date" />
+          <textarea class="input timeline-desc" rows="2" placeholder="Description"></textarea>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="removeTimelineItem('${containerId}', ${idx})">✕</button>
+      </div>
+    `);
+  };
+
+  function getTimelineBodyHTML(containerId) {
+    const container = document.getElementById(containerId);
+    const rows = container.querySelectorAll('.timeline-item-row');
+    let html = '';
+    rows.forEach(row => {
+      const year = row.querySelector('.timeline-year').value.trim();
+      const desc = row.querySelector('.timeline-desc').value.trim();
+      if (year || desc) {
+        html += `<h3>${escapeHtml(year)}</h3><p>${escapeHtml(desc)}</p>`;
+      }
+    });
+    return html;
+  }
+
+  // ---- GALLERY EDITOR ----
+  function parseGalleryItems(html) {
+    const temp = document.createElement('div');
+    temp.innerHTML = html || '';
+    const items = [];
+    temp.querySelectorAll('img, video').forEach(el => {
+      items.push({
+        type: el.tagName === 'VIDEO' ? 'video' : 'image',
+        src: el.src || el.querySelector('source')?.src || '',
+        caption: el.alt || el.title || '',
+      });
+    });
+    return items;
+  }
+
+  function renderGalleryEditor(containerId, items) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    items.forEach((item, i) => {
+      const preview = item.type === 'video'
+        ? `<video src="${escapeHtml(item.src)}" class="gallery-item-preview" muted></video>`
+        : `<img src="${escapeHtml(item.src)}" class="gallery-item-preview" alt="" />`;
+      container.insertAdjacentHTML('beforeend', `
+        <div class="gallery-item-row" data-idx="${i}">
+          <div class="gallery-item-thumb">${item.src ? preview : '<div class="gallery-item-placeholder">+</div>'}</div>
+          <div class="gallery-item-fields">
+            <input type="text" class="input gallery-caption" value="${escapeHtml(item.caption)}" placeholder="Caption (optional)" />
+            <input type="hidden" class="gallery-src" value="${escapeHtml(item.src)}" />
+            <input type="hidden" class="gallery-type" value="${escapeHtml(item.type)}" />
+            <label class="btn btn-secondary btn-sm gallery-upload-btn">
+              Upload
+              <input type="file" accept="image/*,video/*" style="display:none" onchange="handleGalleryUpload('${containerId}', ${i}, this)" />
+            </label>
+          </div>
+          <button class="btn btn-danger btn-sm" onclick="removeGalleryItem('${containerId}', ${i})">✕</button>
+        </div>
+      `);
+    });
+  }
+
+  window.removeGalleryItem = function(containerId, idx) {
+    const container = document.getElementById(containerId);
+    const rows = container.querySelectorAll('.gallery-item-row');
+    if (rows[idx]) rows[idx].remove();
+  };
+
+  window.addGalleryItem = function(containerId) {
+    const container = document.getElementById(containerId);
+    const idx = container.querySelectorAll('.gallery-item-row').length;
+    container.insertAdjacentHTML('beforeend', `
+      <div class="gallery-item-row" data-idx="${idx}">
+        <div class="gallery-item-thumb"><div class="gallery-item-placeholder">+</div></div>
+        <div class="gallery-item-fields">
+          <input type="text" class="input gallery-caption" value="" placeholder="Caption (optional)" />
+          <input type="hidden" class="gallery-src" value="" />
+          <input type="hidden" class="gallery-type" value="image" />
+          <label class="btn btn-secondary btn-sm gallery-upload-btn">
+            Upload
+            <input type="file" accept="image/*,video/*" style="display:none" onchange="handleGalleryUpload('${containerId}', ${idx}, this)" />
+          </label>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="removeGalleryItem('${containerId}', ${idx})">✕</button>
+      </div>
+    `);
+  };
+
+  window.handleGalleryUpload = async function(containerId, idx, input) {
+    const file = input.files[0];
+    if (!file) return;
+    const row = input.closest('.gallery-item-row');
+    const reader = new FileReader();
+    reader.onload = async function(e) {
+      const dataUrl = e.target.result;
+      const res = await fetch('/api/admin/upload', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ data: dataUrl, filename: file.name }),
+      });
+      if (res.ok) {
+        const { url } = await res.json();
+        const isVideo = file.type.startsWith('video/');
+        row.querySelector('.gallery-src').value = url;
+        row.querySelector('.gallery-type').value = isVideo ? 'video' : 'image';
+        const thumb = row.querySelector('.gallery-item-thumb');
+        if (isVideo) {
+          thumb.innerHTML = `<video src="${url}" class="gallery-item-preview" muted></video>`;
+        } else {
+          thumb.innerHTML = `<img src="${url}" class="gallery-item-preview" alt="" />`;
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  function getGalleryBodyHTML(containerId) {
+    const container = document.getElementById(containerId);
+    const rows = container.querySelectorAll('.gallery-item-row');
+    let html = '';
+    rows.forEach(row => {
+      const src = row.querySelector('.gallery-src').value.trim();
+      const type = row.querySelector('.gallery-type').value;
+      const caption = row.querySelector('.gallery-caption').value.trim();
+      if (!src) return;
+      if (type === 'video') {
+        html += `<video src="${escapeHtml(src)}" title="${escapeHtml(caption)}" playsinline muted loop></video>`;
+      } else {
+        html += `<img src="${escapeHtml(src)}" alt="${escapeHtml(caption)}" />`;
+      }
+    });
+    return html;
+  }
+
+  // ---- SPLIT EDITOR ----
+  function parseSplitColumns(html) {
+    const temp = document.createElement('div');
+    temp.innerHTML = html || '';
+    const hr = temp.querySelector('hr');
+    let left = '', right = '';
+    if (hr) {
+      const before = [];
+      const after = [];
+      let beforeHr = true;
+      temp.childNodes.forEach(node => {
+        if (node === hr) { beforeHr = false; return; }
+        const outerHTML = node.outerHTML || node.textContent;
+        if (beforeHr) before.push(outerHTML);
+        else after.push(outerHTML);
+      });
+      left = before.join('');
+      right = after.join('');
+    } else {
+      left = html || '';
+    }
+    return { left, right };
+  }
+
+  function getSplitBodyHTML(id) {
+    const leftEditor = customEditors[id]._splitLeft;
+    const rightEditor = customEditors[id]._splitRight;
+    const leftHTML = leftEditor.root.innerHTML;
+    const rightHTML = rightEditor.root.innerHTML;
+    return leftHTML + '<hr>' + rightHTML;
+  }
+
+  function createCustomPageEditor(id, label, template, data) {
+    const container = document.getElementById('custom-page-editors');
+    const block = document.createElement('div');
+    block.className = 'content-block';
+    block.id = 'custom-block-' + id;
+
+    const isTimeline = template === 'timeline';
+    const isGallery = template === 'gallery';
+    const isSplit = template === 'split';
+    const isShop = template === 'shop';
+    const isContact = template === 'contact';
+    const timelineContainerId = 'ce-timeline-items-' + id;
+    const galleryContainerId = 'ce-gallery-items-' + id;
+
+    let bodyHTML = '';
+    if (isTimeline) {
+      bodyHTML = `
+      <div class="form-group">
+        <label>Timeline Items</label>
+        <div id="${timelineContainerId}" class="timeline-items-editor"></div>
+        <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="addTimelineItem('${timelineContainerId}')">+ Add Item</button>
+      </div>`;
+    } else if (isGallery) {
+      bodyHTML = `
+      <div class="form-group">
+        <label>Gallery Items <small>(images & videos)</small></label>
+        <div id="${galleryContainerId}" class="gallery-items-editor"></div>
+        <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="addGalleryItem('${galleryContainerId}')">+ Add Media</button>
+      </div>`;
+    } else if (isSplit) {
+      bodyHTML = `
+      <div class="form-group split-editor-group">
+        <div class="split-col-editor">
+          <label>Left Column</label>
+          <div id="ce-split-left-${id}"></div>
+        </div>
+        <div class="split-col-editor">
+          <label>Right Column</label>
+          <div id="ce-split-right-${id}"></div>
+        </div>
+      </div>`;
+    } else if (isShop) {
+      bodyHTML = `
+      <div class="form-group">
+        <label>Shop Message</label>
+        <div id="ce-custom-body-${id}"></div>
+      </div>`;
+    } else if (isContact) {
+      bodyHTML = `
+      <div class="form-group">
+        <label>Email Address</label>
+        <input type="email" id="ce-contact-email-${id}" class="input" value="${escapeHtml(data.email || '')}" />
+      </div>
+      <div class="form-group">
+        <label>Social Links</label>
+        <div id="ce-contact-socials-${id}"></div>
+        <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="addContactSocial('${id}')">+ Add Social Link</button>
+      </div>`;
+    } else {
+      bodyHTML = `
+      <div class="form-group">
+        <label>Content</label>
+        <div id="ce-custom-body-${id}"></div>
+      </div>`;
+    }
+
+    block.innerHTML = `
+      <div class="custom-block-header">
+        <h3>${pageIcons[id] || '📄'} ${escapeHtml(label)}</h3>
+        <div class="custom-block-header-right">
+          <label class="toggle-switch toggle-inline" title="Toggle visibility">
+            <input type="checkbox" id="ce-vis-${escapeHtml(id)}" checked onchange="toggleSectionVisibility('${escapeHtml(id)}', this.checked)" />
+            <span class="toggle-slider"></span>
+          </label>
+          <span class="page-template-badge">${escapeHtml(template)}</span>
+        </div>
+      </div>
+      <div id="ce-custom-toolbar-${id}" class="section-toolbar"></div>
+      <div class="form-group">
+        <label>Section Label <small>(shown as nav label)</small></label>
+        <input type="text" class="input custom-page-label" value="${escapeHtml(label)}" data-page-id="${escapeHtml(id)}" />
+      </div>
+      <div class="form-group">
+        <label>Title</label>
+        <div id="ce-custom-title-${id}" class="editor-title"></div>
+      </div>
+      ${bodyHTML}
+    `;
+    container.appendChild(block);
+
+    // Create Quill editors with shared section toolbar
+    const editorConfigs = [{ selector: '#ce-custom-title-' + id, content: data.title || '' }];
+    let bodyIdx = -1;
+    let splitLeftIdx = -1, splitRightIdx = -1;
+
+    if (isTimeline) {
+      // timeline has no body editor
+    } else if (isGallery) {
+      // gallery has no body editor
+    } else if (isSplit) {
+      splitLeftIdx = editorConfigs.length;
+      editorConfigs.push({ selector: '#ce-split-left-' + id, content: parseSplitColumns(data.body).left });
+      splitRightIdx = editorConfigs.length;
+      editorConfigs.push({ selector: '#ce-split-right-' + id, content: parseSplitColumns(data.body).right });
+    } else if (isShop || isContact) {
+      if (isShop) {
+        bodyIdx = editorConfigs.length;
+        editorConfigs.push({ selector: '#ce-custom-body-' + id, content: data.body || '' });
+      }
+    } else {
+      bodyIdx = editorConfigs.length;
+      editorConfigs.push({ selector: '#ce-custom-body-' + id, content: data.body || '' });
+    }
+
+    const sectionEditors = createSectionEditors('#ce-custom-toolbar-' + id, editorConfigs);
+    const titleEditor = sectionEditors[0];
+
+    if (isTimeline) {
+      const items = parseTimelineItems(data.body);
+      renderTimelineEditor(timelineContainerId, items);
+      customEditors[id] = { title: titleEditor, body: null, timeline: timelineContainerId };
+    } else if (isGallery) {
+      const items = parseGalleryItems(data.body);
+      if (items.length === 0) items.push({ type: 'image', src: '', caption: '' });
+      renderGalleryEditor(galleryContainerId, items);
+      customEditors[id] = { title: titleEditor, body: null, gallery: galleryContainerId };
+    } else if (isSplit) {
+      customEditors[id] = { title: titleEditor, body: null, _splitLeft: sectionEditors[splitLeftIdx], _splitRight: sectionEditors[splitRightIdx], split: true };
+    } else if (isShop) {
+      customEditors[id] = { title: titleEditor, body: sectionEditors[bodyIdx], templateType: 'shop' };
+    } else if (isContact) {
+      const socials = data.socials || [];
+      renderContactSocials(id, socials);
+      customEditors[id] = { title: titleEditor, body: null, templateType: 'contact' };
+    } else {
+      customEditors[id] = { title: titleEditor, body: sectionEditors[bodyIdx] };
+    }
+
+    // Sync label changes back to page manager
+    block.querySelector('.custom-page-label').addEventListener('input', (e) => {
+      const pages = getPageData();
+      const page = pages.find(p => p.id === id);
+      if (page) {
+        page.label = e.target.value.trim() || label;
+        renderPageManager(pages);
+      }
+    });
+  }
+
+  function renderCustomPageEditors(customPages) {
+    const container = document.getElementById('custom-page-editors');
+    container.innerHTML = '';
+    // Clear old editors
+    Object.keys(customEditors).forEach(k => delete customEditors[k]);
+
+    const pages = getPageData();
+    pages.forEach(page => {
+      if (builtinPages.has(page.id)) return;
+      const data = customPages[page.id];
+      if (!data) return;
+      createCustomPageEditor(page.id, page.label, page.template || data.template || 'text', data);
+    });
+  }
+
+  // Contact template socials editor
+  function renderContactSocials(pageId, socials) {
+    const container = document.getElementById('ce-contact-socials-' + pageId);
+    if (!container) return;
+    container.innerHTML = socials.map((s, i) => `
+      <div class="social-row" data-contact-page="${escapeHtml(pageId)}">
+        <input type="text" value="${escapeHtml(s.name || '')}" placeholder="Name" data-field="name" />
+        <input type="text" value="${escapeHtml(s.url || '')}" placeholder="URL" data-field="url" />
+        <button class="btn btn-danger" onclick="this.parentElement.remove()">✕</button>
+      </div>
+    `).join('');
+  }
+
+  window.addContactSocial = function(pageId) {
+    const container = document.getElementById('ce-contact-socials-' + pageId);
+    if (!container) return;
+    container.insertAdjacentHTML('beforeend', `
+      <div class="social-row" data-contact-page="${escapeHtml(pageId)}">
+        <input type="text" value="" placeholder="Name" data-field="name" />
+        <input type="text" value="" placeholder="URL" data-field="url" />
+        <button class="btn btn-danger" onclick="this.parentElement.remove()">✕</button>
+      </div>
+    `);
+  };
+
+  function getContactData(pageId) {
+    const email = document.getElementById('ce-contact-email-' + pageId);
+    const rows = document.querySelectorAll('.social-row[data-contact-page="' + pageId + '"]');
+    const socials = [];
+    rows.forEach(row => {
+      const name = row.querySelector('[data-field="name"]').value.trim();
+      const url = row.querySelector('[data-field="url"]').value.trim();
+      if (name || url) socials.push({ name, url });
+    });
+    return { email: email ? email.value : '', socials };
+  }
+
+  document.getElementById('save-content-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('content-status');
+
+    // Build sections array from page manager + editors
+    const pages = getPageData();
+    const aboutSection = pages.find(p => p.id === 'about');
+    const sections = pages.map((page, i) => {
+      const section = {
+        id: page.id,
+        label: page.label,
+        visible: page.visible,
+        authOnly: page.authOnly || false,
+        sortOrder: i,
+        template: page.template || (builtinPages.has(page.id) ? 'builtin' : 'text'),
+        title: '',
+        body: '',
+      };
+
+      if (page.id === 'about') {
+        section.title = aboutTitleEditor.root.innerHTML;
+        section.body = aboutEditor.root.innerHTML;
+      } else if (builtinPages.has(page.id)) {
+        // blog, tubeqr — no editable content here
+      } else {
+        // Custom pages
+        const editors = customEditors[page.id];
+        if (editors) {
+          section.title = editors.title.root.innerHTML;
+          if (editors.timeline) {
+            section.body = getTimelineBodyHTML(editors.timeline);
+          } else if (editors.gallery) {
+            section.body = getGalleryBodyHTML(editors.gallery);
+          } else if (editors.split) {
+            section.body = getSplitBodyHTML(page.id);
+          } else if (editors.templateType === 'contact') {
+            section.body = '';
+            const contactInfo = getContactData(page.id);
+            section.email = contactInfo.email;
+            section.socials = contactInfo.socials;
+          } else if (editors.body) {
+            section.body = editors.body.root.innerHTML;
+          }
+        } else if (currentCustomPages[page.id]) {
+          section.title = currentCustomPages[page.id].title || '';
+          section.body = currentCustomPages[page.id].body || '';
+          if (currentCustomPages[page.id].email !== undefined) section.email = currentCustomPages[page.id].email;
+          if (currentCustomPages[page.id].socials) section.socials = currentCustomPages[page.id].socials;
+        }
+      }
+
+      return section;
+    });
+
+    const content = {
+      hero: {
+        mainTitle: heroMainTitleEditor.root.innerHTML,
+        title: heroTitleEditor.root.innerHTML,
+        subtitle: heroSubtitleEditor.root.innerHTML,
+      },
+      sections,
+    };
+
+    const saveBtn = document.getElementById('save-content-btn');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+
+    const res = await fetch('/api/admin/content', {
+      method: 'PUT',
+      headers: headers(),
+      body: JSON.stringify(content),
+    });
+
+    if (res.ok) {
+      statusEl.textContent = '✓ Saved';
+      statusEl.className = 'status-msg success';
+      saveBtn.textContent = '✓ Saved!';
+      saveBtn.classList.add('btn-saved');
+    } else {
+      statusEl.textContent = '✕ Failed to save';
+      statusEl.className = 'status-msg error';
+      saveBtn.textContent = '✕ Error';
+    }
+    setTimeout(() => {
+      statusEl.textContent = '';
+      saveBtn.textContent = '💾 Save All Content';
+      saveBtn.disabled = false;
+      saveBtn.classList.remove('btn-saved');
+    }, 2500);
+  });
+
+  // ---- BLOG POSTS ----
+  async function loadPosts() {
+    const posts = await (await fetch('/api/admin/posts', { headers: headers() })).json();
+    const container = document.getElementById('posts-list');
+    if (!posts.length) {
+      container.innerHTML = '<p style="color: var(--muted)">No posts yet. Create your first one!</p>';
+      return;
+    }
+    container.innerHTML = posts.map(post => `
+      <div class="post-item" data-id="${post.id}">
+        <div class="post-item-info">
+          <h4>${escapeHtml(post.title)}</h4>
+          <span>${post.date}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="post-item-status ${post.published ? 'published' : 'draft'}">${post.published ? 'Published' : 'Draft'}</span>
+          <div class="post-item-actions">
+            <button class="btn btn-secondary" onclick="togglePublish('${post.id}')">${post.published ? 'Unpublish' : 'Publish'}</button>
+            <button class="btn btn-secondary" onclick="editPost('${post.id}')">Edit</button>
+            <button class="btn btn-danger" onclick="deletePost('${post.id}')">Delete</button>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  // ---- BLOG POST QUILL TOOLBAR (full WYSIWYG) ----
+  const postToolbar = {
+    container: [
+      [{ font: fontList }],
+      [{ size: SizeStyle.whitelist }],
+      [{ header: [1, 2, 3, 4, false] }],
+      ['bold', 'italic', 'underline', 'strike'],
+      [{ color: [] }, { background: [] }],
+      ['gradient'],
+      [{ align: [] }],
+      [{ list: 'ordered' }, { list: 'bullet' }],
+      ['blockquote', 'code-block'],
+      ['link', 'image', 'video'],
+      ['clean'],
+    ],
+    handlers: {
+      gradient: function() {
+        const range = this.quill.getSelection();
+        if (!range) return;
+        const format = this.quill.getFormat(range);
+        this.quill.format('gradient', !format.gradient);
+      },
+      image: function() {
+        const input = document.createElement('input');
+        input.setAttribute('type', 'file');
+        input.setAttribute('accept', 'image/*');
+        input.click();
+        input.onchange = async () => {
+          const file = input.files[0];
+          if (!file) return;
+          const url = await uploadFile(file);
+          if (url) {
+            const range = this.quill.getSelection(true);
+            this.quill.insertEmbed(range.index, 'image', url);
+            this.quill.setSelection(range.index + 1);
+          }
+        };
+      },
+      video: function() {
+        const input = document.createElement('input');
+        input.setAttribute('type', 'file');
+        input.setAttribute('accept', 'video/*');
+        input.click();
+        input.onchange = async () => {
+          const file = input.files[0];
+          if (!file) return;
+          const url = await uploadFile(file);
+          if (url) {
+            const range = this.quill.getSelection(true);
+            this.quill.insertEmbed(range.index, 'blogVideo', url);
+            this.quill.setSelection(range.index + 1);
+          }
+        };
+      },
+    },
+  };
+
+  // ---- FILE UPLOAD HELPER ----
+  async function uploadFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await fetch('/api/admin/upload', {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify({ data: reader.result, filename: file.name }),
+          });
+          if (res.ok) {
+            const result = await res.json();
+            resolve(result.url);
+          } else {
+            const err = await res.json();
+            alert('Upload failed: ' + (err.error || 'Unknown error'));
+            resolve(null);
+          }
+        } catch {
+          alert('Upload failed — network error');
+          resolve(null);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ---- CUSTOM VIDEO BLOT (renders <video> tag instead of iframe) ----
+  const BlockEmbed = Quill.import('blots/block/embed');
+  class BlogVideoBlot extends BlockEmbed {
+    static create(url) {
+      const node = super.create();
+      node.setAttribute('src', url);
+      node.setAttribute('controls', true);
+      node.setAttribute('preload', 'metadata');
+      node.style.maxWidth = '100%';
+      node.style.borderRadius = '12px';
+      node.style.marginTop = '16px';
+      node.style.marginBottom = '16px';
+      return node;
+    }
+    static value(node) {
+      return node.getAttribute('src');
+    }
+  }
+  BlogVideoBlot.blotName = 'blogVideo';
+  BlogVideoBlot.tagName = 'video';
+  Quill.register(BlogVideoBlot);
+
+  function createPostEditor(selector) {
+    const editor = new Quill(selector, {
+      theme: 'snow',
+      modules: { toolbar: postToolbar },
+    });
+    // Style the gradient button
+    const toolbar = editor.getModule('toolbar');
+    const btn = toolbar.container.querySelector('.ql-gradient');
+    if (btn) {
+      btn.innerHTML = '<svg viewBox="0 0 18 18"><defs><linearGradient id="gg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6c63ff"/><stop offset="100%" stop-color="#00d4aa"/></linearGradient></defs><text x="2" y="14" font-size="14" font-weight="bold" fill="url(#gg2)">G</text></svg>';
+      btn.title = 'Gradient text';
+    }
+    return editor;
+  }
+
+  document.getElementById('new-post-btn').addEventListener('click', () => {
+    document.getElementById('pe-id').value = '';
+    document.getElementById('pe-title').value = '';
+    document.getElementById('pe-excerpt').value = '';
+    document.getElementById('pe-linkedin').value = '';
+    document.getElementById('pe-published').checked = false;
+    document.getElementById('post-editor-title').textContent = 'New Post';
+    if (!postEditor) {
+      postEditor = createPostEditor('#pe-content-editor');
+    }
+    postEditor.root.innerHTML = '';
+    document.getElementById('post-editor').classList.remove('hidden');
+  });
+
+  window.editPost = async function(id) {
+    const posts = await (await fetch('/api/admin/posts', { headers: headers() })).json();
+    const post = posts.find(p => p.id === id);
+    if (!post) return;
+
+    document.getElementById('pe-id').value = post.id;
+    document.getElementById('pe-title').value = post.title;
+    document.getElementById('pe-excerpt').value = post.excerpt;
+    document.getElementById('pe-linkedin').value = post.linkedInUrl || '';
+    document.getElementById('pe-published').checked = post.published;
+    document.getElementById('post-editor-title').textContent = 'Edit Post';
+
+    if (!postEditor) {
+      postEditor = createPostEditor('#pe-content-editor');
+    }
+    postEditor.root.innerHTML = post.content;
+    document.getElementById('post-editor').classList.remove('hidden');
+    document.getElementById('post-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  window.deletePost = async function(id) {
+    if (!confirm('Delete this post?')) return;
+    await fetch(`/api/admin/posts/${id}`, { method: 'DELETE', headers: headers() });
+    loadPosts();
+    loadDashboard();
+  };
+
+  window.togglePublish = async function(id) {
+    const posts = await (await fetch('/api/admin/posts', { headers: headers() })).json();
+    const post = posts.find(p => p.id === id);
+    if (!post) return;
+    await fetch(`/api/admin/posts/${id}`, {
+      method: 'PUT',
+      headers: headers(),
+      body: JSON.stringify({ ...post, published: !post.published }),
+    });
+    loadPosts();
+    loadDashboard();
+  };
+
+  document.getElementById('pe-cancel').addEventListener('click', () => {
+    document.getElementById('post-editor').classList.add('hidden');
+  });
+
+  document.getElementById('pe-save').addEventListener('click', async () => {
+    const id = document.getElementById('pe-id').value;
+    const data = {
+      title: document.getElementById('pe-title').value,
+      excerpt: document.getElementById('pe-excerpt').value,
+      linkedInUrl: document.getElementById('pe-linkedin').value,
+      content: postEditor.root.innerHTML,
+      published: document.getElementById('pe-published').checked,
+    };
+
+    const shareLinkedIn = document.getElementById('pe-share-linkedin').checked;
+    const shareInstagram = document.getElementById('pe-share-instagram').checked;
+
+    const statusEl = document.getElementById('post-status');
+    const url = id ? `/api/admin/posts/${id}` : '/api/admin/posts';
+    const method = id ? 'PUT' : 'POST';
+
+    const res = await fetch(url, { method, headers: headers(), body: JSON.stringify(data) });
+    if (res.ok) {
+      statusEl.textContent = '✓ Post saved';
+      statusEl.className = 'status-msg success';
+
+      // Cross-post to social platforms
+      const platforms = [];
+      if (shareLinkedIn) platforms.push('linkedin');
+      if (shareInstagram) platforms.push('instagram');
+      if (platforms.length > 0) {
+        const socialText = data.title + (data.excerpt ? '\n\n' + data.excerpt : '');
+        try {
+          const socialRes = await fetch('/social/api/posts', {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify({ content: socialText, platforms }),
+          });
+          const socialPost = await socialRes.json();
+          if (socialPost.id) {
+            await fetch(`/social/api/posts/${socialPost.id}/publish-now`, { method: 'POST', headers: headers() });
+            statusEl.textContent = '✓ Post saved & shared to ' + platforms.join(', ');
+          }
+        } catch (e) {
+          statusEl.textContent = '✓ Post saved (social share failed)';
+        }
+      }
+
+      document.getElementById('post-editor').classList.add('hidden');
+      loadPosts();
+      loadDashboard();
+    } else {
+      statusEl.textContent = '✕ Failed to save';
+      statusEl.className = 'status-msg error';
+    }
+    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+  });
+
+  // ---- SETTINGS ----
+  async function loadSettings() {
+    const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
+    document.getElementById('set-sitename').value = settings.siteName || '';
+    document.getElementById('set-tagline').value = settings.siteTagline || '';
+    document.getElementById('set-accent').value = settings.accentColor || '#6c63ff';
+    document.getElementById('set-theme').value = settings.theme || 'dark';
+    document.getElementById('set-ga-id').value = settings.gaId || '';
+
+    // Feature defaults
+    const defaults = settings.defaults || { jellyfish: true, bubbles: false, theme: 'dark', music: 'off' };
+    document.getElementById('set-default-jellyfish').value = defaults.jellyfish ? 'on' : 'off';
+    document.getElementById('set-default-bubbles').value = defaults.bubbles ? 'on' : 'off';
+    document.getElementById('set-default-snowflakes').value = defaults.snowflakes ? 'on' : 'off';
+    document.getElementById('set-default-theme').value = defaults.theme || 'auto';
+
+    // Music: backward compat — boolean true → 'random', false → 'off'
+    let musicVal = defaults.music;
+    if (musicVal === true) musicVal = 'random';
+    else if (musicVal === false) musicVal = 'off';
+    const musicSelect = document.getElementById('set-default-music');
+    const songGroup = document.getElementById('music-song-group');
+    const songSelect = document.getElementById('set-default-music-song');
+    // Populate song list
+    try {
+      const songs = await (await fetch('/api/songs')).json();
+      songSelect.innerHTML = songs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+    } catch(e) { songSelect.innerHTML = ''; }
+    if (musicVal === 'off' || musicVal === 'random') {
+      musicSelect.value = musicVal;
+      songGroup.style.display = 'none';
+    } else {
+      // specific song
+      musicSelect.value = 'specific';
+      songSelect.value = musicVal;
+      songGroup.style.display = 'block';
+    }
+    musicSelect.addEventListener('change', () => {
+      songGroup.style.display = musicSelect.value === 'specific' ? 'block' : 'none';
+    });
+
+    // Load available models for dropdowns
+    try {
+      const models = await (await fetch('/api/models', { headers: headers() })).json();
+      const mainSelect = document.getElementById('set-main-model');
+      const spineSelect = document.getElementById('set-spine-model');
+      const noneOption = '<option value="">(none — use procedural)</option>';
+      mainSelect.innerHTML = noneOption + models.map(m =>
+        `<option value="${escapeHtml(m)}" ${m === settings.mainModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
+      ).join('');
+      spineSelect.innerHTML = noneOption + models.map(m =>
+        `<option value="${escapeHtml(m)}" ${m === settings.spineModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
+      ).join('');
+
+      // Glowing eyes toggle
+      document.getElementById('set-glowing-eyes').checked = settings.glowingEyes !== false;
+
+    } catch (e) { /* models not available */ }
+
+    // Load textures
+    try {
+      const textures = await (await fetch('/api/textures', { headers: headers() })).json();
+      const texSelect = document.getElementById('set-model-texture');
+      const noneTexOpt = '<option value="">(none — use default fur shader)</option>';
+      texSelect.innerHTML = noneTexOpt + textures.map(t =>
+        `<option value="${escapeHtml(t)}" ${t === settings.modelTexture ? 'selected' : ''}>${escapeHtml(t)}</option>`
+      ).join('');
+
+      // Show preview when a texture is selected
+      const previewGroup = document.getElementById('texture-preview-group');
+      const previewImg = document.getElementById('texture-preview');
+      function updateTexturePreview() {
+        const val = texSelect.value;
+        if (val) {
+          previewImg.src = '/model-texture/' + encodeURIComponent(val);
+          previewGroup.style.display = 'block';
+        } else {
+          previewGroup.style.display = 'none';
+        }
+      }
+      texSelect.addEventListener('change', updateTexturePreview);
+      updateTexturePreview();
+    } catch (e) { /* textures not available */ }
+
+    // 3D Model preview
+    setupModelPreview();
+  }
+
+  // ---- 3D MODEL PREVIEW (inline Three.js) ----
+  let modelPreviewRenderer, modelPreviewScene, modelPreviewCamera, modelPreviewAnimId;
+  let modelPreviewModel, previewThreeLoaded = false;
+
+  function setupModelPreview() {
+    const mainSelect = document.getElementById('set-main-model');
+    mainSelect.addEventListener('change', () => updateModelPreview(mainSelect.value));
+    updateModelPreview(mainSelect.value);
+  }
+
+  function loadPreviewDeps() {
+    if (previewThreeLoaded) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      // Use inline module with explicit CDN URLs (no importmap needed)
+      const s2 = document.createElement('script');
+      s2.type = 'module';
+      s2.textContent = `
+        import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+        import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+        window.__adminTHREE = THREE;
+        window.__adminGLTF = GLTFLoader;
+        window.dispatchEvent(new Event('admin-three-ready'));
+      `;
+      document.head.appendChild(s2);
+      window.addEventListener('admin-three-ready', () => { previewThreeLoaded = true; resolve(); }, { once: true });
+      setTimeout(() => reject(new Error('Three.js load timeout')), 10000);
+    });
+  }
+
+  async function updateModelPreview(filename) {
+    const group = document.getElementById('model-preview-group');
+    const canvas = document.getElementById('model-preview-canvas');
+    if (!filename) {
+      group.style.display = 'none';
+      if (modelPreviewAnimId) { cancelAnimationFrame(modelPreviewAnimId); modelPreviewAnimId = null; }
+      return;
+    }
+    group.style.display = 'block';
+
+    try {
+      await loadPreviewDeps();
+    } catch (e) {
+      console.warn('[admin] Failed to load Three.js for preview:', e);
+      return;
+    }
+
+    const THREE = window.__adminTHREE;
+    const GLTFLoader = window.__adminGLTF;
+
+    // Init renderer once
+    if (!modelPreviewRenderer) {
+      modelPreviewScene = new THREE.Scene();
+      modelPreviewCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+      modelPreviewCamera.position.set(0, 0.5, 3);
+      modelPreviewRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      modelPreviewRenderer.setSize(200, 200);
+      modelPreviewRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      modelPreviewRenderer.setClearColor(0x1a1a2e);
+      modelPreviewRenderer.outputColorSpace = THREE.SRGBColorSpace;
+
+      const amb = new THREE.AmbientLight(0xffffff, 0.6);
+      modelPreviewScene.add(amb);
+      const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+      dir.position.set(2, 3, 4);
+      modelPreviewScene.add(dir);
+      const rim = new THREE.DirectionalLight(0x6c63ff, 0.5);
+      rim.position.set(-2, 0, -2);
+      modelPreviewScene.add(rim);
+    }
+
+    // Remove old model
+    if (modelPreviewModel) {
+      modelPreviewScene.remove(modelPreviewModel);
+      modelPreviewModel = null;
+    }
+    if (modelPreviewAnimId) { cancelAnimationFrame(modelPreviewAnimId); modelPreviewAnimId = null; }
+
+    // Load new model
+    const loader = new GLTFLoader();
+    try {
+      const gltf = await new Promise((resolve, reject) => {
+        loader.load('/models/' + filename, resolve, undefined, reject);
+      });
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z);
+      model.scale.setScalar(1.8 / maxDim);
+      model.position.sub(center.multiplyScalar(1.8 / maxDim));
+      modelPreviewScene.add(model);
+      modelPreviewModel = model;
+
+      function animate() {
+        modelPreviewAnimId = requestAnimationFrame(animate);
+        model.rotation.y += 0.01;
+        modelPreviewRenderer.render(modelPreviewScene, modelPreviewCamera);
+      }
+      animate();
+    } catch (e) {
+      console.warn('[admin] Failed to load model preview:', e);
+    }
+  }
+
+  // ---- INFRASTRUCTURE PANEL ----
+  let infraDragSrcRow = null;
+
+  async function loadInfraPanel() {
+    const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
+    const links = settings.infraLinks || [];
+
+    // Live preview grid
+    const liveGrid = document.getElementById('infra-live-grid');
+    if (liveGrid) {
+      const configured = links.filter(l => l.name && l.url);
+      if (configured.length === 0) {
+        liveGrid.innerHTML = '<div class="dash-empty">No systems configured yet.</div>';
+      } else {
+        liveGrid.innerHTML = configured.map(link =>
+          `<a href="${escapeHtml(link.url)}" target="_blank" rel="noopener" class="infra-card">
+            <span class="infra-icon">${link.icon}</span>
+            <span class="infra-name">${escapeHtml(link.name)}</span>
+            <span class="infra-url">${escapeHtml(link.url)}</span>
+          </a>`
+        ).join('');
+      }
+    }
+
+    // Editor rows
+    renderInfraEditor(links);
+  }
+
+  function renderInfraEditor(links) {
+    const container = document.getElementById('infra-editor');
+    container.innerHTML = links.map((link, i) => `
+      <div class="infra-row" draggable="true" data-idx="${i}">
+        <span class="infra-drag-handle" title="Drag to reorder">⠿</span>
+        <input type="text" value="${escapeHtml(link.icon)}" placeholder="🔗" data-field="icon" class="infra-input-icon" />
+        <input type="text" value="${escapeHtml(link.name)}" placeholder="Name" data-field="name" />
+        <input type="text" value="${escapeHtml(link.url)}" placeholder="https://..." data-field="url" />
+        <button type="button" class="infra-remove-btn" title="Remove">✕</button>
+      </div>
+    `).join('');
+
+    // Drag & drop
+    container.querySelectorAll('.infra-row').forEach(row => {
+      row.addEventListener('dragstart', infraDragStart);
+      row.addEventListener('dragover', infraDragOver);
+      row.addEventListener('dragenter', infraDragEnter);
+      row.addEventListener('dragleave', infraDragLeave);
+      row.addEventListener('drop', infraDrop);
+      row.addEventListener('dragend', infraDragEnd);
+    });
+
+    // Remove buttons
+    container.querySelectorAll('.infra-remove-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        btn.closest('.infra-row').remove();
+        reindexInfraRows();
+      });
+    });
+  }
+
+  function reindexInfraRows() {
+    document.querySelectorAll('#infra-editor .infra-row').forEach((row, i) => {
+      row.dataset.idx = i;
+    });
+  }
+
+  function infraDragStart(e) {
+    infraDragSrcRow = this;
+    this.classList.add('infra-row--dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', this.dataset.idx);
+  }
+  function infraDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+  function infraDragEnter(e) {
+    e.preventDefault();
+    const row = e.currentTarget;
+    if (row !== infraDragSrcRow) row.classList.add('infra-row--over');
+  }
+  function infraDragLeave(e) { e.currentTarget.classList.remove('infra-row--over'); }
+  function infraDrop(e) {
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.classList.remove('infra-row--over');
+    if (infraDragSrcRow && infraDragSrcRow !== target) {
+      const container = document.getElementById('infra-editor');
+      const rows = [...container.querySelectorAll('.infra-row')];
+      const srcIdx = rows.indexOf(infraDragSrcRow);
+      const tgtIdx = rows.indexOf(target);
+      if (srcIdx < tgtIdx) {
+        container.insertBefore(infraDragSrcRow, target.nextSibling);
+      } else {
+        container.insertBefore(infraDragSrcRow, target);
+      }
+      reindexInfraRows();
+    }
+  }
+  function infraDragEnd() {
+    document.querySelectorAll('.infra-row').forEach(r => {
+      r.classList.remove('infra-row--dragging', 'infra-row--over');
+    });
+    infraDragSrcRow = null;
+  }
+
+  function addInfraRow() {
+    const container = document.getElementById('infra-editor');
+    const idx = container.querySelectorAll('.infra-row').length;
+    const div = document.createElement('div');
+    div.className = 'infra-row';
+    div.draggable = true;
+    div.dataset.idx = idx;
+    div.innerHTML = `
+      <span class="infra-drag-handle" title="Drag to reorder">⠿</span>
+      <input type="text" value="" placeholder="🔗" data-field="icon" class="infra-input-icon" />
+      <input type="text" value="" placeholder="Name" data-field="name" />
+      <input type="text" value="" placeholder="https://..." data-field="url" />
+      <button type="button" class="infra-remove-btn" title="Remove">✕</button>
+    `;
+    container.appendChild(div);
+    div.addEventListener('dragstart', infraDragStart);
+    div.addEventListener('dragover', infraDragOver);
+    div.addEventListener('dragenter', infraDragEnter);
+    div.addEventListener('dragleave', infraDragLeave);
+    div.addEventListener('drop', infraDrop);
+    div.addEventListener('dragend', infraDragEnd);
+    div.querySelector('.infra-remove-btn').addEventListener('click', () => {
+      div.remove();
+      reindexInfraRows();
+    });
+    div.querySelector('[data-field="name"]').focus();
+  }
+
+  // Save 3D model + texture selection
+  document.getElementById('save-models-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('models-status');
+    const data = {
+      mainModel: document.getElementById('set-main-model').value,
+      spineModel: document.getElementById('set-spine-model').value,
+      glowingEyes: document.getElementById('set-glowing-eyes').checked,
+      modelTexture: document.getElementById('set-model-texture').value,
+    };
+    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+    statusEl.textContent = res.ok ? '✓ Models saved — reload site to see changes' : '✕ Failed';
+    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
+    setTimeout(() => { statusEl.textContent = ''; }, 5000);
+  });
+
+  document.getElementById('save-settings-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('settings-status');
+    const data = {
+      siteName: document.getElementById('set-sitename').value,
+      siteTagline: document.getElementById('set-tagline').value,
+      accentColor: document.getElementById('set-accent').value,
+      theme: document.getElementById('set-theme').value,
+      gaId: document.getElementById('set-ga-id').value.trim(),
+    };
+    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+    statusEl.textContent = res.ok ? '✓ Settings saved' : '✕ Failed';
+    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
+    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+  });
+
+  document.getElementById('save-defaults-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('defaults-status');
+    const musicSel = document.getElementById('set-default-music').value;
+    let musicValue;
+    if (musicSel === 'specific') {
+      musicValue = document.getElementById('set-default-music-song').value;
+    } else {
+      musicValue = musicSel; // 'off' or 'random'
+    }
+    const data = {
+      defaults: {
+        jellyfish: document.getElementById('set-default-jellyfish').value === 'on',
+        bubbles: document.getElementById('set-default-bubbles').value === 'on',
+        snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
+        theme: document.getElementById('set-default-theme').value,
+        music: musicValue,
+      },
+    };
+    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+    statusEl.textContent = res.ok ? '✓ Defaults saved' : '✕ Failed';
+    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
+    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+  });
+
+  document.getElementById('save-infra-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('infra-status');
+    const rows = document.querySelectorAll('#infra-editor .infra-row');
+    const infraLinks = [];
+    rows.forEach(row => {
+      const icon = row.querySelector('[data-field="icon"]').value;
+      const name = row.querySelector('[data-field="name"]').value;
+      const url = row.querySelector('[data-field="url"]').value;
+      if (name || url) {
+        infraLinks.push({ icon, name, url });
+      }
+    });
+    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify({ infraLinks }) });
+    if (res.ok) {
+      statusEl.textContent = '✓ Links saved';
+      statusEl.className = 'status-msg success';
+      loadInfraPanel();
+      loadDashboard();
+    } else {
+      statusEl.textContent = '✕ Failed';
+      statusEl.className = 'status-msg error';
+    }
+    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+  });
+
+  document.getElementById('add-infra-btn').addEventListener('click', addInfraRow);
+
+  // ---- INTEGRATIONS ----
+  let cachedModels = null; // Keep models loaded across interactions
+
+  async function loadIntegrations() {
+    try {
+      const data = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
+
+      // LocalAI
+      document.getElementById('int-localai-url').value = data.localaiUrl || '';
+      document.getElementById('int-localai-key').value = '';
+      document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
+      document.getElementById('int-localai-tts-voice').value = data.localaiTtsVoice || '';
+      document.getElementById('int-localai-tts-url').value = data.localaiTtsUrl || '';
+      document.getElementById('int-localai-speech-speed').value = data.localaiSpeechSpeed || '';
+      document.getElementById('int-localai-wakeword-threshold').value = data.localaiWakewordThreshold || '';
+
+      // SearXNG
+      document.getElementById('int-searxng-url').value = data.searxngUrl || '';
+
+      // Microsoft Auth
+      document.getElementById('int-ms-client-id').value = data.msClientId || '';
+      document.getElementById('int-ms-allowed-email').value = data.msAllowedEmail || '';
+
+      // Google Analytics
+      document.getElementById('int-ga-id').value = data.gaId || '';
+
+      // Status badges
+      updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+      updateIntegrationStatus('int-ms-status', data.msClientId ? 'configured' : 'not-configured', data.msClientId ? 'App registered' : 'Not configured');
+      updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
+
+      // Auto-connect to LocalAI and populate model dropdowns
+      await connectLocalAI(data);
+    } catch (e) {
+      console.error('Failed to load integrations:', e);
+    }
+  }
+
+  async function connectLocalAI(savedData) {
+    const statusEl = document.getElementById('int-localai-status');
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI...</span>';
+    try {
+      const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
+      const data = await res.json();
+      if (data.ok && data.models) {
+        cachedModels = data.models;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
+        populateModelDropdowns(data.models, savedData);
+      } else {
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI')}</span>`;
+        // Still set saved values even if not connected
+        setModelDropdownValues(savedData);
+      }
+    } catch (e) {
+      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      setModelDropdownValues(savedData);
+    }
+  }
+
+  function populateModelDropdowns(models, savedData) {
+    const fields = [
+      { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
+      { id: 'int-localai-chat-model', key: 'localaiChatModel' },
+      { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
+      { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
+      { id: 'int-localai-vad-model', key: 'localaiVadModel' },
+    ];
+    for (const { id, key } of fields) {
+      const select = document.getElementById(id);
+      if (!select) continue;
+      const currentVal = savedData ? (savedData[key] || '') : '';
+      select.innerHTML = '<option value="">(none)</option>' +
+        models.map(m => `<option value="${escapeHtml(m)}" ${m === currentVal ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
+    }
+  }
+
+  function setModelDropdownValues(savedData) {
+    if (!savedData) return;
+    const fields = [
+      { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
+      { id: 'int-localai-chat-model', key: 'localaiChatModel' },
+      { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
+      { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
+      { id: 'int-localai-vad-model', key: 'localaiVadModel' },
+    ];
+    for (const { id, key } of fields) {
+      const select = document.getElementById(id);
+      if (!select) continue;
+      const val = savedData[key] || '';
+      if (val) {
+        // If option exists, select it; otherwise add it
+        if (!select.querySelector(`option[value="${CSS.escape(val)}"]`)) {
+          select.innerHTML = `<option value="">(none)</option><option value="${escapeHtml(val)}" selected>${escapeHtml(val)}</option>`;
+        } else {
+          select.value = val;
+        }
+      }
+    }
+  }
+
+  function updateIntegrationStatus(elementId, state, label) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    const dot = state === 'configured' ? '🟢' : '⚪';
+    el.innerHTML = `<span class="int-status-badge int-status-${state}">${dot} ${escapeHtml(label)}</span>`;
+  }
+
+  // Save integrations
+  document.getElementById('save-integrations-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('integrations-status');
+    const saveBtn = document.getElementById('save-integrations-btn');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+    const data = {
+      localaiUrl: document.getElementById('int-localai-url').value.trim(),
+      localaiKey: document.getElementById('int-localai-key').value.trim(),
+      localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
+      localaiChatModel: document.getElementById('int-localai-chat-model').value,
+      localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
+      localaiTtsModel: document.getElementById('int-localai-tts-model').value,
+      localaiVadModel: document.getElementById('int-localai-vad-model').value,
+      localaiTtsVoice: document.getElementById('int-localai-tts-voice').value.trim(),
+      localaiTtsUrl: document.getElementById('int-localai-tts-url').value.trim(),
+      localaiSpeechSpeed: document.getElementById('int-localai-speech-speed').value.trim(),
+      localaiWakewordThreshold: document.getElementById('int-localai-wakeword-threshold').value.trim(),
+      searxngUrl: document.getElementById('int-searxng-url').value.trim(),
+      msClientId: document.getElementById('int-ms-client-id').value.trim(),
+      msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
+      gaId: document.getElementById('int-ga-id').value.trim(),
+    };
+
+    // Don't send empty key (means keep current)
+    if (!data.localaiKey) delete data.localaiKey;
+
+    try {
+      const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+      if (res.ok) {
+        statusEl.textContent = '✓ Integrations saved';
+        statusEl.className = 'status-msg success';
+        saveBtn.textContent = '✓ Saved!';
+        saveBtn.classList.add('btn-saved');
+        // Refresh without full reload to maintain connection
+        const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
+        updateIntegrationStatus('int-searxng-status', refreshed.searxngUrl ? 'configured' : 'not-configured', refreshed.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+        updateIntegrationStatus('int-ms-status', refreshed.msClientId ? 'configured' : 'not-configured', refreshed.msClientId ? 'App registered' : 'Not configured');
+        updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
+      } else {
+        const err = await res.json();
+        statusEl.textContent = '✕ ' + (err.error || 'Failed');
+        statusEl.className = 'status-msg error';
+        saveBtn.textContent = '✕ Error';
+      }
+    } catch (e) {
+      statusEl.textContent = '✕ Connection error';
+      statusEl.className = 'status-msg error';
+      saveBtn.textContent = '✕ Error';
+    }
+    setTimeout(() => {
+      statusEl.textContent = '';
+      saveBtn.textContent = '💾 Save All Integrations';
+      saveBtn.disabled = false;
+      saveBtn.classList.remove('btn-saved');
+    }, 2500);
+  });
+
+  // Test LocalAI (manual re-test)
+  document.getElementById('test-localai-btn').addEventListener('click', async () => {
+    // Preserve current dropdown selections before re-populating
+    const currentSelections = getCurrentModelSelections();
+    const statusEl = document.getElementById('int-localai-status');
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI...</span>';
+    try {
+      const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
+      const data = await res.json();
+      if (data.ok && data.models) {
+        cachedModels = data.models;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
+        // Re-populate dropdowns but keep current selections
+        populateModelDropdowns(data.models, currentSelections);
+      } else {
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI')}</span>`;
+      }
+    } catch (e) {
+      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+    }
+  });
+
+  // Refresh model catalogue
+  document.getElementById('refresh-models-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('refresh-models-btn');
+    const currentSelections = getCurrentModelSelections();
+    btn.disabled = true;
+    btn.textContent = '⏳ Loading...';
+    try {
+      const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
+      const data = await res.json();
+      if (data.ok && data.models) {
+        cachedModels = data.models;
+        populateModelDropdowns(data.models, currentSelections);
+        btn.textContent = `✓ ${data.models.length} models loaded`;
+        btn.classList.add('btn-saved');
+      } else {
+        btn.textContent = '✕ Failed to load';
+      }
+    } catch {
+      btn.textContent = '✕ Connection error';
+    }
+    setTimeout(() => {
+      btn.textContent = '🔄 Refresh Models';
+      btn.disabled = false;
+      btn.classList.remove('btn-saved');
+    }, 2500);
+  });
+
+  function getCurrentModelSelections() {
+    return {
+      localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
+      localaiChatModel: document.getElementById('int-localai-chat-model').value,
+      localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
+      localaiTtsModel: document.getElementById('int-localai-tts-model').value,
+      localaiVadModel: document.getElementById('int-localai-vad-model').value,
+    };
+  }
+
+  // Test SearXNG
+  document.getElementById('test-searxng-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('int-searxng-status');
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Testing...</span>';
+    try {
+      const res = await fetch('/api/admin/integrations/test-searxng', { method: 'POST', headers: headers() });
+      const data = await res.json();
+      if (data.ok) {
+        statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected — search working</span>';
+      } else {
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 Failed: ${escapeHtml(data.error)}</span>`;
+      }
+    } catch (e) {
+      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+    }
+  });
+
+  // Reveal/hide secret fields
+  document.querySelectorAll('.btn-reveal').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.dataset.target);
+      if (target) {
+        target.type = target.type === 'password' ? 'text' : 'password';
+      }
+    });
+  });
+
+  // Load integrations when panel is shown
+  document.querySelector('.sidebar-link[data-panel="integrations"]').addEventListener('click', () => {
+    if (!cachedModels) loadIntegrations();
+  });
+
+  // ---- CREDENTIALS ----
+  document.getElementById('save-creds-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('creds-status');
+    const data = {
+      currentPassword: document.getElementById('cred-current').value,
+      newUsername: document.getElementById('cred-username').value.trim(),
+      newPassword: document.getElementById('cred-password').value,
+    };
+
+    if (!data.currentPassword) {
+      statusEl.textContent = 'Please enter your current password';
+      statusEl.className = 'status-msg error';
+      return;
+    }
+
+    const res = await fetch('/api/admin/credentials', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+    const result = await res.json();
+
+    if (res.ok) {
+      statusEl.textContent = '✓ Credentials updated';
+      statusEl.className = 'status-msg success';
+      document.getElementById('cred-current').value = '';
+      document.getElementById('cred-username').value = '';
+      document.getElementById('cred-password').value = '';
+    } else {
+      statusEl.textContent = '✕ ' + (result.error || 'Failed');
+      statusEl.className = 'status-msg error';
+    }
+    setTimeout(() => { statusEl.textContent = ''; }, 4000);
+  });
+
+  // ---- DATABASE & SERVICES PANEL ----
+  async function loadDatabaseSettings() {
+    try {
+      const res = await fetch('/social/api/admin/settings', { headers: headers() });
+      if (!res.ok) return;
+      const settings = await res.json();
+
+      document.getElementById('db-pg-host').value = settings.postgres?.host || '192.168.1.5';
+      document.getElementById('db-pg-port').value = settings.postgres?.port || 5432;
+      document.getElementById('db-pg-database').value = settings.postgres?.database || 'snfx_social';
+      document.getElementById('db-pg-user').value = settings.postgres?.user || 'snfx';
+      document.getElementById('db-pg-password').value = settings.postgres?.password || '';
+
+      document.getElementById('db-redis-host').value = settings.redis?.host || '127.0.0.1';
+      document.getElementById('db-redis-port').value = settings.redis?.port || 6379;
+
+      document.getElementById('db-emb-enabled').checked = !!settings.embeddings?.enabled;
+      document.getElementById('db-emb-model').value = settings.embeddings?.model || 'text-embedding-ada-002';
+
+      document.getElementById('db-li-client-id').value = settings.linkedin?.clientId || '';
+      document.getElementById('db-li-client-secret').value = settings.linkedin?.clientSecret || '';
+      document.getElementById('db-li-redirect-uri').value = settings.linkedin?.redirectUri || '';
+
+      document.getElementById('db-ig-client-id').value = settings.instagram?.clientId || '';
+      document.getElementById('db-ig-client-secret').value = settings.instagram?.clientSecret || '';
+      document.getElementById('db-ig-redirect-uri').value = settings.instagram?.redirectUri || '';
+    } catch {}
+
+    // Auto-check live connection status
+    checkDbStatus();
+  }
+
+  async function checkDbStatus() {
+    const pgStatus = document.getElementById('db-pg-status');
+    const redisStatus = document.getElementById('db-redis-status');
+    try {
+      const res = await fetch('/social/api/status', { headers: headers() });
+      if (!res.ok) throw new Error('Status check failed');
+      const status = await res.json();
+
+      if (status.postgres && status.tables) {
+        pgStatus.innerHTML = '<span class="status-dot green"></span> Connected &amp; migrated';
+        pgStatus.className = 'integration-status connected';
+      } else if (status.postgres) {
+        pgStatus.innerHTML = '<span class="status-dot yellow"></span> Connected — run migration';
+        pgStatus.className = 'integration-status warning';
+      } else {
+        pgStatus.innerHTML = '<span class="status-dot red"></span> Not connected';
+        pgStatus.className = 'integration-status error';
+      }
+
+      if (status.redis) {
+        redisStatus.innerHTML = '<span class="status-dot green"></span> Connected';
+        redisStatus.className = 'integration-status connected';
+      } else {
+        redisStatus.innerHTML = '<span class="status-dot yellow"></span> Not running (scheduling unavailable)';
+        redisStatus.className = 'integration-status warning';
+      }
+    } catch {
+      pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
+      pgStatus.className = 'integration-status error';
+    }
+  }
+
+  // Load when database panel is activated
+  document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
+    link.addEventListener('click', () => {
+      if (link.dataset.panel === 'database') loadDatabaseSettings();
+    });
+  });
+
+  // Test PostgreSQL connection
+  if (document.getElementById('db-test-pg-btn')) {
+    document.getElementById('db-test-pg-btn').addEventListener('click', async () => {
+      const statusEl = document.getElementById('db-pg-status');
+      statusEl.textContent = 'Testing...';
+      statusEl.className = 'integration-status';
+      try {
+        const body = {
+          host: document.getElementById('db-pg-host').value,
+          port: parseInt(document.getElementById('db-pg-port').value, 10),
+          database: document.getElementById('db-pg-database').value,
+          user: document.getElementById('db-pg-user').value,
+          password: document.getElementById('db-pg-password').value || '••••••••',
+        };
+        const res = await fetch('/social/api/admin/test-db', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify(body),
+        });
+        const result = await res.json();
+        if (result.success) {
+          statusEl.innerHTML = '<span class="status-dot green"></span> Connected';
+          statusEl.className = 'integration-status connected';
+        } else {
+          statusEl.innerHTML = '<span class="status-dot red"></span> ' + (result.error || 'Failed');
+          statusEl.className = 'integration-status error';
+        }
+      } catch (e) {
+        statusEl.innerHTML = '<span class="status-dot red"></span> ' + e.message;
+        statusEl.className = 'integration-status error';
+      }
+    });
+  }
+
+  // Test Redis connection
+  if (document.getElementById('db-test-redis-btn')) {
+    document.getElementById('db-test-redis-btn').addEventListener('click', async () => {
+      const statusEl = document.getElementById('db-redis-status');
+      statusEl.textContent = 'Testing...';
+      statusEl.className = 'integration-status';
+      try {
+        const body = {
+          host: document.getElementById('db-redis-host').value,
+          port: parseInt(document.getElementById('db-redis-port').value, 10),
+        };
+        const res = await fetch('/api/admin/integrations/test-redis', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify(body),
+        });
+        const result = await res.json();
+        if (result.ok) {
+          statusEl.innerHTML = '<span class="status-dot green"></span> Connected — PONG received';
+          statusEl.className = 'integration-status connected';
+        } else {
+          statusEl.innerHTML = '<span class="status-dot red"></span> ' + (result.error || 'Failed');
+          statusEl.className = 'integration-status error';
+        }
+      } catch (e) {
+        statusEl.innerHTML = '<span class="status-dot red"></span> ' + e.message;
+        statusEl.className = 'integration-status error';
+      }
+    });
+  }
+
+  // Save database settings
+  if (document.getElementById('db-save-btn')) {
+    document.getElementById('db-save-btn').addEventListener('click', async () => {
+      const statusEl = document.getElementById('db-save-status');
+      const saveBtn = document.getElementById('db-save-btn');
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving...';
+      const settings = {
+        postgres: {
+          host: document.getElementById('db-pg-host').value,
+          port: parseInt(document.getElementById('db-pg-port').value, 10),
+          database: document.getElementById('db-pg-database').value,
+          user: document.getElementById('db-pg-user').value,
+          password: document.getElementById('db-pg-password').value,
+        },
+        redis: {
+          host: document.getElementById('db-redis-host').value,
+          port: parseInt(document.getElementById('db-redis-port').value, 10),
+        },
+        embeddings: {
+          enabled: document.getElementById('db-emb-enabled').checked,
+          model: document.getElementById('db-emb-model').value,
+        },
+        linkedin: {
+          clientId: document.getElementById('db-li-client-id').value,
+          clientSecret: document.getElementById('db-li-client-secret').value,
+          redirectUri: document.getElementById('db-li-redirect-uri').value,
+        },
+        instagram: {
+          clientId: document.getElementById('db-ig-client-id').value,
+          clientSecret: document.getElementById('db-ig-client-secret').value,
+          redirectUri: document.getElementById('db-ig-redirect-uri').value,
+        },
+      };
+
+      try {
+        const res = await fetch('/social/api/admin/settings', {
+          method: 'PUT',
+          headers: headers(),
+          body: JSON.stringify(settings),
+        });
+        if (res.ok) {
+          statusEl.textContent = '✓ Settings saved';
+          statusEl.className = 'status-msg success';
+          saveBtn.textContent = '✓ Saved!';
+          saveBtn.classList.add('btn-saved');
+        } else {
+          const err = await res.json();
+          statusEl.textContent = '✕ ' + (err.error || 'Failed');
+          statusEl.className = 'status-msg error';
+          saveBtn.textContent = '✕ Error';
+        }
+      } catch (e) {
+        statusEl.textContent = '✕ ' + e.message;
+        statusEl.className = 'status-msg error';
+        saveBtn.textContent = '✕ Error';
+      }
+      setTimeout(() => {
+        statusEl.textContent = '';
+        saveBtn.textContent = '💾 Save Database Settings';
+        saveBtn.disabled = false;
+        saveBtn.classList.remove('btn-saved');
+      }, 2500);
+    });
+  }
+
+  // Link LinkedIn Account (triggers OAuth flow)
+  if (document.getElementById('db-li-link-btn')) {
+    document.getElementById('db-li-link-btn').addEventListener('click', async () => {
+      const statusEl = document.getElementById('db-li-link-status');
+      try {
+        const res = await fetch('/social/api/oauth/linkedin', { headers: headers() });
+        const data = await res.json();
+        if (data.url) {
+          statusEl.textContent = 'Redirecting to LinkedIn...';
+          statusEl.className = 'status-msg success';
+          window.location.href = data.url;
+        } else {
+          statusEl.textContent = '✕ ' + (data.error || 'No OAuth URL — save credentials first');
+          statusEl.className = 'status-msg error';
+        }
+      } catch (e) {
+        statusEl.textContent = '✕ ' + e.message;
+        statusEl.className = 'status-msg error';
+      }
+    });
+  }
+
+  // Link Instagram Account (triggers OAuth flow)
+  if (document.getElementById('db-ig-link-btn')) {
+    document.getElementById('db-ig-link-btn').addEventListener('click', async () => {
+      const statusEl = document.getElementById('db-ig-link-status');
+      try {
+        const res = await fetch('/social/api/oauth/instagram', { headers: headers() });
+        const data = await res.json();
+        if (data.url) {
+          statusEl.textContent = 'Redirecting to Instagram...';
+          statusEl.className = 'status-msg success';
+          window.location.href = data.url;
+        } else {
+          statusEl.textContent = '✕ ' + (data.error || 'No OAuth URL — save credentials first');
+          statusEl.className = 'status-msg error';
+        }
+      } catch (e) {
+        statusEl.textContent = '✕ ' + e.message;
+        statusEl.className = 'status-msg error';
+      }
+    });
+  }
+
+  // ---- HELPERS ----
+  function escapeHtml(str) {
+    if (!str) return '';
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  // ---- ADMIN THEME TOGGLE ----
+  const adminThemeBtn = document.getElementById('admin-theme-toggle');
+  if (adminThemeBtn) {
+    const savedTheme = localStorage.getItem('snfx-admin-theme') || 'dark';
+    if (savedTheme === 'light') document.documentElement.setAttribute('data-admin-theme', 'light');
+
+    adminThemeBtn.addEventListener('click', () => {
+      const isLight = document.documentElement.getAttribute('data-admin-theme') === 'light';
+      if (isLight) {
+        document.documentElement.removeAttribute('data-admin-theme');
+        localStorage.setItem('snfx-admin-theme', 'dark');
+      } else {
+        document.documentElement.setAttribute('data-admin-theme', 'light');
+        localStorage.setItem('snfx-admin-theme', 'light');
+      }
+    });
+  }
+
+  // ---- ADMIN EFFECTS (snow, bubbles, jellyfish, music) ----
+  (function initAdminEffects() {
+    const snowBtn = document.getElementById('admin-fx-snow');
+    const bubblesBtn = document.getElementById('admin-fx-bubbles');
+    const jellyfishBtn = document.getElementById('admin-fx-jellyfish');
+    const musicBtn = document.getElementById('admin-fx-music');
+    const snowCanvas = document.getElementById('admin-snow-canvas');
+    if (!snowBtn) return;
+
+    let snowActive = false, snowAnim = null;
+    let bubblesActive = false, bubblesInterval = null;
+    let jellyfishActive = false, jellyfishEl = null;
+
+    // Snow
+    snowBtn.addEventListener('click', () => {
+      snowActive = !snowActive;
+      snowBtn.classList.toggle('active', snowActive);
+      if (snowActive) startAdminSnow();
+      else stopAdminSnow();
+    });
+
+    function startAdminSnow() {
+      snowCanvas.style.display = 'block';
+      const ctx = snowCanvas.getContext('2d');
+      snowCanvas.width = window.innerWidth;
+      snowCanvas.height = window.innerHeight;
+      const flakes = Array.from({ length: 60 }, () => ({
+        x: Math.random() * snowCanvas.width,
+        y: Math.random() * snowCanvas.height,
+        r: Math.random() * 2.5 + 1,
+        vx: Math.random() * 0.5 - 0.25,
+        vy: Math.random() * 1.5 + 0.5,
+      }));
+      function draw() {
+        ctx.clearRect(0, 0, snowCanvas.width, snowCanvas.height);
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        for (const f of flakes) {
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+          f.x += f.vx;
+          f.y += f.vy;
+          if (f.y > snowCanvas.height) { f.y = -5; f.x = Math.random() * snowCanvas.width; }
+        }
+        snowAnim = requestAnimationFrame(draw);
+      }
+      draw();
+    }
+    function stopAdminSnow() {
+      if (snowAnim) cancelAnimationFrame(snowAnim);
+      snowCanvas.style.display = 'none';
+    }
+
+    // Bubbles
+    bubblesBtn.addEventListener('click', () => {
+      bubblesActive = !bubblesActive;
+      bubblesBtn.classList.toggle('active', bubblesActive);
+      if (bubblesActive) startAdminBubbles();
+      else stopAdminBubbles();
+    });
+
+    function createBubble() {
+      const b = document.createElement('div');
+      b.className = 'admin-bubble';
+      b.style.cssText = `
+        position:fixed; border-radius:50%; pointer-events:none; z-index:98;
+        width:${Math.random()*20+10}px; height:${Math.random()*20+10}px;
+        left:${Math.random()*100}vw; bottom:-30px;
+        background:radial-gradient(circle at 30% 30%, rgba(108,99,255,0.15), rgba(0,212,170,0.08));
+        border:1px solid rgba(108,99,255,0.2);
+        animation: adminBubbleRise ${Math.random()*4+4}s ease-in forwards;
+      `;
+      document.body.appendChild(b);
+      setTimeout(() => b.remove(), 8000);
+    }
+    function startAdminBubbles() { bubblesInterval = setInterval(createBubble, 400); }
+    function stopAdminBubbles() {
+      clearInterval(bubblesInterval);
+      document.querySelectorAll('.admin-bubble').forEach(b => b.remove());
+    }
+
+    // Jellyfish
+    jellyfishBtn.addEventListener('click', () => {
+      jellyfishActive = !jellyfishActive;
+      jellyfishBtn.classList.toggle('active', jellyfishActive);
+      if (jellyfishActive) startAdminJellyfish();
+      else stopAdminJellyfish();
+    });
+
+    function startAdminJellyfish() {
+      if (jellyfishEl) return;
+      jellyfishEl = document.createElement('div');
+      jellyfishEl.className = 'admin-jellyfish';
+      jellyfishEl.style.cssText = `
+        position:fixed; bottom:80px; right:80px; font-size:48px; z-index:98;
+        animation: adminJellyfishFloat 4s ease-in-out infinite; pointer-events:none; opacity:0.7;
+      `;
+      jellyfishEl.textContent = '🪼';
+      document.body.appendChild(jellyfishEl);
+    }
+    function stopAdminJellyfish() {
+      if (jellyfishEl) { jellyfishEl.remove(); jellyfishEl = null; }
+    }
+
+    // Music
+    let adminAudio = null;
+    musicBtn.addEventListener('click', async () => {
+      if (!adminAudio) {
+        try {
+          const songs = await (await fetch('/api/songs')).json();
+          if (songs.length === 0) return;
+          adminAudio = new Audio('/audio/' + encodeURIComponent(songs[Math.floor(Math.random() * songs.length)]));
+          adminAudio.volume = 0.3;
+          adminAudio.loop = true;
+        } catch { return; }
+      }
+      if (adminAudio.paused) {
+        adminAudio.play().then(() => musicBtn.classList.add('active')).catch(() => {});
+      } else {
+        adminAudio.pause();
+        musicBtn.classList.remove('active');
+      }
+    });
+
+    // Add animation keyframes
+    if (!document.getElementById('admin-fx-styles')) {
+      const s = document.createElement('style');
+      s.id = 'admin-fx-styles';
+      s.textContent = `
+        @keyframes adminBubbleRise { 0%{transform:translateY(0) scale(1);opacity:0.7} 100%{transform:translateY(-110vh) scale(0.5);opacity:0} }
+        @keyframes adminJellyfishFloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-20px)} }
+      `;
+      document.head.appendChild(s);
+    }
+  })();
+
+  // ---- USER MANAGEMENT ----
+  async function loadUsers() {
+    const listEl = document.getElementById('users-list');
+    if (!listEl) return;
+    try {
+      const res = await fetch('/api/admin/users', { headers: headers() });
+      const data = await res.json();
+      const emails = data.allowedEmails || [];
+      if (emails.length === 0) {
+        listEl.innerHTML = '<div class="users-empty">No additional users added yet.</div>';
+      } else {
+        listEl.innerHTML = emails.map(u => `
+          <div class="user-item">
+            <div>
+              <span class="user-item-email">${escapeHtml(u.email)}</span>
+              <span class="user-item-date">Added ${u.addedAt ? new Date(u.addedAt).toLocaleDateString() : '—'}</span>
+            </div>
+            <button class="user-item-remove" data-email="${escapeHtml(u.email)}">Remove</button>
+          </div>
+        `).join('');
+      }
+    } catch {
+      listEl.innerHTML = '<div class="users-empty">Failed to load users.</div>';
+    }
+  }
+
+  // Add user
+  const addUserBtn = document.getElementById('add-user-btn');
+  if (addUserBtn) {
+    addUserBtn.addEventListener('click', async () => {
+      const emailInput = document.getElementById('add-user-email');
+      const statusEl = document.getElementById('users-status');
+      const email = emailInput.value.trim();
+      if (!email) return;
+
+      const res = await fetch('/api/admin/users', {
+        method: 'POST', headers: headers(), body: JSON.stringify({ email }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        statusEl.textContent = '✓ User added';
+        statusEl.className = 'status-msg success';
+        emailInput.value = '';
+        loadUsers();
+      } else {
+        statusEl.textContent = '✕ ' + (data.error || 'Failed');
+        statusEl.className = 'status-msg error';
+      }
+      setTimeout(() => { statusEl.textContent = ''; }, 4000);
+    });
+  }
+
+  // Remove user (delegated)
+  const usersListEl = document.getElementById('users-list');
+  if (usersListEl) {
+    usersListEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('.user-item-remove');
+      if (!btn) return;
+      const email = btn.dataset.email;
+      if (!confirm(`Remove ${email} from allowed users?`)) return;
+
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(email)}`, {
+        method: 'DELETE', headers: headers(),
+      });
+      if (res.ok) loadUsers();
+    });
+  }
+
+  // ---- DATABASE STORAGE (Dashboard) ----
+  let dbTablesChart = null;
+
+  async function loadDashboardDbStorage() {
+    try {
+      const res = await fetch('/api/admin/db-stats', { headers: headers() });
+      const data = await res.json();
+      if (!data.available) return;
+
+      function formatBytes(bytes) {
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+      }
+
+      document.getElementById('db-size-total').textContent = formatBytes(data.totalSize);
+      document.getElementById('db-size-tables').textContent = formatBytes(data.totalTableBytes);
+      document.getElementById('db-size-indexes').textContent = formatBytes(data.totalIndexBytes);
+
+      // Storage bars (scale relative to total)
+      const maxBytes = data.totalSize || 1;
+      animateBar('bar-db-total', 100);
+      animateBar('bar-db-tables', (data.totalTableBytes / maxBytes) * 100);
+      animateBar('bar-db-indexes', (data.totalIndexBytes / maxBytes) * 100);
+
+      // Details chips
+      const detailsEl = document.getElementById('dash-storage-details');
+      if (detailsEl && data.tables.length > 0) {
+        detailsEl.innerHTML = data.tables.map(t => `
+          <div class="dash-storage-chip">
+            <span class="dash-storage-chip-name">${escapeHtml(t.name)}</span>
+            <span class="dash-storage-chip-val">${t.rows} rows</span>
+          </div>
+        `).join('');
+      }
+
+      // Table sizes chart
+      const ctx = document.getElementById('chart-db-tables');
+      if (ctx && data.tables.length > 0) {
+        if (dbTablesChart) dbTablesChart.destroy();
+        dbTablesChart = new Chart(ctx, {
+          type: 'doughnut',
+          data: {
+            labels: data.tables.map(t => t.name),
+            datasets: [{
+              data: data.tables.map(t => t.totalBytes),
+              backgroundColor: [
+                'rgba(108, 99, 255, 0.7)',
+                'rgba(0, 212, 170, 0.7)',
+                'rgba(56, 189, 248, 0.7)',
+                'rgba(245, 158, 11, 0.7)',
+                'rgba(239, 68, 68, 0.7)',
+                'rgba(168, 85, 247, 0.7)',
+                'rgba(34, 197, 94, 0.7)',
+              ],
+              borderColor: 'rgba(12, 12, 20, 0.8)',
+              borderWidth: 2,
+              hoverOffset: 6,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '60%',
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 10 }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
+              },
+              tooltip: {
+                callbacks: { label: (ctx) => `${ctx.label}: ${formatBytes(ctx.raw)}` }
+              },
+            },
+            animation: { animateRotate: true, duration: 1000, easing: 'easeOutQuart' },
+          },
+        });
+      }
+    } catch (e) {
+      console.warn('[Dashboard] DB storage load error:', e.message);
+    }
+  }
+
+  // ---- LOGS PANEL ----
+  let logsPage = 0;
+  const LOGS_PER_PAGE = 100;
+
+  async function loadLogs() {
+    const category = document.getElementById('logs-filter-category').value;
+    const level = document.getElementById('logs-filter-level').value;
+    const search = document.getElementById('logs-filter-search').value.trim();
+    const offset = logsPage * LOGS_PER_PAGE;
+
+    const params = new URLSearchParams({ limit: LOGS_PER_PAGE, offset });
+    if (category) params.set('category', category);
+    if (level) params.set('level', level);
+    if (search) params.set('search', search);
+
+    try {
+      const res = await fetch('/api/admin/logs?' + params.toString());
+      const data = await res.json();
+
+      const tbody = document.getElementById('logs-tbody');
+      const summary = document.getElementById('logs-summary');
+      const pageInfo = document.getElementById('logs-page-info');
+      const prevBtn = document.getElementById('logs-prev-btn');
+      const nextBtn = document.getElementById('logs-next-btn');
+
+      if (!data.available) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">Database unavailable — logs not active</td></tr>';
+        summary.textContent = '';
+        return;
+      }
+
+      const totalPages = Math.ceil(data.total / LOGS_PER_PAGE);
+      summary.textContent = `${data.total} total entries`;
+      pageInfo.textContent = `Page ${logsPage + 1} of ${totalPages || 1}`;
+      prevBtn.disabled = logsPage === 0;
+      nextBtn.disabled = logsPage >= totalPages - 1;
+
+      if (data.entries.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">No log entries</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.entries.map(entry => {
+        const time = new Date(entry.created_at).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+        return `<tr>
+          <td>${time}</td>
+          <td><span class="log-level log-level--${entry.level}">${entry.level}</span></td>
+          <td><span class="log-cat">${entry.category}</span></td>
+          <td class="log-msg" title="${(entry.message || '').replace(/"/g, '&quot;')}">${escapeHtml((entry.message || '').slice(0, 200))}</td>
+          <td>${entry.ip || '—'}</td>
+        </tr>`;
+      }).join('');
+    } catch (e) {
+      console.warn('[Logs] Load error:', e.message);
+    }
+  }
+
+  // Logs event listeners
+  document.getElementById('logs-refresh-btn').addEventListener('click', loadLogs);
+  document.getElementById('logs-filter-category').addEventListener('change', () => { logsPage = 0; loadLogs(); });
+  document.getElementById('logs-filter-level').addEventListener('change', () => { logsPage = 0; loadLogs(); });
+  document.getElementById('logs-filter-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { logsPage = 0; loadLogs(); } });
+  document.getElementById('logs-prev-btn').addEventListener('click', () => { if (logsPage > 0) { logsPage--; loadLogs(); } });
+  document.getElementById('logs-next-btn').addEventListener('click', () => { logsPage++; loadLogs(); });
+
+  document.getElementById('logs-clear-btn').addEventListener('click', async () => {
+    if (!confirm('Delete ALL log entries? This cannot be undone.')) return;
+    try {
+      const res = await fetch('/api/admin/logs', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
+      });
+      const data = await res.json();
+      if (data.success) {
+        logsPage = 0;
+        loadLogs();
+      }
+    } catch (e) {
+      console.warn('[Logs] Clear error:', e.message);
+    }
+  });
+
+  // Load logs when panel becomes active
+  document.querySelector('.sidebar-link[data-panel="logs"]').addEventListener('click', () => {
+    logsPage = 0;
+    loadLogs();
+  });
+
+  // ---- INIT ----
+  fetchCsrf().then(checkAuth);
+})();

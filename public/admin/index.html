@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Space — SNFX Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/admin.css?v=3" />
+</head>
+<body>
+  <!-- Login Screen -->
+  <div id="login-screen">
+    <div class="login-container">
+      <div class="login-logo">🦊 SNFX</div>
+      <h1>My Space</h1>
+      <p class="login-sub">Secure admin area</p>
+      <form id="login-form">
+        <div class="form-group">
+          <label for="username">Username</label>
+          <input type="text" id="username" name="username" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input type="password" id="password" name="password" autocomplete="current-password" required />
+        </div>
+        <button type="submit" class="btn btn-primary">Sign In</button>
+        <div id="login-error" class="error-msg"></div>
+      </form>
+      <div class="login-divider"><span>or</span></div>
+      <button type="button" class="btn btn-ms" id="login-ms-btn">
+        <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+        Sign in with Microsoft
+      </button>
+    </div>
+  </div>
+
+  <!-- Admin Dashboard -->
+  <div id="admin-dashboard" class="hidden">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-logo">
+        <span>🦊</span> SNFX
+      </div>
+      <nav class="sidebar-nav">
+        <a href="#" class="sidebar-link active" data-panel="dashboard">
+          <span class="icon">🏠</span> Dashboard
+        </a>
+        <a href="#" class="sidebar-link" data-panel="content">
+          <span class="icon">📝</span> Site Content
+        </a>
+        <a href="#" class="sidebar-link" data-panel="blog">
+          <span class="icon">📰</span> Blog Posts
+        </a>
+        <a href="#" class="sidebar-link" data-panel="infra">
+          <span class="icon">🖥️</span> Systems
+        </a>
+        <a href="#" class="sidebar-link" data-panel="integrations">
+          <span class="icon">🔌</span> Integrations
+        </a>
+        <a href="#" class="sidebar-link" data-panel="database">
+          <span class="icon">🗄️</span> Database
+        </a>
+        <a href="#" class="sidebar-link" data-panel="logs">
+          <span class="icon">📋</span> Logs
+        </a>
+        <a href="#" class="sidebar-link" data-panel="users">
+          <span class="icon">👥</span> Users
+        </a>
+        <a href="#" class="sidebar-link" data-panel="models3d">
+          <span class="icon">🦊</span> 3D Models
+        </a>
+        <a href="#" class="sidebar-link" data-panel="settings">
+          <span class="icon">⚙️</span> Settings
+        </a>
+      </nav>
+      <div class="sidebar-footer">
+        <a href="/" class="sidebar-link"><span class="icon">🌐</span> View Site</a>
+        <button id="logout-btn" class="sidebar-link"><span class="icon">🚪</span> Logout</button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="admin-main">
+      <!-- Dashboard Panel -->
+      <div class="panel active" id="panel-dashboard">
+        <!-- Animated mesh background -->
+        <canvas id="dash-mesh-bg" class="dash-mesh-bg"></canvas>
+
+        <!-- Hero banner -->
+        <div class="dash-hero">
+          <div class="dash-hero-content">
+            <h2 class="dash-hero-title">Welcome back <span class="dash-gradient">Admin</span></h2>
+            <p class="dash-hero-sub" id="dash-subtitle">Here's your site at a glance.</p>
+          </div>
+          <div class="dash-hero-right">
+            <button class="admin-theme-toggle" id="admin-theme-toggle" title="Toggle light/dark mode">
+              <span class="admin-theme-icon admin-theme-icon--moon">🌙</span>
+              <span class="admin-theme-icon admin-theme-icon--sun">☀️</span>
+            </button>
+            <div class="dash-server-badge" id="dash-server-badge">
+              <span class="dash-dot pulse"></span>
+              <span>Online</span>
+              <span class="dash-uptime" id="dash-uptime"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Actions Bar -->
+        <div class="dash-quick-bar">
+          <button class="dash-quick-btn" data-goto="blog" id="dash-new-post">
+            <span>📰</span> New Post
+          </button>
+          <button class="dash-quick-btn" data-goto="content">
+            <span>📝</span> Edit Content
+          </button>
+          <button class="dash-quick-btn" data-goto="infra">
+            <span>🖥️</span> Systems
+          </button>
+          <button class="dash-quick-btn" data-goto="settings">
+            <span>⚙️</span> Settings
+          </button>
+          <a href="/" class="dash-quick-btn" target="_blank">
+            <span>🌐</span> View Site <span class="dash-quick-arrow">↗</span>
+          </a>
+        </div>
+
+        <!-- Glass stat cards -->
+        <div class="dash-stats-grid">
+          <div class="dash-stat-card glass-card" data-tilt>
+            <canvas class="dash-stat-spark" id="spark-posts" width="80" height="36"></canvas>
+            <div class="dash-stat-ring ring-accent">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-posts"/></svg>
+            </div>
+            <div class="dash-stat-info">
+              <span class="dash-stat-number counter" data-target="0" id="ds-posts">0</span>
+              <span class="dash-stat-label">Total Posts</span>
+            </div>
+          </div>
+          <div class="dash-stat-card glass-card" data-tilt>
+            <canvas class="dash-stat-spark" id="spark-published" width="80" height="36"></canvas>
+            <div class="dash-stat-ring ring-green">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-published"/></svg>
+            </div>
+            <div class="dash-stat-info">
+              <span class="dash-stat-number counter" data-target="0" id="ds-published">0</span>
+              <span class="dash-stat-label">Published</span>
+            </div>
+          </div>
+          <div class="dash-stat-card glass-card" data-tilt>
+            <canvas class="dash-stat-spark" id="spark-drafts" width="80" height="36"></canvas>
+            <div class="dash-stat-ring ring-amber">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-drafts"/></svg>
+            </div>
+            <div class="dash-stat-info">
+              <span class="dash-stat-number counter" data-target="0" id="ds-drafts">0</span>
+              <span class="dash-stat-label">Drafts</span>
+            </div>
+          </div>
+          <div class="dash-stat-card glass-card" data-tilt>
+            <canvas class="dash-stat-spark" id="spark-pages" width="80" height="36"></canvas>
+            <div class="dash-stat-ring ring-blue">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-pages"/></svg>
+            </div>
+            <div class="dash-stat-info">
+              <span class="dash-stat-number counter" data-target="0" id="ds-pages">0</span>
+              <span class="dash-stat-label">Pages</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Charts row -->
+        <div class="dash-charts-row">
+          <div class="dash-chart-card glass-card">
+            <h3>Content Distribution</h3>
+            <div class="dash-chart-wrap">
+              <canvas id="chart-content-donut"></canvas>
+            </div>
+          </div>
+          <div class="dash-chart-card glass-card">
+            <h3>System Resources</h3>
+            <div class="dash-bars">
+              <div class="dash-bar-item">
+                <div class="dash-bar-header">
+                  <span>Heap Memory</span>
+                  <span class="dash-bar-value" id="bar-heap-label">0 MB</span>
+                </div>
+                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar" id="bar-heap"></div></div>
+              </div>
+              <div class="dash-bar-item">
+                <div class="dash-bar-header">
+                  <span>RSS Memory</span>
+                  <span class="dash-bar-value" id="bar-rss-label">0 MB</span>
+                </div>
+                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-alt" id="bar-rss"></div></div>
+              </div>
+              <div class="dash-bar-item">
+                <div class="dash-bar-header">
+                  <span>Infrastructure</span>
+                  <span class="dash-bar-value" id="bar-infra-label">0 / 6</span>
+                </div>
+                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-green" id="bar-infra"></div></div>
+              </div>
+            </div>
+            <div class="dash-server-info">
+              <div class="dash-info-chip"><span class="dash-info-key">Node</span><span id="ds-node" class="dash-info-val"></span></div>
+              <div class="dash-info-chip"><span class="dash-info-key">Platform</span><span id="ds-platform" class="dash-info-val"></span></div>
+              <div class="dash-info-chip"><span class="dash-info-key">Arch</span><span id="ds-arch" class="dash-info-val"></span></div>
+              <div class="dash-info-chip"><span class="dash-info-key">Systems</span><span id="ds-infra" class="dash-info-val">0</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom row -->
+        <div class="dash-bottom-row dash-bottom-row--equal">
+          <div class="dash-recent glass-card">
+            <h3>Recent Activity</h3>
+            <div class="dash-recent-list" id="dash-recent-posts">
+              <div class="dash-empty">No posts yet</div>
+            </div>
+          </div>
+          <div class="dash-db-status glass-card">
+            <h3>Database & Services</h3>
+            <div class="dash-db-grid" id="dash-db-grid">
+              <div class="dash-db-item">
+                <span class="dash-db-icon">🐘</span>
+                <div class="dash-db-info">
+                  <span class="dash-db-name">PostgreSQL</span>
+                  <span class="dash-db-state" id="dash-db-pg">Checking...</span>
+                </div>
+                <span class="dash-db-dot" id="dash-db-pg-dot"></span>
+              </div>
+              <div class="dash-db-item">
+                <span class="dash-db-icon">🔴</span>
+                <div class="dash-db-info">
+                  <span class="dash-db-name">Redis</span>
+                  <span class="dash-db-state" id="dash-db-redis">Checking...</span>
+                </div>
+                <span class="dash-db-dot" id="dash-db-redis-dot"></span>
+              </div>
+              <div class="dash-db-item">
+                <span class="dash-db-icon">📊</span>
+                <div class="dash-db-info">
+                  <span class="dash-db-name">Social Posts</span>
+                  <span class="dash-db-state" id="dash-db-posts">—</span>
+                </div>
+              </div>
+              <div class="dash-db-item">
+                <span class="dash-db-icon">👥</span>
+                <div class="dash-db-info">
+                  <span class="dash-db-name">Social Accounts</span>
+                  <span class="dash-db-state" id="dash-db-accounts">—</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Database Storage Row -->
+        <div class="dash-bottom-row">
+          <div class="dash-chart-card glass-card dash-storage-card">
+            <h3>Database Storage</h3>
+            <div class="dash-storage-grid" id="dash-storage-grid">
+              <div class="dash-storage-item">
+                <div class="dash-storage-header">
+                  <span>Total DB Size</span>
+                  <span class="dash-storage-value" id="db-size-total">—</span>
+                </div>
+                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar" id="bar-db-total"></div></div>
+              </div>
+              <div class="dash-storage-item">
+                <div class="dash-storage-header">
+                  <span>Tables</span>
+                  <span class="dash-storage-value" id="db-size-tables">—</span>
+                </div>
+                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-alt" id="bar-db-tables"></div></div>
+              </div>
+              <div class="dash-storage-item">
+                <div class="dash-storage-header">
+                  <span>Indexes</span>
+                  <span class="dash-storage-value" id="db-size-indexes">—</span>
+                </div>
+                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-green" id="bar-db-indexes"></div></div>
+              </div>
+            </div>
+            <div class="dash-storage-details" id="dash-storage-details"></div>
+          </div>
+          <div class="dash-chart-card glass-card">
+            <h3>Table Sizes</h3>
+            <div class="dash-chart-wrap">
+              <canvas id="chart-db-tables"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Content Editor Panel -->
+      <div class="panel" id="panel-content">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Site Content Editor</h2>
+            <p class="panel-desc">Edit all text content displayed on the public website. Full rich-text formatting available.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="content-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="save-content-btn">💾 Save All Content</button>
+          </div>
+        </div>
+
+        <div class="content-sections">
+          <!-- Page Manager -->
+          <div class="content-block">
+            <h3>Pages & Order</h3>
+            <p class="block-desc">Toggle visibility and drag to reorder sections on the public site. Hero is always shown first.</p>
+            <div id="page-manager" class="page-manager">
+              <!-- Rendered dynamically -->
+            </div>
+            <button class="btn btn-secondary" id="add-page-btn">+ Add Page</button>
+          </div>
+
+          <div class="content-block">
+            <h3>Hero Section</h3>
+            <div id="ce-hero-toolbar" class="section-toolbar"></div>
+            <div class="form-group">
+              <label>Main Title</label>
+              <div id="ce-hero-main-title" class="editor-title"></div>
+            </div>
+            <div class="form-group">
+              <label>Title</label>
+              <div id="ce-hero-title" class="editor-title"></div>
+            </div>
+            <div class="form-group">
+              <label>Subtitle</label>
+              <div id="ce-hero-subtitle" class="editor-title"></div>
+            </div>
+          </div>
+
+          <div class="content-block" id="ce-section-about">
+            <div class="content-block-header">
+              <h3>About Section</h3>
+              <label class="toggle-switch toggle-inline" title="Toggle visibility">
+                <input type="checkbox" id="ce-vis-about" checked onchange="toggleSectionVisibility('about', this.checked)" title="Toggle about visibility" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div id="ce-about-toolbar" class="section-toolbar"></div>
+            <div class="form-group">
+              <label>Title</label>
+              <div id="ce-about-title" class="editor-title"></div>
+            </div>
+            <div class="form-group">
+              <label>Bio Content</label>
+              <div id="ce-about-editor"></div>
+            </div>
+          </div>
+
+          <!-- Custom Page Editors (rendered dynamically — includes shop, contact, gallery, etc.) -->
+          <div id="custom-page-editors"></div>
+        </div>
+      </div>
+
+      <!-- Template Picker Modal -->
+      <div id="template-modal" class="modal-overlay hidden">
+        <div class="modal">
+          <div class="modal-header">
+            <h3>Add New Page</h3>
+            <button class="modal-close" id="template-modal-close">✕</button>
+          </div>
+          <div class="form-group">
+            <label>Page Name</label>
+            <input type="text" id="new-page-name" class="input" placeholder="e.g. Services, Portfolio, Resume..." />
+          </div>
+          <label class="template-picker-label">Choose a template</label>
+          <div class="template-grid">
+            <div class="template-card" data-template="text">
+              <div class="template-preview template-preview--text">
+                <div class="tp-line tp-line--title"></div>
+                <div class="tp-line"></div>
+                <div class="tp-line"></div>
+                <div class="tp-line tp-line--short"></div>
+              </div>
+              <span class="template-name">Text</span>
+              <span class="template-desc">Title + body text</span>
+            </div>
+            <div class="template-card" data-template="highlight">
+              <div class="template-preview template-preview--highlight">
+                <div class="tp-line tp-line--big"></div>
+                <div class="tp-line tp-line--subtitle"></div>
+              </div>
+              <span class="template-name">Highlight</span>
+              <span class="template-desc">Big statement or CTA</span>
+            </div>
+            <div class="template-card" data-template="split">
+              <div class="template-preview template-preview--split">
+                <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
+                <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
+              </div>
+              <span class="template-name">Split</span>
+              <span class="template-desc">Two-column layout</span>
+            </div>
+            <div class="template-card" data-template="cards">
+              <div class="template-preview template-preview--cards">
+                <div class="tp-card"></div>
+                <div class="tp-card"></div>
+                <div class="tp-card"></div>
+              </div>
+              <span class="template-name">Cards</span>
+              <span class="template-desc">Feature or info cards</span>
+            </div>
+            <div class="template-card" data-template="gallery">
+              <div class="template-preview template-preview--gallery">
+                <div class="tp-thumb"></div>
+                <div class="tp-thumb"></div>
+                <div class="tp-thumb tp-thumb--wide"></div>
+              </div>
+              <span class="template-name">Gallery</span>
+              <span class="template-desc">Image showcase grid</span>
+            </div>
+            <div class="template-card" data-template="timeline">
+              <div class="template-preview template-preview--timeline">
+                <div class="tp-dot"></div><div class="tp-line tp-line--tl"></div>
+                <div class="tp-dot"></div><div class="tp-line tp-line--tl"></div>
+                <div class="tp-dot"></div>
+              </div>
+              <span class="template-name">Timeline</span>
+              <span class="template-desc">Chronological milestones</span>
+            </div>
+            <div class="template-card" data-template="shop">
+              <div class="template-preview template-preview--shop">
+                <div class="tp-line"></div>
+                <div class="tp-line tp-line--short"></div>
+                <div class="tp-thumb"></div>
+              </div>
+              <span class="template-name">Shop</span>
+              <span class="template-desc">Product or store section</span>
+            </div>
+            <div class="template-card" data-template="contact">
+              <div class="template-preview template-preview--contact">
+                <div class="tp-line"></div>
+                <div class="tp-dot"></div>
+                <div class="tp-line tp-line--short"></div>
+              </div>
+              <span class="template-name">Contact</span>
+              <span class="template-desc">Email + social links</span>
+            </div>
+            <div class="template-card" data-template="blog" data-builtin-id="blog">
+              <div class="template-preview template-preview--text">
+                <div class="tp-line tp-line--title"></div>
+                <div class="tp-card"></div>
+                <div class="tp-card"></div>
+              </div>
+              <span class="template-name">Blog</span>
+              <span class="template-desc">Blog posts feed</span>
+            </div>
+            <div class="template-card" data-template="tubeqr" data-builtin-id="tubeqr">
+              <div class="template-preview template-preview--text">
+                <div class="tp-line tp-line--title"></div>
+                <div class="tp-thumb tp-thumb--wide"></div>
+              </div>
+              <span class="template-name">TubeQR</span>
+              <span class="template-desc">YouTube downloader & QR</span>
+            </div>
+            <div class="template-card" data-template="infra" data-builtin-id="infra">
+              <div class="template-preview template-preview--cards">
+                <div class="tp-card"></div>
+                <div class="tp-card"></div>
+                <div class="tp-card"></div>
+              </div>
+              <span class="template-name">Systems</span>
+              <span class="template-desc">Infrastructure links panel</span>
+            </div>
+            <div class="template-card" data-template="social" data-builtin-id="social">
+              <div class="template-preview template-preview--split">
+                <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
+                <div class="tp-col"><div class="tp-dot"></div><div class="tp-line"></div></div>
+              </div>
+              <span class="template-name">Social</span>
+              <span class="template-desc">Social media scheduler</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Blog Panel -->
+      <div class="panel" id="panel-blog">
+        <div class="panel-header">
+          <div>
+            <h2>Blog Posts</h2>
+            <p class="panel-desc">Create and manage blog posts linked to your LinkedIn content.</p>
+          </div>
+          <button class="btn btn-primary" id="new-post-btn">+ New Post</button>
+        </div>
+
+        <div id="posts-list" class="posts-list">
+          <!-- Loaded dynamically -->
+        </div>
+
+        <!-- Post Editor (hidden by default) -->
+        <div id="post-editor" class="post-editor hidden">
+          <h3 id="post-editor-title">New Post</h3>
+          <input type="hidden" id="pe-id" />
+          <div class="form-group">
+            <label>Title</label>
+            <input type="text" id="pe-title" class="input" placeholder="Post title..." />
+          </div>
+          <div class="form-group">
+            <label>Excerpt (shown on card)</label>
+            <textarea id="pe-excerpt" class="input" rows="2" placeholder="Brief summary..."></textarea>
+          </div>
+          <div class="form-group">
+            <label for="pe-linkedin">LinkedIn Post URL <span class="label-hint">(optional — shows embed + discussion link)</span></label>
+            <input type="url" id="pe-linkedin" class="input" placeholder="https://www.linkedin.com/posts/..." />
+          </div>
+          <div class="form-group">
+            <label>Content</label>
+            <div id="pe-content-editor"></div>
+          </div>
+          <div class="form-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="pe-published" /> Published
+            </label>
+            <label class="checkbox-label ml-md">
+              <input type="checkbox" id="pe-share-linkedin" /> 💼 LinkedIn
+            </label>
+            <label class="checkbox-label ml-sm">
+              <input type="checkbox" id="pe-share-instagram" /> 📸 Instagram
+            </label>
+            <div class="form-actions">
+              <button class="btn btn-secondary" id="pe-cancel">Cancel</button>
+              <button class="btn btn-primary" id="pe-save">Save Post</button>
+            </div>
+          </div>
+          <div id="post-status" class="status-msg"></div>
+        </div>
+      </div>
+
+      <!-- Infrastructure Panel -->
+      <div class="panel" id="panel-infra">
+        <h2>🖥️ Infrastructure / Systems</h2>
+        <p class="panel-desc">Manage your home infrastructure links. These are shown in the Systems section on the main site when logged in.</p>
+
+        <div class="infra-live-grid" id="infra-live-grid">
+          <!-- Live preview loaded dynamically -->
+        </div>
+
+        <div class="content-block">
+          <h3>Edit Links</h3>
+          <p class="block-desc">Drag ⠿ to reorder. Click ✕ to remove.</p>
+          <div id="infra-editor"></div>
+          <div class="infra-editor-actions">
+            <button class="btn btn-secondary" id="add-infra-btn">➕ Add System</button>
+            <button class="btn btn-primary" id="save-infra-btn">💾 Save Links</button>
+            <div id="infra-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Integrations Panel -->
+      <div class="panel" id="panel-integrations">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Integrations</h2>
+            <p class="panel-desc">Configure external service connections for AI, search, and authentication.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="integrations-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="save-integrations-btn">💾 Save All Integrations</button>
+          </div>
+        </div>
+
+        <div class="settings-sections">
+          <!-- AI / LocalAI -->
+          <div class="content-block">
+            <h3>🤖 AI Engine (LocalAI)</h3>
+            <p class="block-desc">Powers Frost AI assistant — chat, speech-to-text, text-to-speech, and realtime voice pipeline.</p>
+            <div class="integration-status" id="int-localai-status"></div>
+            <div class="form-group">
+              <label for="int-localai-url">Base URL</label>
+              <input type="text" id="int-localai-url" class="input" placeholder="http://192.168.1.5:10000" />
+            </div>
+            <div class="form-group">
+              <label for="int-localai-key">API Key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-localai-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-localai-key" title="Show/hide">👁️</button>
+              </div>
+              <small class="form-hint">Leave blank to keep current key unchanged.</small>
+            </div>
+            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test Connection</button>
+
+            <div class="int-models-section" id="int-models-section">
+              <div class="int-models-header">
+                <div>
+                  <h4>Model Selection</h4>
+                  <p class="block-desc">Select which model to use for each capability. Connect to LocalAI first to populate options.</p>
+                </div>
+                <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
+              </div>
+              <div class="form-group">
+                <label for="int-localai-pipeline-model">Pipeline Model (Realtime)</label>
+                <select id="int-localai-pipeline-model" class="input" title="Pipeline model for realtime voice">
+                  <option value="">(connect to load models)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="int-localai-chat-model">LLM / Chat Model</label>
+                <select id="int-localai-chat-model" class="input" title="Model for chat completions">
+                  <option value="">(connect to load models)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="int-localai-whisper-model">Transcription Model (STT)</label>
+                <select id="int-localai-whisper-model" class="input" title="Model for speech-to-text">
+                  <option value="">(connect to load models)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="int-localai-tts-model">TTS Model</label>
+                <select id="int-localai-tts-model" class="input" title="Model for text-to-speech">
+                  <option value="">(connect to load models)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="int-localai-vad-model">VAD Model (Voice Activity Detection)</label>
+                <select id="int-localai-vad-model" class="input" title="Model for voice activity detection">
+                  <option value="">(connect to load models)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="int-localai-tts-url">TTS Base URL <small>(leave empty to use LocalAI)</small></label>
+                <input type="text" id="int-localai-tts-url" class="input" placeholder="http://192.168.1.5:5001" />
+              </div>
+              <div class="form-group">
+                <label for="int-localai-tts-voice">TTS Voice ID</label>
+                <input type="text" id="int-localai-tts-voice" class="input" placeholder="af" />
+              </div>
+              <div class="form-group">
+                <label for="int-localai-speech-speed">Speech Speed</label>
+                <input type="number" id="int-localai-speech-speed" class="input" placeholder="0.95" min="0.5" max="2.0" step="0.05" />
+              </div>
+              <div class="form-group">
+                <label for="int-localai-wakeword-threshold">Wake Word Threshold</label>
+                <input type="number" id="int-localai-wakeword-threshold" class="input" placeholder="0.5" min="0.1" max="0.95" step="0.05" />
+              </div>
+            </div>
+          </div>
+
+          <!-- SearXNG -->
+          <div class="content-block">
+            <h3>🔎 Web Search (SearXNG)</h3>
+            <p class="block-desc">Provides web search capabilities for the AI assistant.</p>
+            <div class="integration-status" id="int-searxng-status"></div>
+            <div class="form-group">
+              <label for="int-searxng-url">Base URL</label>
+              <input type="text" id="int-searxng-url" class="input" placeholder="http://192.168.1.5:10002" />
+            </div>
+            <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
+          </div>
+
+          <!-- Microsoft Auth -->
+          <div class="content-block">
+            <h3>🔐 Microsoft Authentication</h3>
+            <p class="block-desc">OAuth2 PKCE login with Microsoft Live ID.</p>
+            <div class="integration-status" id="int-ms-status"></div>
+            <div class="form-group">
+              <label for="int-ms-client-id">Client ID (App Registration)</label>
+              <input type="text" id="int-ms-client-id" class="input" placeholder="00000000-0000-0000-0000-000000000000" />
+            </div>
+            <div class="form-group">
+              <label for="int-ms-allowed-email">Allowed Email</label>
+              <input type="email" id="int-ms-allowed-email" class="input" placeholder="user@live.com" />
+            </div>
+          </div>
+
+          <!-- Google Analytics -->
+          <div class="content-block">
+            <h3>📊 Google Analytics</h3>
+            <p class="block-desc">Site traffic analytics tracking.</p>
+            <div class="integration-status" id="int-ga-status"></div>
+            <div class="form-group">
+              <label for="int-ga-id">Measurement ID</label>
+              <input type="text" id="int-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Database Panel -->
+      <div class="panel" id="panel-database">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Database & Services</h2>
+            <p class="panel-desc">Configure PostgreSQL, Redis, and pgvector connections for the Social scheduling system.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="db-save-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="db-save-btn">💾 Save Settings</button>
+          </div>
+        </div>
+
+        <div class="settings-sections">
+          <!-- PostgreSQL -->
+          <div class="content-block">
+            <h3>🐘 PostgreSQL</h3>
+            <p class="block-desc">External database for social posts, accounts, blog content, and embeddings.</p>
+            <div class="integration-status" id="db-pg-status"></div>
+            <div class="form-group">
+              <label for="db-pg-host">Host</label>
+              <input type="text" id="db-pg-host" class="input" value="192.168.1.5" />
+            </div>
+            <div class="form-group">
+              <label for="db-pg-port">Port</label>
+              <input type="number" id="db-pg-port" class="input" value="5432" />
+            </div>
+            <div class="form-group">
+              <label for="db-pg-database">Database</label>
+              <input type="text" id="db-pg-database" class="input" value="snfx" />
+            </div>
+            <div class="form-group">
+              <label for="db-pg-user">Username</label>
+              <input type="text" id="db-pg-user" class="input" value="snfx" />
+            </div>
+            <div class="form-group">
+              <label for="db-pg-password">Password</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="db-pg-password" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="db-pg-password" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-group form-group--row">
+              <button class="btn btn-secondary" id="db-test-pg-btn">🔍 Test Connection</button>
+            </div>
+          </div>
+
+          <!-- Redis -->
+          <div class="content-block">
+            <h3>🔴 Redis</h3>
+            <p class="block-desc">Queue backend for scheduled post publishing (BullMQ).</p>
+            <div class="integration-status" id="db-redis-status"></div>
+            <div class="form-group">
+              <label for="db-redis-host">Host</label>
+              <input type="text" id="db-redis-host" class="input" value="127.0.0.1" />
+            </div>
+            <div class="form-group">
+              <label for="db-redis-port">Port</label>
+              <input type="number" id="db-redis-port" class="input" value="6379" />
+            </div>
+            <div class="form-group form-group--row">
+              <button class="btn btn-secondary" id="db-test-redis-btn">🔍 Test Connection</button>
+            </div>
+          </div>
+
+          <!-- pgvector -->
+          <div class="content-block">
+            <h3>🧠 pgvector (AI Memory)</h3>
+            <p class="block-desc">Vector embeddings for semantic search across blog posts and social content.</p>
+            <div class="form-group">
+              <label class="toggle-row">
+                <input type="checkbox" id="db-emb-enabled" />
+                <span>Enable Embeddings</span>
+              </label>
+            </div>
+            <div class="form-group">
+              <label for="db-emb-model">Embedding Model</label>
+              <input type="text" id="db-emb-model" class="input" value="text-embedding-ada-002" />
+            </div>
+          </div>
+
+          <!-- LinkedIn OAuth -->
+          <div class="content-block">
+            <h3>💼 LinkedIn OAuth</h3>
+            <p class="block-desc">OAuth2 credentials for LinkedIn posting.</p>
+            <div class="form-group">
+              <label for="db-li-client-id">Client ID</label>
+              <input type="text" id="db-li-client-id" class="input" placeholder="" />
+            </div>
+            <div class="form-group">
+              <label for="db-li-client-secret">Client Secret</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="db-li-client-secret" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="db-li-client-secret" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="db-li-redirect-uri">Redirect URI</label>
+              <input type="text" id="db-li-redirect-uri" class="input" placeholder="https://yourdomain.com/social/api/oauth/linkedin/callback" />
+            </div>
+            <div class="form-group mt-md">
+              <button class="btn btn-accent" id="db-li-link-btn">🔗 Link LinkedIn Account</button>
+              <span id="db-li-link-status" class="status-msg ml-sm"></span>
+            </div>
+          </div>
+
+          <!-- Instagram OAuth -->
+          <div class="content-block">
+            <h3>📸 Instagram (Facebook) OAuth</h3>
+            <p class="block-desc">Facebook App credentials for Instagram Business posting.</p>
+            <div class="form-group">
+              <label for="db-ig-client-id">App ID</label>
+              <input type="text" id="db-ig-client-id" class="input" placeholder="" />
+            </div>
+            <div class="form-group">
+              <label for="db-ig-client-secret">App Secret</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="db-ig-client-secret" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="db-ig-client-secret" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="db-ig-redirect-uri">Redirect URI</label>
+              <input type="text" id="db-ig-redirect-uri" class="input" placeholder="https://yourdomain.com/social/api/oauth/instagram/callback" />
+            </div>
+            <div class="form-group mt-md">
+              <button class="btn btn-accent" id="db-ig-link-btn">🔗 Link Instagram Account</button>
+              <span id="db-ig-link-status" class="status-msg ml-sm"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Panel -->
+      <div class="panel" id="panel-settings">
+        <h2>Settings</h2>
+        <p class="panel-desc">Configure your site and security settings.</p>
+
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Site Settings</h3>
+            <div class="form-group">
+              <label for="set-sitename">Site Name</label>
+              <input type="text" id="set-sitename" class="input" />
+            </div>
+            <div class="form-group">
+              <label for="set-tagline">Site Tagline</label>
+              <input type="text" id="set-tagline" class="input" />
+            </div>
+            <div class="form-group">
+              <label for="set-accent">Accent Color</label>
+              <input type="color" id="set-accent" class="input-color" />
+            </div>
+            <div class="form-group">
+              <label for="set-theme">Theme</label>
+              <select id="set-theme" class="input" title="Site theme">
+                <option value="dark">Dark (default)</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Google Analytics ID <small>(e.g. G-XXXXXXXXXX)</small></label>
+              <input type="text" id="set-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
+            </div>
+            <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
+            <div id="settings-status" class="status-msg"></div>
+          </div>
+
+          <div class="content-block">
+            <h3>🎛️ Feature Defaults</h3>
+            <p class="block-desc">Set which features are on or off when the site first loads for a visitor.</p>
+            <div class="form-group">
+              <label for="set-default-jellyfish">Jellyfish</label>
+              <select id="set-default-jellyfish" class="input" title="Jellyfish default">
+                <option value="on">On (default)</option>
+                <option value="off">Off</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-bubbles">Soap Bubbles</label>
+              <select id="set-default-bubbles" class="input" title="Bubbles default">
+                <option value="off">Off (default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-snowflakes">Snowflakes</label>
+              <select id="set-default-snowflakes" class="input" title="Snowflakes default">
+                <option value="off">Off (default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-theme">Theme</label>
+              <select id="set-default-theme" class="input" title="Theme default">
+                <option value="auto">Auto (follow system)</option>
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-music">Music</label>
+              <select id="set-default-music" class="input" title="Music default">
+                <option value="off">Off</option>
+                <option value="random">Random</option>
+                <option value="specific">Specific Song</option>
+              </select>
+            </div>
+            <div class="form-group music-song-group" id="music-song-group">
+              <label for="set-default-music-song">Song</label>
+              <select id="set-default-music-song" class="input" title="Default song">
+              </select>
+            </div>
+            <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
+            <div id="defaults-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3D Models Panel -->
+      <div class="panel" id="panel-models3d">
+        <h2>3D Models</h2>
+        <p class="panel-desc">Configure 3D models and textures displayed on the site.</p>
+
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>🦊 Model &amp; Texture</h3>
+            <p class="block-desc">Select the main model and optionally apply a texture to it.</p>
+            <div class="form-group">
+              <label for="set-main-model">Main Model (center)</label>
+              <select id="set-main-model" class="input" title="Main 3D model"></select>
+            </div>
+            <div class="form-group" id="model-preview-group" style="display:none;">
+              <canvas id="model-preview-canvas" class="model-preview-canvas"></canvas>
+            </div>
+            <div class="form-group">
+              <label for="set-model-texture">Texture (applied to main model)</label>
+              <select id="set-model-texture" class="input" title="Model texture">
+                <option value="">(none — use default shader)</option>
+              </select>
+            </div>
+            <div class="form-group" id="texture-preview-group" style="display:none;">
+              <img id="texture-preview" class="texture-preview" alt="Texture preview" />
+            </div>
+            <div class="form-group glowing-eyes-group">
+              <label for="set-glowing-eyes">Glowing Eyes</label>
+              <label class="toggle-switch">
+                <input type="checkbox" id="set-glowing-eyes">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="form-group">
+              <label for="set-spine-model">Spine Model (below main)</label>
+              <select id="set-spine-model" class="input" title="Spine model"></select>
+            </div>
+            <button class="btn btn-primary" id="save-models-btn">Save Models</button>
+            <div id="models-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Logs Panel -->
+      <div class="panel" id="panel-logs">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>System Logs</h2>
+            <p class="panel-desc">Application, security, scheduler, and AI event logs. Auto-retained for 30 days.</p>
+          </div>
+          <div class="panel-header-actions">
+            <button class="btn btn-danger btn-sm" id="logs-clear-btn">🗑️ Clear All</button>
+          </div>
+        </div>
+
+        <div class="logs-filters">
+          <select id="logs-filter-category" class="input input-sm" title="Filter by category">
+            <option value="">All categories</option>
+            <option value="app">Application</option>
+            <option value="security">Security</option>
+            <option value="scheduler">Scheduler</option>
+            <option value="ai">AI</option>
+          </select>
+          <select id="logs-filter-level" class="input input-sm" title="Filter by level">
+            <option value="">All levels</option>
+            <option value="error">Error</option>
+            <option value="warn">Warning</option>
+            <option value="info">Info</option>
+          </select>
+          <input type="text" id="logs-filter-search" class="input input-sm" placeholder="Search messages…" />
+          <button class="btn btn-primary btn-sm" id="logs-refresh-btn">↻ Refresh</button>
+        </div>
+
+        <div class="logs-summary" id="logs-summary"></div>
+
+        <div class="logs-table-wrap">
+          <table class="logs-table" id="logs-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Level</th>
+                <th>Category</th>
+                <th>Message</th>
+                <th>IP</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="logs-pagination">
+          <button class="btn btn-sm" id="logs-prev-btn" disabled>← Prev</button>
+          <span id="logs-page-info">Page 1</span>
+          <button class="btn btn-sm" id="logs-next-btn">Next →</button>
+        </div>
+      </div>
+
+      <!-- Users Panel -->
+      <div class="panel" id="panel-users">
+        <h2>User Management</h2>
+        <p class="panel-desc">Manage admin access and security credentials.</p>
+
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>🔒 Change Password</h3>
+            <p class="block-desc">Update credentials for the primary admin account.</p>
+            <div class="form-group">
+              <label for="cred-current">Current Password</label>
+              <input type="password" id="cred-current" class="input" autocomplete="current-password" />
+            </div>
+            <div class="form-group">
+              <label for="cred-username">New Username (leave blank to keep current)</label>
+              <input type="text" id="cred-username" class="input" autocomplete="username" />
+            </div>
+            <div class="form-group">
+              <label for="cred-password">New Password (leave blank to keep current, min 8 chars)</label>
+              <input type="password" id="cred-password" class="input" autocomplete="new-password" />
+            </div>
+            <button class="btn btn-danger" id="save-creds-btn">Update Credentials</button>
+            <div id="creds-status" class="status-msg"></div>
+          </div>
+
+          <div class="content-block">
+            <h3>👥 Additional Users</h3>
+            <p class="block-desc">Grant admin access to other users by email. They can sign in with Microsoft OAuth.</p>
+            <div class="users-list" id="users-list">
+              <!-- Populated dynamically -->
+            </div>
+            <div class="form-group--row mt-md">
+              <input type="email" id="add-user-email" class="input add-user-email" placeholder="user@example.com" />
+              <button class="btn btn-primary" id="add-user-btn">+ Add User</button>
+            </div>
+            <div id="users-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Floating effects controls -->
+    <div class="admin-effects">
+      <button class="admin-effect-btn" id="admin-fx-music" title="Music">🎵</button>
+      <button class="admin-effect-btn" id="admin-fx-snow" title="Snowflakes">❄️</button>
+      <button class="admin-effect-btn" id="admin-fx-bubbles" title="Bubbles">🫧</button>
+      <button class="admin-effect-btn" id="admin-fx-jellyfish" title="Jellyfish">🪼</button>
+    </div>
+  </div>
+
+  <!-- Admin snowflake canvas -->
+  <canvas id="admin-snow-canvas" class="admin-snow-canvas"></canvas>
+
+  <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="/js/admin.js?v=7"></script>
+</body>
+</html>
