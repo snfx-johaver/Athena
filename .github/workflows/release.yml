@@ -1,0 +1,62 @@
+# Triggered when dev is merged to main.
+# Automatically bumps version, generates changelog, tags, and creates a GitHub Release.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Only run if the commit was NOT made by this action (prevent loops)
+    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Bump version, update changelog, create tag
+        run: npx commit-and-tag-version
+
+      - name: Push changes and tag
+        run: |
+          git push --follow-tags origin main
+
+      - name: Extract release notes
+        id: notes
+        run: |
+          # Extract the latest version block from CHANGELOG.md
+          VERSION=$(node -p "require('./package.json').version")
+          # Get content between first two ## headers
+          NOTES=$(awk '/^## \['"$VERSION"'\]/{found=1; next} /^## \[/{if(found) exit} found{print}' CHANGELOG.md)
+          # Write to file for the release step
+          echo "$NOTES" > .release-notes.md
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.notes.outputs.version }}
+          name: v${{ steps.notes.outputs.version }}
+          body_path: .release-notes.md
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,5 @@
+# Block commits of .env files
+if git diff --cached --name-only | grep -qE '\.env$|\.env\.' | grep -v '.env.example'; then
+  echo "ERROR: Attempting to commit .env file!"
+  exit 1
+fi

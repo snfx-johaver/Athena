@@ -1,0 +1,64 @@
+# Run on PRs to main — ensures code is healthy before merging
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [dev]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: snfx_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run migrations
+        env:
+          PG_HOST: localhost
+          PG_PORT: 5432
+          PG_DATABASE: snfx_test
+          PG_USER: testuser
+          PG_PASSWORD: testpass
+        run: |
+          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -f migrate/schema.sql
+          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -f migrate/002_auth_audit.sql
+
+      - name: Verify server starts
+        env:
+          PG_HOST: localhost
+          PG_PORT: 5432
+          PG_DATABASE: snfx_test
+          PG_USER: testuser
+          PG_PASSWORD: testpass
+          SESSION_SECRET: ci-test-secret-not-real
+          INITIAL_ADMIN_PASSWORD: CiTest!2024
+          NODE_ENV: test
+        run: |
+          timeout 10 node server.js &
+          sleep 5
+          curl -f http://localhost:3000 || exit 1
+          kill %1 2>/dev/null || true
