@@ -274,6 +274,16 @@ const audit = {
     const { rows } = await getPool().query(query, params);
     return { entries: rows, total };
   },
+
+  async delete(id) {
+    const { rowCount } = await getPool().query('DELETE FROM audit_log WHERE id = $1', [id]);
+    return rowCount;
+  },
+
+  async clear() {
+    const { rowCount } = await getPool().query('DELETE FROM audit_log');
+    return rowCount;
+  },
 };
 
 // ---- HELPERS ----

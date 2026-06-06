@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css" />
   <link rel="stylesheet" href="/ui/styles/components.css" />
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=4" />
+  <link rel="stylesheet" href="/css/admin.css?v=8" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -598,9 +598,9 @@
         </div>
 
         <div class="settings-sections">
-          <!-- AI / LocalAI -->
+          <!-- AI / LocalAI & Ollama -->
           <div class="content-block">
-            <h3>🤖 AI Engine (LocalAI)</h3>
+            <h3>🤖 LocalAI &amp; Ollama</h3>
             <p class="block-desc">Powers Frost AI assistant — chat, speech-to-text, text-to-speech, and realtime voice pipeline.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
@@ -621,7 +621,7 @@
               <div class="int-models-header">
                 <div>
                   <h4>Model Selection</h4>
-                  <p class="block-desc">Select which model to use for each capability. Connect to LocalAI first to populate options.</p>
+                  <p class="block-desc">Select which model to use for each capability. Connect to LocalAI &amp; Ollama first to populate options.</p>
                 </div>
                 <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
               </div>
@@ -710,6 +710,14 @@
               <label for="int-ga-id">Measurement ID</label>
               <input type="text" id="int-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
             </div>
+          </div>
+
+          <!-- Redis -->
+          <div class="content-block">
+            <h3>🧠 Redis Queue</h3>
+            <p class="block-desc">Saved queue backend used by scheduled social posts. Edit host and port under Database &amp; Services.</p>
+            <div class="integration-status" id="int-redis-status"></div>
+            <div class="integration-mini-config" id="int-redis-config"></div>
           </div>
         </div>
       </div>
@@ -875,10 +883,6 @@
                 <option value="auto">Auto (system)</option>
               </select>
             </div>
-            <div class="form-group">
-              <label>Google Analytics ID <small>(e.g. G-XXXXXXXXXX)</small></label>
-              <input type="text" id="set-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
-            </div>
             <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
             <div id="settings-status" class="status-msg"></div>
           </div>
@@ -1042,9 +1046,10 @@
         <div class="panel-header-sticky">
           <div>
             <h2>Audit Trail</h2>
-            <p class="panel-desc">Immutable record of all admin actions — logins, content edits, settings changes, and downloads.</p>
+            <p class="panel-desc">Admin action history — logins, content edits, settings changes, and downloads.</p>
           </div>
           <div class="panel-header-actions">
+            <button class="btn btn-danger btn-sm" id="audit-clear-btn">Clear All</button>
             <button class="btn btn-primary btn-sm" id="audit-refresh-btn">↻ Refresh</button>
           </div>
         </div>
@@ -1079,6 +1084,7 @@
                 <th>Action</th>
                 <th>Details</th>
                 <th>IP</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="audit-tbody"></tbody>
@@ -1170,14 +1176,23 @@
           <path d="M12 3a9 9 0 010 18" fill="currentColor" opacity="0.3"/>
         </svg>
       </button>
-      <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
-        <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-          <polygon points="5,3 19,12 5,21"/>
-        </svg>
-        <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none">
-          <line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/>
-        </svg>
-      </button>
+      <div class="music-wrapper admin-music-wrapper">
+        <div id="songSelector" class="song-selector song-selector--up">
+          <div class="song-selector-header">Now Playing</div>
+          <div id="songList" class="song-list"></div>
+        </div>
+        <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
+          <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="5,3 19,12 5,21"/>
+          </svg>
+          <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/>
+          </svg>
+          <span class="music-bars">
+            <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
+          </span>
+        </button>
+      </div>
     </div>
     <!-- Canvas for 2D effects overlay -->
     <canvas id="effects-canvas" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;"></canvas>
@@ -1197,7 +1212,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=8"></script>
+  <script type="module" src="/js/scene.js?v=12"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js"></script>
@@ -1205,6 +1220,6 @@
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
-  <script src="/js/admin.js?v=14"></script>
+  <script src="/js/admin.js?v=16"></script>
 </body>
 </html>

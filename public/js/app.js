@@ -72,9 +72,9 @@
     if (mobileMenuBackdrop) {
       mobileMenuBackdrop.addEventListener('click', closeMobileMenu);
     }
-    // Close when a nav link is tapped
-    mobileMenu.querySelectorAll('a').forEach(a => {
-      a.addEventListener('click', closeMobileMenu);
+    // Close when a dynamically-rendered nav link is tapped.
+    mobileMenu.addEventListener('click', (e) => {
+      if (e.target.closest('a')) closeMobileMenu();
     });
     // Escape key closes mobile menu
     document.addEventListener('keydown', (e) => {
@@ -644,7 +644,10 @@
     const readerBody = document.getElementById('blogReaderBody');
     const prevBtn = document.getElementById('blogReaderPrev');
     const nextBtn = document.getElementById('blogReaderNext');
+    const topPrevBtn = document.getElementById('blogReaderTopPrev');
+    const topNextBtn = document.getElementById('blogReaderTopNext');
     const counter = document.getElementById('blogReaderCounter');
+    const topCounter = document.getElementById('blogReaderTopCounter');
     const cards = document.querySelectorAll('.blog-card');
 
     if (!overlay || !panel || !cards.length) return;
@@ -686,18 +689,12 @@
       }
 
       // Update nav buttons
-      if (index > 0) {
-        prevBtn.classList.remove('disabled');
-      } else {
-        prevBtn.classList.add('disabled');
-      }
-      if (index < posts.length - 1) {
-        nextBtn.classList.remove('disabled');
-      } else {
-        nextBtn.classList.add('disabled');
-      }
+      [prevBtn, topPrevBtn].forEach(btn => btn && btn.classList.toggle('disabled', index <= 0));
+      [nextBtn, topNextBtn].forEach(btn => btn && btn.classList.toggle('disabled', index >= posts.length - 1));
 
-      counter.textContent = (index + 1) + ' / ' + posts.length;
+      const counterText = (index + 1) + ' / ' + posts.length;
+      counter.textContent = counterText;
+      if (topCounter) topCounter.textContent = counterText;
 
       // Highlight card in grid
       cards.forEach(c => c.classList.remove('reader-active'));
@@ -755,6 +752,18 @@
       e.stopPropagation();
       if (currentIndex < posts.length - 1) openPost(currentIndex + 1);
     });
+    if (topPrevBtn) {
+      topPrevBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (currentIndex > 0) openPost(currentIndex - 1);
+      });
+    }
+    if (topNextBtn) {
+      topNextBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (currentIndex < posts.length - 1) openPost(currentIndex + 1);
+      });
+    }
 
     // Keyboard navigation
     document.addEventListener('keydown', (e) => {
@@ -1964,14 +1973,18 @@
         const n = links.length;
         const angleStep = 360 / n;
         const isInfraMobile = window.matchMedia('(max-width: 768px)').matches;
-        const cardWidth = isInfraMobile ? Math.min(Math.max(window.innerWidth - 48, 280), 340) : 420;
-        const cardHeight = isInfraMobile ? 230 : 280;
+        const cardWidth = isInfraMobile ? Math.min(Math.max(window.innerWidth - 64, 260), 300) : 420;
+        const cardHeight = isInfraMobile ? 220 : 280;
         // Radius sized so cards don't overlap while keeping the same 3D behavior on mobile.
-        const radius = isInfraMobile ? Math.max(cardWidth * 0.72, 230) : (n <= 3 ? 500 : n <= 5 ? 480 : 460);
+        const radius = isInfraMobile ? Math.max(cardWidth * 1.18, 330) : (n <= 3 ? 500 : n <= 5 ? 480 : 460);
         // Downward spiral: each card steps lower than the last
-        const spiralStepDown = isInfraMobile ? 76 : 120; // px drop per card
+        const spiralStepDown = isInfraMobile ? 96 : 120; // px drop per card
         // Tilt follows the downward slope
         const slopeTilt = isInfraMobile ? -5 : -8; // base rotateX degrees
+        const fullVisibleAngle = isInfraMobile ? 38 : 70;
+        const fadeVisibleAngle = isInfraMobile ? 64 : 110;
+        const fullSeqDistance = isInfraMobile ? 0.78 : 1.5;
+        const fadeSeqDistance = isInfraMobile ? 1.18 : 2.5;
 
         container.style.setProperty('--infra-card-width', cardWidth + 'px');
         container.style.setProperty('--infra-card-height', cardHeight + 'px');
@@ -2068,10 +2081,10 @@
           var absAngle = ((faceAngle % 360) + 360) % 360;
           if (absAngle > 180) absAngle = 360 - absAngle;
           var angularOpacity;
-          if (absAngle <= 70) angularOpacity = 1;
-          else if (absAngle <= 110) angularOpacity = 1 - (absAngle - 70) / 40;
+          if (absAngle <= fullVisibleAngle) angularOpacity = 1;
+          else if (absAngle <= fadeVisibleAngle) angularOpacity = 1 - (absAngle - fullVisibleAngle) / (fadeVisibleAngle - fullVisibleAngle);
           else angularOpacity = 0;
-          var seqOpacity = i <= 1.5 ? 1 : (i <= 2.5 ? 1 - (i - 1.5) : 0);
+          var seqOpacity = i <= fullSeqDistance ? 1 : (i <= fadeSeqDistance ? 1 - ((i - fullSeqDistance) / (fadeSeqDistance - fullSeqDistance)) : 0);
           face.style.opacity = Math.min(angularOpacity, seqOpacity);
         });
 
@@ -2116,22 +2129,22 @@
                 // Angle of this face relative to the camera (front = 0°)
                 var relAngle = ((faceAngle - currentRotation) % 360 + 540) % 360 - 180; // normalize to -180..180
                 var absAngle = Math.abs(relAngle);
-                // Angular fade: fully visible within ±70°, fade out 70°-110°, hidden beyond 110°
+                // Angular fade: mobile uses a narrower visible window to prevent tile overlap.
                 var angularOpacity;
-                if (absAngle <= 70) {
+                if (absAngle <= fullVisibleAngle) {
                   angularOpacity = 1;
-                } else if (absAngle <= 110) {
-                  angularOpacity = 1 - (absAngle - 70) / 40;
+                } else if (absAngle <= fadeVisibleAngle) {
+                  angularOpacity = 1 - (absAngle - fullVisibleAngle) / (fadeVisibleAngle - fullVisibleAngle);
                 } else {
                   angularOpacity = 0;
                 }
                 // Sequence fade: only show cards near current position in sequence
                 var seqDist = Math.abs(i - activePos);
                 var seqOpacity;
-                if (seqDist <= 1.5) {
+                if (seqDist <= fullSeqDistance) {
                   seqOpacity = 1;
-                } else if (seqDist <= 2.5) {
-                  seqOpacity = 1 - (seqDist - 1.5);
+                } else if (seqDist <= fadeSeqDistance) {
+                  seqOpacity = 1 - ((seqDist - fullSeqDistance) / (fadeSeqDistance - fullSeqDistance));
                 } else {
                   seqOpacity = 0;
                 }
@@ -2337,6 +2350,153 @@
 
     var calDate = new Date();
     var uploadedMediaUrl = null;
+    var socialEditor = null;
+    var editingPostId = null;
+    var editingPostStatus = null;
+
+    function initSocialEditor() {
+      var editorEl = document.getElementById('socialPostEditor');
+      if (!editorEl) return;
+      if (window.Quill && !socialEditor) {
+        socialEditor = new Quill(editorEl, {
+          theme: 'snow',
+          placeholder: "What's on your mind?",
+          modules: {
+            toolbar: [
+              ['bold', 'italic', 'underline'],
+              [{ list: 'ordered' }, { list: 'bullet' }],
+              ['link', 'clean'],
+            ],
+          },
+        });
+      } else if (!window.Quill) {
+        editorEl.contentEditable = 'true';
+        editorEl.setAttribute('role', 'textbox');
+        editorEl.setAttribute('aria-label', 'Social post content');
+      }
+    }
+
+    function getEditorHtml() {
+      if (socialEditor) return socialEditor.root.innerHTML.trim();
+      var editorEl = document.getElementById('socialPostEditor');
+      return editorEl ? editorEl.innerHTML.trim() : '';
+    }
+
+    function getEditorText() {
+      if (socialEditor) return socialEditor.getText().trim();
+      var editorEl = document.getElementById('socialPostEditor');
+      return editorEl ? (editorEl.innerText || '').trim() : '';
+    }
+
+    function setEditorHtml(html) {
+      if (socialEditor) {
+        socialEditor.setText('');
+        if (html) socialEditor.clipboard.dangerouslyPasteHTML(html);
+      } else {
+        var editorEl = document.getElementById('socialPostEditor');
+        if (editorEl) editorEl.innerHTML = html || '';
+      }
+      var hidden = document.getElementById('socialPostText');
+      if (hidden) hidden.value = getEditorText();
+    }
+
+    function showComposerMeta(text) {
+      var meta = document.getElementById('socialComposerMeta');
+      if (!meta) return;
+      meta.textContent = text || '';
+      meta.classList.toggle('hidden', !text);
+    }
+
+    function renderDiagnostics(diagnostics) {
+      var box = document.getElementById('socialDiagnostics');
+      if (!box) return;
+      if (!diagnostics || (!diagnostics.latestError && !(diagnostics.logs || []).length)) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      var latest = diagnostics.latestError || {};
+      var logHtml = (diagnostics.logs || []).slice(0, 5).map(function(log) {
+        return '<div class="social-diagnostic-log"><strong>' + escapeHtml(log.platform || 'unknown') + '</strong> ' +
+          escapeHtml(log.status || '') + ' #' + escapeHtml(String(log.attempt_number || 0)) + '<br>' +
+          escapeHtml(log.error_message || log.provider_post_id || '') + '</div>';
+      }).join('');
+      box.innerHTML = '<div class="social-diagnostic-title">Diagnostics</div>' +
+        (latest.message ? '<pre>' + escapeHtml(latest.message + (latest.stack ? '\n\n' + latest.stack : '')) + '</pre>' : '') +
+        logHtml;
+      box.classList.remove('hidden');
+    }
+
+    function resetComposer() {
+      editingPostId = null;
+      editingPostStatus = null;
+      setEditorHtml('');
+      showComposerMeta('');
+      renderDiagnostics(null);
+      document.querySelector('.social-composer-title').textContent = 'New Post';
+      document.getElementById('socialPublishBtn').innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>Publish';
+      document.getElementById('socialCancelEditBtn').classList.add('hidden');
+      document.getElementById('socialRetryBtn').classList.add('hidden');
+      document.getElementById('socialDeleteBtn').classList.add('hidden');
+      schedDate.value = '';
+      schedTime.value = '09:00';
+      updateScheduleLabel();
+      schedPicker.classList.add('hidden');
+      uploadedMediaUrl = null;
+      previewImg.src = '';
+      previewWrap.classList.add('hidden');
+      fileInput.value = '';
+    }
+
+    function setComposerFromPost(post, diagnostics) {
+      editingPostId = post.id;
+      editingPostStatus = post.status;
+      setEditorHtml(post.metadata && post.metadata.htmlContent ? post.metadata.htmlContent : '<p>' + escapeHtml(post.content || '').replace(/\n/g, '<br>') + '</p>');
+      document.querySelector('.social-composer-title').textContent = post.status === 'failed' ? 'Edit Failed Post' : 'Edit Scheduled Post';
+      showComposerMeta((post.status || 'draft') + ' post selected');
+      document.getElementById('socialPublishBtn').textContent = post.scheduled_at ? 'Save Schedule' : 'Save & Publish';
+      document.getElementById('socialCancelEditBtn').classList.remove('hidden');
+      document.getElementById('socialRetryBtn').classList.toggle('hidden', post.status !== 'failed');
+      document.getElementById('socialDeleteBtn').classList.remove('hidden');
+      document.getElementById('socialTargetLinkedIn').checked = (post.platforms || []).includes('linkedin');
+      document.getElementById('socialTargetInstagram').checked = (post.platforms || []).includes('instagram');
+      document.getElementById('socialTargetBlog').checked = false;
+      if (post.scheduled_at) {
+        var scheduled = new Date(post.scheduled_at);
+        schedDate.value = scheduled.toISOString().split('T')[0];
+        schedTime.value = scheduled.toTimeString().slice(0, 5);
+      } else {
+        schedDate.value = '';
+        schedTime.value = '09:00';
+      }
+      updateScheduleLabel();
+      if (post.media_urls && post.media_urls[0]) {
+        uploadedMediaUrl = post.media_urls[0];
+        previewImg.src = uploadedMediaUrl;
+        previewWrap.classList.remove('hidden');
+      } else {
+        uploadedMediaUrl = null;
+        previewImg.src = '';
+        previewWrap.classList.add('hidden');
+      }
+      renderDiagnostics(diagnostics);
+      document.getElementById('socialComposer').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function loadPostForEdit(postId) {
+      var statusEl = document.getElementById('socialComposerStatus');
+      statusEl.textContent = 'Loading post...';
+      fetch('/social/api/posts/' + encodeURIComponent(postId) + '/error')
+        .then(function(r) { if (!r.ok) throw new Error('Unable to load post'); return r.json(); })
+        .then(function(data) {
+          setComposerFromPost(data.post, data.diagnostics);
+          statusEl.textContent = '';
+        })
+        .catch(function(err) {
+          statusEl.textContent = err.message || 'Unable to load post';
+          statusEl.className = 'social-composer-status error';
+        });
+    }
 
     // Load stats
     function loadStats() {
@@ -2372,12 +2532,23 @@
               return pl === 'linkedin' ? '💼' : pl === 'instagram' ? '📸' : pl === 'blog' ? '📝' : '📌';
             }).join('');
             var text = (p.content || '').substring(0, 60) + ((p.content || '').length > 60 ? '…' : '');
-            return '<div class="social-recent-item">' +
+            var clickable = ['failed', 'scheduled', 'draft'].includes(p.status || 'draft');
+            return '<div class="social-recent-item ' + (clickable ? 'clickable' : '') + '" data-post-id="' + escapeHtml(p.id || '') + '" role="' + (clickable ? 'button' : 'listitem') + '">' +
               '<div class="platforms">' + platforms + '</div>' +
               '<div class="content">' + escapeHtml(text) + '</div>' +
               '<span class="status-badge ' + (p.status || 'draft') + '">' + (p.status || 'draft') + '</span>' +
             '</div>';
           }).join('');
+          list.querySelectorAll('.social-recent-item.clickable').forEach(function(item) {
+            item.addEventListener('click', function() { loadPostForEdit(item.dataset.postId); });
+            item.addEventListener('keydown', function(e) {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                loadPostForEdit(item.dataset.postId);
+              }
+            });
+            item.tabIndex = 0;
+          });
         }
       }).catch(function() {});
     }
@@ -2566,72 +2737,63 @@
       fileInput.value = '';
     });
 
+    initSocialEditor();
+
     // Publish / Schedule
     document.getElementById('socialPublishBtn').addEventListener('click', function() {
       var btn = document.getElementById('socialPublishBtn');
       var statusEl = document.getElementById('socialComposerStatus');
-      var text = document.getElementById('socialPostText').value.trim();
+      var text = getEditorText();
+      var htmlContent = getEditorHtml();
+      var hiddenText = document.getElementById('socialPostText');
+      if (hiddenText) hiddenText.value = text;
       if (!text) { statusEl.textContent = 'Write something first!'; statusEl.className = 'social-composer-status error'; return; }
 
       var platforms = [];
       if (document.getElementById('socialTargetLinkedIn').checked) platforms.push('linkedin');
       if (document.getElementById('socialTargetInstagram').checked) platforms.push('instagram');
       var postToBlog = document.getElementById('socialTargetBlog').checked;
+      if (!platforms.length && !postToBlog && !editingPostId) {
+        statusEl.textContent = 'Choose at least one destination.';
+        statusEl.className = 'social-composer-status error';
+        return;
+      }
 
       var scheduledAt = getScheduledAt();
       var mediaUrls = uploadedMediaUrl ? [uploadedMediaUrl] : [];
+      var payload = { content: text, htmlContent: htmlContent, platforms: platforms, scheduledAt: scheduledAt, mediaUrls: mediaUrls, postToBlog: postToBlog };
 
       btn.disabled = true;
-      statusEl.textContent = 'Publishing...';
+      statusEl.textContent = editingPostId ? 'Saving...' : 'Publishing...';
       statusEl.className = 'social-composer-status';
 
-      var promises = [];
-
-      // Post to social platforms
-      if (platforms.length > 0) {
-        promises.push(
-          fetch('/social/api/posts', {
+      var request = editingPostId
+        ? fetch('/social/api/posts/' + encodeURIComponent(editingPostId), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+        : fetch('/social/api/posts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content: text, platforms: platforms, scheduledAt: scheduledAt, mediaUrls: mediaUrls }),
-          }).then(function(r) { return r.json(); }).then(function(post) {
-            if (!scheduledAt && post.id) {
-              return fetch('/social/api/posts/' + post.id + '/publish-now', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-            }
-          })
-        );
-      }
+            body: JSON.stringify(payload),
+          });
 
-      // Post to blog
-      if (postToBlog) {
-        var title = text.split('\n')[0].substring(0, 80) || 'Social Post';
-        var excerpt = text.substring(0, 150);
-        promises.push(
-          fetch('/api/admin/posts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              title: title,
-              excerpt: excerpt,
-              content: '<p>' + text.replace(/\n/g, '</p><p>') + '</p>' + (mediaUrls[0] ? '<img src="' + mediaUrls[0] + '" alt="post image" />' : ''),
-              published: scheduledAt ? false : true,
-              date: scheduledAt || new Date().toISOString(),
-            }),
-          })
-        );
-      }
-
-      Promise.all(promises).then(function() {
-        statusEl.textContent = '✓ ' + (scheduledAt ? 'Scheduled!' : 'Published!');
+      request.then(function(r) {
+        if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Save failed'); });
+        return r.json();
+      }).then(function(post) {
+        if (!scheduledAt && post.id && platforms.length > 0) {
+          return fetch('/social/api/posts/' + post.id + '/publish-now', { method: 'POST', headers: { 'Content-Type': 'application/json' } }).then(function(r) {
+            if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Publish failed'); });
+            return r.json();
+          });
+        }
+        return post;
+      }).then(function() {
+        statusEl.textContent = '✓ ' + (scheduledAt ? 'Scheduled!' : (editingPostId ? 'Updated!' : 'Published!'));
         statusEl.className = 'social-composer-status success';
-        document.getElementById('socialPostText').value = '';
-        schedDate.value = '';
-        schedTime.value = '09:00';
-        updateScheduleLabel();
-        schedPicker.classList.add('hidden');
-        uploadedMediaUrl = null;
-        previewWrap.classList.add('hidden');
-        fileInput.value = '';
+        resetComposer();
         btn.disabled = false;
         loadStats();
         renderCalendar();
@@ -2640,6 +2802,51 @@
         statusEl.textContent = '✕ ' + (err.message || 'Failed');
         statusEl.className = 'social-composer-status error';
         btn.disabled = false;
+      });
+    });
+
+    document.getElementById('socialCancelEditBtn').addEventListener('click', function() {
+      resetComposer();
+      document.getElementById('socialComposerStatus').textContent = '';
+    });
+
+    document.getElementById('socialRetryBtn').addEventListener('click', function() {
+      if (!editingPostId) return;
+      var statusEl = document.getElementById('socialComposerStatus');
+      statusEl.textContent = 'Retrying...';
+      fetch('/social/api/posts/' + encodeURIComponent(editingPostId) + '/retry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      }).then(function(r) {
+        if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Retry failed'); });
+        statusEl.textContent = '✓ Retry queued';
+        statusEl.className = 'social-composer-status success';
+        resetComposer();
+        loadStats();
+        renderCalendar();
+      }).catch(function(err) {
+        statusEl.textContent = '✕ ' + (err.message || 'Retry failed');
+        statusEl.className = 'social-composer-status error';
+      });
+    });
+
+    document.getElementById('socialDeleteBtn').addEventListener('click', function() {
+      if (!editingPostId || !confirm('Delete this social post?')) return;
+      var statusEl = document.getElementById('socialComposerStatus');
+      statusEl.textContent = 'Deleting...';
+      fetch('/social/api/posts/' + encodeURIComponent(editingPostId), {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+      }).then(function(r) {
+        if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Delete failed'); });
+        statusEl.textContent = '✓ Deleted';
+        statusEl.className = 'social-composer-status success';
+        resetComposer();
+        loadStats();
+        renderCalendar();
+      }).catch(function(err) {
+        statusEl.textContent = '✕ ' + (err.message || 'Delete failed');
+        statusEl.className = 'social-composer-status error';
       });
     });
 

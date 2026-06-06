@@ -13,6 +13,8 @@
 
 const { Queue, Worker, QueueEvents } = require('bullmq');
 const { getPool } = require('./db');
+const fs = require('fs');
+const path = require('path');
 
 const QUEUE_NAME = 'social-publish';
 
@@ -21,10 +23,32 @@ let worker = null;
 let queueEvents = null;
 let wsEmitter = null; // Set externally for WebSocket notifications
 
-function getRedisConfig() {
+const SETTINGS_FILE = path.join(__dirname, '..', 'data', 'social-settings.json');
+
+function loadRedisSettings() {
+  try {
+    const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    return settings.redis || {};
+  } catch {
+    return {};
+  }
+}
+
+function serializeError(err) {
   return {
-    host: process.env.REDIS_HOST || '127.0.0.1',
-    port: parseInt(process.env.REDIS_PORT || '9998', 10),
+    message: err.message || 'Unknown error',
+    name: err.name || 'Error',
+    stack: err.stack || '',
+    cause: err.cause ? String(err.cause.message || err.cause) : '',
+    at: new Date().toISOString(),
+  };
+}
+
+function getRedisConfig() {
+  const saved = loadRedisSettings();
+  return {
+    host: saved.host || process.env.REDIS_HOST || '127.0.0.1',
+    port: parseInt(saved.port || process.env.REDIS_PORT || '9998', 10),
     maxRetriesPerRequest: null,
   };
 }
@@ -72,7 +96,7 @@ async function schedulePost(postId, scheduledAt, userId) {
   // Update post status in DB
   const db = getPool();
   await db.query(
-    `UPDATE social_posts SET status = 'scheduled', updated_at = NOW() WHERE id = $1`,
+    `UPDATE social_posts SET status = 'scheduled', metadata = COALESCE(metadata, '{}'::jsonb) - 'lastError', updated_at = NOW() WHERE id = $1`,
     [postId]
   );
 
@@ -204,12 +228,21 @@ function startWorker(providers) {
     if (!job) return;
     const { postId, userId } = job.data;
     const db = getPool();
+    const diagnostics = serializeError(err);
 
     // Log failure
     await db.query(
       `INSERT INTO publish_logs (post_id, platform, status, error_message, attempt_number)
        VALUES ($1, 'unknown', 'failed', $2, $3)`,
       [postId, err.message, job.attemptsMade]
+    );
+
+    await db.query(
+      `UPDATE social_posts
+       SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [postId, JSON.stringify({ lastError: diagnostics })]
     );
 
     if (job.attemptsMade >= (job.opts.attempts || 5)) {
@@ -284,5 +317,6 @@ module.exports = {
   startWorker,
   setWsEmitter,
   getQueueStats,
+  getRedisConfig,
   close,
 };

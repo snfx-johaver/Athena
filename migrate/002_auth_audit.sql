@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
 );
 
 -- ============================================================================
--- 2. AUDIT LOG TABLE (append-only, no UPDATE/DELETE by application)
+-- 2. AUDIT LOG TABLE (admin-prunable from the Audit Trail panel)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS audit_log (
   id BIGSERIAL PRIMARY KEY,

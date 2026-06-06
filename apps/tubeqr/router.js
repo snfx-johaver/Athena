@@ -6,7 +6,7 @@
 const express = require('express');
 const QRCode = require('qrcode');
 const { YtDlp } = require('ytdlp-nodejs');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -26,7 +26,38 @@ const isWindows = process.platform === 'win32';
 const YTDLP_LOCAL = path.join(BIN_DIR, 'yt-dlp.exe');
 const YTDLP_PATH = (isWindows && fs.existsSync(YTDLP_LOCAL)) ? YTDLP_LOCAL : 'yt-dlp';
 const FFMPEG_LOCAL = path.join(BIN_DIR, 'ffmpeg.exe');
-const FFMPEG_PATH = (isWindows && fs.existsSync(FFMPEG_LOCAL)) ? FFMPEG_LOCAL : 'ffmpeg';
+const FFPROBE_LOCAL = path.join(BIN_DIR, 'ffprobe.exe');
+
+function resolveFfmpegTools() {
+  const exe = isWindows ? '.exe' : '';
+  const envLocation = process.env.FFMPEG_LOCATION || '';
+  const localLocation = isWindows && (fs.existsSync(FFMPEG_LOCAL) || fs.existsSync(FFPROBE_LOCAL)) ? BIN_DIR : '';
+  const location = envLocation || localLocation;
+
+  if (location) {
+    try {
+      const stat = fs.statSync(location);
+      const dir = stat.isDirectory() ? location : path.dirname(location);
+      return {
+        ffmpeg: process.env.FFMPEG_PATH || (stat.isDirectory() ? path.join(dir, `ffmpeg${exe}`) : location),
+        ffprobe: process.env.FFPROBE_PATH || path.join(dir, `ffprobe${exe}`),
+        location: dir,
+      };
+    } catch {}
+  }
+
+  return {
+    ffmpeg: process.env.FFMPEG_PATH || 'ffmpeg',
+    ffprobe: process.env.FFPROBE_PATH || 'ffprobe',
+    location: '',
+  };
+}
+
+const FFMPEG_TOOLS = resolveFfmpegTools();
+const FFMPEG_PATH = FFMPEG_TOOLS.ffmpeg;
+const FFPROBE_PATH = FFMPEG_TOOLS.ffprobe;
+const FFMPEG_LOCATION = FFMPEG_TOOLS.location;
+const YTDLP_JS_RUNTIME = process.env.YTDLP_JS_RUNTIME || `node:${process.execPath}`;
 
 let ytdlp;
 try {
@@ -97,6 +128,84 @@ function findCompletedDownload(jobId, expectedExt) {
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] || null;
 }
 
+function findLatestJobFile(jobId, predicate) {
+  return listJobFiles(jobId)
+    .filter(filePath => {
+      try { return fs.statSync(filePath).size > 0 && (!predicate || predicate(filePath)); } catch { return false; }
+    })
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] || null;
+}
+
+function toolAvailable(command, versionArgs = ['-version']) {
+  try {
+    const result = spawnSync(command, versionArgs, { stdio: 'ignore', windowsHide: true });
+    return !result.error;
+  } catch {
+    return false;
+  }
+}
+
+function getMissingMediaTools() {
+  const missing = [];
+  if (!toolAvailable(YTDLP_PATH, ['--version'])) missing.push('yt-dlp');
+  if (!toolAvailable(FFMPEG_PATH)) missing.push('ffmpeg');
+  if (!toolAvailable(FFPROBE_PATH)) missing.push('ffprobe');
+  return missing;
+}
+
+function addFfmpegLocation(args) {
+  if (FFMPEG_LOCATION) args.push('--ffmpeg-location', FFMPEG_LOCATION);
+}
+
+function transcodeToPlayableMp4(inputPath, outputPath) {
+  return new Promise((resolve, reject) => {
+    const args = [
+      '-y',
+      '-i', inputPath,
+      '-map', '0:v:0',
+      '-map', '0:a:0?',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', '23',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '160k',
+      '-movflags', '+faststart',
+      '-f', 'mp4',
+      outputPath,
+    ];
+    const proc = spawn(FFMPEG_PATH, args, { windowsHide: true });
+    let stderr = '';
+    proc.stderr.on('data', data => { stderr += data.toString(); });
+    proc.on('error', reject);
+    proc.on('close', code => {
+      if (code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) resolve();
+      else reject(new Error(stderr.slice(-800) || `ffmpeg exited with code ${code}`));
+    });
+  });
+}
+
+function probePlayableMp4(filePath) {
+  try {
+    const result = spawnSync(FFPROBE_PATH, [
+      '-v', 'error',
+      '-show_entries', 'stream=codec_type,codec_name,pix_fmt',
+      '-of', 'json',
+      filePath,
+    ], { encoding: 'utf8', windowsHide: true });
+    if (result.error || result.status !== 0) return false;
+    const info = JSON.parse(result.stdout || '{}');
+    const streams = Array.isArray(info.streams) ? info.streams : [];
+    const video = streams.find(stream => stream.codec_type === 'video');
+    const audio = streams.find(stream => stream.codec_type === 'audio');
+    if (!video || video.codec_name !== 'h264') return false;
+    if (video.pix_fmt && video.pix_fmt !== 'yuv420p') return false;
+    return !audio || audio.codec_name === 'aac';
+  } catch {
+    return false;
+  }
+}
+
 function cleanupJobFiles(jobId, keepPath = null) {
   listJobFiles(jobId).forEach(filePath => {
     if (keepPath && path.resolve(filePath) === path.resolve(keepPath)) return;
@@ -148,24 +257,33 @@ router.post('/api/video/download/start', async (req, res) => {
     if (!url) return res.status(400).json({ error: 'URL is required' });
     if (!isYouTubeURL(url)) return res.status(400).json({ error: 'Only YouTube URLs are allowed' });
 
+    const missingTools = getMissingMediaTools();
+    if (missingTools.length) {
+      return res.status(500).json({
+        error: `Server media tooling is incomplete: ${missingTools.join(', ')} not found. Rebuild the Docker image from Deployment/Dockerfile or install ffmpeg/ffprobe/yt-dlp on the host.`,
+      });
+    }
+
     const jobId = crypto.randomUUID();
     const isAudio = type === 'audio';
     const ext = isAudio ? 'mp3' : 'mp4';
     const outputPath = path.join(DOWNLOAD_TEMP, `${jobId}.${ext}`);
-    const outputTemplate = path.join(DOWNLOAD_TEMP, `${jobId}.%(ext)s`);
+    const outputTemplate = isAudio
+      ? path.join(DOWNLOAD_TEMP, `${jobId}.%(ext)s`)
+      : path.join(DOWNLOAD_TEMP, `${jobId}.source.%(ext)s`);
     const safeTitle = (clientTitle || 'download').replace(/[^a-zA-Z0-9_\- ]/g, '').substring(0, 100) || 'download';
 
     downloadJobs.set(jobId, { progress: 0, status: 'starting', filePath: outputPath, title: safeTitle, ext, error: null });
 
     // Build yt-dlp args
     const args = [
-      '--ffmpeg-location', FFMPEG_PATH,
       '--no-part',
       '--newline',
       '--progress',
-      '--paths', `temp:${DOWNLOAD_TEMP}`,
+      '--js-runtimes', YTDLP_JS_RUNTIME,
       '-o', outputTemplate,
     ];
+    addFfmpegLocation(args);
 
     if (isAudio) {
       args.push('-f', 'bestaudio/best', '-x', '--audio-format', 'mp3', '--audio-quality', '0');
@@ -173,12 +291,10 @@ router.post('/api/video/download/start', async (req, res) => {
       const ALLOWED_QUALITIES = ['360', '480', '720', '1080', '1440', '2160', 'best'];
       const q = ALLOWED_QUALITIES.includes((quality || '720').replace('p', '')) ? (quality || '720') : '720';
       const height = q === 'best' ? '2160' : q.replace('p', '');
-      // Prefer H.264/AAC MP4 streams, then remux/recode if YouTube only offers another container.
+      // Download the best available streams first; ffmpeg creates the final browser-safe MP4 below.
       args.push(
-        '-f', `bestvideo[height<=${height}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=${height}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[height<=${height}][ext=mp4]/bestvideo[height<=${height}]+bestaudio/best[height<=${height}]`,
-        '--merge-output-format', 'mp4',
-        '--remux-video', 'mp4',
-        '--recode-video', 'mp4'
+        '-f', `bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best`,
+        '--merge-output-format', 'mkv'
       );
     }
     args.push(url);
@@ -218,22 +334,40 @@ router.post('/api/video/download/start', async (req, res) => {
       stderrBuf += data.toString();
     });
 
-    proc.on('close', (code) => {
+    proc.on('close', async (code) => {
       const job = downloadJobs.get(jobId);
       if (!job) return;
 
-      const completedPath = findCompletedDownload(jobId, ext);
-      if (code === 0 && completedPath) {
-        job.filePath = completedPath;
-        job.ext = ext;
-        cleanupJobFiles(jobId, completedPath);
-        job.status = 'done';
-        job.progress = 100;
-      } else {
+      const completedPath = isAudio
+        ? findCompletedDownload(jobId, ext)
+        : findLatestJobFile(jobId, filePath => path.basename(filePath).startsWith(`${jobId}.source.`));
+
+      if (code !== 0 || !completedPath) {
         const produced = listJobFiles(jobId).map(file => path.extname(file).slice(1) || 'unknown').filter(Boolean);
         cleanupJobFiles(jobId);
         job.status = 'error';
         job.error = stderrBuf.slice(-500) || `Expected ${ext.toUpperCase()} output, but yt-dlp produced ${produced.join(', ') || 'no file'}.`;
+        return;
+      }
+
+      try {
+        if (isAudio) {
+          job.filePath = completedPath;
+        } else {
+          job.status = 'converting';
+          job.progress = 99;
+          await transcodeToPlayableMp4(completedPath, outputPath);
+          if (!probePlayableMp4(outputPath)) throw new Error('Final MP4 is not H.264/AAC compatible.');
+          job.filePath = outputPath;
+        }
+        job.ext = ext;
+        cleanupJobFiles(jobId, job.filePath);
+        job.status = 'done';
+        job.progress = 100;
+      } catch (err) {
+        cleanupJobFiles(jobId);
+        job.status = 'error';
+        job.error = String(err.message || 'Media conversion failed').slice(-800);
       }
     });
 

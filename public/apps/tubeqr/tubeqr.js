@@ -119,12 +119,16 @@
             const data = await statusRes.json();
 
             fill.style.width = `${data.progress}%`;
-            if (data.status === 'merging') {
+            if (data.status === 'converting') {
+              text.textContent = 'Converting...';
+            } else if (data.status === 'merging') {
               text.textContent = 'Merging...';
             } else {
               text.textContent = `${Math.round(data.progress)}%`;
             }
-            downloadBtn.textContent = `Downloading ${Math.round(data.progress)}%`;
+            downloadBtn.textContent = data.status === 'converting'
+              ? 'Converting to MP4...'
+              : `Downloading ${Math.round(data.progress)}%`;
 
             if (data.status === 'done') {
               clearInterval(poll);

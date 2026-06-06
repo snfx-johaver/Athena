@@ -21,6 +21,7 @@ const isMobile = /Android|iPhone|iPad|iPod|webOS/i.test(navigator.userAgent)
 const isAdminPage = window.location.pathname.startsWith('/admin');
 const ENABLE_GPU_REACTIVE_PARTICLES = false;
 const pixelRatio = isMobile ? 1 : Math.min(window.devicePixelRatio, 2);
+const SPINE_ORIGIN = new THREE.Vector3(0, 2, -4);
 
 // ---- ACCESSIBILITY: Reduced motion preference ----
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -30,6 +31,22 @@ const webglCanvas = document.createElement('canvas');
 const gl = webglCanvas.getContext('webgl2') || webglCanvas.getContext('webgl');
 const hasWebGL = !!gl;
 const hasFloat = hasWebGL && (gl.getExtension('OES_texture_float') || gl instanceof WebGL2RenderingContext);
+const lowPowerProfile = (window.devicePixelRatio || 1) < 1.1;
+const SCENE_CONFIG = {
+  lowPowerMode: lowPowerProfile,
+  enableAbstractBackground: true,
+  scroll: {
+    damping: lowPowerProfile ? 0.08 : 0.12,
+  },
+  postProcessing: {
+    bloom: true,
+    vignette: true,
+    rgbShift: true,
+    grain: true,
+    colorCorrection: true,
+  },
+  profile: lowPowerProfile ? 'low-power' : 'full',
+};
 webglCanvas.remove?.();
 
 if (!hasWebGL) {
@@ -451,6 +468,7 @@ const bloom = new UnrealBloomPass(
   isMobile ? 0.2 : 0.35, 0.2, isMobile ? 0.95 : 0.9
 );
 composer.addPass(bloom);
+bloom.enabled = SCENE_CONFIG.postProcessing.bloom && !SCENE_CONFIG.lowPowerMode;
 
 // Chromatic aberration (skip on mobile)
 let chromaPass;
@@ -458,22 +476,26 @@ if (!isMobile) {
   chromaPass = new ShaderPass(ChromaticAberrationShader);
   chromaPass.uniforms.uOffset.value = 0.003;
   composer.addPass(chromaPass);
+  chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && !SCENE_CONFIG.lowPowerMode;
 }
 
 // Color correction (cool arctic tones)
 const colorPass = new ShaderPass(ColorCorrectionShader);
 composer.addPass(colorPass);
+colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection;
 
 // Film grain (lighter on mobile)
 const filmPass = new ShaderPass(FilmGrainShader);
 filmPass.uniforms.uIntensity.value = isMobile ? 0.04 : 0.08;
 composer.addPass(filmPass);
+filmPass.enabled = SCENE_CONFIG.postProcessing.grain && !SCENE_CONFIG.lowPowerMode;
 
 // Vignette (last, before screen)
 const vignettePass = new ShaderPass(VignetteShader);
 vignettePass.uniforms.uDarkness.value = 1.3;
 vignettePass.uniforms.uOffset.value = 1.0;
 composer.addPass(vignettePass);
+vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette;
 
 // ---- MOUSE ----
 const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
@@ -1164,8 +1186,8 @@ class DigitalSpine {
     this.nerveMeshes = [];
     this.pulseUniforms = null;
 
-    // Position: start just below the fox head (negative Y = below in fox group space)
-    this.group.position.set(0, -15, 0);
+    // Start directly behind the lower fox head; flow particles and dust share this origin.
+    this.group.position.copy(SPINE_ORIGIN);
     // Will be added to fox group in init, not scene root
   }
 
@@ -1749,7 +1771,7 @@ class SpineFlowParticles {
     this.dummy = new THREE.Object3D();
 
     // Position just behind the fox so the entry swirl remains visible around the silhouette.
-    this.mesh.position.set(0, 2, -4);
+    this.mesh.position.copy(SPINE_ORIGIN);
     // Will be added to fox group in init, not scene root
   }
 
@@ -1948,7 +1970,7 @@ class HelixDustCloud {
     });
 
     this.points = new THREE.Points(geo, mat);
-    this.points.position.set(0, 0, 0);
+    this.points.position.copy(SPINE_ORIGIN);
     // Will be added to fox group in init, not scene root
   }
 
@@ -2711,6 +2733,182 @@ class GPUReactiveParticles {
   }
 }
 
+function scheduleNonCriticalSceneInit(callback) {
+  if ('requestIdleCallback' in window) {
+    return window.requestIdleCallback(callback, { timeout: 1200 });
+  }
+  return window.setTimeout(callback, 180);
+}
+
+function disposeNewSceneTexture(texture) {
+  if (texture && texture.isTexture && typeof texture.dispose === 'function') texture.dispose();
+}
+
+function disposeNewSceneMaterial(material) {
+  if (Array.isArray(material)) {
+    material.forEach(disposeNewSceneMaterial);
+    return;
+  }
+  if (!material) return;
+  Object.values(material).forEach(disposeNewSceneTexture);
+  if (typeof material.dispose === 'function') material.dispose();
+}
+
+function disposeNewSceneGeometry(geometry) {
+  if (geometry && typeof geometry.dispose === 'function') geometry.dispose();
+}
+
+function disposeNewSceneObject(object) {
+  if (!object) return;
+  object.traverse((child) => {
+    disposeNewSceneGeometry(child.geometry);
+    disposeNewSceneMaterial(child.material);
+  });
+}
+
+function isAbstractBackgroundEnabled() {
+  return SCENE_CONFIG.enableAbstractBackground
+    && !isMobile
+    && !prefersReducedMotion
+    && !SCENE_CONFIG.lowPowerMode;
+}
+
+class AbstractBackgroundShader {
+  constructor() {
+    this.uniforms = {
+      uTime: { value: 0 },
+      uMouse: { value: new THREE.Vector2(0, 0) },
+      uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+      uScroll: { value: 0 },
+    };
+
+    const geo = new THREE.PlaneGeometry(2.4, 2.4, 64, 64);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: /* glsl */`
+        uniform float uTime;
+        uniform vec2 uMouse;
+        uniform float uScroll;
+        varying vec2 vUv;
+        varying float vEdge;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        void main() {
+          vUv = uv;
+          vec2 pos = position.xy;
+          float n1 = noise(pos * 2.0 + vec2(uTime * 0.04, -uScroll * 0.7));
+          float n2 = noise(pos.yx * 2.8 - vec2(uTime * 0.03, uScroll * 0.5));
+          vec2 displacement = vec2(n1 - 0.5, n2 - 0.5) * 0.025;
+          float centerFalloff = 1.0 - smoothstep(0.0, 1.0, length(vUv - 0.5) * 2.0);
+          pos += displacement + uMouse * 0.012 * centerFalloff;
+          vEdge = smoothstep(0.2, 1.0, length(vUv - 0.5) * 2.0);
+          gl_Position = vec4(pos, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform float uTime;
+        uniform vec2 uMouse;
+        uniform vec2 uResolution;
+        uniform float uScroll;
+        varying vec2 vUv;
+        varying float vEdge;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(269.5, 183.3))) * 43758.5453123);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbm(vec2 p) {
+          float value = 0.0;
+          float amplitude = 0.5;
+          for (int i = 0; i < 4; i++) {
+            value += noise(p) * amplitude;
+            p *= 2.03;
+            amplitude *= 0.5;
+          }
+          return value;
+        }
+
+        void main() {
+          vec2 aspect = vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
+          vec2 p = (vUv - 0.5) * aspect;
+          vec2 mouseDrift = uMouse * 0.08;
+          float flow = fbm(p * 2.0 + mouseDrift + vec2(uTime * 0.035, -uScroll * 0.65));
+          float detail = fbm(p * 5.0 - mouseDrift + vec2(-uTime * 0.025, uTime * 0.015));
+          float ribbon = smoothstep(0.42, 0.0, abs(sin((p.x * 1.3 + p.y * 0.7 + flow * 0.55 + uScroll * 0.45) * 3.14159)));
+
+          vec3 deep = vec3(0.012, 0.018, 0.034);
+          vec3 teal = vec3(0.0, 0.22, 0.26);
+          vec3 violet = vec3(0.16, 0.11, 0.30);
+          vec3 frost = vec3(0.52, 0.74, 0.82);
+          vec3 color = mix(deep, teal, flow * 0.55);
+          color = mix(color, violet, detail * 0.32);
+          color += frost * ribbon * 0.07;
+
+          float fresnelEdge = pow(vEdge, 2.3) * 0.12;
+          color += mix(violet, teal, flow) * fresnelEdge;
+          color *= 0.78 + (1.0 - smoothstep(0.1, 1.2, length(p))) * 0.12;
+          gl_FragColor = vec4(color, 1.0);
+        }
+      `,
+      depthWrite: false,
+      depthTest: false,
+    });
+
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = -1000;
+    this.mesh.visible = isAbstractBackgroundEnabled();
+    scene.add(this.mesh);
+  }
+
+  setEnabled(enabled) {
+    if (this.mesh) this.mesh.visible = !!enabled;
+  }
+
+  resize(width, height) {
+    this.uniforms.uResolution.value.set(width, height);
+  }
+
+  update(time, pointer, scrollValue) {
+    if (!this.mesh || !this.mesh.visible) return;
+    this.uniforms.uTime.value = time;
+    this.uniforms.uMouse.value.set(pointer.x, pointer.y);
+    this.uniforms.uScroll.value = scrollValue;
+  }
+
+  dispose() {
+    if (!this.mesh) return;
+    scene.remove(this.mesh);
+    disposeNewSceneObject(this.mesh);
+    this.mesh = null;
+  }
+}
+
 // ---- BACKGROUND PARTICLES ----
 class BackgroundField {
   constructor(count) {
@@ -2886,8 +3084,12 @@ class AmbientWind {
 const ambientWind = new AmbientWind();
 
 // ---- INIT & ANIMATE ----
-let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm;
+let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
 let scrollProgress = 0;
+let scroll01 = 0;
+let smoothScroll = 0;
+let scrollVelocity = 0;
+let sceneInitialized = false;
 
 async function init() {
   updateLoader('CONNECTING');
@@ -2964,6 +3166,12 @@ async function init() {
 
   bubbles = new OxygenBubbles();
   bgField = new BackgroundField(isMobile ? 800 : 2500);
+  scheduleNonCriticalSceneInit(() => {
+    if (isAbstractBackgroundEnabled() && !abstractBackground) {
+      abstractBackground = new AbstractBackgroundShader();
+      applySceneConfig();
+    }
+  });
   jellySwarm = new JellyfishSwarm(isMobile ? 4 : 8);
   updateLoader('ENVIRONMENT');
 
@@ -2993,6 +3201,7 @@ async function init() {
   window.addEventListener('scroll', () => {
     const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
     scrollProgress = window.scrollY / maxScroll;
+    scroll01 = THREE.MathUtils.clamp(scrollProgress || 0, 0, 1);
   }, { passive: true });
 
   // --- PERFORMANCE: Debounced resize handler ---
@@ -3007,6 +3216,7 @@ async function init() {
       renderer.setSize(w, h);
       composer.setSize(w, h);
       bloom.resolution.set(w, h);
+      if (abstractBackground) abstractBackground.resize(w, h);
     }, 100);
   });
 
@@ -3037,6 +3247,7 @@ async function init() {
     return;
   }
 
+  sceneInitialized = true;
   animate();
 }
 
@@ -3045,6 +3256,20 @@ let animationPaused = false;
 document.addEventListener('visibilitychange', () => {
   animationPaused = document.hidden;
 });
+
+let animationFrameId = 0;
+function cancelSceneAnimationFrame() {
+  if (!animationFrameId) return;
+  cancelAnimationFrame(animationFrameId);
+  animationFrameId = 0;
+}
+
+function restartSceneAnimationFrame() {
+  if (!animationFrameId && sceneInitialized && !prefersReducedMotion && !animationPaused && !contextLost) animate();
+}
+
+window.addEventListener('pagehide', cancelSceneAnimationFrame);
+window.addEventListener('pageshow', restartSceneAnimationFrame);
 
 // ---- PERFORMANCE: FPS monitoring + adaptive quality ----
 let fpsFrameCount = 0;
@@ -3055,6 +3280,24 @@ let fpsCheckInterval = 0;
 const FPS_LOW_THRESHOLD = 25;
 const FPS_RECOVER_THRESHOLD = 50;
 
+function applySceneConfig() {
+  const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode;
+  SCENE_CONFIG.profile = SCENE_CONFIG.lowPowerMode ? 'low-power' : 'full';
+  if (bloom) bloom.enabled = SCENE_CONFIG.postProcessing.bloom && heavyEffectsEnabled;
+  if (chromaPass) chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && heavyEffectsEnabled;
+  colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection;
+  filmPass.enabled = SCENE_CONFIG.postProcessing.grain && heavyEffectsEnabled;
+  vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette;
+  if (abstractBackground) abstractBackground.setEnabled(isAbstractBackgroundEnabled());
+}
+
+function setSceneLowPowerMode(fpsLowPowerMode) {
+  const nextLowPowerMode = lowPowerProfile || !!fpsLowPowerMode;
+  if (SCENE_CONFIG.lowPowerMode === nextLowPowerMode) return;
+  SCENE_CONFIG.lowPowerMode = nextLowPowerMode;
+  applySceneConfig();
+}
+
 function checkFpsAndAdapt() {
   fpsCheckInterval++;
   if (fpsCheckInterval < 60) return; // check every ~60 frames
@@ -3064,6 +3307,7 @@ function checkFpsAndAdapt() {
   currentFps = fpsFrameCount / elapsed;
   fpsFrameCount = 0;
   fpsLastTime = now;
+  setSceneLowPowerMode(currentFps < FPS_LOW_THRESHOLD);
 
   if (currentFps < FPS_LOW_THRESHOLD && qualityLevel > 0) {
     qualityLevel--;
@@ -3098,14 +3342,17 @@ function applyQualityPreset(level) {
       renderer.setPixelRatio(pixelRatio);
       break;
   }
+  applySceneConfig();
 }
 
 function animate() {
-  requestAnimationFrame(animate);
+  animationFrameId = requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
   fpsFrameCount++;
   checkFpsAndAdapt();
   const time = performance.now() * 0.001;
+  scrollVelocity = scroll01 - smoothScroll;
+  smoothScroll += scrollVelocity * SCENE_CONFIG.scroll.damping;
 
   // ---- Audio reactivity ----
   const audio = window.snfxAudio;
@@ -3215,6 +3462,7 @@ function animate() {
   if (gpuParticles) gpuParticles.update(time, scrollProgress, audioBass, audioMid, audioHigh);
   bubbles.update(time, audioMid);
   bgField.update(time);
+  if (abstractBackground) abstractBackground.update(time, mouse, smoothScroll);
   if (jellySwarm) jellySwarm.update(time, audioBass);
 
   // Audio-reactive post-processing

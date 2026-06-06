@@ -6,9 +6,24 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 ## [3.0.1](https://github.com/snfx-johaver/snfx-online/compare/v3.0.0...v3.0.1) (2026-06-06)
 
 
+### Added
+
+- Audit Trail delete controls for single entries and full clearing.
+- WYSIWYG Social Scheduler editor with failed/scheduled post diagnostics and edit/retry/delete actions.
+- Top navigation controls in the blog reader overlay.
+
+### Changed
+
+- Redis queue status now uses persisted admin settings across dashboard, integrations, and scheduling backend.
+- Google Analytics is managed only from Integrations.
+- Admin AI integration label is now LocalAI & Ollama.
+
 ### Fixed
 
 * force TubeQR downloads to mp4 and mp3 ([ccefee4](https://github.com/snfx-johaver/snfx-online/commit/ccefee432155886b97293bbe0d733337180c56f4))
+- Light-mode contact icon visibility.
+- Mobile Systems carousel tile overlap.
+- Pagination and sticky save button visibility in admin panels.
 
 ## [3.0.0](https://github.com/snfx-johaver/snfx-online/compare/v1.2.1...v3.0.0) (2026-06-06)
 

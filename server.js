@@ -11,11 +11,13 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const net = require('net');
 const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
 const compression = require('compression');
 const tubeqrRouter = require('./apps/tubeqr/router');
 const social = require('./social');
+const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const pkg = require('./package.json');
@@ -99,6 +101,70 @@ function validateLinkedInUrl(url) {
   return '';
 }
 
+function defaultIntegrations(settings = {}) {
+  return {
+    localaiUrl: process.env.LOCALAI_BASE_URL || '',
+    localaiKey: process.env.LOCALAI_API_KEY || '',
+    searxngUrl: process.env.SEARXNG_BASE_URL || '',
+    localaiChatModel: '',
+    localaiWhisperModel: '',
+    localaiTtsModel: '',
+    localaiTtsVoice: '',
+    msClientId: '',
+    msAllowedEmail: '',
+    gaId: settings.gaId || '',
+  };
+}
+
+function normalizeSettingsStore(settings) {
+  const normalized = settings || {};
+  let changed = false;
+  if (!normalized.integrations) {
+    normalized.integrations = defaultIntegrations(normalized);
+    changed = true;
+  }
+  if (normalized.gaId && !normalized.integrations.gaId) {
+    normalized.integrations.gaId = normalized.gaId;
+    changed = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(normalized, 'gaId')) {
+    delete normalized.gaId;
+    changed = true;
+  }
+  return { settings: normalized, changed };
+}
+
+function publicGaId(settings) {
+  return settings?.integrations?.gaId || '';
+}
+
+function getSavedRedisConfig() {
+  try {
+    const settings = loadSocialSettings();
+    return settings.redis || { host: process.env.REDIS_HOST || '127.0.0.1', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
+  } catch {
+    return { host: process.env.REDIS_HOST || '127.0.0.1', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
+  }
+}
+
+function pingRedis({ host, port }, timeoutMs = 2500) {
+  const redisHost = host || '127.0.0.1';
+  const redisPort = parseInt(port || '6379', 10);
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection(redisPort, redisHost);
+    sock.setTimeout(timeoutMs);
+    sock.on('connect', () => { sock.write('PING\r\n'); });
+    sock.on('data', data => {
+      const response = data.toString().trim();
+      sock.destroy();
+      if (response.includes('PONG')) resolve({ host: redisHost, port: redisPort });
+      else reject(new Error('Unexpected response: ' + response));
+    });
+    sock.on('timeout', () => { sock.destroy(); reject(new Error('Connection timed out')); });
+    sock.on('error', err => { sock.destroy(); reject(err); });
+  });
+}
+
 // ---- INIT DATA ----
 async function initData() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -166,30 +232,16 @@ async function initData() {
       accentColor: '#6c63ff',
       mainModel: '',
       spineModel: '',
+      integrations: defaultIntegrations(),
     });
   } else {
     // Ensure model fields exist in existing settings
-    const s = readJSON('settings.json');
-    let changed = false;
+    const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
+    const s = normalizedResult.settings;
+    let changed = normalizedResult.changed;
     if (!s.mainModel && s.mainModel !== '' || !s.spineModel && s.spineModel !== '') {
       if (s.mainModel === undefined) s.mainModel = '';
       if (s.spineModel === undefined) s.spineModel = '';
-      changed = true;
-    }
-    // Seed integrations from .env if not yet stored
-    if (!s.integrations) {
-      s.integrations = {
-        localaiUrl: process.env.LOCALAI_BASE_URL || '',
-        localaiKey: process.env.LOCALAI_API_KEY || '',
-        searxngUrl: process.env.SEARXNG_BASE_URL || '',
-        localaiChatModel: '',
-        localaiWhisperModel: '',
-        localaiTtsModel: '',
-        localaiTtsVoice: '',
-        msClientId: '',
-        msAllowedEmail: '',
-        gaId: s.gaId || '',
-      };
       changed = true;
     }
     if (changed) writeJSON('settings.json', s);
@@ -376,7 +428,7 @@ app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
   const defaults = settings.defaults || { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: true };
   res.json({
-    gaId: settings.gaId || '',
+    gaId: publicGaId(settings),
     siteName: settings.siteName,
     siteTagline: settings.siteTagline,
     accentColor: settings.accentColor,
@@ -675,15 +727,18 @@ app.get('/api/admin/dashboard', requireAuth, async (req, res) => {
 });
 
 app.get('/api/admin/settings', requireAuth, (req, res) => {
-  res.json(readJSON('settings.json'));
+  const result = normalizeSettingsStore(readJSON('settings.json'));
+  if (result.changed) writeJSON('settings.json', result.settings);
+  res.json(result.settings);
 });
 
 app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
-    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'gaId', 'modelTexture'];
-  const updated = { ...current };
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture'];
+  const normalizedResult = normalizeSettingsStore(current);
+  const updated = { ...normalizedResult.settings };
   for (const key of ALLOWED_SETTINGS_KEYS) {
     if (key in req.body) updated[key] = req.body[key];
   }
@@ -736,11 +791,6 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   // Sanitize modelTexture — must be a filename only
   if ('modelTexture' in req.body) {
     updated.modelTexture = req.body.modelTexture ? path.basename(String(req.body.modelTexture)).slice(0, 100) : '';
-  }
-  // Sanitize Google Analytics ID (format: G-XXXXXXXXXX or UA-XXXXX-X)
-  if ('gaId' in req.body) {
-    const gaId = String(req.body.gaId || '').slice(0, 30);
-    updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/.test(gaId) ? gaId : '';
   }
   writeJSON('settings.json', updated);
   dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
@@ -1115,6 +1165,25 @@ app.get('/api/admin/audit', requireAuth, async (req, res) => {
   }
 });
 
+app.delete('/api/admin/audit/:id', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const deleted = await dal.audit.delete(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Audit entry not found' });
+    res.json({ success: true, deleted });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/audit', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const deleted = await dal.audit.clear();
+    res.json({ success: true, deleted });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // SPA fallback for admin
 app.get('/myspace', (req, res) => {
   sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
@@ -1133,9 +1202,12 @@ app.use('/tubeqr', requireAuth, tubeqrRouter);
 
 // ---- INTEGRATIONS CONFIG ----
 // GET integrations (masked secrets)
-app.get('/api/admin/integrations', requireAuth, (req, res) => {
-  const settings = readJSON('settings.json');
+app.get('/api/admin/integrations', requireAuth, async (req, res) => {
+  const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
+  if (normalizedResult.changed) writeJSON('settings.json', normalizedResult.settings);
+  const settings = normalizedResult.settings;
   const integrations = settings.integrations || {};
+  const redisConfig = getSavedRedisConfig();
   // Mask API keys — only show last 4 chars
   const masked = { ...integrations };
   if (masked.localaiKey) {
@@ -1143,12 +1215,25 @@ app.get('/api/admin/integrations', requireAuth, (req, res) => {
       ? '••••••••' + masked.localaiKey.slice(-4)
       : '••••';
   }
+  masked.redis = {
+    host: redisConfig.host || '127.0.0.1',
+    port: parseInt(redisConfig.port || '6379', 10),
+    connected: false,
+    error: '',
+  };
+  try {
+    await pingRedis(masked.redis, 1200);
+    masked.redis.connected = true;
+  } catch (err) {
+    masked.redis.error = err.message || 'Connection failed';
+  }
   res.json(masked);
 });
 
 // PUT integrations (save config)
 app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
-  const settings = readJSON('settings.json');
+  const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
+  const settings = normalizedResult.settings;
   const current = settings.integrations || {};
   const body = req.body;
 
@@ -1198,6 +1283,19 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if ('gaId' in body) {
     const gaId = String(body.gaId || '').slice(0, 30).trim();
     updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/i.test(gaId) ? gaId : '';
+  }
+
+  if (body.redis && typeof body.redis === 'object') {
+    const socialSettings = loadSocialSettings();
+    const redisHost = String(body.redis.host || '').slice(0, 200).trim() || '127.0.0.1';
+    const redisPort = parseInt(body.redis.port || '6379', 10);
+    socialSettings.redis = {
+      host: redisHost,
+      port: Number.isFinite(redisPort) ? redisPort : 6379,
+    };
+    saveSocialSettings(socialSettings);
+    process.env.REDIS_HOST = socialSettings.redis.host;
+    process.env.REDIS_PORT = String(socialSettings.redis.port);
   }
 
   settings.integrations = updated;
@@ -1252,27 +1350,12 @@ app.post('/api/admin/integrations/test-searxng', requireAuth, async (req, res) =
 // Test Redis connection
 app.post('/api/admin/integrations/test-redis', requireAuth, async (req, res) => {
   const { host, port } = req.body || {};
-  const redisHost = host || process.env.REDIS_HOST || '127.0.0.1';
-  const redisPort = parseInt(port || process.env.REDIS_PORT || '6379', 10);
-  const net = require('net');
+  const saved = getSavedRedisConfig();
+  const redisHost = host || saved.host || process.env.REDIS_HOST || '127.0.0.1';
+  const redisPort = parseInt(port || saved.port || process.env.REDIS_PORT || '6379', 10);
   try {
-    await new Promise((resolve, reject) => {
-      const sock = net.createConnection(redisPort, redisHost);
-      sock.setTimeout(5000);
-      sock.on('connect', () => {
-        // Send PING command
-        sock.write('PING\r\n');
-      });
-      sock.on('data', (data) => {
-        const response = data.toString().trim();
-        sock.destroy();
-        if (response.includes('PONG')) resolve();
-        else reject(new Error('Unexpected response: ' + response));
-      });
-      sock.on('timeout', () => { sock.destroy(); reject(new Error('Connection timed out')); });
-      sock.on('error', (err) => reject(err));
-    });
-    res.json({ ok: true });
+    await pingRedis({ host: redisHost, port: redisPort }, 5000);
+    res.json({ ok: true, host: redisHost, port: redisPort });
   } catch (e) {
     res.json({ ok: false, error: e.message || 'Connection failed' });
   }

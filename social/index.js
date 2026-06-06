@@ -9,7 +9,7 @@
 
 const { router, getProviders, loadSocialSettings } = require('./router');
 const { getPool, migrate } = require('./db');
-const { startWorker, setWsEmitter } = require('./queue');
+const { startWorker, setWsEmitter, getRedisConfig } = require('./queue');
 const socialWs = require('./ws');
 
 /**
@@ -43,10 +43,10 @@ async function init(server, sessionParser) {
 
   // Start the publish worker (only if Redis is configured and reachable)
   try {
-    const IORedis = require('bullmq').RedisConnection;
     const net = require('net');
-    const redisHost = process.env.REDIS_HOST || settings.redis?.host || '127.0.0.1';
-    const redisPort = parseInt(process.env.REDIS_PORT || settings.redis?.port || '9998', 10);
+    const redis = getRedisConfig();
+    const redisHost = redis.host;
+    const redisPort = redis.port;
 
     // Quick TCP check before starting worker
     await new Promise((resolve, reject) => {

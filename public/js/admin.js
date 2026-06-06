@@ -1970,7 +1970,6 @@
     document.getElementById('set-tagline').value = settings.siteTagline || '';
     document.getElementById('set-accent').value = settings.accentColor || '#6c63ff';
     document.getElementById('set-theme').value = settings.theme || 'dark';
-    document.getElementById('set-ga-id').value = settings.gaId || '';
 
     // Feature defaults
     const defaults = settings.defaults || { jellyfish: true, bubbles: false, theme: 'dark', music: 'off' };
@@ -2307,7 +2306,6 @@
       siteTagline: document.getElementById('set-tagline').value,
       accentColor: document.getElementById('set-accent').value,
       theme: document.getElementById('set-theme').value,
-      gaId: document.getElementById('set-ga-id').value.trim(),
     };
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
     statusEl.textContent = res.ok ? '✓ Settings saved' : '✕ Failed';
@@ -2396,6 +2394,7 @@
       updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
       updateIntegrationStatus('int-ms-status', data.msClientId ? 'configured' : 'not-configured', data.msClientId ? 'App registered' : 'Not configured');
       updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
+      updateRedisIntegrationStatus(data.redis);
 
       // Auto-connect to LocalAI and populate model dropdowns
       await connectLocalAI(data);
@@ -2406,7 +2405,7 @@
 
   async function connectLocalAI(savedData) {
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI &amp; Ollama...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
@@ -2415,7 +2414,7 @@
         statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
         populateModelDropdowns(data.models, savedData);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI')}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI & Ollama')}</span>`;
         // Still set saved values even if not connected
         setModelDropdownValues(savedData);
       }
@@ -2473,6 +2472,20 @@
     el.innerHTML = `<span class="int-status-badge int-status-${state}">${dot} ${escapeHtml(label)}</span>`;
   }
 
+  function updateRedisIntegrationStatus(redis) {
+    const statusEl = document.getElementById('int-redis-status');
+    const configEl = document.getElementById('int-redis-config');
+    if (!statusEl) return;
+    const host = redis?.host || '127.0.0.1';
+    const port = redis?.port || 6379;
+    if (redis?.connected) {
+      statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected</span>';
+    } else {
+      statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(redis?.error || 'Not connected')}</span>`;
+    }
+    if (configEl) configEl.textContent = `${host}:${port}`;
+  }
+
   // Save integrations
   document.getElementById('save-integrations-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('integrations-status');
@@ -2512,6 +2525,7 @@
         updateIntegrationStatus('int-searxng-status', refreshed.searxngUrl ? 'configured' : 'not-configured', refreshed.searxngUrl ? 'Endpoint configured' : 'Using .env default');
         updateIntegrationStatus('int-ms-status', refreshed.msClientId ? 'configured' : 'not-configured', refreshed.msClientId ? 'App registered' : 'Not configured');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
+        updateRedisIntegrationStatus(refreshed.redis);
       } else {
         const err = await res.json();
         statusEl.textContent = '✕ ' + (err.error || 'Failed');
@@ -2536,7 +2550,7 @@
     // Preserve current dropdown selections before re-populating
     const currentSelections = getCurrentModelSelections();
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI &amp; Ollama...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
@@ -2546,7 +2560,7 @@
         // Re-populate dropdowns but keep current selections
         populateModelDropdowns(data.models, currentSelections);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI')}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI & Ollama')}</span>`;
       }
     } catch (e) {
       statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
@@ -2708,9 +2722,14 @@
         redisStatus.innerHTML = '<span class="status-dot green"></span> Connected';
         redisStatus.className = 'integration-status connected';
       } else {
-        redisStatus.innerHTML = '<span class="status-dot yellow"></span> Not running (scheduling unavailable)';
+        redisStatus.innerHTML = `<span class="status-dot yellow"></span> ${escapeHtml(status.redisError || 'Not running (scheduling unavailable)')}`;
         redisStatus.className = 'integration-status warning';
       }
+      updateRedisIntegrationStatus({
+        ...(status.redisConfig || {}),
+        connected: !!status.redis,
+        error: status.redisError || '',
+      });
     } catch {
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
       pgStatus.className = 'integration-status error';
@@ -2778,9 +2797,11 @@
         if (result.ok) {
           statusEl.innerHTML = '<span class="status-dot green"></span> Connected — PONG received';
           statusEl.className = 'integration-status connected';
+          updateRedisIntegrationStatus({ host: result.host || body.host, port: result.port || body.port, connected: true });
         } else {
           statusEl.innerHTML = '<span class="status-dot red"></span> ' + (result.error || 'Failed');
           statusEl.className = 'integration-status error';
+          updateRedisIntegrationStatus({ host: body.host, port: body.port, connected: false, error: result.error || 'Failed' });
         }
       } catch (e) {
         statusEl.innerHTML = '<span class="status-dot red"></span> ' + e.message;
@@ -2835,6 +2856,7 @@
           statusEl.className = 'status-msg success';
           saveBtn.textContent = '✓ Saved!';
           saveBtn.classList.add('btn-saved');
+          await checkDbStatus();
         } else {
           const err = await res.json();
           statusEl.textContent = '✕ ' + (err.error || 'Failed');
@@ -2951,28 +2973,145 @@
 
     // Music
     let adminAudio = null;
+    let adminSongs = [];
+    let currentAdminSong = '';
+    let selectorOpen = false;
+    let songsLoading = null;
     const playIcon = musicBtn ? musicBtn.querySelector('.music-icon--play') : null;
     const pauseIcon = musicBtn ? musicBtn.querySelector('.music-icon--pause') : null;
+    const songSelector = document.getElementById('songSelector');
+    const songList = document.getElementById('songList');
+
+    function setMusicState(playing) {
+      if (!musicBtn) return;
+      musicBtn.classList.toggle('active', playing);
+      musicBtn.classList.toggle('playing', playing);
+      if (playIcon) playIcon.style.display = playing ? 'none' : '';
+      if (pauseIcon) pauseIcon.style.display = playing ? '' : 'none';
+    }
+
+    function formatSongName(filename) {
+      return filename
+        .replace(/\.mp3$/i, '')
+        .replace(/_/g, ' ')
+        .replace(/\s+-\s+/g, ' - ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function renderAdminSongs() {
+      if (!songList) return;
+      songList.innerHTML = adminSongs.map(song => {
+        const active = song === currentAdminSong ? ' active' : '';
+        const icon = song === currentAdminSong ? '♫' : '♪';
+        return `<button class="song-item${active}" data-song="${escapeHtml(song)}">
+          <span class="song-item-icon">${icon}</span>
+          <span class="song-item-name">${escapeHtml(formatSongName(song))}</span>
+        </button>`;
+      }).join('');
+    }
+
+    async function ensureAdminAudio() {
+      if (!window.SNFXAudio) return null;
+      if (!adminAudio) {
+        adminAudio = SNFXAudio.init({
+          volume: 0.3,
+          autoplay: false,
+          songListUrl: '/api/songs',
+          onPlay: () => setMusicState(true),
+          onPause: () => setMusicState(false),
+          onSongChange: (song) => {
+            currentAdminSong = song;
+            renderAdminSongs();
+          },
+        });
+        songsLoading = adminAudio.loadSongs().then(songs => {
+          adminSongs = songs || [];
+          if (adminSongs.length && !currentAdminSong) {
+            currentAdminSong = adminAudio.randomSong();
+            adminAudio.setSong(currentAdminSong);
+          }
+          renderAdminSongs();
+          return adminSongs;
+        });
+      }
+      if (songsLoading) await songsLoading;
+      return adminAudio;
+    }
+
+    async function toggleSongSelector() {
+      if (!songSelector || !songList) return;
+      await ensureAdminAudio();
+      selectorOpen = !selectorOpen;
+      songSelector.classList.toggle('open', selectorOpen);
+    }
+
+    if (songList) {
+      songList.addEventListener('click', async (event) => {
+        const item = event.target.closest('.song-item');
+        if (!item) return;
+        const audio = await ensureAdminAudio();
+        if (!audio) return;
+        const song = item.dataset.song;
+        if (song && song !== currentAdminSong) {
+          currentAdminSong = song;
+          audio.setSong(song);
+          await audio.play();
+          setMusicState(audio.isPlaying);
+          renderAdminSongs();
+        }
+        selectorOpen = false;
+        if (songSelector) songSelector.classList.remove('open');
+      });
+    }
 
     if (musicBtn) {
+      let longPressTimer = null;
+      let didLongPress = false;
+
+      musicBtn.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        toggleSongSelector();
+      });
+
+      musicBtn.addEventListener('pointerdown', () => {
+        didLongPress = false;
+        clearTimeout(longPressTimer);
+        longPressTimer = setTimeout(() => {
+          didLongPress = true;
+          toggleSongSelector();
+        }, 500);
+      });
+
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(eventName => {
+        musicBtn.addEventListener(eventName, () => clearTimeout(longPressTimer));
+      });
+
       musicBtn.addEventListener('click', async () => {
-        if (!adminAudio && window.SNFXAudio) {
-          adminAudio = SNFXAudio.init({ volume: 0.3, autoplay: false });
-          const songs = await adminAudio.loadSongs();
-          if (songs.length === 0) return;
-          adminAudio.setSong(adminAudio.randomSong());
+        if (didLongPress) {
+          didLongPress = false;
+          return;
         }
-        if (!adminAudio) return;
-        if (adminAudio.isPlaying) {
-          adminAudio.pause();
+        if (selectorOpen) {
+          selectorOpen = false;
+          if (songSelector) songSelector.classList.remove('open');
+          return;
+        }
+        const audio = await ensureAdminAudio();
+        if (!audio || adminSongs.length === 0) return;
+        if (audio.isPlaying) {
+          audio.pause();
         } else {
-          await adminAudio.play();
+          await audio.play();
         }
-        const playing = adminAudio.isPlaying;
-        musicBtn.classList.toggle('active', playing);
-        musicBtn.classList.toggle('playing', playing);
-        if (playIcon) playIcon.style.display = playing ? 'none' : '';
-        if (pauseIcon) pauseIcon.style.display = playing ? '' : 'none';
+        setMusicState(audio.isPlaying);
+      });
+
+      document.addEventListener('click', (event) => {
+        if (selectorOpen && !event.target.closest('.admin-music-wrapper')) {
+          selectorOpen = false;
+          if (songSelector) songSelector.classList.remove('open');
+        }
       });
     }
   })();
@@ -3260,7 +3399,7 @@
       const nextBtn = document.getElementById('audit-next-btn');
 
       if (!data.available) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">Audit log unavailable</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">Audit log unavailable</td></tr>';
         summary.textContent = '';
         return;
       }
@@ -3272,7 +3411,7 @@
       nextBtn.disabled = auditPage >= totalPages - 1;
 
       if (data.entries.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">No audit entries</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">No audit entries</td></tr>';
         return;
       }
 
@@ -3288,14 +3427,42 @@
           <td><span class="log-cat">${actionLabel}</span></td>
           <td class="log-msg" title="${details}">${details}</td>
           <td>${entry.ip || '—'}</td>
+          <td><button class="btn btn-danger btn-sm audit-delete-btn" data-audit-id="${entry.id}">Delete</button></td>
         </tr>`;
       }).join('');
+
+      tbody.querySelectorAll('.audit-delete-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Delete this audit entry?')) return;
+          btn.disabled = true;
+          const res = await fetch(`/api/admin/audit/${encodeURIComponent(btn.dataset.auditId)}`, {
+            method: 'DELETE',
+            headers: headers(),
+          });
+          if (res.ok) loadAudit();
+          else btn.disabled = false;
+        });
+      });
     } catch (e) {
       console.warn('[Audit] Load error:', e.message);
     }
   }
 
   document.getElementById('audit-refresh-btn').addEventListener('click', loadAudit);
+  document.getElementById('audit-clear-btn').addEventListener('click', async () => {
+    if (!confirm('Delete all audit entries?')) return;
+    const btn = document.getElementById('audit-clear-btn');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/admin/audit', { method: 'DELETE', headers: headers() });
+      if (res.ok) {
+        auditPage = 0;
+        loadAudit();
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
   document.getElementById('audit-apply-btn').addEventListener('click', () => { auditPage = 0; loadAudit(); });
   document.getElementById('audit-filter-action').addEventListener('change', () => { auditPage = 0; loadAudit(); });
   document.getElementById('audit-prev-btn').addEventListener('click', () => { if (auditPage > 0) { auditPage--; loadAudit(); } });

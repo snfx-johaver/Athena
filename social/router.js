@@ -11,6 +11,7 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const net = require('net');
 const { getPool, migrate, testConnection } = require('./db');
 const { schedulePost, cancelPost, getQueueStats } = require('./queue');
 const embeddings = require('./embeddings');
@@ -111,6 +112,59 @@ function saveSocialSettings(settings) {
     }
   }
   fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toWrite, null, 2));
+}
+
+function htmlToLinkedInText(html) {
+  if (!html) return '';
+  return String(html)
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*\/p\s*>/gi, '\n\n')
+    .replace(/<\s*\/h[1-6]\s*>/gi, '\n\n')
+    .replace(/<\s*li[^>]*>/gi, '- ')
+    .replace(/<\s*\/li\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function normalizeSocialContent(content, htmlContent) {
+  const html = String(htmlContent || '').slice(0, 100000);
+  const text = String(content || htmlToLinkedInText(html)).slice(0, 10000).trim();
+  return { text, html };
+}
+
+function serializeError(err) {
+  return {
+    message: err.message || 'Unknown error',
+    name: err.name || 'Error',
+    stack: err.stack || '',
+    cause: err.cause ? String(err.cause.message || err.cause) : '',
+    at: new Date().toISOString(),
+  };
+}
+
+function pingRedis({ host, port }, timeoutMs = 2500) {
+  const redisHost = host || '127.0.0.1';
+  const redisPort = parseInt(port || '6379', 10);
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection(redisPort, redisHost);
+    sock.setTimeout(timeoutMs);
+    sock.on('connect', () => { sock.write('PING\r\n'); });
+    sock.on('data', data => {
+      const response = data.toString().trim();
+      sock.destroy();
+      if (response.includes('PONG')) resolve();
+      else reject(new Error('Unexpected response: ' + response));
+    });
+    sock.on('timeout', () => { sock.destroy(); reject(new Error('Connection timed out')); });
+    sock.on('error', err => { sock.destroy(); reject(err); });
+  });
 }
 
 // ============================================================
@@ -271,13 +325,14 @@ router.post('/api/posts', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
-    const { content, platforms, scheduledAt, mediaUrls, postToBlog } = req.body;
+    const { content, htmlContent, platforms, scheduledAt, mediaUrls, postToBlog } = req.body;
+    const normalized = normalizeSocialContent(content, htmlContent);
 
     // Filter out 'blog' from platforms array (handled separately)
     const socialPlatforms = (platforms || []).filter(p => p !== 'blog');
     const shouldBlog = postToBlog || (platforms || []).includes('blog');
 
-    if (!content && (!mediaUrls || mediaUrls.length === 0)) {
+    if (!normalized.text && (!mediaUrls || mediaUrls.length === 0)) {
       return res.status(400).json({ error: 'Content or media required' });
     }
     if (socialPlatforms.length === 0 && !shouldBlog) {
@@ -289,9 +344,10 @@ router.post('/api/posts', async (req, res) => {
     if (socialPlatforms.length > 0) {
       const idempotencyKey = crypto.randomUUID();
       const result = await db.query(
-        `INSERT INTO social_posts (user_id, content, media_urls, platforms, status, scheduled_at, idempotency_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-        [user.id, content || '', mediaUrls || [], socialPlatforms, scheduledAt ? 'scheduled' : 'draft', scheduledAt || null, idempotencyKey]
+        `INSERT INTO social_posts (user_id, content, media_urls, platforms, status, scheduled_at, idempotency_key, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        [user.id, normalized.text, mediaUrls || [], socialPlatforms, scheduledAt ? 'scheduled' : 'draft', scheduledAt || null, idempotencyKey,
+          JSON.stringify({ htmlContent: normalized.html })]
       );
       post = result.rows[0];
 
@@ -301,23 +357,19 @@ router.post('/api/posts', async (req, res) => {
       }
     }
 
-    // Cross-post to blog (posts.json)
+    // Cross-post to blog (PostgreSQL)
     if (shouldBlog) {
       try {
-        const postsFile = path.join(__dirname, '..', 'data', 'posts.json');
-        let posts = [];
-        try { posts = JSON.parse(fs.readFileSync(postsFile, 'utf8')); } catch {}
-        const title = (content || '').split('\n')[0].substring(0, 80) || 'Social Post';
-        const excerpt = (content || '').substring(0, 150);
-        const htmlContent = '<p>' + (content || '').replace(/\n/g, '</p><p>') + '</p>' +
-          ((mediaUrls && mediaUrls[0]) ? '<img src="' + mediaUrls[0] + '" alt="post image" />' : '');
-        posts.unshift({
-          id: crypto.randomUUID(),
-          title, excerpt, content: htmlContent,
-          published: !scheduledAt,
-          date: scheduledAt || new Date().toISOString(),
-        });
-        fs.writeFileSync(postsFile, JSON.stringify(posts, null, 2));
+        const title = normalized.text.split('\n')[0].substring(0, 80) || 'Social Post';
+        const excerpt = normalized.text.substring(0, 150);
+        const mediaHtml = (mediaUrls && mediaUrls[0]) ? '<p><img src="' + mediaUrls[0] + '" alt="post image"></p>' : '';
+        const blogHtml = normalized.html || '<p>' + normalized.text.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br>') + '</p>';
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
+        await db.query(
+          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())`,
+          [user.id, title, slug, excerpt, blogHtml + mediaHtml, !scheduledAt, scheduledAt ? null : new Date()]
+        );
       } catch (blogErr) {
         console.error('[Social] Blog cross-post error:', blogErr.message);
       }
@@ -333,7 +385,7 @@ router.put('/api/posts/:id', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
-    const { content, platforms, scheduledAt, mediaUrls } = req.body;
+    const { content, htmlContent, platforms, scheduledAt, mediaUrls } = req.body;
 
     const existing = await db.query(
       `SELECT * FROM social_posts WHERE id = $1 AND user_id = $2`, [req.params.id, user.id]
@@ -350,11 +402,20 @@ router.put('/api/posts/:id', async (req, res) => {
       await cancelPost(post.id);
     }
 
+    const normalized = normalizeSocialContent(content || post.content, htmlContent || post.metadata?.htmlContent || '');
     const newStatus = scheduledAt ? 'scheduled' : 'draft';
     const result = await db.query(
-      `UPDATE social_posts SET content = $1, platforms = $2, scheduled_at = $3, media_urls = $4, status = $5, updated_at = NOW()
-       WHERE id = $6 RETURNING *`,
-      [content || post.content, platforms || post.platforms, scheduledAt || null, mediaUrls || post.media_urls, newStatus, post.id]
+      `UPDATE social_posts
+       SET content = $1,
+           platforms = $2,
+           scheduled_at = $3,
+           media_urls = $4,
+           status = $5,
+           metadata = (COALESCE(metadata, '{}'::jsonb) - 'lastError') || $6::jsonb,
+           updated_at = NOW()
+       WHERE id = $7 RETURNING *`,
+      [normalized.text, platforms || post.platforms, scheduledAt || null, mediaUrls || post.media_urls, newStatus,
+        JSON.stringify({ htmlContent: normalized.html }), post.id]
     );
 
     // Re-schedule if needed
@@ -399,9 +460,18 @@ router.post('/api/posts/:id/retry', async (req, res) => {
       `SELECT * FROM social_posts WHERE id = $1 AND user_id = $2`, [req.params.id, user.id]
     );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Post not found' });
-    if (existing.rows[0].status !== 'failed') {
-      return res.status(400).json({ error: 'Only failed posts can be retried' });
+    const post = existing.rows[0];
+    if (!['failed', 'scheduled', 'draft'].includes(post.status)) {
+      return res.status(400).json({ error: 'Only failed, scheduled, or draft posts can be retried' });
     }
+    if (post.status === 'scheduled') {
+      await cancelPost(post.id);
+    }
+
+    await db.query(
+      `UPDATE social_posts SET metadata = COALESCE(metadata, '{}'::jsonb) - 'lastError', updated_at = NOW() WHERE id = $1`,
+      [post.id]
+    );
 
     // Schedule immediately
     await schedulePost(req.params.id, new Date().toISOString(), user.id);
@@ -457,6 +527,43 @@ router.get('/api/posts/:id/logs', async (req, res) => {
       `SELECT * FROM publish_logs WHERE post_id = $1 ORDER BY created_at DESC`, [req.params.id]
     );
     res.json(logs.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/api/posts/:id/error', async (req, res) => {
+  try {
+    const user = await getOrCreateUser(req.session);
+    const db = getPool();
+
+    const postResult = await db.query(
+      `SELECT id, content, media_urls, platforms, status, scheduled_at, published_at, metadata, created_at, updated_at
+       FROM social_posts WHERE id = $1 AND user_id = $2`,
+      [req.params.id, user.id]
+    );
+    if (postResult.rows.length === 0) return res.status(404).json({ error: 'Post not found' });
+
+    const logs = await db.query(
+      `SELECT id, platform, status, provider_post_id, error_message, attempt_number, published_at, created_at
+       FROM publish_logs WHERE post_id = $1 ORDER BY created_at DESC LIMIT 25`,
+      [req.params.id]
+    );
+
+    const post = postResult.rows[0];
+    res.json({
+      post,
+      diagnostics: {
+        latestError: post.metadata?.lastError || null,
+        logs: logs.rows,
+        validation: {
+          hasContent: !!String(post.content || '').trim(),
+          platforms: post.platforms || [],
+          mediaUrls: post.media_urls || [],
+          scheduledAt: post.scheduled_at,
+        },
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -660,7 +767,7 @@ router.post('/api/search', async (req, res) => {
 // STATUS ENDPOINT — live pool health check
 // ============================================================
 router.get('/api/status', async (req, res) => {
-  const status = { postgres: false, redis: false, tables: false, counts: {} };
+  const status = { postgres: false, redis: false, redisError: '', redisConfig: null, tables: false, counts: {} };
   try {
     const db = getPool();
     const client = await db.connect();
@@ -684,12 +791,16 @@ router.get('/api/status', async (req, res) => {
       } catch {}
     }
   } catch {}
-  // Redis check (optional — pool may not exist)
+  // Redis check from persisted social settings
   try {
-    const { getRedis } = require('./worker');
-    const redis = getRedis();
-    if (redis && redis.status === 'ready') status.redis = true;
-  } catch {}
+    const settings = loadSocialSettings();
+    const redis = settings.redis || {};
+    status.redisConfig = { host: redis.host || '127.0.0.1', port: parseInt(redis.port || '6379', 10) };
+    await pingRedis(status.redisConfig, 1500);
+    status.redis = true;
+  } catch (err) {
+    status.redisError = err.message || 'Redis unavailable';
+  }
   res.json(status);
 });
 
@@ -768,4 +879,4 @@ router.get('/api/admin/queue-stats', async (req, res) => {
 // EXPORTS
 // ============================================================
 
-module.exports = { router, getProviders, loadSocialSettings };
+module.exports = { router, getProviders, loadSocialSettings, saveSocialSettings, htmlToLinkedInText };

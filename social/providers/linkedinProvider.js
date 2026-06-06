@@ -15,6 +15,23 @@ const LINKEDIN_TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken';
 const LINKEDIN_API_BASE = 'https://api.linkedin.com/v2';
 const LINKEDIN_RESTLI_BASE = 'https://api.linkedin.com/rest';
 
+function htmlToLinkedInText(value) {
+  return String(value || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*\/p\s*>/gi, '\n\n')
+    .replace(/<\s*li[^>]*>/gi, '- ')
+    .replace(/<\s*\/li\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 class LinkedInProvider {
   constructor(config) {
     this.clientId = config.clientId || '';
@@ -246,11 +263,12 @@ class LinkedInProvider {
   async publishPost(account, post, mediaBuffer) {
     const personUrn = account.provider_account_id;
     const accessToken = account.access_token;
+    const linkedInText = htmlToLinkedInText(post.content || post.metadata?.htmlContent || '');
 
     if (mediaBuffer && post.media_urls && post.media_urls.length > 0) {
-      return this.createImagePost(accessToken, personUrn, post.content, mediaBuffer, 'image/jpeg');
+      return this.createImagePost(accessToken, personUrn, linkedInText, mediaBuffer, 'image/jpeg');
     }
-    return this.createTextPost(accessToken, personUrn, post.content);
+    return this.createTextPost(accessToken, personUrn, linkedInText);
   }
 }
 
