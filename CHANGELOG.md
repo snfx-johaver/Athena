@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.0.1](https://github.com/snfx-johaver/snfx-online/compare/v3.0.0...v3.0.1) (2026-06-06)
+
+
+### Fixed
+
+* force TubeQR downloads to mp4 and mp3 ([ccefee4](https://github.com/snfx-johaver/snfx-online/commit/ccefee432155886b97293bbe0d733337180c56f4))
+
 ## [3.0.0](https://github.com/snfx-johaver/snfx-online/compare/v1.2.1...v3.0.0) (2026-06-06)
 
 
