@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <!-- Anti-flicker: apply saved admin theme before any rendering -->
+  <!-- Anti-flicker: apply saved theme before any rendering -->
   <script>
-    (function(){var t=localStorage.getItem('snfx-admin-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-admin-theme','light')})();
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>My Space — SNFX Admin</title>
@@ -21,9 +21,21 @@
   <link rel="stylesheet" href="/css/admin.css?v=4" />
 </head>
 <body>
+  <!-- WebGL 3D Scene (same as main site) -->
+  <canvas id="webgl" aria-hidden="true"></canvas>
+
+  <!-- Loading screen -->
+  <div id="loader" class="loader" role="status" aria-label="Loading 3D scene">
+    <div class="loader-inner">
+      <div class="loader-bar"><div class="loader-fill"></div></div>
+      <span class="loader-text">INITIALIZING</span>
+    </div>
+  </div>
+
   <!-- Login Screen -->
   <div id="login-screen">
     <div class="login-container">
+      <a href="/" class="login-back" title="Back to site">← Back to site</a>
       <div class="login-logo">🦊 SNFX</div>
       <h1>My Space</h1>
       <p class="login-sub">Secure admin area</p>
@@ -49,8 +61,14 @@
 
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
+    <!-- Mobile hamburger -->
+    <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Toggle menu" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+    <!-- Mobile menu backdrop -->
+    <div id="admin-menu-backdrop" class="admin-menu-backdrop"></div>
     <!-- Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="admin-sidebar" role="navigation" aria-label="Admin navigation">
       <div class="sidebar-logo">
         <span>🦊</span> SNFX
       </div>
@@ -109,11 +127,6 @@
             <p class="dash-hero-sub" id="dash-subtitle">Here's your site at a glance.</p>
           </div>
           <div class="dash-hero-right">
-            <button class="admin-theme-toggle" id="admin-theme-toggle" title="Theme: dark">
-              <span data-icon="moon" class="admin-theme-icon">🌙</span>
-              <span data-icon="sun" class="admin-theme-icon" style="display:none">☀️</span>
-              <span data-icon="auto" class="admin-theme-icon" style="display:none">🔄</span>
-            </button>
             <div class="dash-server-badge" id="dash-server-badge">
               <span class="dash-dot pulse"></span>
               <span>Online</span>
@@ -1120,23 +1133,78 @@
       </div>
     </main>
 
-    <!-- Floating effects controls -->
-    <div class="admin-effects">
-      <button class="admin-effect-btn" id="admin-fx-music" title="Music">🎵</button>
-      <button class="admin-effect-btn" id="admin-fx-snow" title="Snowflakes">❄️</button>
-      <button class="admin-effect-btn" id="admin-fx-bubbles" title="Bubbles">🫧</button>
-      <button class="admin-effect-btn" id="admin-fx-jellyfish" title="Jellyfish">🪼</button>
+    <!-- Floating effects controls (same as main site) -->
+    <div class="nav-controls admin-nav-controls">
+      <button id="jellyToggle" class="jelly-toggle" aria-label="Toggle jellyfish" title="Toggle jellyfish">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
+        </svg>
+      </button>
+      <button id="bubbleToggle" class="bubble-toggle" aria-label="Toggle bubbles" title="Toggle bubbles">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="12" cy="8" r="5"/>
+          <circle cx="6" cy="17" r="3"/>
+          <circle cx="17" cy="15" r="2.5"/>
+        </svg>
+      </button>
+      <button id="snowToggle" class="snow-toggle" aria-label="Toggle snowflakes" title="Toggle snowflakes">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
+          <path d="M12 5l-1.5 1.5M12 5l1.5 1.5M12 19l-1.5-1.5M12 19l1.5-1.5M5 12l1.5-1.5M5 12l1.5 1.5M19 12l-1.5-1.5M19 12l-1.5 1.5"/>
+        </svg>
+      </button>
+      <button id="themeToggle" class="theme-toggle" aria-label="Toggle theme" title="Theme: dark">
+        <svg data-icon="moon" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+        </svg>
+        <svg data-icon="sun" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
+          <circle cx="12" cy="12" r="5"/>
+          <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+          <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+        <svg data-icon="auto" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 3v18" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M12 3a9 9 0 010 18" fill="currentColor" opacity="0.3"/>
+        </svg>
+      </button>
+      <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
+        <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="5,3 19,12 5,21"/>
+        </svg>
+        <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none">
+          <line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/>
+        </svg>
+      </button>
     </div>
+    <!-- Canvas for 2D effects overlay -->
+    <canvas id="effects-canvas" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;"></canvas>
   </div>
 
   <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+
+  <!-- Three.js importmap (same as main site) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <!-- WebGL 3D Scene (shared with main site) -->
+  <script type="module" src="/js/scene.js?v=8"></script>
+
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js"></script>
-  <script src="/ui/animations.js"></script>
+  <script src="/ui/animations.js?v=2"></script>
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
-  <script src="/js/admin.js?v=9"></script>
+  <script src="/js/admin.js?v=14"></script>
 </body>
 </html>

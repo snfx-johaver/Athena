@@ -18,6 +18,8 @@ import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer
 // ---- MOBILE DETECTION ----
 const isMobile = /Android|iPhone|iPad|iPod|webOS/i.test(navigator.userAgent)
   || (window.innerWidth < 768 && 'ontouchstart' in window);
+const isAdminPage = window.location.pathname.startsWith('/admin');
+const ENABLE_GPU_REACTIVE_PARTICLES = false;
 const pixelRatio = isMobile ? 1 : Math.min(window.devicePixelRatio, 2);
 
 // ---- ACCESSIBILITY: Reduced motion preference ----
@@ -806,7 +808,7 @@ class ArcticFox {
     if (!texturePath) return;
     this.pendingTexture = texturePath;
     const loader = new THREE.TextureLoader();
-    loader.load('/model-texture/' + texturePath, (tex) => {
+    loader.load('/images/' + texturePath, (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -1162,8 +1164,8 @@ class DigitalSpine {
     this.nerveMeshes = [];
     this.pulseUniforms = null;
 
-    // Position: top of nervous system connects to bottom of main model (y=0 relative to parent)
-    this.group.position.set(0, 0, 0);
+    // Position: start just below the fox head (negative Y = below in fox group space)
+    this.group.position.set(0, -15, 0);
     // Will be added to fox group in init, not scene root
   }
 
@@ -1237,6 +1239,7 @@ class DigitalSpine {
     // Shared pulsating nerve shader
     this.pulseUniforms = {
       uTime: { value: 0 },
+      uBrightness: { value: 1.0 },
       uColor1: { value: new THREE.Color(0x6c63ff) },
       uColor2: { value: new THREE.Color(0x00d4aa) },
       uColor3: { value: new THREE.Color(0xff6b9d) },
@@ -1259,6 +1262,7 @@ class DigitalSpine {
 
     const nerveFragmentShader = `
       uniform float uTime;
+      uniform float uBrightness;
       uniform vec3 uColor1;
       uniform vec3 uColor2;
       uniform vec3 uColor3;
@@ -1294,7 +1298,7 @@ class DigitalSpine {
         float brightness = 0.2 + pulse * 0.7 + pulse2 * 0.25 + micro + fresnel;
 
         // Depth fog — fade with distance
-        float fog = 1.0 - smoothstep(20.0, 200.0, vDepth);
+        float fog = 1.0 - smoothstep(20.0, 340.0, vDepth);
 
         // Edge glow (thinner at edges of tube cross-section)
         float edge = 1.0 - abs(vUv.y - 0.5) * 2.0;
@@ -1304,7 +1308,7 @@ class DigitalSpine {
         float endFade = smoothstep(0.0, 0.08, vUv.x) * smoothstep(0.0, 0.08, 1.0 - vUv.x);
 
         float alpha = brightness * fog * edge * endFade;
-        gl_FragColor = vec4(col * brightness * 2.0, alpha * 0.9);
+        gl_FragColor = vec4(col * brightness * 2.0 * uBrightness, alpha * 0.9);
       }
     `;
 
@@ -1312,7 +1316,7 @@ class DigitalSpine {
     const spineLen = 200;  // higher resolution
     const helixRadius = 2.34; // helix radius (+30%)
     const helixTwists = 6.0; // number of full twists
-    const spineHeight = 143; // height (+30%)
+    const spineHeight = 320; // extended to run full page depth
 
     // Build two helix strands offset by PI
     const strandAPoints = [];
@@ -1364,7 +1368,7 @@ class DigitalSpine {
         edge = pow(edge, 0.3);
         float fresnel = 1.0 - max(dot(vNormal, vViewDir), 0.0);
         fresnel = pow(fresnel, 1.5);
-        float fog = 1.0 - smoothstep(20.0, 200.0, vDepth);
+        float fog = 1.0 - smoothstep(20.0, 340.0, vDepth);
         float endFade = smoothstep(0.0, 0.08, vUv.x) * smoothstep(0.0, 0.08, 1.0 - vUv.x);
         float alpha = (0.03 + pulse * 0.04 + fresnel * 0.05) * edge * fog * endFade;
         gl_FragColor = vec4(col, alpha);
@@ -1429,7 +1433,7 @@ class DigitalSpine {
         pulse = pow(pulse, 3.0);
         vec3 col = mix(uColor2, uColor3, vUv.x);
         float brightness = 0.12 + pulse * 0.55;
-        float fog = 1.0 - smoothstep(20.0, 200.0, vDepth);
+        float fog = 1.0 - smoothstep(20.0, 340.0, vDepth);
         float edge = 1.0 - abs(vUv.y - 0.5) * 2.0;
         edge = pow(edge, 0.8);
         float fresnel = 1.0 - max(dot(vNormal, vViewDir), 0.0);
@@ -1479,7 +1483,7 @@ class DigitalSpine {
           float pulse = sin(uTime * 3.0) * 0.5 + 0.5;
           vec3 col = mix(uColor1, uColor2, fresnel);
           float brightness = 0.3 + fresnel * 0.6 + pulse * 0.15;
-          float fog = 1.0 - smoothstep(20.0, 200.0, vDepth);
+          float fog = 1.0 - smoothstep(20.0, 340.0, vDepth);
           float alpha = brightness * fog * 0.7;
           gl_FragColor = vec4(col * brightness * 1.5, alpha);
         }
@@ -1569,10 +1573,13 @@ class DigitalSpine {
       return;
     }
 
-    // Update shader uniforms
+    // Update shader uniforms — purely visual pulse (NO audio reactivity)
     if (this.pulseUniforms) {
       this.pulseUniforms.uTime.value = time;
     }
+
+    // Gentle visual rotation
+    this.group.rotation.y = time * 0.05;
 
     // Animate signal particles along their curves
     if (this.flowParticles && this.particleCurves) {
@@ -1630,6 +1637,7 @@ class SpineFlowParticles {
     this.count = count || 400;
     this.scrollSpeed = 0;
     this.prevScroll = 0;
+    this.audioPulse = 0;
 
     // Base particle geometry (larger quad so circle fits fully)
     const baseGeo = new THREE.PlaneGeometry(1.0, 1.0);
@@ -1639,12 +1647,14 @@ class SpineFlowParticles {
       uniforms: {
         uTime: { value: 0 },
         uScrollSpeed: { value: 0 },
+        uAudioPulse: { value: 0 },
       },
       vertexShader: `
         attribute float aT;
         attribute float aSpeed;
         attribute float aSeed;
         uniform float uTime;
+        uniform float uAudioPulse;
         varying float vAlpha;
         varying vec3 vColor;
         varying vec2 vUv;
@@ -1664,17 +1674,19 @@ class SpineFlowParticles {
           vColor = mix(c2, pink, smoothstep(0.66, 1.0, colorT));
           // Brighten on pulse
           float pulse = sin(uTime * 2.0 + aSeed) * 0.5 + 0.5;
-          vColor += vec3(0.15) * pulse;
+          vColor += vec3(0.12) * pulse + vec3(0.28, 0.42, 0.6) * uAudioPulse;
 
-          // Fade at extremes
-          float edgeFade = smoothstep(0.0, 0.05, aT) * smoothstep(1.0, 0.9, aT);
-          vAlpha = edgeFade * (0.2 + aT * 0.3);
+          // Fade in at the fox-base origin, disappear near the bottom.
+          float edgeFade = smoothstep(0.0, 0.04, aT) * smoothstep(1.0, 0.82, aT);
+          float lowerTaper = mix(1.0, 0.38, smoothstep(0.55, 1.0, aT));
+          vAlpha = edgeFade * lowerTaper * (0.18 + (1.0 - aT) * 0.16 + uAudioPulse * 0.16);
 
           // Billboard: use instance matrix for position, face camera
           vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-          // Breathing scale — particles gently pulse in size
-          float breathe = 1.0 + sin(uTime * 1.5 + aSeed * 3.0) * 0.15;
-          float scale = (0.6 + aT * 0.8) * 0.5 * breathe;
+          // Breathing scale plus a soft bass pulse.
+          float breathe = 1.0 + sin(uTime * 1.5 + aSeed * 3.0) * 0.18;
+          float beat = 1.0 + uAudioPulse * (0.32 + pulse * 0.14);
+          float scale = (0.55 + (1.0 - aT) * 0.42) * 0.5 * lowerTaper * breathe * beat;
           mvPosition.xy += position.xy * scale;
           gl_Position = projectionMatrix * mvPosition;
         }
@@ -1715,11 +1727,11 @@ class SpineFlowParticles {
     const aSpeed = new Float32Array(this.count);
     const aSeed = new Float32Array(this.count);
 
-    // Initialize particles — start well below the fox body (t > 0.5 = halfway down spine)
+    // Initialize across the full path; each particle respawns at the fox-base origin.
     this.particles = [];
     for (let i = 0; i < this.count; i++) {
-      const t = 0.5 + Math.random() * 0.5;
-      const speed = 0.02 + Math.random() * 0.06;
+      const t = Math.random();
+      const speed = 0.025 + Math.random() * 0.075;
       const seed = Math.random() * 1000;
       const strand = i < this.count / 2 ? 0 : 1; // half on each strand
       aT[i] = t;
@@ -1736,30 +1748,32 @@ class SpineFlowParticles {
     this.aTAttr = baseGeo.getAttribute('aT');
     this.dummy = new THREE.Object3D();
 
-    // Position at same origin as the spine (relative to parent)
-    this.mesh.position.set(0, 0, 0);
+    // Position just behind the fox so the entry swirl remains visible around the silhouette.
+    this.mesh.position.set(0, 2, -4);
     // Will be added to fox group in init, not scene root
   }
 
-  update(time, scrollProgress, audioHigh) {
+  update(time, scrollProgress, audioBass) {
     // Calculate scroll velocity
     const scrollDelta = Math.abs(scrollProgress - this.prevScroll);
     this.prevScroll = scrollProgress;
     // Smooth scroll speed
     this.scrollSpeed += (scrollDelta * 60 - this.scrollSpeed) * 0.1;
-    const highBoost = audioHigh || 0;
-    const scrollBoost = 1 + this.scrollSpeed * 15 + highBoost * 5;
+    const beatTarget = Math.min(0.55, (audioBass || 0) * 0.65);
+    this.audioPulse += (beatTarget - this.audioPulse) * (beatTarget > this.audioPulse ? 0.22 : 0.08);
+    const scrollBoost = 1 + this.scrollSpeed * 12;
 
     this.mesh.material.uniforms.uTime.value = time;
     this.mesh.material.uniforms.uScrollSpeed.value = this.scrollSpeed;
+    this.mesh.material.uniforms.uAudioPulse.value = this.audioPulse;
 
     for (let i = 0; i < this.count; i++) {
       const p = this.particles[i];
 
-      // Move downward along spine (t: 0=top → 1=bottom), 50% slower
+      // Move downward along spine (t: 0=fox-base origin → 1=bottom/disappear)
       p.t += p.speed * 0.00075 * scrollBoost;
       if (p.t > 1) {
-        p.t = 0.5;
+        p.t = 0;
         p.seed = Math.random() * 1000;
       }
 
@@ -1776,17 +1790,32 @@ class SpineFlowParticles {
       // Slight drift that increases with scroll
       const driftMul = 1 + this.scrollSpeed * 2;
 
-      this.dummy.position.set(
-        pt.x + nx * driftMul,
-        pt.y + ny,
-        pt.z + nz * driftMul,
-      );
+      let x = pt.x + nx * driftMul;
+      let y = pt.y + ny;
+      let z = pt.z + nz * driftMul;
+
+      // At the fox base, begin as a larger visible swirl around the head/neck,
+      // then tighten into the spine so the trail feels born from the model.
+      const entryZone = 0.2;
+      if (p.t < entryZone) {
+        const entry = 1 - (p.t / entryZone);
+        const orbitAngle = p.seed + p.t * Math.PI * 2 * 5.5 + time * 0.45;
+        const orbitRadius = 3 + entry * 10;
+        const orbitX = Math.cos(orbitAngle) * orbitRadius;
+        const orbitZ = Math.sin(orbitAngle) * orbitRadius;
+        x = x * (1 - entry) + orbitX * entry;
+        z = z * (1 - entry) + orbitZ * entry;
+        y += Math.sin(orbitAngle * 0.8) * entry * 3.0;
+      }
+
+      this.dummy.position.set(x, y, z);
 
       // Face camera (billboard handled in shader, just set identity rotation)
       this.dummy.rotation.set(0, 0, 0);
 
       // Scale: smaller near bottom, larger near top, boost with scroll (50% smaller)
-      const scale = (0.25 + (1 - p.t) * 0.6) * (1 + this.scrollSpeed * 3);
+      const lowerScaleTaper = 1 - Math.max(0, (p.t - 0.55) / 0.45) * 0.45;
+      const scale = (0.25 + (1 - p.t) * 0.5) * lowerScaleTaper * (1 + this.scrollSpeed * 2 + this.audioPulse * 0.35);
       this.dummy.scale.setScalar(scale);
 
       this.dummy.updateMatrix();
@@ -1829,7 +1858,7 @@ class HelixDustCloud {
     const colors = new Float32Array(this.count * 3);
 
     for (let i = 0; i < this.count; i++) {
-      const t = 0.45 + Math.random() * 0.55; // start at 45% down the spine (below fox body)
+      const t = i < this.count * 0.35 ? Math.random() * 0.18 : Math.random();
       const curve = Math.random() < 0.5 ? spineCurve : strandBCurve;
       const pt = curve.getPoint(t);
       // Multi-layer spread: inner wisps tight, outer wisps wide
@@ -1931,10 +1960,10 @@ class HelixDustCloud {
       const d = this.particles[i];
       const curve = d.strand === 0 ? this.spineCurve : this.strandBCurve;
 
-      // Slowly drift along helix (stay in lower portion)
+      // Slowly drift along the full helix.
       d.t += d.driftSpeed * 0.0005;
-      if (d.t > 1) d.t = 0.45 + (d.t - 1);
-      if (d.t < 0.45) d.t = 1 - (0.45 - d.t);
+      if (d.t > 1) d.t -= 1;
+      if (d.t < 0) d.t += 1;
 
       // Slowly orbit around helix axis
       d.spreadAngle += d.orbitSpeed * 0.01;
@@ -2307,15 +2336,15 @@ class GPUReactiveParticles {
         // Shape morph attraction: pull toward helix when audio is strong
         if (uMorphStrength > 0.01) {
           float particleId = uv.x * 64.0 + uv.y * 64.0 * 64.0;
-          float helixT = particleId / 4096.0;
-          float helixAngle = helixT * 6.2831 * 4.0 + uTime * 0.5;
-          float helixR = 12.0 + sin(helixT * 6.2831 * 2.0) * 5.0;
+          float helixT = fract(particleId / 4096.0);
+          float helixAngle = helixT * 6.2831 * 8.0 + uTime * 0.7;
+          float helixR = mix(18.0, 7.0, helixT) + sin(helixT * 6.2831 * 3.0) * 3.5;
           vec3 target = vec3(
             cos(helixAngle) * helixR,
-            -10.0 + (helixT - 0.5) * 60.0,
+            -15.0 - helixT * 320.0,
             sin(helixAngle) * helixR
           );
-          pos.xyz = mix(pos.xyz, target, uMorphStrength * uDelta * 2.0);
+          pos.xyz = mix(pos.xyz, target, uMorphStrength * uDelta * 3.5);
         }
 
         // Life decay
@@ -2323,14 +2352,14 @@ class GPUReactiveParticles {
 
         // Respawn when dead
         if (pos.w <= 0.0) {
-          // Spawn in a sphere below the fox
+          // Spawn from the fox-base origin, then flow downward along the helix.
           float angle = fract(sin(dot(uv, vec2(12.9898, 78.233)) + uTime) * 43758.5453) * 6.2831;
-          float angle2 = fract(sin(dot(uv.yx, vec2(93.989, 67.345)) + uTime) * 23421.631) * 3.1416;
-          float r = 15.0 + fract(sin(dot(uv, vec2(45.164, 92.137)) + uTime * 0.7) * 12345.6) * 35.0;
-          pos.x = cos(angle) * sin(angle2) * r;
-          pos.y = -10.0 + cos(angle2) * r * 0.6;
-          pos.z = sin(angle) * sin(angle2) * r;
-          pos.w = 2.0 + fract(sin(dot(uv, vec2(71.137, 38.912)) + uTime) * 65432.1) * 4.0; // 2-6s life
+          float r = 9.0 + fract(sin(dot(uv, vec2(45.164, 92.137)) + uTime * 0.7) * 12345.6) * 11.0;
+          float drop = fract(sin(dot(uv.yx, vec2(93.989, 67.345)) + uTime) * 23421.631) * 24.0;
+          pos.x = cos(angle) * r;
+          pos.y = -15.0 - drop;
+          pos.z = sin(angle) * r;
+          pos.w = 3.5 + fract(sin(dot(uv, vec2(71.137, 38.912)) + uTime) * 65432.1) * 5.5; // 3.5-9s life
         }
 
         gl_FragColor = pos;
@@ -2440,35 +2469,13 @@ class GPUReactiveParticles {
         acceleration.z += snoise(vec3(pos.zxy * ns + uTime * 0.09)) * 2.5;
 
         // 5) GENTLE ATTRACTION toward center (prevents escape)
-        vec3 toCenter = vec3(0.0, -10.0, 0.0) - pos.xyz;
+        vec3 toCenter = vec3(0.0, -165.0, 0.0) - pos.xyz;
         float centerDist = length(toCenter);
         if (centerDist > 30.0) {
           acceleration += normalize(toCenter) * (centerDist - 30.0) * 0.3;
         }
 
-        // 6) AUDIO REACTIVITY — bass expands, mid adds turbulence, high adds sparkle
-        if (uAudioBass > 0.01) {
-          // Bass: radial pulse outward from center
-          vec3 fromCenter = pos.xyz - vec3(0.0, -10.0, 0.0);
-          float d = length(fromCenter);
-          if (d > 0.1) {
-            acceleration += normalize(fromCenter) * uAudioBass * 15.0;
-          }
-        }
-        if (uAudioMid > 0.01) {
-          // Mid: turbulent swirl
-          float midNoise = snoise(pos.xyz * 0.08 + uTime * 0.5) * uAudioMid * 12.0;
-          acceleration.x += midNoise;
-          acceleration.z += snoise(pos.zyx * 0.08 + uTime * 0.4) * uAudioMid * 12.0;
-        }
-        if (uAudioHigh > 0.01) {
-          // High: rapid jitter/sparkle
-          acceleration += vec3(
-            snoise(pos.xyz * 0.3 + uTime * 2.0),
-            snoise(pos.yxz * 0.3 + uTime * 2.0),
-            snoise(pos.zxy * 0.3 + uTime * 2.0)
-          ) * uAudioHigh * 8.0;
-        }
+        // 6) Audio intentionally does not apply force here; render size handles bass pulse.
 
         // Integrate
         vel.xyz += acceleration * uDelta;
@@ -2478,7 +2485,7 @@ class GPUReactiveParticles {
 
         // Speed limit
         float speed = length(vel.xyz);
-        if (speed > 25.0) vel.xyz = vel.xyz / speed * 25.0;
+        if (speed > 35.0) vel.xyz = vel.xyz / speed * 35.0;
 
         gl_FragColor = vel;
       }
@@ -2579,6 +2586,7 @@ class GPUReactiveParticles {
         uniform float uAudioEnergy;
         varying float vLife;
         varying float vSpeed;
+        varying float vLowerTaper;
         varying vec3 vColor;
 
         void main() {
@@ -2588,6 +2596,8 @@ class GPUReactiveParticles {
 
           vLife = clamp(pos.w / 6.0, 0.0, 1.0);
           vSpeed = min(speed / 30.0, 1.0);
+          float lowerDepth = clamp((-pos.y - 120.0) / 220.0, 0.0, 1.0);
+          vLowerTaper = mix(1.0, 0.42, lowerDepth);
 
           // Color gradient: cyan → magenta → gold when audio drives
           vec3 cyan = vec3(0.0, 0.9, 0.95);
@@ -2596,12 +2606,11 @@ class GPUReactiveParticles {
           vec3 white = vec3(1.0);
           vColor = mix(cyan, magenta, vSpeed);
           // Shift toward gold/warm when bass hits
-          vColor = mix(vColor, gold, uAudioBass * 0.6);
-          vColor = mix(vColor, white, vSpeed * vSpeed);
+          vColor = mix(vColor, gold, 0.04);
+          vColor = mix(vColor, white, clamp(vSpeed * vSpeed, 0.0, 1.0));
 
           vec4 mvPos = modelViewMatrix * vec4(pos.xyz, 1.0);
-          // Size: base 1.5, larger when fast, pulse with audio, fade at end of life
-          float size = (1.5 + speed * 0.08 + uAudioEnergy * 2.0) * vLife;
+          float size = (0.8 + speed * 0.035) * vLife * vLowerTaper;
           gl_PointSize = size * (300.0 / -mvPos.z);
           gl_Position = projectionMatrix * mvPos;
         }
@@ -2609,6 +2618,7 @@ class GPUReactiveParticles {
       fragmentShader: /* glsl */`
         varying float vLife;
         varying float vSpeed;
+        varying float vLowerTaper;
         varying vec3 vColor;
 
         void main() {
@@ -2618,7 +2628,7 @@ class GPUReactiveParticles {
           // Soft radial glow
           float core = exp(-dist * dist * 6.0);
           float halo = exp(-dist * dist * 1.5);
-          float alpha = (core * 0.6 + halo * 0.4) * vLife * (0.3 + vSpeed * 0.5);
+          float alpha = (core * 0.45 + halo * 0.22) * vLife * vLowerTaper * (0.2 + vSpeed * 0.3);
 
           // Emissive boost at high speed
           vec3 col = vColor * (1.0 + vSpeed * 1.5);
@@ -2678,21 +2688,14 @@ class GPUReactiveParticles {
     // Set uniforms
     this.posVar.material.uniforms.uTime.value = time;
     this.posVar.material.uniforms.uDelta.value = delta;
-    // Shape morph: engage when audio energy exceeds threshold
-    const morphTarget = Math.max(0, ((audioBass || 0) + (audioMid || 0)) * 0.5 - 0.15) * 2.0;
-    this.posVar.material.uniforms.uMorphStrength.value += (morphTarget - this.posVar.material.uniforms.uMorphStrength.value) * 0.05;
+    // Keep audio out of particle motion; music only affects rendered point size.
+    this.posVar.material.uniforms.uMorphStrength.value += (0 - this.posVar.material.uniforms.uMorphStrength.value) * 0.08;
     this.velVar.material.uniforms.uTime.value = time;
     this.velVar.material.uniforms.uDelta.value = delta;
     this.velVar.material.uniforms.uScrollWind.value = this.scrollSpeed;
-    this.velVar.material.uniforms.uAudioBass.value = audioBass || 0;
-    this.velVar.material.uniforms.uAudioMid.value = audioMid || 0;
-    this.velVar.material.uniforms.uAudioHigh.value = audioHigh || 0;
-
-    // Audio-triggered pulse on strong bass hits
-    if ((audioBass || 0) > 0.6 && this.nextPulse > 1) {
-      this.triggerPulse(this.pulseOrigin);
-      this.nextPulse = 2 + Math.random() * 3;
-    }
+    this.velVar.material.uniforms.uAudioBass.value = 0;
+    this.velVar.material.uniforms.uAudioMid.value = 0;
+    this.velVar.material.uniforms.uAudioHigh.value = 0;
 
     // Compute
     this.gpuCompute.compute();
@@ -2703,8 +2706,8 @@ class GPUReactiveParticles {
     this.points.material.uniforms.textureVelocity.value =
       this.gpuCompute.getCurrentRenderTarget(this.velVar).texture;
     this.points.material.uniforms.uTime.value = time;
-    this.points.material.uniforms.uAudioBass.value = audioBass || 0;
-    this.points.material.uniforms.uAudioEnergy.value = ((audioBass || 0) * 0.5 + (audioMid || 0) * 0.3 + (audioHigh || 0) * 0.2);
+    this.points.material.uniforms.uAudioBass.value = 0;
+    this.points.material.uniforms.uAudioEnergy.value = 0;
   }
 }
 
@@ -2736,7 +2739,7 @@ class BackgroundField {
         void main() {
           vColor = color;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          float size = (1.5 + uAudioEnergy * 2.0) * (300.0 / -mvPos.z);
+          float size = 1.2 * (300.0 / -mvPos.z);
           gl_PointSize = size;
           gl_Position = projectionMatrix * mvPos;
         }
@@ -2747,8 +2750,8 @@ class BackgroundField {
         void main() {
           float dist = length(gl_PointCoord - 0.5) * 2.0;
           if (dist > 1.0) discard;
-          float alpha = (0.35 + uAudioEnergy * 0.3) * (1.0 - dist * dist);
-          gl_FragColor = vec4(vColor * (1.0 + uAudioEnergy * 0.5), alpha);
+          float alpha = 0.28 * (1.0 - dist * dist);
+          gl_FragColor = vec4(vColor, alpha);
         }
       `,
       transparent: true,
@@ -2760,11 +2763,9 @@ class BackgroundField {
     scene.add(this.points);
   }
 
-  update(time, audioEnergy) {
-    const energyBoost = audioEnergy || 0;
-    this.points.rotation.y = time * (0.005 + energyBoost * 0.01);
-    // Pulse size with energy
-    this.points.material.uniforms.uAudioEnergy.value = energyBoost;
+  update(time) {
+    this.points.rotation.y = time * 0.005;
+    this.points.material.uniforms.uAudioEnergy.value = 0;
   }
 }
 
@@ -2926,36 +2927,40 @@ async function init() {
   }
 
   // ---- Build scene objects with progress ----
-  fox = new ArcticFox();
-  fox.glowingEyesEnabled = glowingEyes;
-  if (mainModel) {
-    fox.loadModel(mainModel);
-  }
-  if (modelTexture) {
-    fox.applyTexture(modelTexture);
-  }
+  if (!isAdminPage) {
+    fox = new ArcticFox();
+    fox.glowingEyesEnabled = glowingEyes;
+    if (mainModel) {
+      fox.loadModel(mainModel);
+    }
+    if (modelTexture) {
+      fox.applyTexture(modelTexture);
+    }
 
-  // Add model glow for light mode (created once, toggled via theme event)
-  // Initialize glow/vapor for the current theme
-  setThemeEffects(resolvedTheme);
-  // Start invisible for fade-in
-  fox.group.traverse(c => { if (c.material) { c.material.transparent = true; } });
-  updateLoader('MODEL READY');
+    // Add model glow for light mode (created once, toggled via theme event)
+    // Initialize glow/vapor for the current theme
+    setThemeEffects(resolvedTheme);
+    // Start invisible for fade-in
+    fox.group.traverse(c => { if (c.material) { c.material.transparent = true; } });
+    updateLoader('MODEL READY');
 
-  if (!isMobile) {
-    volumetric = new VolumetricBacklight();
-    // Start volumetric invisible
-    volumetric.group.visible = false;
-  }
-  updateLoader('LIGHTING');
+    if (!isMobile) {
+      volumetric = new VolumetricBacklight();
+      // Start volumetric invisible
+      volumetric.group.visible = false;
+    }
+    updateLoader('LIGHTING');
 
-  spine = new DigitalSpine();
-  if (spineModel) {
-    spine.loadModel(spineModel);
+    spine = new DigitalSpine();
+    if (spineModel) {
+      spine.loadModel(spineModel);
+    } else {
+      spine.buildNervousSystem();
+    }
+    updateLoader('NERVOUS SYSTEM');
   } else {
-    spine.buildNervousSystem();
+    updateLoader('ADMIN BACKGROUND');
   }
-  updateLoader('NERVOUS SYSTEM');
 
   bubbles = new OxygenBubbles();
   bgField = new BackgroundField(isMobile ? 800 : 2500);
@@ -2963,18 +2968,18 @@ async function init() {
   updateLoader('ENVIRONMENT');
 
   // Create spine flow particles if nervous system is active
-  if (spine.spineCurve) {
+  if (spine && spine.spineCurve) {
     spineFlow = new SpineFlowParticles(spine.spineCurve, isMobile ? 600 : 1600, spine.strandBCurve);
     helixDust = new HelixDustCloud(spine.spineCurve, spine.strandBCurve);
   }
 
   // Parent spine, flow particles, and dust under fox group so they rotate together
-  fox.group.add(spine.group);
-  if (spineFlow) fox.group.add(spineFlow.mesh);
-  if (helixDust) fox.group.add(helixDust.points);
+  if (fox && spine) fox.group.add(spine.group);
+  if (fox && spineFlow) fox.group.add(spineFlow.mesh);
+  if (fox && helixDust) fox.group.add(helixDust.points);
 
   // GPU reactive particle layer (skip on mobile or without float texture support)
-  if (!isMobile && hasFloat) {
+  if (!isAdminPage && ENABLE_GPU_REACTIVE_PARTICLES && !isMobile && hasFloat) {
     try {
       gpuParticles = new GPUReactiveParticles();
     } catch (e) {
@@ -3041,9 +3046,65 @@ document.addEventListener('visibilitychange', () => {
   animationPaused = document.hidden;
 });
 
+// ---- PERFORMANCE: FPS monitoring + adaptive quality ----
+let fpsFrameCount = 0;
+let fpsLastTime = performance.now();
+let currentFps = 60;
+let qualityLevel = 2; // 0=low, 1=medium, 2=high
+let fpsCheckInterval = 0;
+const FPS_LOW_THRESHOLD = 25;
+const FPS_RECOVER_THRESHOLD = 50;
+
+function checkFpsAndAdapt() {
+  fpsCheckInterval++;
+  if (fpsCheckInterval < 60) return; // check every ~60 frames
+  fpsCheckInterval = 0;
+  const now = performance.now();
+  const elapsed = (now - fpsLastTime) / 1000;
+  currentFps = fpsFrameCount / elapsed;
+  fpsFrameCount = 0;
+  fpsLastTime = now;
+
+  if (currentFps < FPS_LOW_THRESHOLD && qualityLevel > 0) {
+    qualityLevel--;
+    applyQualityPreset(qualityLevel);
+  } else if (currentFps > FPS_RECOVER_THRESHOLD && qualityLevel < 2) {
+    qualityLevel++;
+    applyQualityPreset(qualityLevel);
+  }
+}
+
+function applyQualityPreset(level) {
+  switch (level) {
+    case 0: // Low — disable expensive effects
+      if (bloom) bloom.strength = 0;
+      if (chromaPass) chromaPass.enabled = false;
+      if (jellySwarm) jellySwarm.group.visible = false;
+      if (helixDust) helixDust.points.visible = false;
+      renderer.setPixelRatio(1);
+      break;
+    case 1: // Medium — reduce bloom, keep core visuals
+      if (bloom) bloom.strength = 0.15;
+      if (chromaPass) chromaPass.enabled = false;
+      if (jellySwarm) jellySwarm.group.visible = true;
+      if (helixDust) helixDust.points.visible = false;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+      break;
+    case 2: // High — full quality
+      if (bloom) bloom.strength = isMobile ? 0.2 : 0.35;
+      if (chromaPass) chromaPass.enabled = true;
+      if (jellySwarm) jellySwarm.group.visible = true;
+      if (helixDust) helixDust.points.visible = true;
+      renderer.setPixelRatio(pixelRatio);
+      break;
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
+  fpsFrameCount++;
+  checkFpsAndAdapt();
   const time = performance.now() * 0.001;
 
   // ---- Audio reactivity ----
@@ -3058,7 +3119,7 @@ function animate() {
   }
 
   // ---- Fade-in ----
-  if (fadeInStartTime > 0 && fadeInProgress < 1) {
+  if (fox && fadeInStartTime > 0 && fadeInProgress < 1) {
     fadeInProgress = Math.min((time - fadeInStartTime) / fadeInDuration, 1);
     const eased = fadeInProgress * fadeInProgress * (3 - 2 * fadeInProgress); // smoothstep
 
@@ -3103,13 +3164,13 @@ function animate() {
     camera.position.y += (10 + mouse.sy * 10 - camera.position.y) * 0.03;
     camera.position.z = cameraZ;
     camera.lookAt(0, 5, 0);
-  } else if (spine && spine.spineCurve && scrollProgress < 0.7) {
+  } else if (spine && spine.spineCurve && scrollProgress < 0.95) {
     // Follow spine path as user scrolls
-    const spineT = Math.min((scrollProgress - 0.02) / 0.68, 1); // 0→1 over scroll 2%→70%
+    const spineT = Math.min((scrollProgress - 0.02) / 0.93, 1); // 0→1 over scroll 2%→95%
     const easedT = spineT * spineT * (3 - 2 * spineT);
 
     // Camera orbits around the spine at a distance
-    const spinePoint = spine.spineCurve.getPoint(Math.min(easedT * 0.6, 1));
+    const spinePoint = spine.spineCurve.getPoint(Math.min(easedT, 1));
     const spineY = spinePoint.y + 10; // offset to spine group position
     const orbitAngle = easedT * Math.PI * 0.3; // subtle orbit
 
@@ -3133,7 +3194,7 @@ function animate() {
   }
 
   // Update all
-  fox.update(time);
+  if (fox) fox.update(time);
   if (modelGlow && modelGlow.visible) {
     modelGlow.children.forEach(m => { m.material.uniforms.uTime.value = time; });
   }
@@ -3148,12 +3209,12 @@ function animate() {
     }
   }
   if (volumetric) volumetric.update(time);
-  spine.update(time);
-  if (spineFlow) spineFlow.update(time, scrollProgress, audioHigh);
+  if (spine) spine.update(time);
+  if (spineFlow) spineFlow.update(time, scrollProgress, audioBass);
   if (helixDust) helixDust.update(time);
   if (gpuParticles) gpuParticles.update(time, scrollProgress, audioBass, audioMid, audioHigh);
   bubbles.update(time, audioMid);
-  bgField.update(time, audioEnergy);
+  bgField.update(time);
   if (jellySwarm) jellySwarm.update(time, audioBass);
 
   // Audio-reactive post-processing

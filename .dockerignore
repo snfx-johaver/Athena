@@ -1,5 +1,10 @@
 node_modules
 .git
 .gitignore
-deployment
+Deployment/data
 *.md
+wakeword/
+tests/
+bin/
+.env
+.env.*

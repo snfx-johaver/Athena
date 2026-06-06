@@ -50,7 +50,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css" />
   <link rel="stylesheet" href="/ui/styles/components.css" />
   <!-- Site-specific styles -->
-  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/style.css?v=4" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -75,8 +75,11 @@
   </script>
 </head>
 <body>
+  <!-- Skip to content (accessibility) -->
+  <a href="#scroll-container" class="skip-link">Skip to content</a>
+
   <!-- Loader -->
-  <div id="loader">
+  <div id="loader" role="status" aria-label="Loading">
     <div class="loader-inner">
       <div class="loader-fox">🦊</div>
       <div class="loader-bar"><div class="loader-fill"></div></div>
@@ -85,7 +88,7 @@
   </div>
 
   <!-- WebGL Canvas -->
-  <canvas id="webgl"></canvas>
+  <canvas id="webgl" aria-hidden="true"></canvas>
 
   <!-- Navigation -->
   <nav id="nav">
@@ -615,14 +618,14 @@
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollToPlugin.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/ort.min.js"></script>
-  <script type="module" src="/js/scene.js?v=3"></script>
+  <script type="module" src="/js/scene.js?v=8"></script>
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js"></script>
-  <script src="/ui/animations.js"></script>
+  <script src="/ui/animations.js?v=2"></script>
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Site application -->
-  <script src="/js/app.js?v=4"></script>
+  <script src="/js/app.js?v=10"></script>
   <script src="/apps/tubeqr/tubeqr.js"></script>
   <script type="module" src="/js/frost/Frost.js"></script>
 </body>

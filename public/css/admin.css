@@ -1,22 +1,113 @@
-﻿/* ============================================
-   SNFX Admin â€” My Space Styles
+/* ============================================
+   SNFX Admin - My Space Styles (v2.0)
+   WebGL-powered admin with glass-morphism overlays
    ============================================ */
 
 *, *::before, *::after {
   box-sizing: border-box;
 }
 
+/* ---- WebGL canvas (full background) ---- */
+#webgl {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+/* ---- Loader ---- */
+.loader {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #050508;
+  transition: opacity 0.6s ease;
+}
+.loader.hidden { opacity: 0; pointer-events: none; }
+.loader-inner { text-align: center; }
+.loader-bar {
+  width: 200px;
+  height: 2px;
+  background: rgba(255,255,255,0.1);
+  border-radius: 1px;
+  overflow: hidden;
+  margin: 0 auto 12px;
+}
+.loader-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent, #6c63ff), var(--accent2, #00d4aa));
+  transition: width 0.3s ease;
+}
+.loader-text {
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: rgba(255,255,255,0.4);
+  font-family: var(--font, 'Inter', sans-serif);
+}
+
 /* ---- Admin surface override ---- */
 :root {
-  --bg: #0c0c14;
-  --card-bg: rgba(18, 18, 28, 0.9);
+  --bg: transparent;
+  --card-bg: rgba(18, 18, 28, 0.85);
 }
 
 body {
   min-height: 100vh;
+  overflow-x: hidden;
+  background: transparent;
 }
 
 .hidden { display: none !important; }
+
+/* ---- Mobile Hamburger Menu ---- */
+.admin-menu-toggle {
+  display: none;
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 10001;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(18, 18, 28, 0.9);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  padding: 8px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+}
+.admin-menu-toggle span {
+  display: block;
+  width: 20px;
+  height: 2px;
+  background: var(--text);
+  border-radius: 1px;
+  transition: all 0.3s ease;
+}
+.admin-menu-toggle.active span:nth-child(1) { transform: rotate(45deg) translate(4px, 4px); }
+.admin-menu-toggle.active span:nth-child(2) { opacity: 0; }
+.admin-menu-toggle.active span:nth-child(3) { transform: rotate(-45deg) translate(4px, -4px); }
+
+.admin-menu-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(0,0,0,0.5);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.admin-menu-backdrop.active { display: block; }
 
 /* ---- LOGIN ---- */
 #login-screen {
@@ -24,11 +115,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(ellipse at center, rgba(108, 99, 255, 0.05) 0%, var(--bg) 70%);
+  position: relative;
+  z-index: 1;
 }
 
 .login-container {
-  background: var(--bg2);
+  position: relative;
+  background: rgba(12, 12, 20, 0.85);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border);
   border-radius: 20px;
   padding: 48px;
@@ -36,6 +131,19 @@ body {
   max-width: 400px;
   text-align: center;
   box-shadow: var(--glow);
+}
+
+.login-back {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  transition: color 0.2s;
+}
+.login-back:hover {
+  color: var(--text);
 }
 
 .login-logo {
@@ -105,11 +213,15 @@ body {
 #admin-dashboard {
   display: flex;
   min-height: 100vh;
+  position: relative;
+  z-index: 1;
 }
 
 .sidebar {
   width: 260px;
-  background: var(--bg2);
+  background: rgba(12, 12, 20, 0.85);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -190,6 +302,8 @@ body {
   margin-left: 260px;
   padding: 40px;
   max-width: 1000px;
+  position: relative;
+  z-index: 1;
 }
 
 .panel {
@@ -230,7 +344,9 @@ body {
   align-items: center;
   padding: 16px 0;
   margin: -16px 0 24px;
-  background: var(--bg2);
+  background: rgba(12, 12, 20, 0.85);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1309,7 +1425,7 @@ input:checked + .toggle-slider--auth {
   color: var(--text);
 }
 
-/* Pixel size dropdown â€” show values properly */
+/* Pixel size dropdown - show values properly */
 .ql-snow .ql-picker.ql-size .ql-picker-label::before,
 .ql-snow .ql-picker.ql-size .ql-picker-item::before {
   content: attr(data-value) !important;
@@ -1893,15 +2009,33 @@ input:checked + .toggle-slider--auth {
 }
 
 @media (max-width: 768px) {
-  .sidebar { width: 60px; padding: 16px 0; }
-  .sidebar-logo { font-size: 14px; padding: 0 8px 16px; text-align: center; }
-  .sidebar-link { padding: 12px; justify-content: center; }
-  .sidebar-link span:not(.icon) { display: none; }
-  .admin-main { margin-left: 60px; padding: 20px; }
+  .admin-menu-toggle { display: flex; }
+  .sidebar {
+    transform: translateX(-100%);
+    transition: transform 0.3s ease;
+    position: fixed !important;
+    z-index: 1000;
+    width: 260px;
+  }
+  .sidebar.open { transform: translateX(0); }
+  .sidebar-link span:not(.icon) { display: inline; }
+  .admin-main { margin-left: 0 !important; padding: 60px 16px 16px !important; }
   .infra-grid, .infra-live-grid { grid-template-columns: repeat(2, 1fr); }
   .dash-stats-grid { grid-template-columns: 1fr; }
   .dash-bottom-row { grid-template-columns: 1fr; }
   .dash-charts-row { grid-template-columns: 1fr; }
+  .template-grid { grid-template-columns: repeat(2, 1fr); }
+  .split-editor-group { grid-template-columns: 1fr; }
+  .panel-header { flex-direction: column; gap: 12px; }
+  .admin-nav-controls { bottom: 12px; right: 12px; }
+}
+
+@media (max-width: 480px) {
+  .admin-main { padding: 56px 10px 10px !important; }
+  .template-grid { grid-template-columns: 1fr; }
+  .infra-grid, .infra-live-grid { grid-template-columns: 1fr; }
+  .login-container { padding: 32px 20px; margin: 0 12px; }
+  .admin-nav-controls { gap: 4px; padding: 4px 8px; }
 }
 
 /* ---- SETTINGS SECTIONS ---- */
@@ -2220,11 +2354,11 @@ input:checked + .toggle-slider--auth {
   border-color: var(--accent);
   background: rgba(108, 99, 255, 0.15);
 }
-[data-admin-theme="light"] .admin-theme-toggle {
+[data-theme="light"] .admin-theme-toggle {
   border-color: rgba(0, 0, 0, 0.2);
   background: rgba(0, 0, 0, 0.06);
 }
-[data-admin-theme="light"] .admin-theme-toggle:hover {
+[data-theme="light"] .admin-theme-toggle:hover {
   border-color: var(--accent);
   background: rgba(108, 99, 255, 0.1);
 }
@@ -2359,108 +2493,138 @@ input:checked + .toggle-slider--auth {
 
 /* ---- ADMIN LIGHT MODE ---- */
 /* Light mode — tokens.css provides base overrides; admin adds surface-specific tweaks */
-[data-admin-theme="light"] body {
+[data-theme="light"] body {
   background: var(--bg);
   color: var(--text);
 }
-[data-admin-theme="light"] .sidebar {
-  background: var(--bg2);
+[data-theme="light"] .sidebar {
+  background: rgba(255, 255, 255, 0.85);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   border-right-color: var(--border);
 }
-[data-admin-theme="light"] .sidebar-link {
+[data-theme="light"] .sidebar-link {
   color: var(--text);
 }
-[data-admin-theme="light"] .sidebar-link:hover,
-[data-admin-theme="light"] .sidebar-link.active {
+[data-theme="light"] .sidebar-link:hover,
+[data-theme="light"] .sidebar-link.active {
   background: rgba(108, 99, 255, 0.08);
 }
-[data-admin-theme="light"] .glass-card,
-[data-admin-theme="light"] .dash-stat-card {
+[data-theme="light"] .glass-card,
+[data-theme="light"] .dash-stat-card {
   background: rgba(255, 255, 255, 0.8);
   border-color: var(--border);
 }
-[data-admin-theme="light"] .content-block {
+[data-theme="light"] .content-block {
   background: rgba(255, 255, 255, 0.7);
   border-color: var(--border);
 }
-[data-admin-theme="light"] .input,
-[data-admin-theme="light"] select.input {
+[data-theme="light"] .input,
+[data-theme="light"] select.input {
   background: rgba(0, 0, 0, 0.03);
   border-color: rgba(0, 0, 0, 0.12);
   color: var(--text);
 }
-[data-admin-theme="light"] .input:focus {
+[data-theme="light"] .input:focus {
   border-color: var(--accent);
 }
-[data-admin-theme="light"] .dash-hero-title,
-[data-admin-theme="light"] h2, [data-admin-theme="light"] h3 {
+[data-theme="light"] .dash-hero-title,
+[data-theme="light"] h2, [data-theme="light"] h3 {
   color: var(--text);
 }
-[data-admin-theme="light"] .panel-desc,
-[data-admin-theme="light"] .block-desc {
+[data-theme="light"] .panel-desc,
+[data-theme="light"] .block-desc {
   color: var(--muted);
 }
-[data-admin-theme="light"] .dash-bar-track {
+[data-theme="light"] .dash-bar-track {
   background: rgba(0, 0, 0, 0.06);
 }
-[data-admin-theme="light"] .dash-info-chip {
+[data-theme="light"] .dash-info-chip {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.08);
 }
-[data-admin-theme="light"] .btn-reveal {
+[data-theme="light"] .btn-reveal {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.12);
 }
-[data-admin-theme="light"] .user-item {
+[data-theme="light"] .user-item {
   background: rgba(0, 0, 0, 0.02);
   border-color: rgba(0, 0, 0, 0.08);
 }
-[data-admin-theme="light"] .dash-quick-btn {
+[data-theme="light"] .dash-quick-btn {
   background: rgba(255, 255, 255, 0.8);
   border-color: rgba(0, 0, 0, 0.1);
 }
-[data-admin-theme="light"] .dash-quick-btn:hover {
+[data-theme="light"] .dash-quick-btn:hover {
   background: rgba(108, 99, 255, 0.08);
   border-color: var(--accent);
 }
 
-/* ---- ADMIN EFFECTS ---- */
-.admin-effects {
+/* ---- EFFECTS CONTROLS (same look as main site nav-controls) ---- */
+.admin-nav-controls {
   position: fixed;
   bottom: 20px;
   right: 20px;
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   z-index: 9999;
+  padding: 6px 12px;
+  border-radius: 24px;
+  background: rgba(18, 18, 28, 0.7);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.3);
 }
-.admin-effect-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 1px solid rgba(108, 99, 255, 0.3);
-  background: rgba(18, 18, 28, 0.85);
-  color: #aaa;
-  font-size: 16px;
-  cursor: pointer;
+[data-theme="light"] .admin-nav-controls {
+  background: rgba(255, 255, 255, 0.8);
+}
+.admin-nav-controls .jelly-toggle,
+.admin-nav-controls .bubble-toggle,
+.admin-nav-controls .snow-toggle,
+.admin-nav-controls .theme-toggle,
+.admin-nav-controls .music-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.3s;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  cursor: pointer;
+  color: var(--muted);
+  transition: all 0.3s ease;
+  padding: 0;
 }
-.admin-effect-btn.active {
+.admin-nav-controls .jelly-toggle.active {
+  color: var(--accent2);
+  border-color: rgba(0, 212, 170, 0.3);
+}
+.admin-nav-controls .bubble-toggle.active {
+  color: var(--accent);
+  border-color: rgba(108, 99, 255, 0.3);
+}
+.admin-nav-controls .snow-toggle.active {
+  color: #b8e4ff;
+  border-color: rgba(184, 228, 255, 0.4);
+}
+.admin-nav-controls .music-toggle {
+  width: auto;
+  border-radius: 20px;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.admin-nav-controls .music-toggle.active {
   color: var(--accent);
   border-color: var(--accent);
-  background: rgba(108, 99, 255, 0.12);
 }
-.admin-effect-btn:hover {
+.admin-nav-controls button:hover {
   border-color: var(--accent);
-  transform: scale(1.1);
-}
-[data-admin-theme="light"] .admin-effect-btn {
-  background: rgba(255, 255, 255, 0.8);
+  color: var(--text);
+  background: rgba(108, 99, 255, 0.08);
 }
 
 /* ---- LOGS PANEL ---- */

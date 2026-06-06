@@ -42,6 +42,7 @@
 
   function openMobileMenu() {
     menuBtn.classList.add('active');
+    menuBtn.setAttribute('aria-expanded', 'true');
     mobileMenu.classList.add('active');
     if (mobileMenuBackdrop) mobileMenuBackdrop.classList.add('active');
     document.body.style.overflow = 'hidden';
@@ -49,6 +50,7 @@
 
   function closeMobileMenu() {
     menuBtn.classList.remove('active');
+    menuBtn.setAttribute('aria-expanded', 'false');
     mobileMenu.classList.remove('active');
     if (mobileMenuBackdrop) mobileMenuBackdrop.classList.remove('active');
     document.body.style.overflow = '';
@@ -73,6 +75,13 @@
     // Close when a nav link is tapped
     mobileMenu.querySelectorAll('a').forEach(a => {
       a.addEventListener('click', closeMobileMenu);
+    });
+    // Escape key closes mobile menu
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && mobileMenu.classList.contains('active')) {
+        closeMobileMenu();
+        menuBtn.focus();
+      }
     });
   }
 
@@ -770,6 +779,8 @@
   }
 
   loadContent().then(() => {
+    window._snfxContentLoaded = true;
+    document.dispatchEvent(new Event('snfx-content-ready'));
     contentLoaded = true;
     tryStartAnimations();
   });
@@ -1589,10 +1600,22 @@
 
     async function fetchCsrf() {
       try {
-        const r = await fetch('/api/csrf');
+        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
         const d = await r.json();
         csrfToken = d.token;
       } catch {}
+    }
+
+    async function refreshAuthState() {
+      try {
+        const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
+        const data = await res.json();
+        showAuthState(!!data.authenticated);
+        return !!data.authenticated;
+      } catch {
+        showAuthState(false);
+        return false;
+      }
     }
 
     function openModal() {
@@ -1717,13 +1740,19 @@
       }
     }
 
-    // Check auth on load
-    fetchCsrf().then(() => {
-      fetch('/api/auth/check')
-        .then(r => r.json())
-        .then(d => showAuthState(d.authenticated))
-        .catch(() => {});
-    });
+    let authRefreshPromise = null;
+    function queueAuthRefresh() {
+      if (authRefreshPromise) return authRefreshPromise;
+      authRefreshPromise = fetchCsrf()
+        .then(() => refreshAuthState())
+        .finally(() => { authRefreshPromise = null; });
+      return authRefreshPromise;
+    }
+
+    // Check auth on load and reapply it after dynamic content has rebuilt sections/nav.
+    document.addEventListener('snfx-content-ready', queueAuthRefresh);
+    queueAuthRefresh();
+    if (window._snfxContentLoaded) queueAuthRefresh();
 
     // Login form
     form.addEventListener('submit', async (e) => {
@@ -1734,15 +1763,21 @@
       try {
         const res = await fetch('/api/login', {
           method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
           body: JSON.stringify({ username, password }),
         });
         const data = await res.json();
         if (res.ok) {
-          showAuthState(true);
-          startCountdown();
           // Refresh CSRF after login
           await fetchCsrf();
+          const confirmed = await refreshAuthState();
+          if (!confirmed) {
+            errorEl.textContent = 'Login succeeded, but the browser did not keep the session cookie. Check the site URL/proxy cookie settings.';
+            return;
+          }
+          startCountdown();
         } else {
           errorEl.textContent = data.error || 'Login failed';
         }
@@ -1754,7 +1789,7 @@
     // Logout (modal button)
     if (logoutBtn) {
       logoutBtn.addEventListener('click', async () => {
-        await fetch('/api/logout', { method: 'POST' });
+        await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
         showAuthState(false);
         document.getElementById('loginUser').value = '';
         document.getElementById('loginPass').value = '';
@@ -1765,7 +1800,7 @@
     if (dropdownLogout) {
       dropdownLogout.addEventListener('click', async () => {
         closeDropdown();
-        await fetch('/api/logout', { method: 'POST' });
+        await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
         showAuthState(false);
         document.getElementById('loginUser').value = '';
         document.getElementById('loginPass').value = '';
@@ -1859,14 +1894,20 @@
             await fetchCsrf();
             const res = await fetch('/api/auth/microsoft', {
               method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
               headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
               body: JSON.stringify({ idToken: tokenData.id_token }),
             });
             const data = await res.json();
             if (res.ok) {
-              showAuthState(true);
-              startCountdown();
               await fetchCsrf();
+              const confirmed = await refreshAuthState();
+              if (!confirmed) {
+                errorEl.textContent = 'Login succeeded, but the browser did not keep the session cookie. Check the site URL/proxy cookie settings.';
+                return;
+              }
+              startCountdown();
             } else {
               errorEl.textContent = data.error || 'Microsoft login failed';
             }
@@ -1910,14 +1951,31 @@
         const container = document.getElementById('infraCards');
         if (!container || !links.length) return;
 
+        var ScrollTriggerPlugin = window.ScrollTrigger || (typeof ScrollTrigger !== 'undefined' ? ScrollTrigger : null);
+        if (ScrollTriggerPlugin) {
+          ScrollTriggerPlugin.getAll().forEach(function(trigger) {
+            var triggerEl = trigger.trigger;
+            if (triggerEl && (triggerEl.id === 'infra' || triggerEl.classList.contains('infra-spine-wrapper'))) {
+              trigger.kill(true);
+            }
+          });
+        }
+
         const n = links.length;
         const angleStep = 360 / n;
-        // Radius sized so cards don't overlap (card=420px, arc gap ≈ 80px)
-        const radius = n <= 3 ? 500 : n <= 5 ? 480 : 460;
+        const isInfraMobile = window.matchMedia('(max-width: 768px)').matches;
+        const cardWidth = isInfraMobile ? Math.min(Math.max(window.innerWidth - 48, 280), 340) : 420;
+        const cardHeight = isInfraMobile ? 230 : 280;
+        // Radius sized so cards don't overlap while keeping the same 3D behavior on mobile.
+        const radius = isInfraMobile ? Math.max(cardWidth * 0.72, 230) : (n <= 3 ? 500 : n <= 5 ? 480 : 460);
         // Downward spiral: each card steps lower than the last
-        const spiralStepDown = 120; // px drop per card
+        const spiralStepDown = isInfraMobile ? 76 : 120; // px drop per card
         // Tilt follows the downward slope
-        const slopeTilt = -8; // base rotateX degrees
+        const slopeTilt = isInfraMobile ? -5 : -8; // base rotateX degrees
+
+        container.style.setProperty('--infra-card-width', cardWidth + 'px');
+        container.style.setProperty('--infra-card-height', cardHeight + 'px');
+        container.style.setProperty('--infra-radius', radius + 'px');
 
         // Color palettes per card
         const palettes = [
@@ -1995,26 +2053,12 @@
         var counterEl = container.querySelector('.infra-carousel-counter .current');
         var scrollHint = container.querySelector('.infra-scroll-hint');
 
-        // Mobile: skip 3D carousel, just show stacked cards
-        if (window.innerWidth <= 768) {
-          // Animate cards in simply
-          container.querySelectorAll('.infra-card-glass').forEach(function(card, i) {
-            gsap.fromTo(card,
-              { opacity: 0, y: 40 },
-              {
-                scrollTrigger: { trigger: card, start: 'top 88%', toggleActions: 'play none none reverse' },
-                opacity: 1, y: 0, duration: 0.8, delay: i * 0.08, ease: 'power3.out',
-              }
-            );
-          });
-          return;
-        }
-
         // Desktop: 3D helix with scroll-driven rotation
         // Only rotate to last card — do NOT wrap back to card 1
         var totalRotation = (n - 1) * angleStep; // e.g. 5/6 * 360 = 300° for 6 cards
+        var totalYShift = -(n - 1) * spiralStepDown;
 
-        gsap.set(cylinder, { rotateY: 0, rotateX: 0 });
+        gsap.set(cylinder, { rotateY: 0, rotateX: 0, y: 0 });
 
         var faces = container.querySelectorAll('.infra-card-face');
 
@@ -2032,13 +2076,12 @@
         });
 
         // ScrollTrigger: pin infra section, rotate helix as user scrolls
-        var carouselTL = gsap.timeline({
-          scrollTrigger: {
+        var carouselST = ScrollTriggerPlugin ? ScrollTriggerPlugin.create({
             trigger: '#infra',
             start: 'top top',
-            end: function() { return '+=' + (n * 480); },
+            end: function() { return '+=' + (n * (isInfraMobile ? 380 : 480)); },
             pin: true,
-            scrub: 0.8,
+            invalidateOnRefresh: true,
             snap: {
               snapTo: 1 / (n - 1), // snap to each card position (n-1 steps)
               duration: { min: 0.25, max: 0.6 },
@@ -2046,6 +2089,11 @@
             },
             onUpdate: function(self) {
               var progress = self.progress;
+              gsap.set(cylinder, {
+                rotateY: -(progress * totalRotation),
+                y: progress * totalYShift,
+                overwrite: true,
+              });
               var activeIdx = Math.round(progress * (n - 1));
               activeIdx = Math.min(activeIdx, n - 1);
               // Update nav dots
@@ -2090,24 +2138,16 @@
                 face.style.opacity = Math.min(angularOpacity, seqOpacity);
               });
             },
-          },
-        });
-
-        // Main rotation + compensate Y so active card stays centered
-        var totalYShift = -(n - 1) * spiralStepDown;
-        carouselTL.to(cylinder, {
-          rotateY: -totalRotation, // rotate only to last card, no wrap
-          y: totalYShift,
-          ease: 'none',
-          duration: 1,
-        });
+        }) : null;
+        if (carouselST) carouselST.update();
 
         // Nav dot click: snap to that card
         navDots.forEach(function(dot) {
           dot.addEventListener('click', function() {
             var idx = parseInt(dot.dataset.face, 10);
             var targetProgress = idx / (n - 1); // n-1 steps
-            var st = carouselTL.scrollTrigger;
+            var st = carouselST;
+            if (!st) return;
             var scrollTarget = st.start + (st.end - st.start) * targetProgress;
             gsap.to(window, { scrollTo: scrollTarget, duration: 0.8, ease: 'power2.inOut' });
           });
@@ -2139,6 +2179,11 @@
             });
           });
         }
+
+        requestAnimationFrame(function() {
+          var ScrollTriggerPlugin = window.ScrollTrigger || (typeof ScrollTrigger !== 'undefined' ? ScrollTrigger : null);
+          if (ScrollTriggerPlugin) ScrollTriggerPlugin.refresh();
+        });
 
       } catch (e) {
         console.warn('Failed to load infra links:', e);
@@ -2181,10 +2226,18 @@
 
       function resize() {
         const rect = canvas.parentElement.getBoundingClientRect();
-        w = canvas.width = rect.width * (window.devicePixelRatio > 1 ? 1.5 : 1);
-        h = canvas.height = rect.height * (window.devicePixelRatio > 1 ? 1.5 : 1);
+        const pixelRatio = window.devicePixelRatio > 1 ? 1.5 : 1;
+        w = canvas.width = Math.max(1, Math.round(rect.width * pixelRatio));
+        h = canvas.height = Math.max(1, Math.round(rect.height * pixelRatio));
       }
       resize();
+
+      if (window.ResizeObserver && canvas.parentElement) {
+        const resizeObserver = new ResizeObserver(resize);
+        resizeObserver.observe(canvas.parentElement);
+      } else {
+        window.addEventListener('resize', resize, { passive: true });
+      }
 
       let running = true;
       const observer = new IntersectionObserver(entries => {
@@ -3380,7 +3433,7 @@
     }
 
     // Check auth and show widget if logged in
-    fetch('/api/auth/check').then(function(r) { return r.json(); }).then(function(data) {
+    fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.authenticated) buildFrostWidget();
     }).catch(function() {});
 

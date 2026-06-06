@@ -201,6 +201,13 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 if (!process.env.SESSION_SECRET) {
   console.warn('\u26a0\ufe0f  SESSION_SECRET not set \u2014 sessions will not persist across restarts');
 }
+const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true';
+const SESSION_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: SESSION_COOKIE_SECURE,
+  maxAge: 8 * 60 * 60 * 1000,
+  sameSite: 'lax',
+};
 
 app.use(helmet({
   contentSecurityPolicy: {
@@ -275,25 +282,22 @@ app.use(session({
   saveUninitialized: false,
   // --- SECURITY: Rename session cookie to avoid fingerprinting ---
   name: '__snfx_sid',
-  cookie: {
-    httpOnly: true,
-    // --- SECURITY: 'auto' detects HTTPS from X-Forwarded-Proto via trust proxy ---
-    // When behind Synology reverse proxy (HTTPS), cookie is secure automatically
-    secure: 'auto',
-    maxAge: 8 * 60 * 60 * 1000, // --- SECURITY: Reduced to 8 hours ---
-    sameSite: 'strict',
-  },
+  cookie: SESSION_COOKIE_OPTIONS,
 }));
 
-// Generate CSRF token and track session creation
-app.use((req, res, next) => {
+function ensureSessionState(req) {
   if (!req.session.csrfToken) {
     req.session.csrfToken = crypto.randomBytes(32).toString('hex');
   }
-  // --- SECURITY: Track session creation time for absolute timeout ---
   if (!req.session.createdAt) {
     req.session.createdAt = Date.now();
   }
+}
+
+// --- SECURITY: Prevent browser from caching API responses (stale auth state) ---
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
   next();
 });
 
@@ -307,6 +311,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
   immutable: process.env.NODE_ENV === 'production',
   index: false,
+  redirect: false,
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.svg')) {
@@ -320,9 +325,16 @@ app.use(express.static(path.join(__dirname, 'public'), {
     }
   },
 }));
+
+function sendNoStoreHtml(res, filePath) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.sendFile(filePath);
+}
+
 // Explicitly serve index.html for root
 app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendNoStoreHtml(res, path.join(__dirname, 'public', 'index.html'));
 });
 
 // ---- AUTH MIDDLEWARE ----
@@ -441,7 +453,7 @@ app.get('/api/models', (req, res) => {
 });
 
 app.get('/api/textures', (req, res) => {
-  const textureDir = path.join(__dirname, 'public', 'model-texture');
+  const textureDir = path.join(__dirname, 'public', 'images');
   try {
     const files = fs.readdirSync(textureDir).filter(f => /\.(png|jpg|jpeg|webp)$/i.test(f));
     res.json(files);
@@ -452,7 +464,11 @@ app.get('/api/textures', (req, res) => {
 
 // ---- AUTH ROUTES ----
 app.get('/api/csrf', (req, res) => {
-  res.json({ token: req.session.csrfToken });
+  ensureSessionState(req);
+  // Ensure session (with CSRF token) is persisted before responding
+  req.session.save(() => {
+    res.json({ token: req.session.csrfToken });
+  });
 });
 
 // --- SECURITY: Rate-limited login endpoint ---
@@ -476,9 +492,16 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
     req.session.authenticated = true;
     req.session.username = username;
     req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
-    dal.audit.log(username, 'login_success', null, req.ip);
-    console.log(`[AUTH] Login successful: ${username}`);
-    res.json({ success: true });
+    req.session.createdAt = Date.now();
+    req.session.save((saveErr) => {
+      if (saveErr) {
+        console.error('Session save after regeneration failed:', saveErr.message);
+        return res.status(500).json({ error: 'Internal server error' });
+      }
+      dal.audit.log(username, 'login_success', null, req.ip);
+      console.log(`[AUTH] Login successful: ${username}`);
+      res.json({ success: true });
+    });
   });
 });
 
@@ -600,9 +623,16 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       req.session.authenticated = true;
       req.session.username = email;
       req.session.csrfToken = oldCsrf;
-      dal.audit.log(email, 'login_success', { method: 'microsoft' }, req.ip);
-      console.log(`[AUTH] Microsoft login successful: ${email}`);
-      res.json({ success: true });
+      req.session.createdAt = Date.now();
+      req.session.save((saveErr) => {
+        if (saveErr) {
+          console.error('Session save after regeneration failed:', saveErr.message);
+          return res.status(500).json({ error: 'Internal server error' });
+        }
+        dal.audit.log(email, 'login_success', { method: 'microsoft' }, req.ip);
+        console.log(`[AUTH] Microsoft login successful: ${email}`);
+        res.json({ success: true });
+      });
     });
   } catch (err) {
     logger.error('app', 'MS auth error', { message: err.message, ip: req.ip }, req.ip);
@@ -1087,15 +1117,15 @@ app.get('/api/admin/audit', requireAuth, async (req, res) => {
 
 // SPA fallback for admin
 app.get('/myspace', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 app.get('/admin', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 app.get('/myspace/:path', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 // ---- TUBEQR API ----
@@ -1532,7 +1562,7 @@ initData().then(async () => {
     resave: false,
     saveUninitialized: false,
     name: '__snfx_sid',
-    cookie: { httpOnly: true, secure: 'auto', maxAge: 8 * 60 * 60 * 1000, sameSite: 'strict' },
+    cookie: SESSION_COOKIE_OPTIONS,
   });
 
   // Initialize Social module (WebSocket + worker + DB)

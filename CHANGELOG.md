@@ -3,6 +3,54 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.0] — 2026-06-06
+
+### Breaking Changes
+
+- **Admin is now full WebGL** — same Three.js renderer/scene as main site renders behind admin panels
+- **Texture path changed** — `/model-texture/` removed; textures now served from `/images/`
+- **CSS architecture** — admin.css rewritten with glass-morphism, transparent backgrounds, and loader styles
+
+### Added
+
+- WebGL 3D scene on admin pages (canvas, loader, glass-morphism overlays)
+- Mobile hamburger menu for admin sidebar (slide-in from left at ≤768px)
+- Adaptive FPS monitoring with automatic quality presets (high/medium/low)
+- Skip-to-content link for keyboard/screen reader accessibility
+- `prefers-reduced-motion` CSS kill-switch (disables all animations)
+- Scene.js renders single static frame when reduced motion is preferred
+- Keyboard Escape closes mobile menus (main site + admin)
+- `aria-expanded` toggling on menu buttons
+- `aria-hidden="true"` on WebGL canvas elements
+- 480px breakpoint for small phone screens
+- Touch targets bumped to 44px minimum on mobile
+- Animation module architecture (`/ui/animations/`) — ES modules for bubbles, snowflakes, jellyfish, helix, particle swirl
+- Helix configuration docs (VISUAL-ONLY, no audio reactivity)
+- Particle swirl configuration docs (AUDIO-REACTIVE)
+
+### Changed
+
+- Digital Spine (helix) is now visual-only — audio reactivity removed from helix rotation/brightness
+- SpineFlowParticles remain the only audio-reactive element (responds to `audioHigh`)
+- Sidebar uses glass-morphism (`backdrop-filter: blur(16px)`) with transparent background
+- Login container uses glass-morphism over WebGL scene
+- Admin layout uses `z-index` layering over fixed WebGL canvas
+- Admin responsive: sidebar slides off-canvas on mobile instead of collapsing to 60px icons
+- Docker build context changed to repo root (Deployment/Dockerfile references `..`)
+- `.dockerignore` updated: excludes wakeword/, tests/, bin/, .env files
+
+### Fixed
+
+- CSRF token race condition: explicit `session.save()` before responding
+- Admin double-login issue: session persists correctly after `session.regenerate()`
+- admin.css encoding corruption (PowerShell UTF-8 garbling) — file rewritten cleanly
+- Texture preview in admin settings now uses `/images/` path
+
+### Removed
+
+- `/public/model-texture/` directory (files moved to `/public/images/`)
+- Audio reactivity from DigitalSpine class (helix no longer reacts to music)
+
 ## [1.2.1](https://github.com/snfx-johaver/snfx-online/compare/v1.2.0...v1.2.1) (2026-06-06)
 
 

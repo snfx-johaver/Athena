@@ -14,9 +14,13 @@
 
   // ---- CSRF ----
   async function fetchCsrf() {
-    const res = await fetch('/api/csrf');
-    const data = await res.json();
-    csrfToken = data.token;
+    try {
+      const res = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
+      const data = await res.json();
+      csrfToken = data.token || '';
+    } catch {
+      csrfToken = '';
+    }
   }
 
   function headers() {
@@ -25,11 +29,15 @@
 
   // ---- AUTH CHECK ----
   async function checkAuth() {
-    const res = await fetch('/api/auth/check');
-    const data = await res.json();
-    if (data.authenticated) {
-      showDashboard();
-    }
+    try {
+      const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
+      const data = await res.json();
+      if (data.authenticated) {
+        showDashboard();
+        return true;
+      }
+    } catch {}
+    return false;
   }
 
   function showDashboard() {
@@ -44,6 +52,14 @@
     loadUsers();
   }
 
+  let authBootStarted = false;
+  function bootAuth() {
+    if (authBootStarted) return;
+    authBootStarted = true;
+    checkAuth().finally(fetchCsrf);
+  }
+  setTimeout(bootAuth, 0);
+
   // ---- LOGIN ----
   document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -54,13 +70,18 @@
     const password = document.getElementById('password').value;
 
     try {
+      // Re-fetch CSRF token right before login to ensure it's fresh
+      await fetchCsrf();
       const res = await fetch('/api/login', {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: headers(),
         body: JSON.stringify({ username, password }),
       });
       const data = await res.json();
       if (res.ok) {
+        await fetchCsrf(); // refresh token after session regeneration
         showDashboard();
       } else {
         errorEl.textContent = data.error || 'Login failed';
@@ -156,6 +177,8 @@
           await fetchCsrf();
           const res = await fetch('/api/auth/microsoft', {
             method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
             headers: headers(),
             body: JSON.stringify({ idToken: tokenData.id_token }),
           });
@@ -196,7 +219,7 @@
 
   // ---- LOGOUT ----
   document.getElementById('logout-btn').addEventListener('click', async () => {
-    await fetch('/api/logout', { method: 'POST' });
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
     window.location.reload();
   });
 
@@ -209,7 +232,47 @@
       link.classList.add('active');
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       document.getElementById(`panel-${panel}`).classList.add('active');
+      // Close mobile menu on nav
+      closeMobileMenu();
     });
+  });
+
+  // ---- MOBILE HAMBURGER MENU ----
+  const menuToggle = document.getElementById('admin-menu-toggle');
+  const menuBackdrop = document.getElementById('admin-menu-backdrop');
+  const sidebar = document.getElementById('admin-sidebar');
+
+  function openMobileMenu() {
+    if (!menuToggle || !sidebar) return;
+    menuToggle.classList.add('active');
+    menuToggle.setAttribute('aria-expanded', 'true');
+    sidebar.classList.add('open');
+    if (menuBackdrop) menuBackdrop.classList.add('active');
+  }
+
+  function closeMobileMenu() {
+    if (!menuToggle || !sidebar) return;
+    menuToggle.classList.remove('active');
+    menuToggle.setAttribute('aria-expanded', 'false');
+    sidebar.classList.remove('open');
+    if (menuBackdrop) menuBackdrop.classList.remove('active');
+  }
+
+  if (menuToggle) {
+    menuToggle.addEventListener('click', () => {
+      if (sidebar.classList.contains('open')) closeMobileMenu();
+      else openMobileMenu();
+    });
+  }
+  if (menuBackdrop) {
+    menuBackdrop.addEventListener('click', closeMobileMenu);
+  }
+  // Escape key closes admin mobile menu
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sidebar && sidebar.classList.contains('open')) {
+      closeMobileMenu();
+      if (menuToggle) menuToggle.focus();
+    }
   });
 
   // ---- DASHBOARD ----
@@ -1974,7 +2037,7 @@
       function updateTexturePreview() {
         const val = texSelect.value;
         if (val) {
-          previewImg.src = '/model-texture/' + encodeURIComponent(val);
+          previewImg.src = '/images/' + encodeURIComponent(val);
           previewGroup.style.display = 'block';
         } else {
           previewGroup.style.display = 'none';
@@ -2845,25 +2908,31 @@
   }
 
   // ---- ADMIN THEME TOGGLE ----
-  const adminThemeBtn = document.getElementById('admin-theme-toggle');
+  const adminThemeBtn = document.getElementById('themeToggle');
   if (adminThemeBtn && window.SNFXTheme) {
     window.snfxAdminTheme = SNFXTheme.init({
-      storageKey: 'snfx-admin-theme',
-      attribute: 'data-admin-theme',
+      storageKey: 'snfx-theme',
+      attribute: 'data-theme',
       defaultTheme: 'dark',
       toggleBtn: adminThemeBtn,
     });
   }
 
-  // ---- ADMIN EFFECTS (uses shared SNFXEffects + SNFXAudio) ----
+  // ---- ADMIN EFFECTS (canvas-based, same as main site) ----
   (function initAdminEffects() {
-    const snowBtn = document.getElementById('admin-fx-snow');
-    const bubblesBtn = document.getElementById('admin-fx-bubbles');
-    const jellyfishBtn = document.getElementById('admin-fx-jellyfish');
-    const musicBtn = document.getElementById('admin-fx-music');
-    if (!snowBtn || !window.SNFXEffects) return;
+    const snowBtn = document.getElementById('snowToggle');
+    const bubblesBtn = document.getElementById('bubbleToggle');
+    const jellyfishBtn = document.getElementById('jellyToggle');
+    const musicBtn = document.getElementById('musicToggle');
+    if (!snowBtn || !bubblesBtn || !jellyfishBtn || !window.SNFXEffects) return;
 
-    const fx = SNFXEffects.init({ container: document.body });
+    let fx = null;
+    try {
+      fx = SNFXEffects.init({ canvas: document.getElementById('effects-canvas') });
+    } catch (err) {
+      console.warn('[Admin Effects] init failed:', err);
+      return;
+    }
 
     snowBtn.addEventListener('click', () => {
       const active = fx.toggleSnow();
@@ -2882,17 +2951,30 @@
 
     // Music
     let adminAudio = null;
-    musicBtn.addEventListener('click', async () => {
-      if (!adminAudio && window.SNFXAudio) {
-        adminAudio = SNFXAudio.init({ volume: 0.3, autoplay: false });
-        const songs = await adminAudio.loadSongs();
-        if (songs.length === 0) return;
-        adminAudio.setSong(adminAudio.randomSong());
-      }
-      if (!adminAudio) return;
-      adminAudio.toggle();
-      musicBtn.classList.toggle('active', adminAudio.isPlaying);
-    });
+    const playIcon = musicBtn ? musicBtn.querySelector('.music-icon--play') : null;
+    const pauseIcon = musicBtn ? musicBtn.querySelector('.music-icon--pause') : null;
+
+    if (musicBtn) {
+      musicBtn.addEventListener('click', async () => {
+        if (!adminAudio && window.SNFXAudio) {
+          adminAudio = SNFXAudio.init({ volume: 0.3, autoplay: false });
+          const songs = await adminAudio.loadSongs();
+          if (songs.length === 0) return;
+          adminAudio.setSong(adminAudio.randomSong());
+        }
+        if (!adminAudio) return;
+        if (adminAudio.isPlaying) {
+          adminAudio.pause();
+        } else {
+          await adminAudio.play();
+        }
+        const playing = adminAudio.isPlaying;
+        musicBtn.classList.toggle('active', playing);
+        musicBtn.classList.toggle('playing', playing);
+        if (playIcon) playIcon.style.display = playing ? 'none' : '';
+        if (pauseIcon) pauseIcon.style.display = playing ? '' : 'none';
+      });
+    }
   })();
 
   // ---- USER MANAGEMENT ----
@@ -3225,5 +3307,5 @@
   });
 
   // ---- INIT ----
-  fetchCsrf().then(checkAuth);
+  bootAuth();
 })();

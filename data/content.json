@@ -1,6 +1,6 @@
 {
   "hero": {
-    "mainTitle": "<p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\">SNFX</span></strong></p><p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\"><span class=\"ql-cursor\">﻿﻿﻿﻿﻿﻿﻿﻿</span></span></strong></p>",
+    "mainTitle": "<p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\">SNFX</span></strong></p><p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\"><span class=\"ql-cursor\">﻿﻿﻿﻿﻿﻿﻿﻿﻿</span></span></strong></p>",
     "title": "<p><span style=\"font-size: 24px;\">JORIS HAVERKORT</span></p>",
     "subtitle": "<p>Strategy • AI Transformation • Innovation</p>"
   },
@@ -36,21 +36,11 @@
       "body": "<p><br></p>"
     },
     {
-      "id": "shop",
-      "label": "Shop",
-      "visible": false,
-      "authOnly": false,
-      "sortOrder": 3,
-      "template": "shop",
-      "title": "<p>Shop</p>",
-      "body": "<p>Coming soon — curated tech &amp; innovation products.</p>"
-    },
-    {
       "id": "contact",
       "label": "Contact",
       "visible": true,
       "authOnly": false,
-      "sortOrder": 4,
+      "sortOrder": 3,
       "template": "contact",
       "title": "<p>Get in Touch</p>",
       "body": "",
@@ -75,7 +65,7 @@
       "label": "TubeQR",
       "visible": true,
       "authOnly": true,
-      "sortOrder": 5,
+      "sortOrder": 4,
       "template": "builtin",
       "title": "<p><br></p>",
       "body": "<p><br></p>"
@@ -85,7 +75,7 @@
       "label": "Social",
       "visible": true,
       "authOnly": true,
-      "sortOrder": 6,
+      "sortOrder": 5,
       "template": "builtin",
       "title": "<p><br></p>",
       "body": "<p><br></p>"

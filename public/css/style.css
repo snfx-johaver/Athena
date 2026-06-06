@@ -3285,20 +3285,105 @@ body.cursor-hover .cursor-ring {
   #cursor { display: none; }
   body { cursor: auto; }
   a, button { cursor: pointer; }
-  /* Infra carousel: stack vertically on mobile */
-  .infra-spine-wrapper { height: auto; min-height: 0; perspective: none; }
-  .infra-cards-container { perspective: none; display: flex; flex-direction: column; gap: 24px; padding: 40px 24px; }
-  .infra-cylinder { transform-style: flat; width: 100%; height: auto; position: relative; display: flex; flex-direction: column; gap: 24px; }
-  .infra-card-face { position: relative !important; width: 100% !important; height: auto !important; transform: none !important; backface-visibility: visible !important; }
-  .infra-card-glass { height: auto; }
-  .infra-card-link { height: auto; }
-  .infra-spine-line { display: none; }
-  .infra-card-preview { height: 140px; }
-  .infra-carousel-nav { display: none; }
-  .infra-carousel-counter { display: none; }
-  .infra-scroll-hint { display: none; }
+  /* Touch targets: bump to 44px minimum */
+  .jelly-toggle, .bubble-toggle, .snow-toggle, .theme-toggle { width: 44px; height: 44px; }
+  .nav-controls { gap: 6px; }
+  /* Infra systems: same 3D carousel behavior as desktop, scaled for mobile. */
+  .section-infra {
+    padding: 0 !important;
+    min-height: 100vh;
+    overflow: hidden;
+    background: transparent;
+  }
+  .section-infra .section-content {
+    height: 100vh;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0;
+  }
+  .infra-spine-wrapper {
+    display: flex;
+    height: 64vh;
+    min-height: 470px;
+    overflow: hidden;
+    perspective: 1000px;
+  }
+  .infra-cards-container {
+    display: flex;
+    height: 100%;
+    padding: 0;
+    perspective: 1000px;
+    perspective-origin: 50% 44%;
+  }
+  .infra-cylinder {
+    position: relative;
+    display: block;
+    width: var(--infra-card-width, min(340px, calc(100vw - 48px)));
+    height: var(--infra-card-height, 230px);
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .infra-card-face {
+    position: absolute !important;
+    width: var(--infra-card-width, min(340px, calc(100vw - 48px))) !important;
+    height: var(--infra-card-height, 230px) !important;
+    transform:
+      rotateY(var(--face-angle))
+      translateZ(var(--cylinder-radius))
+      translateY(var(--helix-y, 0px))
+      rotateX(var(--helix-tilt, 0deg)) !important;
+    backface-visibility: hidden !important;
+    transform-style: preserve-3d;
+  }
+  .infra-card-glass {
+    height: 100%;
+    min-height: 0;
+    overflow: visible;
+    border-radius: 16px;
+    transform-style: preserve-3d;
+  }
+  .infra-card-link { height: 100%; transform-style: preserve-3d; }
+  [class^="infra-card-depth-"] { display: block; }
+  .infra-card-depth-right,
+  .infra-card-depth-left { width: 18px; }
+  .infra-card-depth-top,
+  .infra-card-depth-bottom { height: 18px; }
+  .infra-card-depth-back { transform: translateZ(-18px); }
+  .infra-spine-line { display: block; }
+  .infra-card-preview { height: 100%; border-radius: 16px; }
+  .infra-card-preview canvas { opacity: 0.62; }
+  .infra-card-preview::after { height: 64px; }
+  .infra-card-body { display: none; }
+  .infra-card-title-float {
+    display: block !important;
+    bottom: 42px;
+    transform: translateX(-50%) translateZ(42px);
+  }
+  .infra-card-title-float .title-glass { padding: 10px 18px; border-radius: 12px; }
+  .infra-card-title-float .title-icon { font-size: 26px; margin-bottom: 5px; }
+  .infra-card-title-float .title-name { font-size: 20px; line-height: 1.05; }
+  .infra-card-title-float .title-domain { font-size: 9px; letter-spacing: 1.4px; max-width: 220px; overflow-wrap: anywhere; }
+  .infra-card-status { top: 10px; right: 10px; padding: 4px 10px; font-size: 9px; }
+  .infra-card-index { top: 10px; left: 10px; width: 28px; height: 28px; border-radius: 9px; }
+  .infra-carousel-nav { display: flex; bottom: 18px; }
+  .infra-nav-dot { width: 9px; height: 9px; }
+  .infra-carousel-counter { display: block; top: 12px; right: 18px; font-size: 11px; }
+  .infra-carousel-counter .current { font-size: 24px; }
+  .infra-scroll-hint { display: block; bottom: 46px; font-size: 10px; }
   .section-infra .section-label,
-  .section-infra .section-title { padding: 0 24px; }
+  .section-infra .section-title { padding: 0 16px; }
+  /* Social layout mobile */
+  .social-stats-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .section { padding: 80px 16px 48px; }
+  #nav { padding: 12px 16px; }
+  .hero-sub { font-size: 11px; letter-spacing: 2px; }
+  .mobile-menu { width: 100%; }
+  .contact-form { padding: 24px 16px; }
 }
 
 /* ---- SELECTION ---- */
