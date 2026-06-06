@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.2.1](https://github.com/snfx-johaver/snfx-online/compare/v1.2.0...v1.2.1) (2026-06-06)
+
+
+### Changed
+
+* unify UI/UX with shared /ui/ design system ([a8e187c](https://github.com/snfx-johaver/snfx-online/commit/a8e187c30718b6932eb8f1105717287c86bfe15b))
+
 ## [1.2.0](https://github.com/snfx-johaver/snfx-online/compare/v1.1.1...v1.2.0) (2026-06-06)
 
 
