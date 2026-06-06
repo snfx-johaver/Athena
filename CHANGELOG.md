@@ -3,6 +3,17 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.0.0](https://github.com/snfx-johaver/snfx-online/compare/v1.2.1...v3.0.0) (2026-06-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* modernize WebGL admin and systems carousel
+
+### Added
+
+* modernize WebGL admin and systems carousel ([646c70a](https://github.com/snfx-johaver/snfx-online/commit/646c70af8304fffbd52dd61978b1f39c0f6d9193))
+
 ## [2.0.0] — 2026-06-06
 
 ### Breaking Changes
