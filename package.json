@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -21,7 +21,6 @@
     "release:major": "commit-and-tag-version --release-as major",
     "release:patch": "commit-and-tag-version --release-as patch",
     "release:dry": "commit-and-tag-version --dry-run",
-    "prepare": "husky",
     "prepare": "husky"
   },
   "keywords": [],
