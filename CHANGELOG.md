@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.2.0](https://github.com/snfx-johaver/snfx-online/compare/v1.1.1...v1.2.0) (2026-06-06)
+
+
+### Added
+
+* modernize theme system with 3-state light/dark/auto toggle ([9e1fd73](https://github.com/snfx-johaver/snfx-online/commit/9e1fd73e83204fd3768671977e8213765a4b7c03))
+
 ## [1.1.1](https://github.com/snfx-johaver/snfx-online/compare/v1.1.0...v1.1.1) (2026-06-06)
 
 ## [1.1.0] — 2026-06-06
