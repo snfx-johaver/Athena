@@ -3152,6 +3152,26 @@
   let logsPage = 0;
   const LOGS_PER_PAGE = 100;
 
+  async function loadLogsVersionInfo() {
+    try {
+      const data = await (await fetch('/api/admin/dashboard', { headers: headers() })).json();
+      const badge = document.getElementById('logs-version-badge');
+      const nodeEl = document.getElementById('logs-version-node');
+      const platEl = document.getElementById('logs-version-platform');
+      const uptimeEl = document.getElementById('logs-version-uptime');
+      if (badge) badge.textContent = 'v' + (data.version || '—');
+      if (nodeEl) nodeEl.textContent = 'Node ' + (data.server.nodeVersion || '—');
+      if (platEl) platEl.textContent = data.server.platform + '/' + data.server.cpuArch;
+      const sec = Math.floor(data.server.uptime);
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      if (uptimeEl) uptimeEl.textContent = 'Up ' + (d > 0 ? d + 'd ' + h + 'h' : h > 0 ? h + 'h ' + m + 'm' : m + 'm');
+    } catch (e) {
+      console.warn('[Logs] Version info load error:', e.message);
+    }
+  }
+
   async function loadLogs() {
     const category = document.getElementById('logs-filter-category').value;
     const level = document.getElementById('logs-filter-level').value;
@@ -3236,6 +3256,7 @@
   document.querySelector('.sidebar-link[data-panel="logs"]').addEventListener('click', () => {
     logsPage = 0;
     loadLogs();
+    loadLogsVersionInfo();
   });
 
   // ---- INIT ----

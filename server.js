@@ -18,6 +18,7 @@ const tubeqrRouter = require('./apps/tubeqr/router');
 const social = require('./social');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
+const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
@@ -648,6 +649,7 @@ app.get('/api/admin/dashboard', requireAuth, (req, res) => {
       platform: process.platform,
       cpuArch: process.arch,
     },
+    version: pkg.version,
     site: { name: settings.siteName, tagline: settings.siteTagline },
   });
 });

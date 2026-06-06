@@ -2657,6 +2657,33 @@ input:checked + .toggle-slider--auth {
 }
 .logs-filters select.input-sm { min-width: 130px; }
 .logs-filters input.input-sm { min-width: 180px; flex: 1; }
+
+.version-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  margin-bottom: 1rem;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.version-badge {
+  background: var(--accent);
+  color: #fff;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: 0.5px;
+}
+.version-detail {
+  color: var(--text);
+  font-family: var(--font);
+}
+
 .logs-summary {
   font-size: 0.8rem;
   color: var(--text-muted);
