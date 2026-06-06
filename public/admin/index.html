@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <!-- Anti-flicker: apply saved admin theme before any rendering -->
+  <script>
+    (function(){var t=localStorage.getItem('snfx-admin-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-admin-theme','light')})();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>My Space — SNFX Admin</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
@@ -100,9 +104,10 @@
             <p class="dash-hero-sub" id="dash-subtitle">Here's your site at a glance.</p>
           </div>
           <div class="dash-hero-right">
-            <button class="admin-theme-toggle" id="admin-theme-toggle" title="Toggle light/dark mode">
-              <span class="admin-theme-icon admin-theme-icon--moon">🌙</span>
-              <span class="admin-theme-icon admin-theme-icon--sun">☀️</span>
+            <button class="admin-theme-toggle" id="admin-theme-toggle" title="Theme: dark">
+              <span data-icon="moon" class="admin-theme-icon">🌙</span>
+              <span data-icon="sun" class="admin-theme-icon" style="display:none">☀️</span>
+              <span data-icon="auto" class="admin-theme-icon" style="display:none">🔄</span>
             </button>
             <div class="dash-server-badge" id="dash-server-badge">
               <span class="dash-dot pulse"></span>
@@ -847,8 +852,9 @@
             <div class="form-group">
               <label for="set-theme">Theme</label>
               <select id="set-theme" class="input" title="Site theme">
-                <option value="dark">Dark (default)</option>
+                <option value="dark">Dark</option>
                 <option value="light">Light</option>
+                <option value="auto">Auto (system)</option>
               </select>
             </div>
             <div class="form-group">
@@ -1123,6 +1129,7 @@
 
   <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="/js/admin.js?v=7"></script>
+  <script src="/js/theme.js"></script>
+  <script src="/js/admin.js?v=8"></script>
 </body>
 </html>

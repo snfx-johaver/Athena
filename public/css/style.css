@@ -521,10 +521,8 @@ body.cursor-hover .cursor-ring {
   background: rgba(108, 99, 255, 0.08);
 }
 
-/* Theme icon visibility — default dark mode shows moon */
-.theme-icon--sun { display: none; }
-[data-theme="light"] .theme-icon--sun { display: block; }
-[data-theme="light"] .theme-icon--moon { display: none; }
+/* Theme icon visibility — managed by theme.js via inline style */
+.theme-icon { transition: opacity 0.2s ease; }
 
 /* Password toggle — eye-closed hidden by default */
 .login-password-toggle .eye-closed { display: none; }

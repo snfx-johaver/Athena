@@ -2393,8 +2393,7 @@ input:checked + .toggle-slider--auth {
   border-color: var(--accent);
   background: rgba(108, 99, 255, 0.1);
 }
-.admin-theme-icon--sun { display: none; }
-.admin-theme-icon--moon { display: block; }
+/* Admin theme icon visibility — managed by theme.js via inline style */
 
 .dash-hero-right {
   display: flex;
@@ -2533,8 +2532,7 @@ input:checked + .toggle-slider--auth {
   --border: rgba(108, 99, 255, 0.15);
   --card: rgba(255, 255, 255, 0.9);
 }
-[data-admin-theme="light"] .admin-theme-icon--sun { display: block; }
-[data-admin-theme="light"] .admin-theme-icon--moon { display: none; }
+/* Admin theme icon visibility — managed by theme.js via inline style */
 [data-admin-theme="light"] body {
   background: var(--bg);
   color: var(--text);

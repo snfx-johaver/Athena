@@ -2846,19 +2846,12 @@
 
   // ---- ADMIN THEME TOGGLE ----
   const adminThemeBtn = document.getElementById('admin-theme-toggle');
-  if (adminThemeBtn) {
-    const savedTheme = localStorage.getItem('snfx-admin-theme') || 'dark';
-    if (savedTheme === 'light') document.documentElement.setAttribute('data-admin-theme', 'light');
-
-    adminThemeBtn.addEventListener('click', () => {
-      const isLight = document.documentElement.getAttribute('data-admin-theme') === 'light';
-      if (isLight) {
-        document.documentElement.removeAttribute('data-admin-theme');
-        localStorage.setItem('snfx-admin-theme', 'dark');
-      } else {
-        document.documentElement.setAttribute('data-admin-theme', 'light');
-        localStorage.setItem('snfx-admin-theme', 'light');
-      }
+  if (adminThemeBtn && window.SNFXTheme) {
+    window.snfxAdminTheme = SNFXTheme.init({
+      storageKey: 'snfx-admin-theme',
+      attribute: 'data-admin-theme',
+      defaultTheme: 'dark',
+      toggleBtn: adminThemeBtn,
     });
   }
 

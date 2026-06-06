@@ -1103,42 +1103,15 @@
 
     // ---- Theme (light/dark/auto) toggle ----
     const themeBtn = document.getElementById('themeToggle');
-    if (themeBtn) {
-      const moonIcon = themeBtn.querySelector('.theme-icon--moon');
-      const sunIcon = themeBtn.querySelector('.theme-icon--sun');
-
-      function applyTheme(theme) {
-        // Resolve 'auto' to system preference
-        let resolved = theme;
-        if (theme === 'auto') {
-          resolved = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-        }
-        if (resolved === 'light') {
-          document.documentElement.setAttribute('data-theme', 'light');
-          if (moonIcon) moonIcon.style.display = 'none';
-          if (sunIcon) sunIcon.style.display = '';
-        } else {
-          document.documentElement.removeAttribute('data-theme');
-          if (moonIcon) moonIcon.style.display = '';
-          if (sunIcon) sunIcon.style.display = 'none';
-        }
-        // Theme change (session only, resets on refresh)
-        window.dispatchEvent(new CustomEvent('snfx-theme-change', { detail: resolved }));
-      }
-
-      // Listen for system preference changes when in auto mode
-      window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-        if ((featureDefaults.theme || 'dark') === 'auto') {
-          applyTheme('auto');
-        }
-      });
-
-      // Always use server default on load
-      defaultsReady.then(() => applyTheme(featureDefaults.theme || 'dark'));
-
-      themeBtn.addEventListener('click', () => {
-        const current = document.documentElement.getAttribute('data-theme');
-        applyTheme(current === 'light' ? 'dark' : 'light');
+    if (themeBtn && window.SNFXTheme) {
+      // Wait for server defaults to load, then initialize theme
+      defaultsReady.then(() => {
+        window.snfxTheme = SNFXTheme.init({
+          storageKey: 'snfx-theme',
+          attribute: 'data-theme',
+          defaultTheme: featureDefaults.theme || 'dark',
+          toggleBtn: themeBtn,
+        });
       });
     }
 
