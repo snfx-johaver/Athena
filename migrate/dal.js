@@ -21,6 +21,7 @@
 
 const { Pool } = require('pg');
 const bcrypt = require('bcrypt');
+const formatter = require('../lib/linkedinFormatter');
 
 let pool = null;
 let pgAvailable = false;
@@ -163,6 +164,18 @@ const users = {
 };
 
 // ---- BLOG POSTS ----
+function mapPostRow(row) {
+  return {
+    id: row.id,
+    title: formatter.normalizeForLinkedIn(row.title || ''),
+    excerpt: formatter.normalizeForLinkedIn(row.excerpt || ''),
+    content: formatter.normalizeForLinkedIn(row.content || ''),
+    linkedInUrl: row.linkedin_url || '',
+    date: row.published_at ? row.published_at.toISOString().split('T')[0] : row.created_at.toISOString().split('T')[0],
+    published: row.published,
+  };
+}
+
 const posts = {
   async list() {
     const { rows } = await getPool().query(`
@@ -171,15 +184,7 @@ const posts = {
       FROM blog_posts
       ORDER BY created_at DESC
     `);
-    return rows.map(r => ({
-      id: r.id,
-      title: r.title,
-      excerpt: r.excerpt || '',
-      content: r.content || '',
-      linkedInUrl: r.linkedin_url || '',
-      date: r.published_at ? r.published_at.toISOString().split('T')[0] : r.created_at.toISOString().split('T')[0],
-      published: r.published,
-    }));
+    return rows.map(mapPostRow);
   },
 
   async get(id) {
@@ -187,30 +192,22 @@ const posts = {
       'SELECT * FROM blog_posts WHERE id = $1', [id]
     );
     if (rows.length === 0) return null;
-    const r = rows[0];
-    return {
-      id: r.id,
-      title: r.title,
-      excerpt: r.excerpt || '',
-      content: r.content || '',
-      linkedInUrl: r.linkedin_url || '',
-      date: r.published_at ? r.published_at.toISOString().split('T')[0] : r.created_at.toISOString().split('T')[0],
-      published: r.published,
-    };
+    return mapPostRow(rows[0]);
   },
 
   async create(post) {
     const id = post.id || require('crypto').randomUUID();
+    const title = formatter.normalizeForLinkedIn(post.title || '');
     const { rows } = await getPool().query(`
       INSERT INTO blog_posts (id, title, slug, excerpt, content, linkedin_url, published, published_at, created_at, updated_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
       RETURNING id
     `, [
       id,
-      post.title,
-      slugify(post.title),
-      post.excerpt || '',
-      post.content || '',
+      title,
+      slugify(title),
+      formatter.normalizeForLinkedIn(post.excerpt || ''),
+      formatter.normalizeForLinkedIn(post.content || ''),
       post.linkedInUrl || '',
       !!post.published,
       post.date || new Date().toISOString().split('T')[0],
@@ -219,6 +216,9 @@ const posts = {
   },
 
   async update(id, data) {
+    const title = Object.prototype.hasOwnProperty.call(data, 'title') ? formatter.normalizeForLinkedIn(data.title || '') : null;
+    const excerpt = Object.prototype.hasOwnProperty.call(data, 'excerpt') ? formatter.normalizeForLinkedIn(data.excerpt || '') : null;
+    const content = Object.prototype.hasOwnProperty.call(data, 'content') ? formatter.normalizeForLinkedIn(data.content || '') : null;
     await getPool().query(`
       UPDATE blog_posts SET
         title = COALESCE($2, title),
@@ -228,7 +228,14 @@ const posts = {
         published = COALESCE($6, published),
         updated_at = NOW()
       WHERE id = $1
-    `, [id, data.title, data.excerpt, data.content, data.linkedInUrl, data.published]);
+    `, [
+      id,
+      title,
+      excerpt,
+      content,
+      data.linkedInUrl,
+      data.published,
+    ]);
   },
 
   async delete(id) {

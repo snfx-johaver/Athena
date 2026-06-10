@@ -1837,18 +1837,33 @@
   Quill.register(BlogVideoBlot);
 
   function createPostEditor(selector) {
-    const editor = new Quill(selector, {
-      theme: 'snow',
-      modules: { toolbar: postToolbar },
-    });
-    // Style the gradient button
-    const toolbar = editor.getModule('toolbar');
-    const btn = toolbar.container.querySelector('.ql-gradient');
-    if (btn) {
-      btn.innerHTML = '<svg viewBox="0 0 18 18"><defs><linearGradient id="gg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6c63ff"/><stop offset="100%" stop-color="#00d4aa"/></linearGradient></defs><text x="2" y="14" font-size="14" font-weight="bold" fill="url(#gg2)">G</text></svg>';
-      btn.title = 'Gradient text';
+    if (!window.linkedinFormatter) {
+      throw new Error('LinkedIn formatter failed to load');
     }
-    return editor;
+    return window.linkedinFormatter.createEditor(selector, {
+      placeholder: 'Write your LinkedIn-ready blog post...',
+      ariaLabel: 'Blog post content',
+      preview: '#pe-linkedin-preview',
+      counter: '#pe-linkedin-count',
+      copyButton: '#pe-copy-linkedin',
+    });
+  }
+
+  function setPostEditorText(text) {
+    if (!postEditor) return;
+    if (typeof postEditor.setText === 'function') {
+      postEditor.setText(text || '');
+    } else if (postEditor.root) {
+      postEditor.root.textContent = text || '';
+    }
+  }
+
+  function getPostEditorText() {
+    if (!postEditor) return '';
+    if (window.linkedinFormatter) {
+      return window.linkedinFormatter.exportPlainText(postEditor);
+    }
+    return postEditor.root ? (postEditor.root.textContent || '').trim() : '';
   }
 
   document.getElementById('new-post-btn').addEventListener('click', () => {
@@ -1861,7 +1876,7 @@
     if (!postEditor) {
       postEditor = createPostEditor('#pe-content-editor');
     }
-    postEditor.root.innerHTML = '';
+    setPostEditorText('');
     document.getElementById('post-editor').classList.remove('hidden');
   });
 
@@ -1880,7 +1895,7 @@
     if (!postEditor) {
       postEditor = createPostEditor('#pe-content-editor');
     }
-    postEditor.root.innerHTML = post.content;
+    setPostEditorText(post.content || '');
     document.getElementById('post-editor').classList.remove('hidden');
     document.getElementById('post-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -1915,7 +1930,7 @@
       title: document.getElementById('pe-title').value,
       excerpt: document.getElementById('pe-excerpt').value,
       linkedInUrl: document.getElementById('pe-linkedin').value,
-      content: postEditor.root.innerHTML,
+      content: getPostEditorText(),
       published: document.getElementById('pe-published').checked,
     };
 
@@ -1936,7 +1951,9 @@
       if (shareLinkedIn) platforms.push('linkedin');
       if (shareInstagram) platforms.push('instagram');
       if (platforms.length > 0) {
-        const socialText = data.title + (data.excerpt ? '\n\n' + data.excerpt : '');
+        const socialText = window.linkedinFormatter
+          ? window.linkedinFormatter.normalizeForLinkedIn(data.title + (data.excerpt ? '\n\n' + data.excerpt : '') + (data.content ? '\n\n' + data.content : ''))
+          : data.title + (data.excerpt ? '\n\n' + data.excerpt : '');
         try {
           const socialRes = await fetch('/social/api/posts', {
             method: 'POST',

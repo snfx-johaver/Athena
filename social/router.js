@@ -18,6 +18,7 @@ const embeddings = require('./embeddings');
 const { encrypt, decrypt } = require('./crypto');
 const LinkedInProvider = require('./providers/linkedinProvider');
 const InstagramProvider = require('./providers/instagramProvider');
+const formatter = require('../lib/linkedinFormatter');
 
 const router = express.Router();
 
@@ -135,8 +136,25 @@ function htmlToLinkedInText(html) {
 
 function normalizeSocialContent(content, htmlContent) {
   const html = String(htmlContent || '').slice(0, 100000);
-  const text = String(content || htmlToLinkedInText(html)).slice(0, 10000).trim();
-  return { text, html };
+  const text = formatter.normalizeForLinkedIn(content || htmlToLinkedInText(html)).slice(0, 10000).trim();
+  return { text, html: '' };
+}
+
+function normalizeBlogContent(content) {
+  return formatter.normalizeForLinkedIn(content || '').slice(0, 100000);
+}
+
+function normalizeBlogTitle(title) {
+  return formatter.normalizeForLinkedIn(title || '').slice(0, 200);
+}
+
+function mapBlogPostRow(row) {
+  return {
+    ...row,
+    title: normalizeBlogTitle(row.title),
+    excerpt: formatter.normalizeForLinkedIn(row.excerpt || '').slice(0, 500),
+    content: normalizeBlogContent(row.content),
+  };
 }
 
 function serializeError(err) {
@@ -362,13 +380,11 @@ router.post('/api/posts', async (req, res) => {
       try {
         const title = normalized.text.split('\n')[0].substring(0, 80) || 'Social Post';
         const excerpt = normalized.text.substring(0, 150);
-        const mediaHtml = (mediaUrls && mediaUrls[0]) ? '<p><img src="' + mediaUrls[0] + '" alt="post image"></p>' : '';
-        const blogHtml = normalized.html || '<p>' + normalized.text.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br>') + '</p>';
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
         await db.query(
           `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, created_at, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())`,
-          [user.id, title, slug, excerpt, blogHtml + mediaHtml, !scheduledAt, scheduledAt ? null : new Date()]
+          [user.id, title, slug, excerpt, normalized.text, !scheduledAt, scheduledAt ? null : new Date()]
         );
       } catch (blogErr) {
         console.error('[Social] Blog cross-post error:', blogErr.message);
@@ -642,10 +658,10 @@ router.get('/api/blog', async (req, res) => {
   try {
     const db = getPool();
     const result = await db.query(
-      `SELECT id, title, slug, excerpt, published, published_at, created_at, updated_at
+      `SELECT id, title, slug, excerpt, content, published, published_at, created_at, updated_at
        FROM blog_posts ORDER BY created_at DESC LIMIT 100`
     );
-    res.json(result.rows);
+    res.json(result.rows.map(mapBlogPostRow));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -656,24 +672,27 @@ router.post('/api/blog', async (req, res) => {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
     const { title, slug, excerpt, content, published } = req.body;
+    const safeTitle = normalizeBlogTitle(title);
+    const safeContent = normalizeBlogContent(content);
+    const safeExcerpt = formatter.normalizeForLinkedIn(excerpt || '').slice(0, 500);
 
-    if (!title) return res.status(400).json({ error: 'Title required' });
+    if (!safeTitle) return res.status(400).json({ error: 'Title required' });
 
-    const autoSlug = slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const autoSlug = slug || safeTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
     const result = await db.query(
       `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [user.id, title, autoSlug, excerpt || '', content || '', !!published, published ? new Date() : null]
+      [user.id, safeTitle, autoSlug, safeExcerpt, safeContent, !!published, published ? new Date() : null]
     );
 
     const post = result.rows[0];
 
     // Generate embedding if enabled
     const settings = loadSocialSettings();
-    if (settings.embeddings?.enabled && content) {
+    if (settings.embeddings?.enabled && safeContent) {
       try {
-        await embeddings.embedBlogPost(post.id, title, content, {
+        await embeddings.embedBlogPost(post.id, safeTitle, safeContent, {
           localaiUrl: process.env.LOCALAI_BASE_URL,
           localaiKey: process.env.LOCALAI_API_KEY,
           embeddingModel: settings.embeddings.model,
@@ -693,6 +712,9 @@ router.put('/api/blog/:id', async (req, res) => {
   try {
     const db = getPool();
     const { title, slug, excerpt, content, published } = req.body;
+    const safeTitle = title === undefined ? undefined : normalizeBlogTitle(title);
+    const safeContent = content === undefined ? undefined : normalizeBlogContent(content);
+    const safeExcerpt = excerpt === undefined ? undefined : formatter.normalizeForLinkedIn(excerpt).slice(0, 500);
 
     const result = await db.query(
       `UPDATE blog_posts SET title = COALESCE($1, title), slug = COALESCE($2, slug),
@@ -701,16 +723,16 @@ router.put('/api/blog/:id', async (req, res) => {
        published_at = CASE WHEN $5 = true AND published_at IS NULL THEN NOW() ELSE published_at END,
        updated_at = NOW()
        WHERE id = $6 RETURNING *`,
-      [title, slug, excerpt, content, published, req.params.id]
+      [safeTitle, slug, safeExcerpt, safeContent, published, req.params.id]
     );
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Blog post not found' });
 
     // Update embedding
     const settings = loadSocialSettings();
-    if (settings.embeddings?.enabled && content) {
+    if (settings.embeddings?.enabled && safeContent) {
       try {
-        await embeddings.embedBlogPost(req.params.id, title || result.rows[0].title, content, {
+        await embeddings.embedBlogPost(req.params.id, safeTitle || result.rows[0].title, safeContent, {
           localaiUrl: process.env.LOCALAI_BASE_URL,
           localaiKey: process.env.LOCALAI_API_KEY,
           embeddingModel: settings.embeddings.model,

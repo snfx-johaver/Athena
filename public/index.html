@@ -300,6 +300,11 @@
               <div class="social-composer-meta hidden" id="socialComposerMeta"></div>
               <div class="social-composer-editor" id="socialPostEditor"></div>
               <textarea class="social-composer-text hidden" id="socialPostText" placeholder="What's on your mind?" rows="4"></textarea>
+              <div class="linkedin-formatter-meta social-formatter-meta">
+                <span id="socialLinkedInCount" class="linkedin-formatter-count">0 / 3000</span>
+                <button type="button" class="social-btn-secondary social-copy-linkedin" id="socialCopyLinkedInBtn">Copy LinkedIn text</button>
+              </div>
+              <div class="linkedin-formatter-preview social-formatter-preview" id="socialLinkedInPreview" aria-live="polite"></div>
               
               <div class="social-composer-options">
                 <!-- Targets -->
@@ -639,6 +644,7 @@
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Site application -->
+  <script src="/utils/linkedinFormatter.js?v=1"></script>
   <script src="/js/app.js?v=12"></script>
   <script src="/apps/tubeqr/tubeqr.js"></script>
   <script type="module" src="/js/frost/Frost.js"></script>

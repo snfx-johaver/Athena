@@ -14,6 +14,7 @@ const LINKEDIN_AUTH_URL = 'https://www.linkedin.com/oauth/v2/authorization';
 const LINKEDIN_TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken';
 const LINKEDIN_API_BASE = 'https://api.linkedin.com/v2';
 const LINKEDIN_RESTLI_BASE = 'https://api.linkedin.com/rest';
+const formatter = require('../../lib/linkedinFormatter');
 
 function htmlToLinkedInText(value) {
   return String(value || '')
@@ -263,12 +264,13 @@ class LinkedInProvider {
   async publishPost(account, post, mediaBuffer) {
     const personUrn = account.provider_account_id;
     const accessToken = account.access_token;
-    const linkedInText = htmlToLinkedInText(post.content || post.metadata?.htmlContent || '');
+    const postText = post.content || post.metadata?.htmlContent || '';
+    const safe = formatter.normalizeForLinkedIn(postText);
 
     if (mediaBuffer && post.media_urls && post.media_urls.length > 0) {
-      return this.createImagePost(accessToken, personUrn, linkedInText, mediaBuffer, 'image/jpeg');
+      return this.createImagePost(accessToken, personUrn, safe, mediaBuffer, 'image/jpeg');
     }
-    return this.createTextPost(accessToken, personUrn, linkedInText);
+    return this.createTextPost(accessToken, personUrn, safe);
   }
 }
 

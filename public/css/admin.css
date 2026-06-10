@@ -1408,6 +1408,98 @@ input:checked + .toggle-slider--auth {
   display: block;
 }
 
+.linkedin-formatter {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255,255,255,0.04);
+}
+
+.linkedin-formatter-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255,255,255,0.04);
+}
+
+.linkedin-formatter-tool {
+  min-width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255,255,255,0.06);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.linkedin-formatter-tool:hover,
+.linkedin-formatter-tool:focus-visible {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.linkedin-formatter-editor {
+  min-height: 260px;
+  padding: 16px;
+  outline: none;
+  color: var(--text);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.linkedin-formatter-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.linkedin-formatter-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.linkedin-formatter-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.linkedin-formatter-count[data-status="warning"] { color: #fbbf24; }
+.linkedin-formatter-count[data-status="over"] { color: #f87171; }
+
+.linkedin-formatter-preview {
+  margin-top: 10px;
+  min-height: 120px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255,255,255,0.04);
+  color: var(--text);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+[data-theme="light"] .linkedin-formatter,
+[data-theme="light"] .linkedin-formatter-preview {
+  background: rgba(255,255,255,0.88);
+  border-color: rgba(15,23,42,0.14);
+}
+
+[data-theme="light"] .linkedin-formatter-toolbar {
+  background: rgba(15,23,42,0.03);
+  border-bottom-color: rgba(15,23,42,0.12);
+}
+
+[data-theme="light"] .linkedin-formatter-tool {
+  background: rgba(15,23,42,0.04);
+  border-color: rgba(15,23,42,0.14);
+}
+
 .form-row {
   display: flex;
   justify-content: space-between;

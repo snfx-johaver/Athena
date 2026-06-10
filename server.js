@@ -20,6 +20,7 @@ const social = require('./social');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
+const formatter = require('./lib/linkedinFormatter');
 const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -853,9 +854,9 @@ app.get('/api/admin/posts', requireAuth, async (req, res) => {
 app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
   const newPost = {
     id: crypto.randomUUID(),
-    title: String(req.body.title || '').slice(0, 200),
-    excerpt: String(req.body.excerpt || '').slice(0, 500),
-    content: String(req.body.content || '').slice(0, 100000),
+    title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
+    excerpt: formatter.normalizeForLinkedIn(req.body.excerpt || '').slice(0, 500),
+    content: formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000),
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     date: new Date().toISOString().split('T')[0],
@@ -877,9 +878,9 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Not found' });
 
   const updated = {
-    title: String(req.body.title || '').slice(0, 200),
-    excerpt: String(req.body.excerpt || '').slice(0, 500),
-    content: String(req.body.content || '').slice(0, 100000),
+    title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
+    excerpt: formatter.normalizeForLinkedIn(req.body.excerpt || '').slice(0, 500),
+    content: formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000),
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     published: !!req.body.published,

@@ -543,6 +543,11 @@
           <div class="form-group">
             <label>Content</label>
             <div id="pe-content-editor"></div>
+            <div class="linkedin-formatter-meta">
+              <span id="pe-linkedin-count" class="linkedin-formatter-count">0 / 3000</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="pe-copy-linkedin">Copy LinkedIn text</button>
+            </div>
+            <div class="linkedin-formatter-preview" id="pe-linkedin-preview" aria-live="polite"></div>
           </div>
           <div class="form-row">
             <label class="checkbox-label">
@@ -1220,6 +1225,7 @@
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
+  <script src="/utils/linkedinFormatter.js?v=1"></script>
   <script src="/js/admin.js?v=16"></script>
 </body>
 </html>

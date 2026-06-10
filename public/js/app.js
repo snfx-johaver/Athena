@@ -518,41 +518,18 @@
       // Blog section
       const blogEl = document.getElementById('blog-posts');
       if (blogEl && posts.length) {
-        // Helper: extract first image or video from HTML content for thumbnail
-        function extractThumbnail(html) {
-          const div = document.createElement('div');
-          div.innerHTML = html || '';
-          const img = div.querySelector('img');
-          if (img && img.src) return { type: 'image', src: img.getAttribute('src') };
-          const video = div.querySelector('video');
-          if (video && video.src) return { type: 'video', src: video.getAttribute('src') };
-          const source = video && video.querySelector('source');
-          if (source && source.src) return { type: 'video', src: source.getAttribute('src') };
-          return null;
-        }
-
         blogEl.innerHTML = posts.map(post => {
-          const thumb = extractThumbnail(post.content);
-          let thumbHtml = '';
-          if (thumb) {
-            if (thumb.type === 'image') {
-              thumbHtml = '<div class="blog-card-thumb"><img src="' + thumb.src + '" alt="" loading="lazy" /></div>';
-            } else {
-              thumbHtml = '<div class="blog-card-thumb"><video src="' + thumb.src + '" muted preload="metadata"></video><div class="blog-card-play">▶</div></div>';
-            }
-          }
           // LinkedIn badge if linked
           const liBadge = post.linkedInUrl ? '<span class="blog-card-linkedin" title="Also on LinkedIn">' +
             '<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
             '</span>' : '';
-          return '<article class="blog-card' + (thumb ? ' has-thumb' : '') + '" data-id="' + post.id + '">' +
-            thumbHtml +
+          return '<article class="blog-card" data-id="' + post.id + '">' +
             '<div class="blog-card-body">' +
             '<div class="blog-card-date">' + new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) + liBadge + '</div>' +
             '<h3>' + escapeHtml(post.title) + '</h3>' +
             '<p>' + escapeHtml(post.excerpt) + '</p>' +
             '</div>' +
-            '<div class="blog-card-content">' + post.content + '</div>' +
+            '<div class="blog-card-content blog-post-content">' + escapeHtml(post.content || '') + '</div>' +
             '</article>';
         }).join('');
 
@@ -665,7 +642,8 @@
         year: 'numeric', month: 'long', day: 'numeric'
       });
       readerTitle.textContent = post.title;
-      readerBody.innerHTML = post.content || '<p>' + escapeHtml(post.excerpt) + '</p>';
+      readerBody.classList.add('blog-post-content');
+      readerBody.textContent = post.content || post.excerpt || '';
 
       // LinkedIn embed section
       const existingLi = panel.querySelector('.blog-reader-linkedin');
@@ -2357,19 +2335,19 @@
     function initSocialEditor() {
       var editorEl = document.getElementById('socialPostEditor');
       if (!editorEl) return;
-      if (window.Quill && !socialEditor) {
-        socialEditor = new Quill(editorEl, {
-          theme: 'snow',
+      if (window.linkedinFormatter && !socialEditor) {
+        socialEditor = window.linkedinFormatter.createEditor(editorEl, {
           placeholder: "What's on your mind?",
-          modules: {
-            toolbar: [
-              ['bold', 'italic', 'underline'],
-              [{ list: 'ordered' }, { list: 'bullet' }],
-              ['link', 'clean'],
-            ],
+          ariaLabel: 'Social post content',
+          preview: '#socialLinkedInPreview',
+          counter: '#socialLinkedInCount',
+          copyButton: '#socialCopyLinkedInBtn',
+          onChange: function(text) {
+            var hidden = document.getElementById('socialPostText');
+            if (hidden) hidden.value = text;
           },
         });
-      } else if (!window.Quill) {
+      } else if (!window.linkedinFormatter) {
         editorEl.contentEditable = 'true';
         editorEl.setAttribute('role', 'textbox');
         editorEl.setAttribute('aria-label', 'Social post content');
@@ -2377,24 +2355,24 @@
     }
 
     function getEditorHtml() {
-      if (socialEditor) return socialEditor.root.innerHTML.trim();
-      var editorEl = document.getElementById('socialPostEditor');
-      return editorEl ? editorEl.innerHTML.trim() : '';
+      return '';
     }
 
     function getEditorText() {
-      if (socialEditor) return socialEditor.getText().trim();
+      if (socialEditor && window.linkedinFormatter) return window.linkedinFormatter.exportPlainText(socialEditor);
       var editorEl = document.getElementById('socialPostEditor');
-      return editorEl ? (editorEl.innerText || '').trim() : '';
+      return editorEl && window.linkedinFormatter
+        ? window.linkedinFormatter.exportPlainText(editorEl)
+        : editorEl ? (editorEl.innerText || '').trim() : '';
     }
 
     function setEditorHtml(html) {
-      if (socialEditor) {
-        socialEditor.setText('');
-        if (html) socialEditor.clipboard.dangerouslyPasteHTML(html);
+      var text = window.linkedinFormatter ? window.linkedinFormatter.exportPlainText(html || '') : String(html || '').replace(/<[^>]+>/g, '').trim();
+      if (socialEditor && typeof socialEditor.setText === 'function') {
+        socialEditor.setText(text);
       } else {
         var editorEl = document.getElementById('socialPostEditor');
-        if (editorEl) editorEl.innerHTML = html || '';
+        if (editorEl) editorEl.textContent = text;
       }
       var hidden = document.getElementById('socialPostText');
       if (hidden) hidden.value = getEditorText();
@@ -2761,7 +2739,8 @@
 
       var scheduledAt = getScheduledAt();
       var mediaUrls = uploadedMediaUrl ? [uploadedMediaUrl] : [];
-      var payload = { content: text, htmlContent: htmlContent, platforms: platforms, scheduledAt: scheduledAt, mediaUrls: mediaUrls, postToBlog: postToBlog };
+      var normalizedText = window.linkedinFormatter ? window.linkedinFormatter.exportPlainText(text) : text;
+      var payload = { content: normalizedText, htmlContent: '', platforms: platforms, scheduledAt: scheduledAt, mediaUrls: mediaUrls, postToBlog: postToBlog };
 
       btn.disabled = true;
       statusEl.textContent = editingPostId ? 'Saving...' : 'Publishing...';
