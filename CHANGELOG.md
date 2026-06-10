@@ -3,6 +3,43 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## 4.0.0 (2026-06-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* modernize WebGL admin and systems carousel
+
+### Added
+
+* **admin:** add version info display in logs panel ([2843838](https://github.com/snfx-johaver/snfx-online/commit/284383847244e8455547757026a600426fdd92b1))
+* integrate linkedin formatter ([db64e60](https://github.com/snfx-johaver/snfx-online/commit/db64e6033eff3304d0c59a5741025d11ee952578))
+* modernize theme system with 3-state light/dark/auto toggle ([9e1fd73](https://github.com/snfx-johaver/snfx-online/commit/9e1fd73e83204fd3768671977e8213765a4b7c03))
+* modernize WebGL admin and systems carousel ([646c70a](https://github.com/snfx-johaver/snfx-online/commit/646c70af8304fffbd52dd61978b1f39c0f6d9193))
+
+
+### Fixed
+
+* force TubeQR downloads to mp4 and mp3 ([ccefee4](https://github.com/snfx-johaver/snfx-online/commit/ccefee432155886b97293bbe0d733337180c56f4))
+* update site deployment fixes ([f5ca489](https://github.com/snfx-johaver/snfx-online/commit/f5ca489f8d187b62079cfe9ea363cf7d98851943))
+
+
+### Changed
+
+* unify UI/UX with shared /ui/ design system ([a8e187c](https://github.com/snfx-johaver/snfx-online/commit/a8e187c30718b6932eb8f1105717287c86bfe15b))
+* **v1.1.0:** PostgreSQL-only auth, remove dual-write, add audit logging ([5100108](https://github.com/snfx-johaver/snfx-online/commit/51001086edc17b7e016a5eb98619e6173669e694))
+
+
+### Maintenance
+
+* add automated versioning with conventional commits, changelog, and GitHub Actions ([4c9a7f5](https://github.com/snfx-johaver/snfx-online/commit/4c9a7f5dd1956fdd1ea1f4dd50072ea08f17cfeb))
+* **release:** 1.1.1 ([18b2f53](https://github.com/snfx-johaver/snfx-online/commit/18b2f53b5ef9e7884213d81382c7c4078265889d))
+* **release:** 1.2.0 ([8d59578](https://github.com/snfx-johaver/snfx-online/commit/8d59578c6f04ab3e31471a2e5a49435e69c6f99d))
+* **release:** 1.2.1 ([835982b](https://github.com/snfx-johaver/snfx-online/commit/835982b2163497ffc9e4eb25952ebad348e0024e))
+* **release:** 3.0.0 ([787a4f6](https://github.com/snfx-johaver/snfx-online/commit/787a4f6bd9559f768e0a19996abfc533124aec02))
+* **release:** 3.0.1 ([bae6717](https://github.com/snfx-johaver/snfx-online/commit/bae67174acbc88a65e9a06ff7313b134333b5b0c))
+* **release:** 3.0.2 ([db4501d](https://github.com/snfx-johaver/snfx-online/commit/db4501de75aabd120a6001618f9709bae3275f31))
+
 ## [3.0.2](https://github.com/snfx-johaver/snfx-online/compare/v3.0.1...v3.0.2) (2026-06-06)
 
 
