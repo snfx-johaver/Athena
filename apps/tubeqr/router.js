@@ -157,9 +157,65 @@ function addFfmpegLocation(args) {
   if (FFMPEG_LOCATION) args.push('--ffmpeg-location', FFMPEG_LOCATION);
 }
 
+function removeFileIfExists(filePath) {
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {}
+}
+
+function formatFfmpegError(stderr, fallback) {
+  const details = String(stderr || '')
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .filter(line => !/^(ffmpeg version|built with|configuration:|Input #|Output #|Metadata:|Duration:|Stream #|Side data:|Press \[q\])/i.test(line))
+    .filter(line => !/^(libav|libsw|libpostproc)/i.test(line))
+    .slice(-4)
+    .join(' ');
+  return details || fallback;
+}
+
+function runFfmpeg(args, outputPath, action) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG_PATH, args, { windowsHide: true });
+    let stderr = '';
+    proc.stderr.on('data', data => { stderr += data.toString(); });
+    proc.on('error', err => reject(new Error(`${action} failed to start: ${err.message}`)));
+    proc.on('close', (code, signal) => {
+      if (code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+        resolve();
+        return;
+      }
+      removeFileIfExists(outputPath);
+      const exitDetails = signal ? `signal ${signal}` : `code ${code}`;
+      reject(new Error(formatFfmpegError(stderr, `${action} failed with ${exitDetails}`)));
+    });
+  });
+}
+
+function remuxToPlayableMp4(inputPath, outputPath) {
+  const args = [
+    '-hide_banner',
+    '-loglevel', 'error',
+    '-nostdin',
+    '-y',
+    '-i', inputPath,
+    '-map', '0:v:0',
+    '-map', '0:a:0?',
+    '-c', 'copy',
+    '-movflags', '+faststart',
+    '-f', 'mp4',
+    outputPath,
+  ];
+  return runFfmpeg(args, outputPath, 'MP4 remux');
+}
+
 function transcodeToPlayableMp4(inputPath, outputPath) {
   return new Promise((resolve, reject) => {
     const args = [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-nostdin',
       '-y',
       '-i', inputPath,
       '-map', '0:v:0',
@@ -174,15 +230,26 @@ function transcodeToPlayableMp4(inputPath, outputPath) {
       '-f', 'mp4',
       outputPath,
     ];
-    const proc = spawn(FFMPEG_PATH, args, { windowsHide: true });
-    let stderr = '';
-    proc.stderr.on('data', data => { stderr += data.toString(); });
-    proc.on('error', reject);
-    proc.on('close', code => {
-      if (code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) resolve();
-      else reject(new Error(stderr.slice(-800) || `ffmpeg exited with code ${code}`));
-    });
+    runFfmpeg(args, outputPath, 'MP4 conversion').then(resolve, reject);
   });
+}
+
+async function createPlayableMp4(inputPath, outputPath) {
+  const remuxPath = outputPath.replace(/\.mp4$/i, '.remux.mp4');
+  removeFileIfExists(remuxPath);
+  removeFileIfExists(outputPath);
+
+  try {
+    await remuxToPlayableMp4(inputPath, remuxPath);
+    if (probePlayableMp4(remuxPath)) {
+      fs.renameSync(remuxPath, outputPath);
+      return;
+    }
+  } catch {}
+
+  removeFileIfExists(remuxPath);
+  await transcodeToPlayableMp4(inputPath, outputPath);
+  if (!probePlayableMp4(outputPath)) throw new Error('Final MP4 is not H.264/AAC compatible.');
 }
 
 function probePlayableMp4(filePath) {
@@ -291,9 +358,11 @@ router.post('/api/video/download/start', async (req, res) => {
       const ALLOWED_QUALITIES = ['360', '480', '720', '1080', '1440', '2160', 'best'];
       const q = ALLOWED_QUALITIES.includes((quality || '720').replace('p', '')) ? (quality || '720') : '720';
       const height = q === 'best' ? '2160' : q.replace('p', '');
-      // Download the best available streams first; ffmpeg creates the final browser-safe MP4 below.
+      const heightFilter = q === 'best' ? '' : `[height<=${height}]`;
+      const videoFormat = `bestvideo${heightFilter}[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo${heightFilter}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/best${heightFilter}[ext=mp4]/bestvideo${heightFilter}+bestaudio/best${heightFilter}/best`;
+      // Prefer H.264/AAC streams so most MP4 downloads only need a fast remux.
       args.push(
-        '-f', `bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best`,
+        '-f', videoFormat,
         '--merge-output-format', 'mkv'
       );
     }
@@ -356,8 +425,7 @@ router.post('/api/video/download/start', async (req, res) => {
         } else {
           job.status = 'converting';
           job.progress = 99;
-          await transcodeToPlayableMp4(completedPath, outputPath);
-          if (!probePlayableMp4(outputPath)) throw new Error('Final MP4 is not H.264/AAC compatible.');
+          await createPlayableMp4(completedPath, outputPath);
           job.filePath = outputPath;
         }
         job.ext = ext;

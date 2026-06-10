@@ -36,8 +36,8 @@ module.exports = {
   },
 
   redis: {
-    host: optional('REDIS_HOST', '127.0.0.1'),
-    port: parseInt(optional('REDIS_PORT', '6379'), 10),
+    host: optional('REDIS_HOST', '192.168.1.5'),
+    port: parseInt(optional('REDIS_PORT', '9998'), 10),
   },
 
   localai: {

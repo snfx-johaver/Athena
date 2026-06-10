@@ -134,25 +134,21 @@ POSTGRESQL (primary for structured data)
     social_accounts    OAuth tokens per platform (LinkedIn, Instagram)
     social_posts       Draft/scheduled/published social content
     publish_logs       Publish attempt audit trail
-    blog_posts         Blog articles (migrated from posts.json)
+    blog_posts         Blog articles (PostgreSQL source of truth)
 
   Tables (managed by migrate/schema.sql):
     scheduled_jobs     Timed job execution queue
     content_revisions  Content change history
     migration_log      Migration execution audit trail
 
-JSON FILES (data/) — fallback & configuration
+JSON FILES (data/) — configuration
 ----------------------------------------------
-  users.json        Admin credentials (username, bcrypt passwordHash)
-  posts.json        Blog articles (id, title, excerpt, content HTML, date, published)
   content.json      Site sections: { hero: {...}, sections: [...] }
   settings.json     Global config (theme, integrations, models, infra links)
 
 DATA ACCESS LAYER (migrate/dal.js)
 ----------------------------------
-  - Reads prefer PostgreSQL when available (DAL_PREFER_PG=true)
-  - Writes can dual-write to both JSON + PG (DAL_DUAL_WRITE=true)
-  - Graceful fallback to JSON if PostgreSQL is unreachable
+  - PostgreSQL is the source of truth for users and blog posts
   - Server.js hooks into DAL for posts.create/update/delete and users.update
 
 MIGRATION TOOLING (migrate/)
@@ -495,8 +491,6 @@ snfx-online/
     temp/                     Temp files & server logs
 
   data/
-    users.json                Admin credentials
-    posts.json                Blog articles
     content.json              Site page sections
     settings.json             Global configuration
 

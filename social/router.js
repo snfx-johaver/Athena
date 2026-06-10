@@ -95,7 +95,7 @@ function loadSocialSettings() {
   } catch {}
   return {
     postgres: { host: '192.168.1.5', port: 9999, database: 'snfx', user: 'homeadmin', password: '' },
-    redis: { host: '127.0.0.1', port: 6379 },
+    redis: { host: '192.168.1.5', port: 9998 },
     linkedin: { clientId: '', clientSecret: '', redirectUri: '' },
     instagram: { clientId: '', clientSecret: '', redirectUri: '' },
     embeddings: { enabled: false, model: 'text-embedding-ada-002' },
@@ -168,8 +168,8 @@ function serializeError(err) {
 }
 
 function pingRedis({ host, port }, timeoutMs = 2500) {
-  const redisHost = host || '127.0.0.1';
-  const redisPort = parseInt(port || '6379', 10);
+  const redisHost = host || '192.168.1.5';
+  const redisPort = parseInt(port || '9998', 10);
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(redisPort, redisHost);
     sock.setTimeout(timeoutMs);
@@ -817,7 +817,7 @@ router.get('/api/status', async (req, res) => {
   try {
     const settings = loadSocialSettings();
     const redis = settings.redis || {};
-    status.redisConfig = { host: redis.host || '127.0.0.1', port: parseInt(redis.port || '6379', 10) };
+    status.redisConfig = { host: redis.host || '192.168.1.5', port: parseInt(redis.port || '9998', 10) };
     await pingRedis(status.redisConfig, 1500);
     status.redis = true;
   } catch (err) {

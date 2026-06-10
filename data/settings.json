@@ -31,7 +31,8 @@
       "name": "Sonarr",
       "url": "https://sonarr.o2cloud.nl",
       "icon": "📺"
-    },
+    }
+  ],
   "theme": "dark",
   "accentColor": "#6c63ff",
   "mainModel": "fox.glb",
@@ -47,7 +48,7 @@
   "glowingEyes": true,
   "integrations": {
     "localaiUrl": "http://192.168.1.5:10000",
-    "localaiKey": "lai-135855168a85058166822f6b4bb70902cd5a7da81eeb8bd6a6ed4a326a302ffe",
+    "localaiKey": "",
     "searxngUrl": "http://192.168.1.5:10002",
     "localaiChatModel": "qwen3.6:27b",
     "localaiWhisperModel": "",
@@ -62,6 +63,5 @@
     "localaiSpeechSpeed": "",
     "localaiWakewordThreshold": ""
   },
-  "gaId": "",
   "modelTexture": "fox.png"
 }

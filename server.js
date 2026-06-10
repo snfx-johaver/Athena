@@ -142,15 +142,15 @@ function publicGaId(settings) {
 function getSavedRedisConfig() {
   try {
     const settings = loadSocialSettings();
-    return settings.redis || { host: process.env.REDIS_HOST || '127.0.0.1', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
+    return settings.redis || { host: process.env.REDIS_HOST || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
   } catch {
-    return { host: process.env.REDIS_HOST || '127.0.0.1', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
+    return { host: process.env.REDIS_HOST || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
   }
 }
 
 function pingRedis({ host, port }, timeoutMs = 2500) {
-  const redisHost = host || '127.0.0.1';
-  const redisPort = parseInt(port || '6379', 10);
+  const redisHost = host || '192.168.1.5';
+  const redisPort = parseInt(port || '9998', 10);
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(redisPort, redisHost);
     sock.setTimeout(timeoutMs);
@@ -1217,8 +1217,8 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       : '••••';
   }
   masked.redis = {
-    host: redisConfig.host || '127.0.0.1',
-    port: parseInt(redisConfig.port || '6379', 10),
+    host: redisConfig.host || '192.168.1.5',
+    port: parseInt(redisConfig.port || '9998', 10),
     connected: false,
     error: '',
   };
@@ -1288,11 +1288,11 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
 
   if (body.redis && typeof body.redis === 'object') {
     const socialSettings = loadSocialSettings();
-    const redisHost = String(body.redis.host || '').slice(0, 200).trim() || '127.0.0.1';
-    const redisPort = parseInt(body.redis.port || '6379', 10);
+    const redisHost = String(body.redis.host || '').slice(0, 200).trim() || '192.168.1.5';
+    const redisPort = parseInt(body.redis.port || '9998', 10);
     socialSettings.redis = {
       host: redisHost,
-      port: Number.isFinite(redisPort) ? redisPort : 6379,
+      port: Number.isFinite(redisPort) ? redisPort : 9998,
     };
     saveSocialSettings(socialSettings);
     process.env.REDIS_HOST = socialSettings.redis.host;
@@ -1352,8 +1352,8 @@ app.post('/api/admin/integrations/test-searxng', requireAuth, async (req, res) =
 app.post('/api/admin/integrations/test-redis', requireAuth, async (req, res) => {
   const { host, port } = req.body || {};
   const saved = getSavedRedisConfig();
-  const redisHost = host || saved.host || process.env.REDIS_HOST || '127.0.0.1';
-  const redisPort = parseInt(port || saved.port || process.env.REDIS_PORT || '6379', 10);
+  const redisHost = host || saved.host || process.env.REDIS_HOST || '192.168.1.5';
+  const redisPort = parseInt(port || saved.port || process.env.REDIS_PORT || '9998', 10);
   try {
     await pingRedis({ host: redisHost, port: redisPort }, 5000);
     res.json({ ok: true, host: redisHost, port: redisPort });

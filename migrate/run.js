@@ -4,8 +4,8 @@
 /**
  * SNFX Data Migration CLI
  * 
- * Migrates data from JSON files to PostgreSQL.
- * Idempotent, incremental, safe — never deletes source JSON.
+ * Migrates legacy JSON data to PostgreSQL.
+ * Idempotent and incremental; legacy source JSON may no longer be present.
  * 
  * Usage:
  *   node migrate/run.js                   # Run all phases
@@ -141,7 +141,7 @@ async function logMigration(name, phase, stats) {
 }
 
 // ============================================================================
-// PHASE 1: users.json → social_users, posts.json → blog_posts
+// PHASE 1: users.json -> social_users, legacy posts.json -> blog_posts
 // ============================================================================
 async function migratePhase1() {
   info('═══ PHASE 1: Users & Blog Posts ═══');
@@ -256,7 +256,7 @@ async function migratePhase1() {
 
     info(`  Posts: ${postStats.inserted} inserted, ${postStats.updated} updated, ${postStats.skipped} skipped`);
   } else {
-    warn('  Posts: posts.json not found or empty');
+    info('  Posts: legacy posts.json not found or empty; skipping JSON import');
   }
 
   await logMigration('phase1_posts', 'phase1', postStats);
@@ -447,17 +447,23 @@ async function verify() {
   if (jsonUserCount > pgUserCount) issues.push(`Users count mismatch: JSON=${jsonUserCount} PG=${pgUserCount}`);
 
   // Blog Posts
-  const postsJson = readJSON('posts.json') || [];
+  const postsJson = readJSON('posts.json');
   const { rows: postsPg } = await pool.query('SELECT COUNT(*) as count FROM blog_posts');
   const pgPostCount = parseInt(postsPg[0].count);
-  info(`  Posts: JSON=${postsJson.length}, PG=${pgPostCount}`);
-  if (postsJson.length !== pgPostCount) issues.push(`Posts count mismatch: JSON=${postsJson.length} PG=${pgPostCount}`);
+  if (!Array.isArray(postsJson)) {
+    info(`  Posts: legacy JSON not present, PG=${pgPostCount}`);
+  } else {
+    info(`  Posts: legacy JSON=${postsJson.length}, PG=${pgPostCount}`);
+    if (postsJson.length !== pgPostCount) issues.push(`Posts count mismatch: JSON=${postsJson.length} PG=${pgPostCount}`);
+  }
 
   // Check individual post IDs exist in PG
   let missingInPg = 0;
-  for (const post of postsJson) {
-    const { rows } = await pool.query('SELECT 1 FROM blog_posts WHERE id = $1', [post.id]);
-    if (rows.length === 0) missingInPg++;
+  if (Array.isArray(postsJson)) {
+    for (const post of postsJson) {
+      const { rows } = await pool.query('SELECT 1 FROM blog_posts WHERE id = $1', [post.id]);
+      if (rows.length === 0) missingInPg++;
+    }
   }
   if (missingInPg > 0) {
     issues.push(`${missingInPg} posts in JSON not found in PG`);
