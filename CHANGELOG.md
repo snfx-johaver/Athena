@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.0.1](https://github.com/snfx-johaver/snfx-online/compare/v4.0.0...v4.0.1) (2026-06-10)
+
+
+### Maintenance
+
+* align local config and media handling ([4d83caa](https://github.com/snfx-johaver/snfx-online/commit/4d83caa67889cac773ea2966d64375fdf1900efb))
+
 ## 4.0.0 (2026-06-10)
 
 
