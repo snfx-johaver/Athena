@@ -10,8 +10,8 @@ export const VOICE_CONFIG = {
   TTS_ENDPOINT: '/api/ai/tts',
 
   // Model selection
-  CHAT_MODEL: 'dolphin-2.6-mistral-7b',
-  WHISPER_MODEL: 'whisper-small',
+  CHAT_MODEL: 'qwen3:8b',
+  WHISPER_MODEL: 'Systran/faster-whisper-large-v3',
   WHISPER_LANGUAGE: 'en',
   TTS_MODEL: 'tts-1',
 

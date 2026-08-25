@@ -603,13 +603,27 @@
         </div>
 
         <div class="settings-sections">
-          <!-- AI / LocalAI & Ollama -->
+          <!-- AI Pipeline Provider -->
           <div class="content-block">
-            <h3>🤖 LocalAI &amp; Ollama</h3>
-            <p class="block-desc">Powers Frost AI assistant — chat, speech-to-text, text-to-speech, and realtime voice pipeline.</p>
+            <h3>🤖 AI Pipeline Provider</h3>
+            <p class="block-desc">Select which AI backend powers Frost — local self-hosted services or a cloud provider.</p>
+            <div class="form-group">
+              <label>Provider</label>
+              <div class="provider-radio-group" id="int-cloud-provider-group">
+                <label class="provider-radio"><input type="radio" name="cloudProvider" value="local" checked /> <span class="provider-label">🏠 Local <small>(Ollama + Coqui + Whisper)</small></span></label>
+                <label class="provider-radio"><input type="radio" name="cloudProvider" value="openai" /> <span class="provider-label">🟢 OpenAI</span></label>
+                <label class="provider-radio"><input type="radio" name="cloudProvider" value="anthropic" /> <span class="provider-label">🟣 Anthropic</span></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Local Pipeline (shown when provider=local) -->
+          <div class="content-block" id="int-section-local">
+            <h3>🏠 Local Pipeline — Ollama + Coqui XTTS + Faster-Whisper</h3>
+            <p class="block-desc">Self-hosted AI services on your network. Chat via Ollama, TTS via Coqui XTTS, STT via Faster-Whisper.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
-              <label for="int-localai-url">Base URL</label>
+              <label for="int-localai-url">LLM Base URL (Ollama)</label>
               <input type="text" id="int-localai-url" class="input" placeholder="http://192.168.1.5:10000" />
             </div>
             <div class="form-group">
@@ -620,13 +634,23 @@
               </div>
               <small class="form-hint">Leave blank to keep current key unchanged.</small>
             </div>
+            <div class="form-group">
+              <label for="int-stt-url">STT Base URL (Faster-Whisper)</label>
+              <input type="text" id="int-stt-url" class="input" placeholder="http://192.168.1.5:10020" />
+              <small class="form-hint">Dedicated speech-to-text server (OpenAI-compatible API).</small>
+            </div>
+            <div class="form-group">
+              <label for="int-coqui-tts-url">TTS Base URL (Coqui XTTS)</label>
+              <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://192.168.1.5:10024" />
+              <small class="form-hint">Coqui XTTS server for the Frost custom voice.</small>
+            </div>
             <button class="btn btn-secondary" id="test-localai-btn">🔍 Test Connection</button>
 
             <div class="int-models-section" id="int-models-section">
               <div class="int-models-header">
                 <div>
                   <h4>Model Selection</h4>
-                  <p class="block-desc">Select which model to use for each capability. Connect to LocalAI &amp; Ollama first to populate options.</p>
+                  <p class="block-desc">Select which model to use for each capability. Connect to Ollama first to populate options.</p>
                 </div>
                 <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
               </div>
@@ -661,21 +685,80 @@
                 </select>
               </div>
               <div class="form-group">
-                <label for="int-localai-tts-url">TTS Base URL <small>(leave empty to use LocalAI)</small></label>
+                <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / LocalAI — leave empty to use Coqui)</small></label>
                 <input type="text" id="int-localai-tts-url" class="input" placeholder="http://192.168.1.5:5001" />
               </div>
               <div class="form-group">
                 <label for="int-localai-tts-voice">TTS Voice ID</label>
-                <input type="text" id="int-localai-tts-voice" class="input" placeholder="af" />
+                <input type="text" id="int-localai-tts-voice" class="input" placeholder="frost" />
               </div>
               <div class="form-group">
                 <label for="int-localai-speech-speed">Speech Speed</label>
-                <input type="number" id="int-localai-speech-speed" class="input" placeholder="0.95" min="0.5" max="2.0" step="0.05" />
+                <input type="number" id="int-localai-speech-speed" class="input" placeholder="1.0" min="0.5" max="2.0" step="0.05" />
               </div>
               <div class="form-group">
                 <label for="int-localai-wakeword-threshold">Wake Word Threshold</label>
                 <input type="number" id="int-localai-wakeword-threshold" class="input" placeholder="0.5" min="0.1" max="0.95" step="0.05" />
               </div>
+            </div>
+          </div>
+
+          <!-- OpenAI (shown when provider=openai) -->
+          <div class="content-block" id="int-section-openai" style="display:none;">
+            <h3>🟢 OpenAI</h3>
+            <p class="block-desc">Use OpenAI's API for chat, speech-to-text, and text-to-speech.</p>
+            <div class="form-group">
+              <label for="int-openai-key">API Key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-openai-key" class="input" placeholder="sk-..." autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-openai-key" title="Show/hide">👁️</button>
+              </div>
+              <small class="form-hint">Leave blank to keep current key unchanged.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-openai-model">Chat Model</label>
+              <select id="int-openai-model" class="input">
+                <option value="gpt-4o">gpt-4o</option>
+                <option value="gpt-4o-mini">gpt-4o-mini</option>
+                <option value="gpt-4-turbo">gpt-4-turbo</option>
+                <option value="gpt-3.5-turbo">gpt-3.5-turbo</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="int-openai-tts-voice">TTS Voice</label>
+              <select id="int-openai-tts-voice" class="input">
+                <option value="nova">nova</option>
+                <option value="alloy">alloy</option>
+                <option value="echo">echo</option>
+                <option value="fable">fable</option>
+                <option value="onyx">onyx</option>
+                <option value="shimmer">shimmer</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Anthropic (shown when provider=anthropic) -->
+          <div class="content-block" id="int-section-anthropic" style="display:none;">
+            <h3>🟣 Anthropic</h3>
+            <p class="block-desc">Use Anthropic's Claude for chat. TTS and STT will continue using local services.</p>
+            <div class="form-group">
+              <label for="int-anthropic-key">API Key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-anthropic-key" class="input" placeholder="sk-ant-..." autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-anthropic-key" title="Show/hide">👁️</button>
+              </div>
+              <small class="form-hint">Leave blank to keep current key unchanged.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-anthropic-model">Chat Model</label>
+              <select id="int-anthropic-model" class="input">
+                <option value="claude-sonnet-4-20250514">claude-sonnet-4-20250514</option>
+                <option value="claude-3-5-haiku-20241022">claude-3.5-haiku</option>
+                <option value="claude-3-5-sonnet-20241022">claude-3.5-sonnet</option>
+              </select>
+            </div>
+            <div class="integration-status" style="margin-top:12px;">
+              <span>ℹ️ TTS and STT will use local Coqui XTTS and Faster-Whisper services.</span>
             </div>
           </div>
 

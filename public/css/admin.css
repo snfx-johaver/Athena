@@ -2409,6 +2409,44 @@ input:checked + .toggle-slider--auth {
   padding-top: 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
+
+.provider-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.provider-radio {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.provider-radio:hover {
+  background: rgba(108, 99, 255, 0.06);
+  border-color: rgba(108, 99, 255, 0.2);
+}
+.provider-radio input[type="radio"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.provider-radio input[type="radio"]:checked + .provider-label {
+  color: var(--accent);
+  font-weight: 500;
+}
+.provider-label {
+  font-size: 14px;
+  color: var(--text);
+}
+.provider-label small {
+  color: var(--muted);
+  font-weight: 400;
+}
 .int-models-header {
   display: flex;
   justify-content: space-between;
