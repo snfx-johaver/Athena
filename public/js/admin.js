@@ -2388,7 +2388,13 @@
     try {
       const data = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
 
-      // LocalAI
+      // Cloud provider selection
+      const provider = data.cloudProvider || 'local';
+      const radios = document.querySelectorAll('input[name="cloudProvider"]');
+      radios.forEach(r => { r.checked = r.value === provider; });
+      toggleProviderSections(provider);
+
+      // LocalAI / Local pipeline
       document.getElementById('int-localai-url').value = data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
       document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
@@ -2396,6 +2402,19 @@
       document.getElementById('int-localai-tts-url').value = data.localaiTtsUrl || '';
       document.getElementById('int-localai-speech-speed').value = data.localaiSpeechSpeed || '';
       document.getElementById('int-localai-wakeword-threshold').value = data.localaiWakewordThreshold || '';
+      document.getElementById('int-stt-url').value = data.sttUrl || '';
+      document.getElementById('int-coqui-tts-url').value = data.coquiTtsUrl || '';
+
+      // OpenAI
+      document.getElementById('int-openai-key').value = '';
+      document.getElementById('int-openai-key').placeholder = data.openaiApiKey || '(not set)';
+      if (data.openaiModel) document.getElementById('int-openai-model').value = data.openaiModel;
+      if (data.openaiTtsVoice) document.getElementById('int-openai-tts-voice').value = data.openaiTtsVoice;
+
+      // Anthropic
+      document.getElementById('int-anthropic-key').value = '';
+      document.getElementById('int-anthropic-key').placeholder = data.anthropicApiKey || '(not set)';
+      if (data.anthropicModel) document.getElementById('int-anthropic-model').value = data.anthropicModel;
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
@@ -2419,6 +2438,17 @@
       console.error('Failed to load integrations:', e);
     }
   }
+
+  function toggleProviderSections(provider) {
+    document.getElementById('int-section-local').style.display = provider === 'local' ? '' : 'none';
+    document.getElementById('int-section-openai').style.display = provider === 'openai' ? '' : 'none';
+    document.getElementById('int-section-anthropic').style.display = provider === 'anthropic' ? '' : 'none';
+  }
+
+  // Provider radio change handler
+  document.querySelectorAll('input[name="cloudProvider"]').forEach(radio => {
+    radio.addEventListener('change', (e) => toggleProviderSections(e.target.value));
+  });
 
   async function connectLocalAI(savedData) {
     const statusEl = document.getElementById('int-localai-status');
@@ -2510,6 +2540,7 @@
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
+      cloudProvider: document.querySelector('input[name="cloudProvider"]:checked')?.value || 'local',
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
       localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
@@ -2521,14 +2552,23 @@
       localaiTtsUrl: document.getElementById('int-localai-tts-url').value.trim(),
       localaiSpeechSpeed: document.getElementById('int-localai-speech-speed').value.trim(),
       localaiWakewordThreshold: document.getElementById('int-localai-wakeword-threshold').value.trim(),
+      sttUrl: document.getElementById('int-stt-url').value.trim(),
+      coquiTtsUrl: document.getElementById('int-coqui-tts-url').value.trim(),
+      openaiApiKey: document.getElementById('int-openai-key').value.trim(),
+      openaiModel: document.getElementById('int-openai-model').value,
+      openaiTtsVoice: document.getElementById('int-openai-tts-voice').value,
+      anthropicApiKey: document.getElementById('int-anthropic-key').value.trim(),
+      anthropicModel: document.getElementById('int-anthropic-model').value,
       searxngUrl: document.getElementById('int-searxng-url').value.trim(),
       msClientId: document.getElementById('int-ms-client-id').value.trim(),
       msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
     };
 
-    // Don't send empty key (means keep current)
+    // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
+    if (!data.openaiApiKey) delete data.openaiApiKey;
+    if (!data.anthropicApiKey) delete data.anthropicApiKey;
 
     try {
       const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });

@@ -111,6 +111,14 @@ function defaultIntegrations(settings = {}) {
     localaiWhisperModel: '',
     localaiTtsModel: '',
     localaiTtsVoice: '',
+    sttUrl: '',
+    coquiTtsUrl: '',
+    cloudProvider: 'local', // 'local' | 'openai' | 'anthropic'
+    openaiApiKey: '',
+    anthropicApiKey: '',
+    openaiModel: 'gpt-4o',
+    anthropicModel: 'claude-sonnet-4-20250514',
+    openaiTtsVoice: 'nova',
     msClientId: '',
     msAllowedEmail: '',
     gaId: settings.gaId || '',
@@ -1217,6 +1225,16 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       ? '••••••••' + masked.localaiKey.slice(-4)
       : '••••';
   }
+  if (masked.openaiApiKey) {
+    masked.openaiApiKey = masked.openaiApiKey.length > 4
+      ? '••••••••' + masked.openaiApiKey.slice(-4)
+      : '••••';
+  }
+  if (masked.anthropicApiKey) {
+    masked.anthropicApiKey = masked.anthropicApiKey.length > 4
+      ? '••••••••' + masked.anthropicApiKey.slice(-4)
+      : '••••';
+  }
   masked.redis = {
     host: redisConfig.host || '192.168.1.5',
     port: parseInt(redisConfig.port || '9998', 10),
@@ -1265,6 +1283,35 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if ('localaiWakewordThreshold' in body) updated.localaiWakewordThreshold = String(body.localaiWakewordThreshold || '').slice(0, 10).trim();
   if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
   if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
+
+  // STT URL
+  if ('sttUrl' in body) {
+    const url = String(body.sttUrl || '').slice(0, 300).trim();
+    updated.sttUrl = url && /^https?:\/\//i.test(url) ? url : '';
+  }
+  // Coqui TTS URL
+  if ('coquiTtsUrl' in body) {
+    const url = String(body.coquiTtsUrl || '').slice(0, 300).trim();
+    updated.coquiTtsUrl = url && /^https?:\/\//i.test(url) ? url : '';
+  }
+  // Cloud provider
+  if ('cloudProvider' in body) {
+    const p = String(body.cloudProvider || '').trim();
+    updated.cloudProvider = ['local', 'openai', 'anthropic'].includes(p) ? p : 'local';
+  }
+  // OpenAI
+  if ('openaiApiKey' in body) {
+    const key = String(body.openaiApiKey || '').slice(0, 500).trim();
+    if (key && !key.startsWith('••')) updated.openaiApiKey = key;
+  }
+  if ('openaiModel' in body) updated.openaiModel = String(body.openaiModel || '').slice(0, 200).trim();
+  if ('openaiTtsVoice' in body) updated.openaiTtsVoice = String(body.openaiTtsVoice || '').slice(0, 50).trim();
+  // Anthropic
+  if ('anthropicApiKey' in body) {
+    const key = String(body.anthropicApiKey || '').slice(0, 500).trim();
+    if (key && !key.startsWith('••')) updated.anthropicApiKey = key;
+  }
+  if ('anthropicModel' in body) updated.anthropicModel = String(body.anthropicModel || '').slice(0, 200).trim();
 
   // SearXNG
   if ('searxngUrl' in body) {
@@ -1377,6 +1424,26 @@ function getSearxngBase() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.searxngUrl) || process.env.SEARXNG_BASE_URL || 'http://192.168.1.5:10002';
 }
+function getSttBase() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.sttUrl) || process.env.STT_BASE_URL || 'http://192.168.1.5:10020';
+}
+function getCoquiTtsUrl() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.coquiTtsUrl) || 'http://192.168.1.5:10024';
+}
+function getCloudProvider() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.cloudProvider) || 'local';
+}
+function getOpenAIKey() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.openaiApiKey) || process.env.OPENAI_API_KEY || '';
+}
+function getAnthropicKey() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.anthropicApiKey) || process.env.ANTHROPIC_API_KEY || '';
+}
 
 const aiLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
@@ -1392,13 +1459,15 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
   const int = settings.integrations || {};
   res.json({
     pipelineModel: int.localaiPipelineModel || 'AIpipeline',
-    chatModel: int.localaiChatModel || 'dolphin-2.6-mistral-7b',
-    whisperModel: int.localaiWhisperModel || 'whisper-small',
+    chatModel: int.localaiChatModel || 'qwen3:8b',
+    whisperModel: int.localaiWhisperModel || 'Systran/faster-whisper-large-v3',
     ttsModel: int.localaiTtsModel || 'tts-1',
     vadModel: int.localaiVadModel || 'silero-vad-ggml',
     ttsVoice: int.localaiTtsVoice || 'frost',
     speechSpeed: parseFloat(int.localaiSpeechSpeed) || 1.0,
     wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.5,
+    sttUrl: int.sttUrl || 'http://192.168.1.5:10020',
+    cloudProvider: int.cloudProvider || 'local',
   });
 });
 
@@ -1440,10 +1509,10 @@ app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
   }
 });
 
-// Chat completions — streaming proxy
+// Chat completions — streaming proxy (multi-provider)
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const messages = req.body.messages;
-  const model = String(req.body.model || 'Phi-3-mini-4k-instruct-gguf').slice(0, 200);
+  const model = String(req.body.model || '').slice(0, 200);
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'Missing messages' });
   }
@@ -1452,55 +1521,179 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
+
+  const provider = getCloudProvider();
+
   try {
-    const LOCALAI_BASE = getLocalAIBase();
-    const LOCALAI_API_KEY = getLocalAIKey();
-    const resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
-      },
-      body: JSON.stringify({ model, messages: clean, stream: true }),
-    });
-    if (!resp.ok) {
-      const err = await resp.text().catch(() => 'unknown');
-      console.error('[AI] LocalAI error:', resp.status, err.slice(0, 200));
-      return res.status(502).json({ error: 'AI service temporarily unavailable' });
+    if (provider === 'openai') {
+      const apiKey = getOpenAIKey();
+      const settings = readJSON('settings.json');
+      const int = settings.integrations || {};
+      const openaiModel = model || int.openaiModel || 'gpt-4o';
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ model: openaiModel, messages: clean, stream: true }),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        console.error('[AI] OpenAI error:', resp.status, err.slice(0, 200));
+        return res.status(502).json({ error: 'OpenAI service error' });
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = resp.body.getReader();
+      function pump() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pump();
+        }).catch(function() { res.end(); });
+      }
+      pump();
+      req.on('close', function() { reader.cancel(); });
+
+    } else if (provider === 'anthropic') {
+      const apiKey = getAnthropicKey();
+      const settings = readJSON('settings.json');
+      const int = settings.integrations || {};
+      const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
+      // Convert OpenAI-style messages to Anthropic format
+      const systemMsg = clean.find(m => m.role === 'system');
+      const nonSystemMsgs = clean.filter(m => m.role !== 'system');
+      const anthropicBody = {
+        model: anthropicModel,
+        max_tokens: 4096,
+        stream: true,
+        messages: nonSystemMsgs.map(m => ({ role: m.role, content: m.content })),
+      };
+      if (systemMsg) anthropicBody.system = systemMsg.content;
+
+      const resp = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify(anthropicBody),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        console.error('[AI] Anthropic error:', resp.status, err.slice(0, 200));
+        return res.status(502).json({ error: 'Anthropic service error' });
+      }
+      // Convert Anthropic SSE stream to OpenAI-compatible SSE format
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      function pumpAnthropic() {
+        reader.read().then(function({ done, value }) {
+          if (done) {
+            res.write('data: [DONE]\n\n');
+            res.end();
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop(); // Keep incomplete line
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const json = line.slice(6);
+            if (json === '[DONE]') { res.write('data: [DONE]\n\n'); continue; }
+            try {
+              const evt = JSON.parse(json);
+              if (evt.type === 'content_block_delta' && evt.delta && evt.delta.text) {
+                // Convert to OpenAI-compatible chunk
+                const chunk = { choices: [{ delta: { content: evt.delta.text }, index: 0, finish_reason: null }] };
+                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+              } else if (evt.type === 'message_stop') {
+                const chunk = { choices: [{ delta: {}, index: 0, finish_reason: 'stop' }] };
+                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+                res.write('data: [DONE]\n\n');
+              }
+            } catch (e) { /* skip malformed */ }
+          }
+          pumpAnthropic();
+        }).catch(function() { res.end(); });
+      }
+      pumpAnthropic();
+      req.on('close', function() { reader.cancel(); });
+
+    } else {
+      // Local: Ollama
+      const LOCALAI_BASE = getLocalAIBase();
+      const LOCALAI_API_KEY = getLocalAIKey();
+      const localModel = model || 'qwen3:8b';
+      const resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+        },
+        body: JSON.stringify({ model: localModel, messages: clean, stream: true }),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        console.error('[AI] LocalAI error:', resp.status, err.slice(0, 200));
+        return res.status(502).json({ error: 'AI service temporarily unavailable' });
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = resp.body.getReader();
+      function pump() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pump();
+        }).catch(function() { res.end(); });
+      }
+      pump();
+      req.on('close', function() { reader.cancel(); });
     }
-    // Stream SSE through to client
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    // resp.body is a Web ReadableStream — use getReader() to pipe chunks
-    const reader = resp.body.getReader();
-    function pump() {
-      reader.read().then(function({ done, value }) {
-        if (done) { res.end(); return; }
-        res.write(value);
-        pump();
-      }).catch(function() { res.end(); });
-    }
-    pump();
-    req.on('close', function() { reader.cancel(); });
   } catch (e) {
-    res.status(502).json({ error: 'Cannot reach LocalAI' });
+    res.status(502).json({ error: 'Cannot reach AI service' });
   }
 });
 
-// Audio transcription — proxy to LocalAI Whisper
+// Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
   const { audio, model, language } = req.body;
   if (!audio) return res.status(400).json({ error: 'Missing audio data' });
 
   try {
+    const provider = getCloudProvider();
+
     // Convert base64 audio to buffer
     const audioBuffer = Buffer.from(audio, 'base64');
 
     // Build multipart form data manually
     const boundary = '----snfx' + Date.now();
-    const modelName = String(model || 'whisper-small').slice(0, 200);
     const lang = String(language || 'en').slice(0, 10);
+
+    let targetUrl, modelName, authHeaders;
+
+    if (provider === 'openai') {
+      targetUrl = 'https://api.openai.com/v1/audio/transcriptions';
+      modelName = 'whisper-1';
+      authHeaders = { 'Authorization': `Bearer ${getOpenAIKey()}` };
+    } else {
+      // Local: Faster-Whisper at dedicated STT URL
+      const STT_BASE = getSttBase();
+      targetUrl = STT_BASE + '/v1/audio/transcriptions';
+      modelName = String(model || 'Systran/faster-whisper-large-v3').slice(0, 200);
+      const LOCALAI_API_KEY = getLocalAIKey();
+      authHeaders = LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {};
+    }
+
     const parts = [
       `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${modelName}\r\n`,
       `--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${lang}\r\n`,
@@ -1511,14 +1704,12 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
     const body = Buffer.concat([header, audioBuffer, footer]);
 
-    const LOCALAI_BASE = getLocalAIBase();
-    const LOCALAI_API_KEY = getLocalAIKey();
-    const aiRes = await fetch(LOCALAI_BASE + '/v1/audio/transcriptions', {
+    const aiRes = await fetch(targetUrl, {
       method: 'POST',
       headers: {
         'Content-Type': `multipart/form-data; boundary=${boundary}`,
         'Content-Length': body.length.toString(),
-        ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+        ...authHeaders,
       },
       body: body,
     });
@@ -1531,18 +1722,59 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     res.json({ text: data.text || '' });
   } catch (e) {
     console.error('[AI] Whisper proxy error:', e.message);
-    res.status(502).json({ error: 'Cannot reach LocalAI' });
+    res.status(502).json({ error: 'Cannot reach STT service' });
   }
 });
 
-// Text-to-speech — proxy to Coqui XTTS (frost voice) or Kokoro fallback
+// Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';
   try {
+    const provider = getCloudProvider();
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
+
+    // OpenAI TTS — use their native API
+    if (provider === 'openai') {
+      const apiKey = getOpenAIKey();
+      const openaiVoice = String(voice || int.openaiTtsVoice || 'nova').slice(0, 50);
+      const endpoint = 'https://api.openai.com/v1/audio/speech';
+      debugEndpoint = endpoint;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: 'tts-1',
+          input: String(input).slice(0, 5000),
+          voice: openaiVoice,
+          speed: Math.max(0.25, Math.min(4, Number(speed) || 1.0)),
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        return res.status(502).json({ error: 'OpenAI TTS failed: ' + err.slice(0, 200) });
+      }
+      res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-cache');
+      const reader = resp.body.getReader();
+      function pump() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pump();
+        }).catch(function() { res.end(); });
+      }
+      pump();
+      req.on('close', function() { reader.cancel(); });
+      return;
+    }
+
+    // Local / Anthropic: use Coqui or Kokoro
     const ttsUrl = (int.localaiTtsUrl || '').replace(/\/$/, '');
     const LOCALAI_BASE = getLocalAIBase();
     const LOCALAI_API_KEY = getLocalAIKey();
@@ -1552,7 +1784,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 
     if (isCoquiFrost) {
       // Route to Coqui XTTS for Frost custom voice
-      const coquiUrl = int.coquiTtsUrl || 'http://192.168.1.5:10024';
+      const coquiUrl = getCoquiTtsUrl();
       const endpoint = coquiUrl + '/tts_to_audio/';
       debugEndpoint = endpoint;
 
