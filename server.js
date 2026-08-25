@@ -142,7 +142,8 @@ function publicGaId(settings) {
 function getSavedRedisConfig() {
   try {
     const settings = loadSocialSettings();
-    return settings.redis || { host: process.env.REDIS_HOST || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
+    const redis = settings.redis || {};
+    return { host: process.env.REDIS_HOST || redis.host || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || redis.port || '9998', 10) };
   } catch {
     return { host: process.env.REDIS_HOST || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || '9998', 10) };
   }
@@ -1393,10 +1394,10 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     pipelineModel: int.localaiPipelineModel || 'AIpipeline',
     chatModel: int.localaiChatModel || 'dolphin-2.6-mistral-7b',
     whisperModel: int.localaiWhisperModel || 'whisper-small',
-    ttsModel: int.localaiTtsModel || 'kokoro',
+    ttsModel: int.localaiTtsModel || 'tts-1',
     vadModel: int.localaiVadModel || 'silero-vad-ggml',
-    ttsVoice: int.localaiTtsVoice || 'af',
-    speechSpeed: parseFloat(int.localaiSpeechSpeed) || 0.95,
+    ttsVoice: int.localaiTtsVoice || 'frost',
+    speechSpeed: parseFloat(int.localaiSpeechSpeed) || 1.0,
     wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.5,
   });
 });
@@ -1534,7 +1535,7 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
   }
 });
 
-// Text-to-speech — proxy to LocalAI
+// Text-to-speech — proxy to Coqui XTTS (frost voice) or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
   if (!input) return res.status(400).json({ error: 'Missing input text' });
@@ -1546,50 +1547,86 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     const LOCALAI_BASE = getLocalAIBase();
     const LOCALAI_API_KEY = getLocalAIKey();
 
-    // Determine TTS target: dedicated Kokoro URL or LocalAI
-    const targetUrl = ttsUrl || (LOCALAI_BASE + '/v1/audio/speech');
-    const isKokoro = ttsUrl && ttsUrl.includes(':5001');
+    const voiceName = String(voice || 'frost').slice(0, 50);
+    const isCoquiFrost = voiceName === 'frost' || voiceName === 'frost_clean';
 
-    const requestBody = isKokoro
-      ? {
+    if (isCoquiFrost) {
+      // Route to Coqui XTTS for Frost custom voice
+      const coquiUrl = int.coquiTtsUrl || 'http://192.168.1.5:10024';
+      const endpoint = coquiUrl + '/tts_to_audio/';
+      debugEndpoint = endpoint;
+
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           text: String(input).slice(0, 5000),
-          voice_id: String(voice || 'af').slice(0, 50),
-          speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
-        }
-      : {
-          model: String(model || 'kokoro').slice(0, 200),
-          input: String(input).slice(0, 5000),
-          voice: String(voice || 'af').slice(0, 50),
-          speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
-        };
+          speaker_wav: voiceName,
+          language: 'en',
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
+      }
+      res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
+      res.setHeader('Cache-Control', 'no-cache');
+      const reader = resp.body.getReader();
+      function pump() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pump();
+        }).catch(function() { res.end(); });
+      }
+      pump();
+      req.on('close', function() { reader.cancel(); });
+    } else {
+      // Fallback: Kokoro or LocalAI TTS
+      const targetUrl = ttsUrl || (LOCALAI_BASE + '/v1/audio/speech');
+      const isKokoro = ttsUrl && ttsUrl.includes(':5001');
 
-    const endpoint = isKokoro ? targetUrl + '/synthesize' : targetUrl;
-    debugEndpoint = endpoint;
+      const requestBody = isKokoro
+        ? {
+            text: String(input).slice(0, 5000),
+            voice_id: voiceName,
+            speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
+          }
+        : {
+            model: String(model || 'kokoro').slice(0, 200),
+            input: String(input).slice(0, 5000),
+            voice: voiceName,
+            speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
+          };
 
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(!isKokoro && LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
-      },
-      body: JSON.stringify(requestBody),
-    });
-    if (!resp.ok) {
-      const err = await resp.text().catch(() => 'unknown');
-      return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
+      const endpoint = isKokoro ? targetUrl + '/synthesize' : targetUrl;
+      debugEndpoint = endpoint;
+
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(!isKokoro && LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+        },
+        body: JSON.stringify(requestBody),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
+      }
+      res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
+      res.setHeader('Cache-Control', 'no-cache');
+      const reader = resp.body.getReader();
+      function pump() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pump();
+        }).catch(function() { res.end(); });
+      }
+      pump();
+      req.on('close', function() { reader.cancel(); });
     }
-    res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
-    res.setHeader('Cache-Control', 'no-cache');
-    const reader = resp.body.getReader();
-    function pump() {
-      reader.read().then(function({ done, value }) {
-        if (done) { res.end(); return; }
-        res.write(value);
-        pump();
-      }).catch(function() { res.end(); });
-    }
-    pump();
-    req.on('close', function() { reader.cancel(); });
   } catch (e) {
     console.error('[AI] TTS proxy error:', e.message, '| cause:', e.cause?.message || 'none', '| endpoint:', debugEndpoint || 'unknown');
     res.status(502).json({ error: 'Cannot reach TTS service' });

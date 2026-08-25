@@ -202,9 +202,9 @@ async function setupVoice() {
   }
 
   // Listen for completed chat responses (dispatched by app.js after streaming finishes)
-  // Triggers TTS when the response was voice-initiated (panel mic or wake word via app.js)
+  // Always speak responses via Coqui XTTS in Frost voice
   document.addEventListener('frost-response', (e) => {
-    if (voiceTriggered && e.detail && e.detail.text) {
+    if (e.detail && e.detail.text) {
       voiceTriggered = false;
       const clean = e.detail.text
         .replace(/```[\s\S]*?```/g, '')

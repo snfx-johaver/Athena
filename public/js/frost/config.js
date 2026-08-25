@@ -13,15 +13,15 @@ export const VOICE_CONFIG = {
   CHAT_MODEL: 'dolphin-2.6-mistral-7b',
   WHISPER_MODEL: 'whisper-small',
   WHISPER_LANGUAGE: 'en',
-  TTS_MODEL: 'kokoros',
+  TTS_MODEL: 'tts-1',
 
   // Wake word
   WAKE_WORD_MODEL: 'frost',
   WAKE_WORD_THRESHOLD: 0.85,
 
-  // TTS settings (Kokoro)
-  VOICE_ID: 'af_heart',
-  SPEECH_SPEED: 0.95,
+  // TTS settings (Coqui XTTS — Frost custom voice)
+  VOICE_ID: 'frost',
+  SPEECH_SPEED: 1.0,
 
   SYSTEM_PROMPT: `You are Frost, an advanced AI assistant. You are sophisticated, precise, and slightly formal in tone. Keep responses concise and spoken-word friendly - no markdown, no bullet points, no lists. Plain natural sentences only.`
 };
