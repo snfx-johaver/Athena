@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.2.0](https://github.com/snfx-johaver/snfx-online/compare/v4.1.0...v4.2.0) (2026-08-25)
+
+
+### Added
+
+* **ai:** add multi-provider pipeline support (local/OpenAI/Anthropic) ([c3a07c1](https://github.com/snfx-johaver/snfx-online/commit/c3a07c1c3e61f24cece123c2670b93476022c837))
+
 ## [4.1.0](https://github.com/snfx-johaver/snfx-online/compare/v4.0.1...v4.1.0) (2026-08-25)
 
 
