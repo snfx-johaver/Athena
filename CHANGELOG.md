@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.1.0](https://github.com/snfx-johaver/snfx-online/compare/v4.0.1...v4.1.0) (2026-08-25)
+
+
+### Added
+
+* integrate Coqui XTTS as default TTS with Frost voice ([8f477eb](https://github.com/snfx-johaver/snfx-online/commit/8f477eb65753ee8255d70a5e5b5542076270b663))
+
 ## [4.0.1](https://github.com/snfx-johaver/snfx-online/compare/v4.0.0...v4.0.1) (2026-06-10)
 
 
