@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.3.4](https://github.com/snfx-johaver/snfx-online/compare/v4.3.3...v4.3.4) (2026-08-26)
+
+
+### Changed
+
+* **admin:** decouple admin panel from shared components.css ([ca77818](https://github.com/snfx-johaver/snfx-online/commit/ca77818033f7f52ab66990a0083d618fdee406df))
+
 ## [4.3.3](https://github.com/snfx-johaver/snfx-online/compare/v4.3.2...v4.3.3) (2026-08-26)
 
 
