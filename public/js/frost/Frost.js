@@ -229,8 +229,9 @@ async function setupVoice() {
   }
 
   // Listen for completed chat responses (dispatched by app.js after streaming finishes)
-  // Always speak responses via Coqui XTTS in Frost voice
+  // Speak responses only when NOT in active voice conversation (voice mode handles its own TTS)
   document.addEventListener('frost-response', (e) => {
+    if (voiceController.conversationActive) return; // Voice pipeline handles TTS + sync
     if (e.detail && e.detail.text) {
       voiceTriggered = false;
       const clean = e.detail.text

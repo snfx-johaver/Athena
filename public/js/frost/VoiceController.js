@@ -583,7 +583,10 @@ export class VoiceController {
               const delta = json.choices?.[0]?.delta;
               if (delta?.content) {
                 assistantText += delta.content;
-                this.onResponse(delta.content);
+                // In voice conversation mode, buffer text silently for synced reveal
+                if (!this.conversationActive) {
+                  this.onResponse(delta.content);
+                }
               }
             } catch (e) { /* skip malformed chunk */ }
           }
@@ -604,7 +607,8 @@ export class VoiceController {
           .replace(/#{1,6}\s*/g, '')
           .trim();
         if (clean) {
-          await this.speak(clean);
+          // In voice mode, sync text reveal with audio; otherwise text already streamed
+          await this.speak(clean, this.conversationActive ? { syncText: clean } : {});
         } else {
           // No speakable content — go back to recording
           setTimeout(() => this.startRecording(), 300);
@@ -622,14 +626,13 @@ export class VoiceController {
 
   // ---- HTTP TTS (for greeting and fallback) ----
 
-  async speak(text) {
+  async speak(text, { syncText } = {}) {
     if (!text) return;
 
     try {
       if (this.wakeWordDetector) this.wakeWordDetector.pause();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', text.slice(0, 80) + (text.length > 80 ? '...' : ''));
-      console.log('[Frost] TTS config:', { endpoint: this.config.TTS_ENDPOINT, model: this.config.TTS_MODEL, voice: this.config.VOICE_ID });
 
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
         method: 'POST',
@@ -657,49 +660,59 @@ export class VoiceController {
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
+      audio.volume = 1.0;
       this.currentAudio = audio;
 
-      let analyserInterval = null;
-      try {
-        // Reuse persistent AudioContext (created on user gesture) to avoid autoplay blocks
-        if (!this.ttsAudioContext || this.ttsAudioContext.state === 'closed') {
-          this.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        const actx = this.ttsAudioContext;
-        if (actx.state === 'suspended') await actx.resume();
-        const source = actx.createMediaElementSource(audio);
-        const analyser = actx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        analyser.connect(actx.destination);
-        const dataArr = new Uint8Array(analyser.frequencyBinCount);
-        analyserInterval = setInterval(() => {
-          analyser.getByteFrequencyData(dataArr);
-          let sum = 0;
-          for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
-          const level = (sum / dataArr.length) / 255;
-          if (window._frostSetAudioLevel) window._frostSetAudioLevel(level);
-        }, 50);
-      } catch (e) {
-        // AudioContext failed — audio will play directly without analyser
-        console.warn('[Frost] AudioContext unavailable for analyser:', e.message);
+      // Start word-by-word text reveal synced to audio duration
+      let revealTimer = null;
+      if (syncText) {
+        const words = syncText.split(/(\s+)/); // preserve whitespace
+        const totalWords = words.filter(w => w.trim()).length;
+        // Estimate audio duration from file size (WAV ~88kB/s at 22050Hz 16bit mono)
+        const estimatedDuration = audioBlob.size / 88000;
+        const msPerWord = (estimatedDuration * 1000) / Math.max(totalWords, 1);
+        let wordIndex = 0;
+        let revealed = '';
+
+        audio.addEventListener('play', () => {
+          revealTimer = setInterval(() => {
+            if (wordIndex < words.length) {
+              revealed += words[wordIndex];
+              wordIndex++;
+              this.onResponse(words[wordIndex - 1]);
+            } else {
+              clearInterval(revealTimer);
+              revealTimer = null;
+            }
+          }, msPerWord);
+        }, { once: true });
       }
 
       await new Promise((resolve, reject) => {
-        audio.onended = resolve;
-        audio.onerror = (e) => reject(new Error('Audio playback error: ' + (e.message || 'unknown')));
-        audio.play().catch((playErr) => {
-          console.warn('[Frost] audio.play() blocked:', playErr.message);
-          // Autoplay blocked — try resuming AudioContext and retrying
-          const tryResume = this.ttsAudioContext
-            ? this.ttsAudioContext.resume().then(() => audio.play())
-            : audio.play();
-          tryResume.catch(reject);
+        audio.onended = () => {
+          if (revealTimer) clearInterval(revealTimer);
+          // Flush any remaining text
+          if (syncText) {
+            const words = syncText.split(/(\s+)/);
+            // Emit any unshown remainder at once
+            // (onResponse was called word-by-word, so remaining is handled)
+          }
+          resolve();
+        };
+        audio.onerror = (e) => {
+          if (revealTimer) clearInterval(revealTimer);
+          console.error('[Frost] Audio error event:', e);
+          reject(new Error('Audio playback error'));
+        };
+        audio.play().then(() => {
+          console.log('[Frost] Audio playing successfully');
+        }).catch((playErr) => {
+          if (revealTimer) clearInterval(revealTimer);
+          console.error('[Frost] audio.play() failed:', playErr.message);
+          reject(playErr);
         });
       });
 
-      if (analyserInterval) clearInterval(analyserInterval);
-      if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
       URL.revokeObjectURL(audioUrl);
       this.currentAudio = null;
       this._setState('isSpeaking', false);

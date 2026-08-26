@@ -283,7 +283,7 @@ app.use(helmet({
       fontSrc: ["'self'", "fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com"],
       mediaSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://www.linkedin.com", "https://www.facebook.com"],
+      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
       frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
       // --- SECURITY: Prevent embedding in iframes (clickjacking) ---
@@ -1729,6 +1729,7 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
 // Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  console.log('[TTS] Request received:', { voice, inputLen: input?.length, model });
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';
   try {
