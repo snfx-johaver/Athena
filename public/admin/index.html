@@ -16,9 +16,9 @@
   <!-- SNFX Design System -->
   <link rel="stylesheet" href="/ui/styles/tokens.css" />
   <link rel="stylesheet" href="/ui/styles/base.css" />
-  <link rel="stylesheet" href="/ui/styles/components.css" />
+  <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=10" />
+  <link rel="stylesheet" href="/css/admin.css?v=12" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
