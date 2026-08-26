@@ -1150,10 +1150,15 @@
   };
 
   // ---- TEMPLATE MODAL ----
-  // Modal open/close handled by inline onclick in HTML
-
-  document.querySelectorAll('.template-card').forEach(card => {
-    card.addEventListener('click', () => {
+  // Modal open/close handled by the controller script in index.html.
+  // The modal markup lives at <body> level *after* this script tag (so no
+  // ancestor stacking context can clip it), which means the .template-card
+  // elements do not exist yet when admin.js runs. Use event delegation on
+  // document rather than binding to each card at load time.
+  document.addEventListener('click', (ev) => {
+    const card = ev.target.closest('.template-card');
+    if (!card) return;
+    {
       const template = card.dataset.template;
       const builtinId = card.dataset.builtinId; // e.g. 'blog', 'tubeqr', 'infra', 'social'
       const builtinTemplates = new Set(['blog', 'tubeqr', 'infra', 'social']);
@@ -1207,7 +1212,7 @@
         const block = document.getElementById('custom-block-' + id);
         if (block) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 100);
-    });
+    }
   });
 
   // ---- CUSTOM PAGE EDITORS ----
