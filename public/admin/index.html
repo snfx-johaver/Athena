@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css" />
   <link rel="stylesheet" href="/ui/styles/components.css" />
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=8" />
+  <link rel="stylesheet" href="/css/admin.css?v=10" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -388,128 +388,6 @@
         </div>
       </div>
 
-      <!-- Template Picker Modal -->
-      <div id="template-modal" class="modal-overlay hidden">
-        <div class="modal">
-          <div class="modal-header">
-            <h3>Add New Page</h3>
-            <button class="modal-close" id="template-modal-close">✕</button>
-          </div>
-          <div class="form-group">
-            <label>Page Name</label>
-            <input type="text" id="new-page-name" class="input" placeholder="e.g. Services, Portfolio, Resume..." />
-          </div>
-          <label class="template-picker-label">Choose a template</label>
-          <div class="template-grid">
-            <div class="template-card" data-template="text">
-              <div class="template-preview template-preview--text">
-                <div class="tp-line tp-line--title"></div>
-                <div class="tp-line"></div>
-                <div class="tp-line"></div>
-                <div class="tp-line tp-line--short"></div>
-              </div>
-              <span class="template-name">Text</span>
-              <span class="template-desc">Title + body text</span>
-            </div>
-            <div class="template-card" data-template="highlight">
-              <div class="template-preview template-preview--highlight">
-                <div class="tp-line tp-line--big"></div>
-                <div class="tp-line tp-line--subtitle"></div>
-              </div>
-              <span class="template-name">Highlight</span>
-              <span class="template-desc">Big statement or CTA</span>
-            </div>
-            <div class="template-card" data-template="split">
-              <div class="template-preview template-preview--split">
-                <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
-                <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
-              </div>
-              <span class="template-name">Split</span>
-              <span class="template-desc">Two-column layout</span>
-            </div>
-            <div class="template-card" data-template="cards">
-              <div class="template-preview template-preview--cards">
-                <div class="tp-card"></div>
-                <div class="tp-card"></div>
-                <div class="tp-card"></div>
-              </div>
-              <span class="template-name">Cards</span>
-              <span class="template-desc">Feature or info cards</span>
-            </div>
-            <div class="template-card" data-template="gallery">
-              <div class="template-preview template-preview--gallery">
-                <div class="tp-thumb"></div>
-                <div class="tp-thumb"></div>
-                <div class="tp-thumb tp-thumb--wide"></div>
-              </div>
-              <span class="template-name">Gallery</span>
-              <span class="template-desc">Image showcase grid</span>
-            </div>
-            <div class="template-card" data-template="timeline">
-              <div class="template-preview template-preview--timeline">
-                <div class="tp-dot"></div><div class="tp-line tp-line--tl"></div>
-                <div class="tp-dot"></div><div class="tp-line tp-line--tl"></div>
-                <div class="tp-dot"></div>
-              </div>
-              <span class="template-name">Timeline</span>
-              <span class="template-desc">Chronological milestones</span>
-            </div>
-            <div class="template-card" data-template="shop">
-              <div class="template-preview template-preview--shop">
-                <div class="tp-line"></div>
-                <div class="tp-line tp-line--short"></div>
-                <div class="tp-thumb"></div>
-              </div>
-              <span class="template-name">Shop</span>
-              <span class="template-desc">Product or store section</span>
-            </div>
-            <div class="template-card" data-template="contact">
-              <div class="template-preview template-preview--contact">
-                <div class="tp-line"></div>
-                <div class="tp-dot"></div>
-                <div class="tp-line tp-line--short"></div>
-              </div>
-              <span class="template-name">Contact</span>
-              <span class="template-desc">Email + social links</span>
-            </div>
-            <div class="template-card" data-template="blog" data-builtin-id="blog">
-              <div class="template-preview template-preview--text">
-                <div class="tp-line tp-line--title"></div>
-                <div class="tp-card"></div>
-                <div class="tp-card"></div>
-              </div>
-              <span class="template-name">Blog</span>
-              <span class="template-desc">Blog posts feed</span>
-            </div>
-            <div class="template-card" data-template="tubeqr" data-builtin-id="tubeqr">
-              <div class="template-preview template-preview--text">
-                <div class="tp-line tp-line--title"></div>
-                <div class="tp-thumb tp-thumb--wide"></div>
-              </div>
-              <span class="template-name">TubeQR</span>
-              <span class="template-desc">YouTube downloader & QR</span>
-            </div>
-            <div class="template-card" data-template="infra" data-builtin-id="infra">
-              <div class="template-preview template-preview--cards">
-                <div class="tp-card"></div>
-                <div class="tp-card"></div>
-                <div class="tp-card"></div>
-              </div>
-              <span class="template-name">Systems</span>
-              <span class="template-desc">Infrastructure links panel</span>
-            </div>
-            <div class="template-card" data-template="social" data-builtin-id="social">
-              <div class="template-preview template-preview--split">
-                <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
-                <div class="tp-col"><div class="tp-dot"></div><div class="tp-line"></div></div>
-              </div>
-              <span class="template-name">Social</span>
-              <span class="template-desc">Social media scheduler</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <!-- Blog Panel -->
       <div class="panel" id="panel-blog">
         <div class="panel-header">
@@ -530,11 +408,11 @@
           <input type="hidden" id="pe-id" />
           <div class="form-group">
             <label>Title</label>
-            <input type="text" id="pe-title" class="input" placeholder="Post title..." />
+            <input type="text" id="pe-title" class="input" placeholder="Post title..." aria-label="Post title" />
           </div>
           <div class="form-group">
             <label>Excerpt (shown on card)</label>
-            <textarea id="pe-excerpt" class="input" rows="2" placeholder="Brief summary..."></textarea>
+            <textarea id="pe-excerpt" class="input" rows="2" placeholder="Brief summary..." aria-label="Post excerpt"></textarea>
           </div>
           <div class="form-group">
             <label for="pe-linkedin">LinkedIn Post URL <span class="label-hint">(optional — shows embed + discussion link)</span></label>
@@ -1101,7 +979,7 @@
             <option value="warn">Warning</option>
             <option value="info">Info</option>
           </select>
-          <input type="text" id="logs-filter-search" class="input input-sm" placeholder="Search messages…" />
+          <input type="text" id="logs-filter-search" class="input input-sm" placeholder="Search messages…" aria-label="Search log messages" />
           <button class="btn btn-primary btn-sm" id="logs-refresh-btn">↻ Refresh</button>
         </div>
 
@@ -1218,7 +1096,7 @@
               <!-- Populated dynamically -->
             </div>
             <div class="form-group--row mt-md">
-              <input type="email" id="add-user-email" class="input add-user-email" placeholder="user@example.com" />
+              <input type="email" id="add-user-email" class="input add-user-email" placeholder="user@example.com" aria-label="New user email address" />
               <button class="btn btn-primary" id="add-user-btn">+ Add User</button>
             </div>
             <div id="users-status" class="status-msg"></div>
@@ -1309,6 +1187,148 @@
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=1"></script>
-  <script src="/js/admin.js?v=16"></script>
+  <script src="/js/admin.js?v=23"></script>
+
+  <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
+  <div id="template-modal" class="modal-overlay hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Add New Page</h3>
+        <button class="modal-close" id="template-modal-close">✕</button>
+      </div>
+      <div class="form-group">
+        <label for="new-page-name">Page Name</label>
+        <input type="text" id="new-page-name" name="new-page-name" class="input" placeholder="e.g. Services, Portfolio, Resume..." />
+      </div>
+      <label class="template-picker-label">Choose a template</label>
+      <div class="template-grid">
+        <div class="template-card" data-template="text">
+          <div class="template-preview template-preview--text">
+            <div class="tp-line tp-line--title"></div>
+            <div class="tp-line"></div>
+            <div class="tp-line"></div>
+            <div class="tp-line tp-line--short"></div>
+          </div>
+          <span class="template-name">Text</span>
+          <span class="template-desc">Title + body text</span>
+        </div>
+        <div class="template-card" data-template="highlight">
+          <div class="template-preview template-preview--highlight">
+            <div class="tp-line tp-line--big"></div>
+            <div class="tp-line tp-line--subtitle"></div>
+          </div>
+          <span class="template-name">Highlight</span>
+          <span class="template-desc">Big statement or CTA</span>
+        </div>
+        <div class="template-card" data-template="split">
+          <div class="template-preview template-preview--split">
+            <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
+            <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
+          </div>
+          <span class="template-name">Split</span>
+          <span class="template-desc">Two-column layout</span>
+        </div>
+        <div class="template-card" data-template="cards">
+          <div class="template-preview template-preview--cards">
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+          </div>
+          <span class="template-name">Cards</span>
+          <span class="template-desc">Feature or info cards</span>
+        </div>
+        <div class="template-card" data-template="gallery">
+          <div class="template-preview template-preview--gallery">
+            <div class="tp-thumb"></div>
+            <div class="tp-thumb"></div>
+            <div class="tp-thumb tp-thumb--wide"></div>
+          </div>
+          <span class="template-name">Gallery</span>
+          <span class="template-desc">Image showcase grid</span>
+        </div>
+        <div class="template-card" data-template="timeline">
+          <div class="template-preview template-preview--timeline">
+            <div class="tp-dot"></div><div class="tp-line tp-line--tl"></div>
+            <div class="tp-dot"></div><div class="tp-line tp-line--tl"></div>
+            <div class="tp-dot"></div>
+          </div>
+          <span class="template-name">Timeline</span>
+          <span class="template-desc">Chronological milestones</span>
+        </div>
+        <div class="template-card" data-template="shop">
+          <div class="template-preview template-preview--shop">
+            <div class="tp-line"></div>
+            <div class="tp-line tp-line--short"></div>
+            <div class="tp-thumb"></div>
+          </div>
+          <span class="template-name">Shop</span>
+          <span class="template-desc">Product or store section</span>
+        </div>
+        <div class="template-card" data-template="contact">
+          <div class="template-preview template-preview--contact">
+            <div class="tp-line"></div>
+            <div class="tp-dot"></div>
+            <div class="tp-line tp-line--short"></div>
+          </div>
+          <span class="template-name">Contact</span>
+          <span class="template-desc">Email + social links</span>
+        </div>
+        <div class="template-card" data-template="blog" data-builtin-id="blog">
+          <div class="template-preview template-preview--text">
+            <div class="tp-line tp-line--title"></div>
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+          </div>
+          <span class="template-name">Blog</span>
+          <span class="template-desc">Blog posts feed</span>
+        </div>
+        <div class="template-card" data-template="tubeqr" data-builtin-id="tubeqr">
+          <div class="template-preview template-preview--text">
+            <div class="tp-line tp-line--title"></div>
+            <div class="tp-thumb tp-thumb--wide"></div>
+          </div>
+          <span class="template-name">TubeQR</span>
+          <span class="template-desc">YouTube downloader & QR</span>
+        </div>
+        <div class="template-card" data-template="infra" data-builtin-id="infra">
+          <div class="template-preview template-preview--cards">
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+          </div>
+          <span class="template-name">Systems</span>
+          <span class="template-desc">Infrastructure links panel</span>
+        </div>
+        <div class="template-card" data-template="social" data-builtin-id="social">
+          <div class="template-preview template-preview--split">
+            <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
+            <div class="tp-col"><div class="tp-dot"></div><div class="tp-line"></div></div>
+          </div>
+          <span class="template-name">Social</span>
+          <span class="template-desc">Social media scheduler</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    // Modal controller — outside all stacking contexts
+    (function() {
+      var modal = document.getElementById('template-modal');
+      var btn = document.getElementById('add-page-btn');
+      var closeBtn = document.getElementById('template-modal-close');
+      function showModal() {
+        var n = document.getElementById('new-page-name');
+        if (n) n.value = '';
+        modal.classList.remove('hidden');
+        document.querySelectorAll('.template-card').forEach(function(c) { c.classList.remove('selected'); });
+      }
+      function hideModal() {
+        modal.classList.add('hidden');
+      }
+      if (btn) btn.addEventListener('click', showModal);
+      if (closeBtn) closeBtn.addEventListener('click', hideModal);
+      if (modal) modal.addEventListener('click', function(e) { if (e.target === modal) hideModal(); });
+    })();
+  </script>
 </body>
 </html>

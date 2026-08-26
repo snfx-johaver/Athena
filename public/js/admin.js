@@ -631,8 +631,15 @@
 
   // ---- CONTENT EDITOR ----
 
+  const quillAvailable = typeof Quill !== 'undefined';
+  if (!quillAvailable) {
+    console.warn('[Admin] Quill editor not available. Rich text editing disabled.');
+  }
+
+  let SizeStyle, quillToolbar, fontList;
+  if (quillAvailable) {
   // Register pixel-based font sizes instead of Quill's default small/normal/large/huge
-  const SizeStyle = Quill.import('attributors/style/size');
+  SizeStyle = Quill.import('attributors/style/size');
   SizeStyle.whitelist = [
     '10px', '12px', '14px', '16px', '18px', '20px', '24px', '28px',
     '32px', '36px', '42px', '48px', '56px', '64px', '72px', '84px', '96px',
@@ -641,7 +648,7 @@
 
   // Register font families via style attributor (renders as inline font-family)
   const FontStyle = Quill.import('attributors/style/font');
-  const fontList = [
+  fontList = [
     'Arial', 'Georgia', 'Helvetica', 'Times New Roman', 'Courier New', 'Verdana',
     'Inter', 'Roboto', 'Open Sans', 'Montserrat', 'Poppins', 'Lato',
     'Space Grotesk', 'Playfair Display', 'DM Sans', 'JetBrains Mono',
@@ -697,8 +704,10 @@
       },
     },
   };
+  } // end if (quillAvailable)
 
   function createQuillEditor(selector, content, opts = {}) {
+    if (!quillAvailable) return { root: { innerHTML: content || '' }, getContents: () => ({ ops: [] }), getModule: () => null, on: () => {}, format: () => {}, setContents: () => {} };
     let modules;
     if (opts.toolbarSelector) {
       // Use a shared external toolbar
@@ -721,10 +730,28 @@
           btn.innerHTML = '<svg viewBox="0 0 18 18"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6c63ff"/><stop offset="100%" stop-color="#00d4aa"/></linearGradient></defs><text x="2" y="14" font-size="14" font-weight="bold" fill="url(#gg)">G</text></svg>';
           btn.title = 'Gradient text';
         }
+        labelToolbarControls(toolbar.container);
       }
     }
     editor.root.innerHTML = content || '';
     return editor;
+  }
+
+  // Quill builds its toolbar dynamically with unlabelled <select>/<button>
+  // elements, which trip accessibility audits. Give each one a name.
+  let toolbarLabelSeq = 0;
+  function labelToolbarControls(container) {
+    if (!container) return;
+    container.querySelectorAll('select,button,input').forEach(el => {
+      const format = (Array.from(el.classList).find(c => c.startsWith('ql-')) || 'ql-control').slice(3);
+      const name = format.replace(/[-_]/g, ' ').replace(/\b\w/g, s => s.toUpperCase());
+      if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', name);
+      if (!el.getAttribute('title')) el.setAttribute('title', name);
+      if (el.tagName === 'SELECT' || el.tagName === 'INPUT') {
+        if (!el.id) el.id = 'ql-' + format + '-' + (++toolbarLabelSeq);
+        if (!el.name) el.name = el.id;
+      }
+    });
   }
 
   // Create a section with one shared toolbar and multiple editors
@@ -1093,12 +1120,12 @@
 
   // Toggle section visibility from inline content-block switch
   window.toggleSectionVisibility = function(id, visible) {
-    // Sync page manager checkbox
-    const row = document.querySelector(`.page-row[data-page-id="${id}"]`);
-    if (row) {
-      const cb = row.querySelector('input[type="checkbox"]');
-      if (cb) cb.checked = visible;
-      const pages = getPageData();
+    // Update page manager data directly
+    const rows = document.querySelectorAll('.page-row[data-page-id]');
+    let pages = getPageData();
+    const idx = pages.findIndex(p => p.id === id);
+    if (idx !== -1) {
+      pages[idx].visible = visible;
       renderPageManager(pages);
     }
     // Dim the content block when hidden
@@ -1123,21 +1150,7 @@
   };
 
   // ---- TEMPLATE MODAL ----
-  document.getElementById('add-page-btn').addEventListener('click', () => {
-    document.getElementById('new-page-name').value = '';
-    document.getElementById('template-modal').classList.remove('hidden');
-    document.querySelectorAll('.template-card').forEach(c => c.classList.remove('selected'));
-  });
-
-  document.getElementById('template-modal-close').addEventListener('click', () => {
-    document.getElementById('template-modal').classList.add('hidden');
-  });
-
-  document.getElementById('template-modal').addEventListener('click', (e) => {
-    if (e.target.id === 'template-modal') {
-      document.getElementById('template-modal').classList.add('hidden');
-    }
-  });
+  // Modal open/close handled by inline onclick in HTML
 
   document.querySelectorAll('.template-card').forEach(card => {
     card.addEventListener('click', () => {
