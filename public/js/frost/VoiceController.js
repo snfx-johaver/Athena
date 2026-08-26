@@ -406,12 +406,20 @@ export class VoiceController {
           return;
         }
 
+        // Skip recordings shorter than 500ms — too short for real speech
+        if (Date.now() - recordingStartTime < 500) {
+          console.log('[Frost] Recording too short, skipping');
+          this.resumeListening();
+          return;
+        }
+
         const audioBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
         const wavBlob = await this._convertToWav(audioBlob);
         await this._transcribeAudio(wavBlob);
       };
 
       mediaRecorder.start();
+      const recordingStartTime = Date.now();
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       let lastSoundTime = Date.now();
@@ -426,9 +434,9 @@ export class VoiceController {
           if (amplitude > maxAmplitude) maxAmplitude = amplitude;
         }
 
-        if (maxAmplitude > 10) lastSoundTime = Date.now();
+        if (maxAmplitude > 25) lastSoundTime = Date.now();
 
-        if (Date.now() - lastSoundTime > 4000) {
+        if (Date.now() - lastSoundTime > 2000) {
           this._stopRecorder();
           return;
         }
@@ -467,6 +475,13 @@ export class VoiceController {
 
   async _transcribeAudio(audioBlob) {
     try {
+      // Skip tiny audio blobs — not enough data for real speech
+      if (audioBlob.size < 5000) {
+        console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping');
+        this.resumeListening();
+        return;
+      }
+
       this._setState('isProcessing', true);
 
       const base64 = await this._blobToBase64(audioBlob);
@@ -488,6 +503,16 @@ export class VoiceController {
 
       if (!text || text === '[BLANK_AUDIO]') {
         this.onTranscript('');
+        return;
+      }
+
+      // Filter known Whisper hallucinations on near-silent audio
+      const hallucinations = ['thank you', 'thanks for watching', 'bye', 'you', 'the end', 'thanks', 'thank you.', 'thanks.', 'bye.', 'you.'];
+      if (hallucinations.includes(text.toLowerCase())) {
+        console.log('[Frost] Filtered hallucination:', text);
+        this.onTranscript('');
+        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
+        else this.resumeListening();
         return;
       }
 
@@ -599,6 +624,7 @@ export class VoiceController {
       if (this.wakeWordDetector) this.wakeWordDetector.pause();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', text.slice(0, 80) + (text.length > 80 ? '...' : ''));
+      console.log('[Frost] TTS config:', { endpoint: this.config.TTS_ENDPOINT, model: this.config.TTS_MODEL, voice: this.config.VOICE_ID });
 
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
         method: 'POST',
@@ -623,6 +649,7 @@ export class VoiceController {
       }
 
       const audioBlob = await res.blob();
+      console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
       this.currentAudio = audio;
