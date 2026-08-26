@@ -3,6 +3,22 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.3.2](https://github.com/snfx-johaver/snfx-online/compare/v4.3.1...v4.3.2) (2026-08-26)
+
+
+### Fixed
+
+* **admin:** repair add page modal, toggle rendering, and form accessibility ([558bd95](https://github.com/snfx-johaver/snfx-online/commit/558bd957d146325095159c36fb0cf26a6a079931))
+* **frost:** stop double TTS playback during voice conversations ([6cc176a](https://github.com/snfx-johaver/snfx-online/commit/6cc176a18c42c425ae21ddfbde6fda27118b27db))
+* **social:** let REDIS_HOST and REDIS_PORT override saved settings ([f76e81f](https://github.com/snfx-johaver/snfx-online/commit/f76e81f71afbc0770af15acc22812a7959ff2e7a))
+* **web:** correct xbox social icon and resolve it by url ([62129b2](https://github.com/snfx-johaver/snfx-online/commit/62129b2b36e4298e35f3c8c4312253078d6354e9))
+
+
+### Maintenance
+
+* **content:** update contact email and social links ([ffd3b2a](https://github.com/snfx-johaver/snfx-online/commit/ffd3b2acad9c08516b345babdfa8e31e93f0c2b8))
+* make husky prepare script tolerate a missing husky binary ([0792af0](https://github.com/snfx-johaver/snfx-online/commit/0792af00c697098105be001eca1b6671cbd899e5))
+
 ## [4.3.1](https://github.com/snfx-johaver/snfx-online/compare/v4.3.0...v4.3.1) (2026-08-26)
 
 
