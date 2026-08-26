@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.3.3](https://github.com/snfx-johaver/snfx-online/compare/v4.3.2...v4.3.3) (2026-08-26)
+
+
+### Fixed
+
+* **admin:** bind template card clicks via delegation so pages can be created ([c9247a0](https://github.com/snfx-johaver/snfx-online/commit/c9247a000defd63bba0e35f5eb3d41b62bdf4bf7))
+
 ## [4.3.2](https://github.com/snfx-johaver/snfx-online/compare/v4.3.1...v4.3.2) (2026-08-26)
 
 
