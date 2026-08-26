@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.3.0](https://github.com/snfx-johaver/snfx-online/compare/v4.2.0...v4.3.0) (2026-08-26)
+
+
+### Added
+
+* continuous conversation mode on mic button ([b09ebbf](https://github.com/snfx-johaver/snfx-online/commit/b09ebbf5c5b09d61850afafcb3633a07836cab26))
+
+
+### Fixed
+
+* tts playback, whisper hallucinations, chat panel width ([e723a69](https://github.com/snfx-johaver/snfx-online/commit/e723a69b2efe65c08e606a98114b5d6998ee98a4))
+
 ## [4.2.0](https://github.com/snfx-johaver/snfx-online/compare/v4.1.0...v4.2.0) (2026-08-25)
 
 
