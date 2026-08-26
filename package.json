@@ -21,7 +21,7 @@
     "release:major": "commit-and-tag-version --release-as major",
     "release:patch": "commit-and-tag-version --release-as patch",
     "release:dry": "commit-and-tag-version --dry-run",
-    "prepare": "husky"
+    "prepare": "node -e \"const fs=require('fs');const path=require('path');const husky=path.join('node_modules','.bin',process.platform==='win32'?'husky.cmd':'husky');if(fs.existsSync(husky))require('child_process').execFileSync(husky,{stdio:'inherit'});\""
   },
   "keywords": [],
   "author": "",
