@@ -2820,7 +2820,7 @@ body.cursor-hover .cursor-ring {
   flex-direction: column;
   align-items: center;
   min-height: 0;
-  max-width: 600px;
+  max-width: 720px;
   width: 100%;
   padding: 0 24px;
   opacity: 0;
@@ -2849,8 +2849,8 @@ body.cursor-hover .cursor-ring {
   flex-direction: column;
   gap: 10px;
   scroll-behavior: smooth;
-  -webkit-mask-image: linear-gradient(transparent, black 10%, black 90%, transparent);
-  mask-image: linear-gradient(transparent, black 10%, black 90%, transparent);
+  -webkit-mask-image: linear-gradient(transparent, black 10%, black 100%);
+  mask-image: linear-gradient(transparent, black 10%, black 100%);
 }
 .frost-messages::-webkit-scrollbar { width: 3px; }
 .frost-messages::-webkit-scrollbar-track { background: transparent; }
@@ -2929,7 +2929,7 @@ body.cursor-hover .cursor-ring {
 .frost-panel-bottom {
   flex-shrink: 0;
   width: 100%;
-  max-width: 560px;
+  max-width: 680px;
   padding: 12px 24px 32px;
   display: flex;
   flex-direction: column;

@@ -399,9 +399,16 @@ export class VoiceController {
       };
 
       mediaRecorder.onstop = async () => {
+        const recordingDuration = Date.now() - (this._recordingStartTime || 0);
         this._cleanupRecording();
 
         if (chunks.length === 0) {
+          this.resumeListening();
+          return;
+        }
+
+        if (recordingDuration < 500) {
+          console.log('[Frost] Recording too short (' + recordingDuration + 'ms), skipping transcription');
           this.resumeListening();
           return;
         }
@@ -412,6 +419,7 @@ export class VoiceController {
       };
 
       mediaRecorder.start();
+      this._recordingStartTime = Date.now();
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       let lastSoundTime = Date.now();
@@ -426,9 +434,9 @@ export class VoiceController {
           if (amplitude > maxAmplitude) maxAmplitude = amplitude;
         }
 
-        if (maxAmplitude > 10) lastSoundTime = Date.now();
+        if (maxAmplitude > 25) lastSoundTime = Date.now();
 
-        if (Date.now() - lastSoundTime > 4000) {
+        if (Date.now() - lastSoundTime > 2000) {
           this._stopRecorder();
           return;
         }
@@ -466,6 +474,12 @@ export class VoiceController {
   }
 
   async _transcribeAudio(audioBlob) {
+    if (audioBlob.size < 5000) {
+      console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping transcription');
+      this.resumeListening();
+      return;
+    }
+
     try {
       this._setState('isProcessing', true);
 
@@ -488,6 +502,15 @@ export class VoiceController {
 
       if (!text || text === '[BLANK_AUDIO]') {
         this.onTranscript('');
+        return;
+      }
+
+      const hallucinations = ['thank you', 'thanks for watching', 'bye', 'you', 'the end', 'thanks'];
+      if (hallucinations.some(h => text.toLowerCase() === h || text.toLowerCase() === h + '.')) {
+        console.log('[Frost] Filtered hallucination:', text);
+        this.onTranscript('');
+        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
+        else this.resumeListening();
         return;
       }
 
@@ -599,6 +622,7 @@ export class VoiceController {
       if (this.wakeWordDetector) this.wakeWordDetector.pause();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', text.slice(0, 80) + (text.length > 80 ? '...' : ''));
+      console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
 
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
         method: 'POST',
@@ -622,7 +646,11 @@ export class VoiceController {
         throw new Error('TTS returned non-audio response');
       }
 
+      const contentType = res.headers.get('content-type') || '';
+      console.log('[Frost] TTS response:', res.status, 'content-type:', contentType);
+
       const audioBlob = await res.blob();
+      console.log('[Frost] TTS blob size:', audioBlob.size, 'bytes');
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
       this.currentAudio = audio;
@@ -652,8 +680,13 @@ export class VoiceController {
 
       await new Promise((resolve, reject) => {
         audio.onended = resolve;
-        audio.onerror = reject;
-        audio.play().catch(reject);
+        audio.onerror = (e) => { console.error('[Frost] Audio element error:', e); reject(e); };
+        audio.play().then(() => {
+          console.log('[Frost] TTS audio.play() started successfully');
+        }).catch((err) => {
+          console.error('[Frost] TTS audio.play() blocked:', err.message);
+          reject(err);
+        });
       });
 
       if (analyserInterval) clearInterval(analyserInterval);
