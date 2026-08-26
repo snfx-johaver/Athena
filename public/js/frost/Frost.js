@@ -184,11 +184,31 @@ async function setupVoice() {
     },
   });
 
-  // When panel mic is clicked, mark as voice-triggered so TTS plays the response
+  // When panel mic is clicked, start continuous conversation mode
   if (micBtn) {
-    micBtn.addEventListener('click', () => {
+    micBtn.addEventListener('click', (e) => {
+      e.stopImmediatePropagation(); // Prevent app.js mic handler from firing
       voiceTriggered = true;
-    });
+
+      if (voiceController.conversationActive) {
+        // Stop conversation
+        voiceController.conversationActive = false;
+        voiceController.stopRecording();
+        voiceController.resumeListening();
+        if (statusEl) statusEl.textContent = 'Online';
+        const micIcon = micBtn.querySelector('.frost-mic-icon');
+        if (micIcon) micIcon.textContent = '🎙️';
+        micBtn.classList.remove('active');
+      } else {
+        // Start continuous conversation
+        voiceController.conversationActive = true;
+        if (statusEl) statusEl.textContent = '🎙️ Listening...';
+        micBtn.classList.add('active');
+        const micIcon = micBtn.querySelector('.frost-mic-icon');
+        if (micIcon) micIcon.textContent = '⏹️';
+        voiceController.startRecording();
+      }
+    }, true); // useCapture to fire before app.js handler
   }
 
   // When the chat panel closes, end conversation but keep wake word alive

@@ -478,7 +478,8 @@ export class VoiceController {
       // Skip tiny audio blobs — not enough data for real speech
       if (audioBlob.size < 5000) {
         console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping');
-        this.resumeListening();
+        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
+        else this.resumeListening();
         return;
       }
 
@@ -503,6 +504,8 @@ export class VoiceController {
 
       if (!text || text === '[BLANK_AUDIO]') {
         this.onTranscript('');
+        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
+        else this.resumeListening();
         return;
       }
 
