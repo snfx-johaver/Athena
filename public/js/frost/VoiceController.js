@@ -23,6 +23,7 @@ export class VoiceController {
     this.mediaStream = null;
     this.mediaRecorder = null;
     this.audioContext = null;
+    this.ttsAudioContext = null; // Persistent AudioContext for TTS playback
     this.currentAudio = null;
     this.silenceTimer = null;
     this.maxTimer = null;
@@ -510,8 +511,9 @@ export class VoiceController {
       }
 
       // Filter known Whisper hallucinations on near-silent audio
-      const hallucinations = ['thank you', 'thanks for watching', 'bye', 'you', 'the end', 'thanks', 'thank you.', 'thanks.', 'bye.', 'you.'];
-      if (hallucinations.includes(text.toLowerCase())) {
+      const normalized = text.toLowerCase().replace(/[.!?,;:'"]/g, '').trim();
+      const hallucinations = ['thank you', 'thanks for watching', 'thank you for watching', 'bye', 'you', 'the end', 'thanks', 'yeah', 'okay', 'hmm', 'uh', 'um'];
+      if (hallucinations.includes(normalized) || normalized.length < 3) {
         console.log('[Frost] Filtered hallucination:', text);
         this.onTranscript('');
         if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
@@ -659,8 +661,11 @@ export class VoiceController {
 
       let analyserInterval = null;
       try {
-        const actx = new (window.AudioContext || window.webkitAudioContext)();
-        // Must resume — AudioContext starts suspended when not in a direct user gesture
+        // Reuse persistent AudioContext (created on user gesture) to avoid autoplay blocks
+        if (!this.ttsAudioContext || this.ttsAudioContext.state === 'closed') {
+          this.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        const actx = this.ttsAudioContext;
         if (actx.state === 'suspended') await actx.resume();
         const source = actx.createMediaElementSource(audio);
         const analyser = actx.createAnalyser();
@@ -682,8 +687,15 @@ export class VoiceController {
 
       await new Promise((resolve, reject) => {
         audio.onended = resolve;
-        audio.onerror = reject;
-        audio.play().catch(reject);
+        audio.onerror = (e) => reject(new Error('Audio playback error: ' + (e.message || 'unknown')));
+        audio.play().catch((playErr) => {
+          console.warn('[Frost] audio.play() blocked:', playErr.message);
+          // Autoplay blocked — try resuming AudioContext and retrying
+          const tryResume = this.ttsAudioContext
+            ? this.ttsAudioContext.resume().then(() => audio.play())
+            : audio.play();
+          tryResume.catch(reject);
+        });
       });
 
       if (analyserInterval) clearInterval(analyserInterval);

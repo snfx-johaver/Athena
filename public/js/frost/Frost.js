@@ -202,6 +202,13 @@ async function setupVoice() {
       } else {
         // Start continuous conversation
         voiceController.conversationActive = true;
+        // Pre-create AudioContext during user gesture to avoid autoplay blocks
+        if (!voiceController.ttsAudioContext || voiceController.ttsAudioContext.state === 'closed') {
+          voiceController.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (voiceController.ttsAudioContext.state === 'suspended') {
+          voiceController.ttsAudioContext.resume();
+        }
         if (statusEl) statusEl.textContent = '🎙️ Listening...';
         micBtn.classList.add('active');
         const micIcon = micBtn.querySelector('.frost-mic-icon');
