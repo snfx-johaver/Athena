@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.3.1](https://github.com/snfx-johaver/snfx-online/compare/v4.3.0...v4.3.1) (2026-08-26)
+
+
+### Fixed
+
+* tts autoplay and hallucination filter improvements ([95185fb](https://github.com/snfx-johaver/snfx-online/commit/95185fb71c2f9de214122357dabd26de4088ab54))
+
 ## [4.3.0](https://github.com/snfx-johaver/snfx-online/compare/v4.2.0...v4.3.0) (2026-08-26)
 
 
