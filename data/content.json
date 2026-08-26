@@ -1,6 +1,6 @@
 {
   "hero": {
-    "mainTitle": "<p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\">SNFX</span></strong></p><p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\"><span class=\"ql-cursor\">﻿﻿﻿﻿﻿﻿﻿﻿﻿</span></span></strong></p>",
+    "mainTitle": "<p><strong style=\"font-size: 72px;\"><span class=\"text-gradient\">SNFX</span></strong></p>",
     "title": "<p><span style=\"font-size: 24px;\">JORIS HAVERKORT</span></p>",
     "subtitle": "<p>Strategy • AI Transformation • Innovation</p>"
   },
@@ -44,19 +44,19 @@
       "template": "contact",
       "title": "<p>Get in Touch</p>",
       "body": "",
-      "email": "hello@snfx.studio",
+      "email": "askmefirstbeforeIgive@snfx.nl",
       "socials": [
         {
           "name": "LinkedIn",
           "url": "https://www.linkedin.com/in/jorishaverkort/"
         },
         {
-          "name": "Twitter",
-          "url": "#"
+          "name": "GitHub",
+          "url": "https://github.com/snfx-johaver"
         },
         {
-          "name": "GitHub",
-          "url": "#"
+          "name": "Xbox",
+          "url": "https://www.xbox.com/play/user/SNFX4594"
         }
       ]
     },
