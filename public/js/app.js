@@ -2064,6 +2064,12 @@
       } catch {}
     }
 
+    // --- SECURITY: The social scheduler lives in its own closure further down
+    // this file and cannot see csrfToken. Expose a reader (never a setter) so it
+    // sends the token on unsafe /social requests, which the server now requires.
+    // initAuth stays the single owner of the token's lifecycle. ---
+    window.snfxCsrfToken = function () { return csrfToken; };
+
     async function refreshAuthState() {
       try {
         const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
@@ -2800,6 +2806,15 @@
     var editingPostId = null;
     var editingPostStatus = null;
 
+    // --- SECURITY: /social rejects unsafe methods without a CSRF token. Build
+    // the headers here rather than inline so a new request cannot omit it. ---
+    function socialHeaders() {
+      var h = { 'Content-Type': 'application/json' };
+      var token = window.snfxCsrfToken ? window.snfxCsrfToken() : '';
+      if (token) h['X-CSRF-Token'] = token;
+      return h;
+    }
+
     function initSocialEditor() {
       var editorEl = document.getElementById('socialPostEditor');
       if (!editorEl) return;
@@ -3163,7 +3178,7 @@
       reader.onload = function(e) {
         fetch('/social/api/upload', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: socialHeaders(),
           body: JSON.stringify({ image: e.target.result, filename: file.name }),
         }).then(function(r) { return r.json(); }).then(function(data) {
           if (data.url) {
@@ -3217,12 +3232,12 @@
       var request = editingPostId
         ? fetch('/social/api/posts/' + encodeURIComponent(editingPostId), {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: socialHeaders(),
             body: JSON.stringify(payload),
           })
         : fetch('/social/api/posts', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: socialHeaders(),
             body: JSON.stringify(payload),
           });
 
@@ -3231,7 +3246,7 @@
         return r.json();
       }).then(function(post) {
         if (!scheduledAt && post.id && platforms.length > 0) {
-          return fetch('/social/api/posts/' + post.id + '/publish-now', { method: 'POST', headers: { 'Content-Type': 'application/json' } }).then(function(r) {
+          return fetch('/social/api/posts/' + post.id + '/publish-now', { method: 'POST', headers: socialHeaders() }).then(function(r) {
             if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Publish failed'); });
             return r.json();
           });
@@ -3263,7 +3278,7 @@
       statusEl.textContent = 'Retrying...';
       fetch('/social/api/posts/' + encodeURIComponent(editingPostId) + '/retry', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: socialHeaders(),
       }).then(function(r) {
         if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Retry failed'); });
         statusEl.textContent = '✓ Retry queued';
@@ -3283,7 +3298,7 @@
       statusEl.textContent = 'Deleting...';
       fetch('/social/api/posts/' + encodeURIComponent(editingPostId), {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
+        headers: socialHeaders(),
       }).then(function(r) {
         if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Delete failed'); });
         statusEl.textContent = '✓ Deleted';

@@ -6,6 +6,26 @@
   // Base path for API calls (routed through /tubeqr/)
   const API_BASE = '/tubeqr';
 
+  // --- SECURITY: /tubeqr rejects unsafe methods without a CSRF token.
+  // This script runs in two places: embedded in the main page (where app.js
+  // owns the token and keeps it fresh across login/session regeneration) and on
+  // the standalone /apps/tubeqr/ page (where app.js is absent). Prefer the live
+  // token when it exists, otherwise fetch our own. Not cached: a stale token
+  // after a re-login would fail the request, and these are user-initiated
+  // actions where one small round trip costs nothing. ---
+  async function jsonHeaders() {
+    let token = window.snfxCsrfToken ? window.snfxCsrfToken() : '';
+    if (!token) {
+      try {
+        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
+        token = (await r.json()).token || '';
+      } catch { token = ''; }
+    }
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['X-CSRF-Token'] = token;
+    return headers;
+  }
+
   // ─── Tab Navigation ───────────────────────────────────────────────────────────
   document.querySelectorAll('.tubeqr-tab').forEach(tab => {
     tab.addEventListener('click', () => {
@@ -44,7 +64,7 @@
     try {
       const res = await fetch(`${API_BASE}/api/video/info`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await jsonHeaders(),
         body: JSON.stringify({ url }),
       });
 
@@ -102,7 +122,7 @@
       const videoTitle = document.getElementById('video-title')?.textContent || '';
       const startRes = await fetch(`${API_BASE}/api/video/download/start`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await jsonHeaders(),
         body: JSON.stringify({ url, quality, type: selectedType, title: videoTitle }),
       });
       const startData = await startRes.json();
@@ -188,7 +208,7 @@
     try {
       const res = await fetch(`${API_BASE}/api/qr/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await jsonHeaders(),
         body: JSON.stringify({
           text,
           options: {
