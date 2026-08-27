@@ -152,6 +152,45 @@ async function csrfEnforcement() {
   ok(wrongType.status !== 200, 'mutation with a non-JSON content-type is refused', 'Content-Type: enforced on all API mutations');
 }
 
+// --- The /social and /tubeqr sub-routers mount route trees defined in other
+// files, so their CSRF coverage comes from a single mount-level guard rather
+// than a per-route call. Prove the guard does both halves of its job: it must
+// refuse unsafe methods, and it must leave safe methods alone — a guard that
+// also blocked GETs would take every read in those UIs down with it. ---
+async function subRouterCsrf(admin) {
+  section('\u{1F6E1}\uFE0F  Sub-router CSRF (/social, /tubeqr)');
+
+  const anon = await raw('POST', '/social/api/posts', { body: { content: 'audit probe' } });
+  ok(!String(anon.status).startsWith('2'), 'anonymous POST /social/api/posts is refused', 'CSRF Protection');
+
+  if (!admin || !admin.cookie) {
+    skip('authenticated sub-router CSRF checks', 'no ADMIN_USER/ADMIN_PASS');
+    return;
+  }
+
+  // The regression that matters: a real logged-in session is exactly what a
+  // CSRF attack rides on, so it must still be refused without a token.
+  const social = await raw('POST', '/social/api/posts', {
+    cookie: admin.cookie, body: { content: 'audit probe' },
+  });
+  ok(social.status === 403, 'authenticated POST /social without a CSRF token is 403', 'CSRF Protection');
+
+  const tube = await raw('POST', '/tubeqr/api/qr/generate', {
+    cookie: admin.cookie, body: { text: 'audit probe' },
+  });
+  ok(tube.status === 403, 'authenticated POST /tubeqr without a CSRF token is 403', 'CSRF Protection');
+
+  const read = await raw('GET', '/social/api/status', { cookie: admin.cookie });
+  ok(read.status === 200, 'authenticated GET /social/api/status still succeeds', 'CSRF: safe methods exempt');
+
+  // QR generation is pure computation with no stored side effect, which makes it
+  // the one write-path probe safe to fire at production.
+  const allowed = await raw('POST', '/tubeqr/api/qr/generate', {
+    cookie: admin.cookie, csrf: admin.csrf, body: { text: 'audit probe' },
+  });
+  ok(allowed.status === 200, 'authenticated POST /tubeqr with a valid CSRF token succeeds', 'CSRF Protection');
+}
+
 async function privateDataExposure() {
   section('\u{1F576}\uFE0F  Private data exposure (anonymous)');
 
@@ -423,7 +462,7 @@ async function main() {
   try { admin = await sessionFixation(); }
   catch (err) { failed++; console.error(`  \u2717 sessionFixation threw: ${err.message}`); }
 
-  for (const step of [uploadHardening, ingestHardening]) {
+  for (const step of [uploadHardening, ingestHardening, subRouterCsrf]) {
     try { await step(admin); }
     catch (err) { failed++; console.error(`  \u2717 ${step.name} threw: ${err.message}`); }
   }

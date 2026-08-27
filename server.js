@@ -520,8 +520,27 @@ function requireAuth(req, res, next) {
   next();
 }
 
+// --- SECURITY: Methods that cannot change state, so they carry no CSRF risk.
+// Keeping them exempt is what lets the OAuth start/callback GETs survive the
+// mount-level guard below. ---
+const CSRF_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+// --- SECURITY: verifyCsrf is applied per-route across /api/admin/*, but the
+// /social and /tubeqr sub-routers mount whole route trees in another file. A
+// per-route rule there is one a future route will forget, so guard the mount:
+// every unsafe method must present the token, no matter which route it lands on.
+// The session cookie is sameSite:'lax' (see SESSION_COOKIE_OPTIONS), which
+// already withholds it from cross-site POSTs — this closes the rest of the gap
+// that comment at the cookie declaration promises is covered by CSRF tokens. ---
+function verifyCsrfUnsafe(req, res, next) {
+  if (CSRF_SAFE_METHODS.has(req.method)) return next();
+  return verifyCsrf(req, res, next);
+}
+
 function verifyCsrf(req, res, next) {
-  const token = req.headers['x-csrf-token'] || req.body._csrf;
+  // req.body is undefined when no body parser matched — a DELETE carries no
+  // body, and the mount-level guard now puts those through here.
+  const token = req.headers['x-csrf-token'] || (req.body && req.body._csrf);
   // --- SECURITY: Use timing-safe comparison to prevent timing attacks ---
   if (!token || !req.session.csrfToken) {
     return res.status(403).json({ error: 'Invalid CSRF token' });
@@ -1576,7 +1595,7 @@ app.get('/myspace/:path', (req, res) => {
 });
 
 // ---- TUBEQR API ----
-app.use('/tubeqr', requireAuth, tubeqrRouter);
+app.use('/tubeqr', requireAuth, verifyCsrfUnsafe, tubeqrRouter);
 
 // ---- INTEGRATIONS CONFIG ----
 // GET integrations (masked secrets)
@@ -2235,7 +2254,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 });
 
 // ---- SOCIAL MODULE ----
-app.use('/social', social.router);
+// The router applies its own session check; the CSRF guard sits in front so an
+// unsafe request is rejected before it reaches any handler.
+app.use('/social', verifyCsrfUnsafe, social.router);
 
 // ---- HEALTH CHECK (for Docker/orchestration probes) ----
 app.get('/api/health', (req, res) => {
