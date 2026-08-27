@@ -626,7 +626,17 @@
   // by this site and comes from /api/frost/boards. Only the board bodies are
   // pushed in from outside. The section is authOnly, so this only ever runs for
   // an authenticated visitor — the endpoint enforces that independently.
-  let frostState = { loaded: false, activeTab: 'overview', data: null };
+  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+
+  // A board whose agent_key the server could not resolve would otherwise render
+  // nowhere at all, so it falls back to Overview rather than vanishing.
+  function frostTabOf(board) {
+    return board.agent_key || 'overview';
+  }
+
+  function frostBoardsFor(key, data) {
+    return (data.boards || []).filter(b => frostTabOf(b) === key);
+  }
 
   function frostTimeAgo(value) {
     if (!value) return '';
@@ -642,16 +652,39 @@
     return new Date(value).toLocaleDateString();
   }
 
-  function frostBoardCard(board) {
-    const when = frostTimeAgo(board.published_at || board.updated_at);
-    const badge = board.visibility === 'public'
+  function frostBadge(board) {
+    return board.visibility === 'public'
       ? '<span class="fcc-badge fcc-badge--public">Public</span>'
       : '<span class="fcc-badge fcc-badge--private">Private</span>';
+  }
+
+  // Compact card for the index — summary only, never the body. This is what
+  // keeps an agent tab an overview instead of one enormous scroll.
+  function frostIndexCard(board) {
+    const when = frostTimeAgo(board.published_at || board.updated_at);
+    const title = board.title || board.slug;
+    return '<button class="fcc-card' + (board.pinned ? ' is-pinned' : '') + '"' +
+      ' data-fcc-board="' + escapeHtml(board.slug) + '"' +
+      ' data-fcc-search="' + escapeHtml((title + ' ' + (board.summary || '') + ' ' + (board.category || '')).toLowerCase()) + '">' +
+      '<span class="fcc-card-head">' +
+        (board.pinned ? '<span class="fcc-pin" title="Pinned">\u2605</span>' : '') +
+        '<span class="fcc-card-title">' + escapeHtml(title) + '</span>' +
+      '</span>' +
+      (board.summary ? '<span class="fcc-card-summary">' + escapeHtml(board.summary) + '</span>' : '') +
+      '<span class="fcc-card-meta">' + frostBadge(board) +
+        (when ? '<span class="fcc-card-time">' + escapeHtml(when) + '</span>' : '') +
+      '</span>' +
+    '</button>';
+  }
+
+  // Full board, used by the detail view.
+  function frostBoardCard(board) {
+    const when = frostTimeAgo(board.published_at || board.updated_at);
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
         '<h3 class="fcc-board-title">' + escapeHtml(board.title || board.slug) + '</h3>' +
-        '<div class="fcc-board-meta">' + badge +
+        '<div class="fcc-board-meta">' + frostBadge(board) +
           (when ? '<span class="fcc-board-time">' + escapeHtml(when) + '</span>' : '') +
         '</div>' +
       '</header>' +
@@ -660,13 +693,94 @@
     '</article>';
   }
 
+  // Group an agent's boards under their producer-supplied category headings.
+  // Uncategorised boards lead, so the common case stays a plain list.
+  function frostGroupByCategory(boards) {
+    const groups = [];
+    const index = new Map();
+    boards.forEach(b => {
+      const cat = (b.category || '').trim();
+      if (!index.has(cat)) {
+        const group = { category: cat, boards: [] };
+        index.set(cat, group);
+        groups.push(group);
+      }
+      index.get(cat).boards.push(b);
+    });
+    return groups.sort((a, b) => (a.category ? 1 : 0) - (b.category ? 1 : 0));
+  }
+
+  function frostRenderIndex(key, data) {
+    const boards = frostBoardsFor(key, data);
+    const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+
+    if (!boards.length) {
+      return '<div class="fcc-empty">' +
+        '<h3>' + escapeHtml(tab.name) + '</h3>' +
+        '<p>No boards published here yet.</p>' +
+        (data.ingestConfigured
+          ? '<p class="fcc-empty-hint">Waiting on the next push from Frost.</p>'
+          : '<p class="fcc-empty-hint">Ingest is not configured — set FROST_INGEST_TOKEN to enable pushes.</p>') +
+      '</div>';
+    }
+
+    const groups = frostGroupByCategory(boards).map(g =>
+      '<section class="fcc-group">' +
+        (g.category ? '<h4 class="fcc-group-title">' + escapeHtml(g.category) + '</h4>' : '') +
+        '<div class="fcc-cards">' + g.boards.map(frostIndexCard).join('') + '</div>' +
+      '</section>'
+    ).join('');
+
+    // A filter only earns its place once the list is long enough to need one.
+    const filter = boards.length > 6
+      ? '<input type="search" class="fcc-filter" placeholder="Filter ' +
+          escapeHtml(tab.name) + ' boards\u2026" aria-label="Filter boards" />'
+      : '';
+
+    return '<div class="fcc-index">' +
+      '<header class="fcc-index-head">' +
+        '<div>' +
+          '<h3 class="fcc-index-title">' + escapeHtml(tab.name) + '</h3>' +
+          (tab.tagline ? '<p class="fcc-index-tagline">' + escapeHtml(tab.tagline) + '</p>' : '') +
+        '</div>' +
+        '<span class="fcc-index-count">' + boards.length + ' board' + (boards.length === 1 ? '' : 's') + '</span>' +
+      '</header>' +
+      filter +
+      groups +
+      '<p class="fcc-no-match" hidden>Nothing matches that filter.</p>' +
+    '</div>';
+  }
+
+  function frostRenderDetail(key, data, slug) {
+    const boards = frostBoardsFor(key, data);
+    const board = boards.find(b => b.slug === slug);
+    const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+    if (!board) return frostRenderIndex(key, data);
+
+    const pos = boards.indexOf(board);
+    const prev = boards[pos - 1];
+    const next = boards[pos + 1];
+
+    return '<div class="fcc-detail">' +
+      '<button class="fcc-back" data-fcc-back="1">\u2190 All ' + escapeHtml(tab.name) + ' boards</button>' +
+      (board.category ? '<p class="fcc-detail-cat">' + escapeHtml(board.category) + '</p>' : '') +
+      frostBoardCard(board) +
+      '<nav class="fcc-pager">' +
+        (prev ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(prev.slug) + '">\u2190 ' +
+          escapeHtml(prev.title || prev.slug) + '</button>' : '<span></span>') +
+        (next ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(next.slug) + '">' +
+          escapeHtml(next.title || next.slug) + ' \u2192</button>' : '<span></span>') +
+      '</nav>' +
+    '</div>';
+  }
+
   function frostRenderOverview(data) {
     const boards = data.boards || [];
     const agents = (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
     const counts = {};
-    boards.forEach(b => { if (b.agent_key) counts[b.agent_key] = (counts[b.agent_key] || 0) + 1; });
+    boards.forEach(b => { const k = frostTabOf(b); counts[k] = (counts[k] || 0) + 1; });
 
-    const overviewBoards = boards.filter(b => b.agent_key === 'overview');
+    const overviewBoards = frostBoardsFor('overview', data);
     const latest = boards.slice().sort((a, b) =>
       new Date(b.published_at || b.updated_at || 0) - new Date(a.published_at || a.updated_at || 0));
 
@@ -696,15 +810,22 @@
           '</span><span class="fcc-stat-label">Last push</span></div>' +
       '</div>';
 
-    return stats +
-      overviewBoards.map(frostBoardCard).join('') +
+    // Overview's own boards are listed, not inlined, for the same reason the
+    // agent tabs are: the section only gets one viewport.
+    const own = overviewBoards.length
+      ? '<section class="fcc-group"><h4 class="fcc-group-title">Briefings</h4>' +
+          '<div class="fcc-cards">' + overviewBoards.map(frostIndexCard).join('') + '</div></section>'
+      : '';
+
+    return stats + own +
       '<div class="fcc-agent-grid">' + tiles + '</div>' +
       (latest.length
         ? '<h3 class="fcc-subhead">Recent activity</h3><ul class="fcc-recent">' +
             latest.slice(0, 8).map(b =>
-              '<li><button class="fcc-recent-item" data-fcc-tab="' + escapeHtml(b.agent_key || 'overview') + '">' +
+              '<li><button class="fcc-recent-item" data-fcc-tab="' + escapeHtml(frostTabOf(b)) + '"' +
+                ' data-fcc-open="' + escapeHtml(b.slug) + '">' +
                 '<span class="fcc-recent-title">' + escapeHtml(b.title || b.slug) + '</span>' +
-                '<span class="fcc-recent-agent">' + escapeHtml((b.agent_key || '').toUpperCase()) + '</span>' +
+                '<span class="fcc-recent-agent">' + escapeHtml(frostTabOf(b).toUpperCase()) + '</span>' +
                 '<span class="fcc-recent-time">' + escapeHtml(frostTimeAgo(b.published_at || b.updated_at)) + '</span>' +
               '</button></li>').join('') +
           '</ul>'
@@ -712,27 +833,40 @@
   }
 
   function frostRenderPanel(key, data) {
-    if (key === 'overview') return frostRenderOverview(data);
-    const boards = (data.boards || []).filter(b => b.agent_key === key);
-    const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
-    if (!boards.length) {
-      return '<div class="fcc-empty">' +
-        '<h3>' + escapeHtml(tab.name) + '</h3>' +
-        '<p>No boards published here yet.</p>' +
-        (data.ingestConfigured
-          ? '<p class="fcc-empty-hint">Waiting on the next push from Frost.</p>'
-          : '<p class="fcc-empty-hint">Ingest is not configured — set FROST_INGEST_TOKEN to enable pushes.</p>') +
-      '</div>';
-    }
-    return boards.map(frostBoardCard).join('');
+    if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
+    if (frostState.activeBoard) return frostRenderDetail(key, data, frostState.activeBoard);
+    return frostRenderIndex(key, data);
   }
 
-  function frostSetTab(key) {
+  // Client-side filtering hides nodes rather than re-rendering, so the input
+  // keeps focus and the caret while typing.
+  function frostWireFilter(panel) {
+    const input = panel.querySelector('.fcc-filter');
+    if (!input) return;
+    const empty = panel.querySelector('.fcc-no-match');
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      let visible = 0;
+      panel.querySelectorAll('.fcc-card').forEach(card => {
+        const hit = !q || (card.dataset.fccSearch || '').includes(q);
+        card.hidden = !hit;
+        if (hit) visible++;
+      });
+      // Collapse a group heading whose cards have all been filtered away.
+      panel.querySelectorAll('.fcc-group').forEach(group => {
+        group.hidden = !group.querySelector('.fcc-card:not([hidden])');
+      });
+      if (empty) empty.hidden = visible > 0;
+    });
+  }
+
+  function frostSetTab(key, boardSlug) {
     const root = document.querySelector('.fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
     if (!tabs.some(t => t.key === key)) key = 'overview';
     frostState.activeTab = key;
+    frostState.activeBoard = boardSlug || null;
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = btn.dataset.fccTab === key;
@@ -744,6 +878,8 @@
       const tab = tabs.find(t => t.key === key);
       panel.style.setProperty('--fcc-accent', (tab && tab.accent_color) || '#6c63ff');
       panel.innerHTML = frostRenderPanel(key, frostState.data);
+      panel.scrollTop = 0;
+      frostWireFilter(panel);
     }
     if (window.ScrollTrigger) window.ScrollTrigger.refresh();
   }
@@ -775,13 +911,20 @@
       const btn = e.target.closest('.fcc-tab');
       if (btn) frostSetTab(btn.dataset.fccTab);
     });
-    // Tiles and recent-activity rows jump to their tab.
+
     container.addEventListener('click', e => {
+      // Open a board from its index card or from the detail pager.
+      const card = e.target.closest('[data-fcc-board]');
+      if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
+      // Back to the current tab's index.
+      if (e.target.closest('[data-fcc-back]')) { frostSetTab(frostState.activeTab, null); return; }
+      // Tiles and recent-activity rows jump to their tab, optionally straight
+      // to a specific board.
       const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
-      if (jump) frostSetTab(jump.dataset.fccTab);
+      if (jump) frostSetTab(jump.dataset.fccTab, jump.dataset.fccOpen || null);
     });
 
-    frostSetTab(frostState.activeTab);
+    frostSetTab(frostState.activeTab, frostState.activeBoard);
   }
 
   async function loadFrostCommand(force) {
@@ -806,7 +949,7 @@
 
   // On logout the section may survive in the DOM, so wipe the rendered boards.
   function resetFrostCommand() {
-    frostState = { loaded: false, activeTab: 'overview', data: null };
+    frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;

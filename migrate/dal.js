@@ -309,12 +309,15 @@ const frost = {
   async listBoards({ visibility, agentKey, limit = 200 } = {}) {
     const params = [];
     let query = `SELECT id, slug, agent_key, title, summary, body_html, visibility,
-                        source_path, checksum, published_at, updated_at, metadata
+                        source_path, checksum, published_at, updated_at, metadata,
+                        category, pinned, sort_order
                  FROM frost_boards WHERE 1=1`;
     let idx = 1;
     if (visibility) { query += ` AND visibility = $${idx++}`; params.push(visibility); }
     if (agentKey) { query += ` AND agent_key = $${idx++}`; params.push(agentKey); }
-    query += ` ORDER BY published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
+    // Pinned first, then the producer's explicit order, then newest.
+    query += ` ORDER BY pinned DESC, sort_order ASC,
+                        published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
     params.push(Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500));
     const { rows } = await getPool().query(query, params);
     return rows;
@@ -331,8 +334,9 @@ const frost = {
     const { rows } = await getPool().query(
       `INSERT INTO frost_boards
          (slug, agent_key, title, summary, body_md, body_html, visibility,
-          source_path, checksum, published_at, updated_at, metadata)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11)
+          source_path, checksum, published_at, updated_at, metadata,
+          category, pinned, sort_order)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14)
        ON CONFLICT (slug) DO UPDATE SET
          agent_key    = EXCLUDED.agent_key,
          title        = EXCLUDED.title,
@@ -344,7 +348,10 @@ const frost = {
          checksum     = EXCLUDED.checksum,
          published_at = EXCLUDED.published_at,
          updated_at   = NOW(),
-         metadata     = EXCLUDED.metadata
+         metadata     = EXCLUDED.metadata,
+         category     = EXCLUDED.category,
+         pinned       = EXCLUDED.pinned,
+         sort_order   = EXCLUDED.sort_order
        RETURNING id, slug, agent_key, visibility, published_at, updated_at,
                  (xmax = 0) AS inserted`,
       [
@@ -352,6 +359,7 @@ const frost = {
         board.bodyMd || '', board.bodyHtml || '', board.visibility || 'private',
         board.sourcePath || '', board.checksum || '',
         board.publishedAt || new Date(), JSON.stringify(board.metadata || {}),
+        board.category || '', board.pinned === true, board.sortOrder || 0,
       ]
     );
     return rows[0];

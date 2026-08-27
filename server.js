@@ -541,6 +541,13 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     if (json.length <= 8192) metadata = raw.metadata;
   }
 
+  // Organisation hints. The producer groups and orders its own boards within a
+  // tab; it still does not get to define the tabs themselves.
+  const category = String(raw.category || raw.group || '').trim().slice(0, 80);
+  const pinned = raw.pinned === true;
+  const rawOrder = parseInt(raw.sort_order != null ? raw.sort_order : raw.sortOrder, 10);
+  const sortOrder = Number.isFinite(rawOrder) ? Math.min(Math.max(rawOrder, -9999), 9999) : 0;
+
   return {
     board: {
       slug,
@@ -555,6 +562,9 @@ function normaliseFrostBoard(raw, knownTabKeys) {
       checksum: String(raw.checksum || '').replace(/[^a-f0-9]/gi, '').slice(0, 64),
       publishedAt,
       metadata,
+      category,
+      pinned,
+      sortOrder,
     },
   };
 }

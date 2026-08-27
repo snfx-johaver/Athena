@@ -146,10 +146,19 @@ CREATE TABLE IF NOT EXISTS frost_boards (
   metadata     JSONB DEFAULT '{}'
 );
 
+-- Board organisation. Added after the initial ship, so these are ALTERs rather
+-- than columns in the CREATE above — an existing deployment must pick them up.
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS category   VARCHAR(80) DEFAULT '';
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS pinned     BOOLEAN DEFAULT FALSE;
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;
+
 -- agent_key doubles as the tab key so static tabs (overview, mcp, governance,
 -- council-map) can own boards too. Deliberately no FK for that reason.
 CREATE INDEX IF NOT EXISTS idx_frost_boards_agent ON frost_boards(agent_key, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_frost_boards_visibility ON frost_boards(visibility);
+-- The cockpit lists a single agent's boards in pinned/sort/date order.
+CREATE INDEX IF NOT EXISTS idx_frost_boards_order
+  ON frost_boards(agent_key, pinned DESC, sort_order ASC, published_at DESC);
 
 -- Council seed. Order mirrors the local cockpit tab strip.
 INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order) VALUES
