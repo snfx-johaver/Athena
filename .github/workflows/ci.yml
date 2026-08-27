@@ -36,6 +36,12 @@ jobs:
 
       - run: npm ci
 
+      - name: Markdown denial-of-service regression
+        run: npm run test:dos
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run migrations
         env:
           PG_HOST: localhost

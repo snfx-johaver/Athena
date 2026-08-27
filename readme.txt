@@ -334,12 +334,20 @@ AUTHENTICATION & SESSIONS
 INPUT VALIDATION
 -----------------
 - Helmet CSP:       Script/style/img/connect source whitelists
+                    (script-src still carries 'unsafe-inline'/'unsafe-eval' for
+                     the Three.js shader pipeline and the Quill editor, so CSP
+                     is not an XSS backstop here — see SECURITY.md)
 - CSRF Protection:  Crypto-random tokens, timing-safe comparison
 - Content-Type:     Enforced on all API mutations
 - Body limits:      5MB JSON, 1MB URL-encoded, 100KB blog content
 - Path traversal:   Basename extraction + startsWith guard
 - URL validation:   Protocol + hostname whitelist (LinkedIn, YouTube)
 - File uploads:     Extension whitelist, MIME match, magic byte check, 5MB max
+                    (no SVG: an uploaded SVG is a document context and would
+                     execute inline script in this origin. Uploads are served
+                     with a sandbox CSP.)
+- Log fields:       IP values validated to address shape before storage, and
+                    escaped again on render in the admin panel
 
 RATE LIMITING
 --------------
@@ -347,6 +355,16 @@ RATE LIMITING
 - WebSocket AI:     120 msg/min per IP, 5 concurrent connections max
 - WebSocket Social: 60 msg/min per user, auto-disconnect on breach
 - Stale cleanup:    Rate limit entries garbage-collected every 5 minutes
+- Client identity:  Derived through the trust-proxy chain, never from the raw
+                    first X-Forwarded-For entry (which a caller controls and
+                    could use to mint a fresh identity per request)
+
+WEBSOCKET AUTHENTICATION
+-------------------------
+- Realtime AI:      Signed session cookie parsed and req.session.authenticated
+                    required. A missing Origin is rejected, not skipped.
+- Secrets:          The upstream LocalAI key is attached server-side only and is
+                    never reachable by an unauthenticated caller.
 
 INFRASTRUCTURE
 --------------

@@ -139,12 +139,22 @@ const users = {
     // Create default admin if no users exist
     const { rows } = await getPool().query('SELECT COUNT(*) as count FROM admin_users');
     if (parseInt(rows[0].count) === 0) {
-      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD || 'ChangeMe!2024';
-      if (!process.env.INITIAL_ADMIN_PASSWORD) {
-        console.warn('⚠️  INITIAL_ADMIN_PASSWORD not set — using temporary default. Change immediately!');
+      // --- SECURITY: Fail closed. This previously fell back to a password
+      // literal committed to this repository, so a fresh database silently
+      // seeded a publicly-known admin credential and booted normally, with only
+      // a warning on stdout that nobody reads. Refusing to start is the correct
+      // outcome: it affects a first install only, and the alternative is an
+      // internet-facing admin account whose password is on GitHub. ---
+      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD;
+      if (!defaultPw) {
+        throw new Error(
+          'INITIAL_ADMIN_PASSWORD must be set to seed the first admin account. ' +
+          'Set it in .env, start once, then change the password in the admin panel.'
+        );
       }
-      await users.createUser('homeadmin', defaultPw, 'admin');
-      console.log('[DAL] Default admin user created');
+      const username = process.env.INITIAL_ADMIN_USERNAME || 'homeadmin';
+      await users.createUser(username, defaultPw, 'admin');
+      console.log(`[DAL] Default admin user created: ${username}`);
     }
   },
 

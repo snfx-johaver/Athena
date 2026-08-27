@@ -323,13 +323,73 @@ async function securityTxtAndDocs() {
 
 // ---------------------------------------------------------------------------
 
+async function websocketAuth() {
+  section('\u{1F50C} WebSocket upgrade');
+  const wsBase = BASE.replace(/^http/, 'ws');
+
+  // A raw upgrade request. A browser always sends Origin; a script does not,
+  // which is precisely the client this proxy must refuse, because it holds our
+  // upstream LocalAI key.
+  async function upgrade(headers) {
+    const res = await fetch(`${BASE}/api/ai/realtime?model=gpt-realtime`, {
+      headers: Object.assign({
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': Buffer.from('0123456789abcdef').toString('base64'),
+      }, headers),
+      redirect: 'manual',
+    }).catch((err) => ({ status: 0, err }));
+    return res.status;
+  }
+
+  const noOrigin = await upgrade({ Cookie: '__snfx_sid=anything-at-all' });
+  ok(noOrigin !== 101,
+    `upgrade with a forged cookie and no Origin is refused (got ${noOrigin})`,
+    'Realtime proxy must verify the session, not a cookie substring');
+
+  const badOrigin = await upgrade({ Origin: 'https://evil.example', Cookie: '__snfx_sid=anything-at-all' });
+  ok(badOrigin !== 101,
+    `upgrade from a foreign Origin is refused (got ${badOrigin})`,
+    'WebSocket origin validation');
+}
+
+async function uploadHardening(admin) {
+  section('\u{1F4E4} Upload hardening');
+  if (!admin) { skip('upload type enforcement', 'ADMIN_USER/ADMIN_PASS not set'); return; }
+
+  // An SVG is a document when navigated to, so inline script inside it runs in
+  // this origin. It must not be accepted at all.
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64');
+  const svgRes = await raw('POST', '/api/admin/upload', {
+    cookie: admin.cookie, csrf: admin.csrf,
+    body: { filename: 'probe.svg', data: `data:image/svg+xml;base64,${svg}` },
+  });
+  ok(svgRes.status === 400, `an SVG upload is refused (got ${svgRes.status})`, 'File uploads: extension whitelist');
+
+  // A PNG extension over non-PNG bytes must fail the magic-byte check, and a
+  // buffer shorter than the signature must not skip validation.
+  const fakePng = Buffer.from('<html><script>alert(1)</script></html>').toString('base64');
+  const fakeRes = await raw('POST', '/api/admin/upload', {
+    cookie: admin.cookie, csrf: admin.csrf,
+    body: { filename: 'probe.png', data: `data:image/png;base64,${fakePng}` },
+  });
+  ok(fakeRes.status === 400, `HTML bytes under a .png name are refused (got ${fakeRes.status})`, 'File uploads: magic byte check');
+
+  const tinyRes = await raw('POST', '/api/admin/upload', {
+    cookie: admin.cookie, csrf: admin.csrf,
+    body: { filename: 'tiny.png', data: `data:image/png;base64,${Buffer.from('ab').toString('base64')}` },
+  });
+  ok(tinyRes.status === 400, `a buffer shorter than its signature is refused (got ${tinyRes.status})`, 'File uploads: magic byte check');
+}
+
 async function main() {
   console.log(`\nSNFX security contract audit \u2014 ${BASE}`);
   console.log('Contract source: readme.txt \u2192 SECURITY MEASURES\n' + '\u2500'.repeat(64));
 
   const steps = [
     networkAndTransport, authAndSessions, csrfEnforcement,
-    privateDataExposure, frostEndpoints, pathTraversal,
+    privateDataExposure, frostEndpoints, websocketAuth, pathTraversal,
     bodyLimits, securityTxtAndDocs,
   ];
 
@@ -344,8 +404,10 @@ async function main() {
   try { admin = await sessionFixation(); }
   catch (err) { failed++; console.error(`  \u2717 sessionFixation threw: ${err.message}`); }
 
-  try { await ingestHardening(admin); }
-  catch (err) { failed++; console.error(`  \u2717 ingestHardening threw: ${err.message}`); }
+  for (const step of [uploadHardening, ingestHardening]) {
+    try { await step(admin); }
+    catch (err) { failed++; console.error(`  \u2717 ${step.name} threw: ${err.message}`); }
+  }
 
   try { await rateLimiting(); }
   catch (err) { failed++; console.error(`  \u2717 rateLimiting threw: ${err.message}`); }

@@ -96,6 +96,10 @@ const ALLOWED_HOSTS = ['www.youtube.com', 'youtube.com', 'youtu.be', 'm.youtube.
 function isYouTubeURL(url) {
   try {
     const parsed = new URL(url);
+    // --- SECURITY: Check the protocol too. Hostname alone accepts
+    // javascript://www.youtube.com/%0aalert(1), file://www.youtube.com/etc/passwd
+    // and gopher://www.youtube.com/, all of which reach yt-dlp. ---
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
     return ALLOWED_HOSTS.includes(parsed.hostname);
   } catch { return false; }
 }

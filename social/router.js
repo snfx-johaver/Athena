@@ -158,10 +158,13 @@ function mapBlogPostRow(row) {
 }
 
 function serializeError(err) {
+  // --- SECURITY: No stack trace here. This object is persisted into
+  // post.metadata.lastError and returned to the client by
+  // GET /api/posts/:id/error, so a stack would hand over absolute filesystem
+  // paths and the internal module layout. Stacks belong in the server log. ---
   return {
     message: err.message || 'Unknown error',
     name: err.name || 'Error',
-    stack: err.stack || '',
     cause: err.cause ? String(err.cause.message || err.cause) : '',
     at: new Date().toISOString(),
   };

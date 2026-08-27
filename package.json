@@ -11,6 +11,7 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:security": "node tests/security-check.js",
     "test:site": "node tests/site-test.js",
+    "test:dos": "node tests/frost-markdown-dos.js",
     "migrate:dry-run": "node migrate/run.js --dry-run",
     "migrate:run": "node migrate/run.js",
     "migrate:verify": "node migrate/run.js --verify",

@@ -3415,10 +3415,10 @@
         });
         return `<tr>
           <td>${time}</td>
-          <td><span class="log-level log-level--${entry.level}">${entry.level}</span></td>
-          <td><span class="log-cat">${entry.category}</span></td>
-          <td class="log-msg" title="${(entry.message || '').replace(/"/g, '&quot;')}">${escapeHtml((entry.message || '').slice(0, 200))}</td>
-          <td>${entry.ip || '—'}</td>
+          <td><span class="log-level log-level--${escapeHtml(entry.level)}">${escapeHtml(entry.level)}</span></td>
+          <td><span class="log-cat">${escapeHtml(entry.category)}</span></td>
+          <td class="log-msg" title="${escapeHtml(entry.message || '')}">${escapeHtml((entry.message || '').slice(0, 200))}</td>
+          <td>${escapeHtml(entry.ip || '—')}</td>
         </tr>`;
       }).join('');
     } catch (e) {
@@ -3501,13 +3501,13 @@
           month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
         });
         const details = entry.details ? escapeHtml(JSON.stringify(entry.details)).slice(0, 200) : '—';
-        const actionLabel = (entry.action || '').replace(/_/g, ' ');
+        const actionLabel = escapeHtml((entry.action || '').replace(/_/g, ' '));
         return `<tr>
           <td>${time}</td>
           <td>${escapeHtml(entry.username || '—')}</td>
           <td><span class="log-cat">${actionLabel}</span></td>
           <td class="log-msg" title="${details}">${details}</td>
-          <td>${entry.ip || '—'}</td>
+          <td>${escapeHtml(entry.ip || '—')}</td>
           <td><button class="btn btn-danger btn-sm audit-delete-btn" data-audit-id="${entry.id}">Delete</button></td>
         </tr>`;
       }).join('');

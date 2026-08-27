@@ -59,12 +59,28 @@ reason.
 | Frost | read endpoint requires a session, ingest requires the bearer token, admin stats not anonymous |
 | Ingest hardening | default-deny visibility, `<script>` stripped, `javascript:` URLs stripped, inline handlers stripped, legitimate images survive |
 | Path traversal | encoded and unencoded escapes cannot reach `server.js` or `.env` |
+| WebSocket | a forged cookie with no `Origin` cannot upgrade; a foreign `Origin` cannot upgrade |
+| Uploads | SVG refused outright, HTML bytes under a `.png` name refused, undersized buffers refused |
 | Body limits | a 6MB body is refused |
 | Rate limiting | repeated failed logins reach `429` |
 
 ---
 
-## 2. Functional regression suite
+## 2. Denial-of-service regression suite
+
+```powershell
+node tests/frost-markdown-dos.js
+```
+
+No server required. Guards the Markdown renderer against the payload classes
+that previously hung the event loop or backtracked quadratically — a single
+4-byte board body was once enough to take the whole site down, because
+`render()` runs inline on the request thread. Run this after any change to
+`lib/frostMarkdown.js`.
+
+---
+
+## 3. Functional regression suite
 
 ```powershell
 node tests/site-test.js
@@ -77,7 +93,7 @@ Requires a server on `localhost:3000` plus `ADMIN_USER` / `ADMIN_PASS`.
 
 ---
 
-## 3. Manual checks that cannot be automated
+## 4. Manual checks that cannot be automated
 
 These need a browser and a human.
 
@@ -95,7 +111,7 @@ These need a browser and a human.
 
 ---
 
-## 4. Dependency and container posture
+## 5. Dependency and container posture
 
 ```powershell
 npm audit --omit=dev
@@ -112,7 +128,7 @@ docker compose config | grep -A3 'user:\|security_opt:'
 
 ---
 
-## 5. When you change a security control
+## 6. When you change a security control
 
 1. Update the control in code.
 2. Update the matching line in `readme.txt` → SECURITY MEASURES.
@@ -123,7 +139,7 @@ All four, every time. The audit is only worth having while it reflects reality.
 
 ---
 
-## 6. Deliberate deviations
+## 7. Deliberate deviations
 
 Recorded so nobody "fixes" them back into a bug:
 

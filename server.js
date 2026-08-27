@@ -373,6 +373,28 @@ function ensureSessionState(req) {
   }
 }
 
+// --- SECURITY: WebSocket upgrades arrive as raw http.IncomingMessage objects,
+// so req.ip does not exist and there is no trust-proxy handling applied. Taking
+// the first X-Forwarded-For entry is wrong: a client controls that value and can
+// mint a fresh identity per request, defeating any per-IP limit keyed on it.
+// Express with `trust proxy: N` walks N hops in from the right of
+// [socket, ...reversed XFF]; mirror that so both paths agree on identity. ---
+function getTrustedClientIp(req) {
+  const trust = app.get('trust proxy');
+  const hops = Number.isInteger(trust) ? trust : (trust === true ? Infinity : 0);
+  const socketAddr = (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (!hops) return socketAddr;
+
+  const forwarded = String(req.headers['x-forwarded-for'] || '')
+    .split(',').map(s => s.trim()).filter(Boolean);
+  if (!forwarded.length) return socketAddr;
+
+  // addrs[0] is the immediate peer; each further entry is one hop further out.
+  const addrs = [socketAddr, ...forwarded.slice().reverse()];
+  const idx = Math.min(hops, addrs.length - 1);
+  return addrs[idx] || socketAddr;
+}
+
 // --- SECURITY: Prevent browser from caching API responses (stale auth state) ---
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -393,14 +415,28 @@ app.use(express.static(path.join(__dirname, 'public'), {
   redirect: false,
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
+    const isUpload = filePath.includes(`${path.sep}uploads${path.sep}`);
+    // --- SECURITY: An uploaded SVG navigated to directly is a document, and
+    // inline <script> inside it runs in this origin. nosniff does not stop that.
+    // Uploads are untrusted, so serve them as opaque bytes and force a download
+    // rather than a render. SVGs elsewhere under public/ are our own assets and
+    // still render normally. ---
+    if (isUpload && filePath.endsWith('.svg')) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      return;
+    }
     if (filePath.endsWith('.svg')) {
       res.setHeader('Content-Type', 'image/svg+xml');
       res.setHeader('X-Content-Type-Options', 'nosniff');
     }
     // Prevent uploads from being treated as HTML
-    if (filePath.includes('uploads')) {
+    if (isUpload) {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     }
   },
 }));
@@ -1167,8 +1203,13 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   }
 
   // Validate file extension
+  // --- SECURITY: .svg is deliberately absent. An SVG served as image/svg+xml
+  // and navigated to directly is a document context, so inline <script> inside
+  // it executes in this origin — nosniff does not prevent that, and uploads are
+  // cached immutable for 7d, making such a payload durable. There is no use
+  // case here that a PNG does not cover. ---
   const ext = path.extname(filename).toLowerCase();
-  const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.mp4', '.webm', '.ogg', '.mov'];
+  const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.mp4', '.webm', '.ogg', '.mov'];
   if (!allowed.includes(ext)) {
     return res.status(400).json({ error: 'File type not allowed' });
   }
@@ -1184,7 +1225,7 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   const mimeAllowed = {
     '.jpg': ['image/jpeg'], '.jpeg': ['image/jpeg'],
     '.png': ['image/png'], '.gif': ['image/gif'],
-    '.webp': ['image/webp'], '.svg': ['image/svg+xml'],
+    '.webp': ['image/webp'],
     '.mp4': ['video/mp4'], '.webm': ['video/webm'],
     '.ogg': ['video/ogg', 'audio/ogg'], '.mov': ['video/quicktime'],
   };
@@ -1194,25 +1235,36 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
 
   const buffer = Buffer.from(matches[2], 'base64');
 
-  // --- SECURITY: Validate magic bytes for common image formats ---
+  // --- SECURITY: Validate magic bytes. Every allowed extension must have a
+  // signature and every signature must actually be checked. Previously the
+  // video types had no entry, so `if (expectedMagic && ...)` skipped validation
+  // silently, and a buffer shorter than its own signature also skipped it —
+  // both let arbitrary bytes through under a trusted extension. Unknown
+  // extensions and undersized buffers now fail closed. ---
   const magicBytes = {
-    '.jpg': [0xFF, 0xD8, 0xFF],
-    '.jpeg': [0xFF, 0xD8, 0xFF],
-    '.png': [0x89, 0x50, 0x4E, 0x47],
-    '.gif': [0x47, 0x49, 0x46],
-    '.webp': null, // RIFF header checked separately
+    '.jpg': [[0xFF, 0xD8, 0xFF]],
+    '.jpeg': [[0xFF, 0xD8, 0xFF]],
+    '.png': [[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]],
+    '.gif': [[0x47, 0x49, 0x46, 0x38]],
+    '.webp': [[0x52, 0x49, 0x46, 0x46]],           // RIFF, WEBP confirmed below
+    '.mp4': [[0x66, 0x74, 0x79, 0x70]],            // 'ftyp' at offset 4
+    '.mov': [[0x66, 0x74, 0x79, 0x70]],            // 'ftyp' at offset 4
+    '.webm': [[0x1A, 0x45, 0xDF, 0xA3]],           // EBML
+    '.ogg': [[0x4F, 0x67, 0x67, 0x53]],            // 'OggS'
   };
-  const expectedMagic = magicBytes[ext];
-  if (expectedMagic && buffer.length >= expectedMagic.length) {
-    const matches = expectedMagic.every((b, i) => buffer[i] === b);
-    if (!matches) {
-      return res.status(400).json({ error: 'File content does not match expected format' });
-    }
+  const offset = (ext === '.mp4' || ext === '.mov') ? 4 : 0;
+  const signatures = magicBytes[ext];
+  if (!signatures) {
+    return res.status(400).json({ error: 'File type not allowed' });
   }
-  if (ext === '.webp' && buffer.length >= 12) {
-    if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') {
-      return res.status(400).json({ error: 'File content does not match expected format' });
-    }
+  const signatureOk = signatures.some(sig =>
+    buffer.length >= offset + sig.length && sig.every((b, i) => buffer[offset + i] === b)
+  );
+  if (!signatureOk) {
+    return res.status(400).json({ error: 'File content does not match expected format' });
+  }
+  if (ext === '.webp' && (buffer.length < 12 || buffer.toString('ascii', 8, 12) !== 'WEBP')) {
+    return res.status(400).json({ error: 'File content does not match expected format' });
   }
 
   // --- SECURITY: Reduced file size limit to 5MB ---
@@ -2235,33 +2287,49 @@ initData().then(async () => {
       return;
     }
 
-    // --- SECURITY: Validate WebSocket origin ---
+    // --- SECURITY: Validate WebSocket origin. An absent Origin must fail, not
+    // skip the check: browsers always send one, so a request without it is a
+    // non-browser client (wscat, a script) and is exactly what we mean to
+    // exclude from a proxy that holds our upstream API key. ---
     const origin = req.headers.origin || '';
     const allowedOrigins = (process.env.ALLOWED_ORIGINS || `http://localhost:${PORT}`).split(',');
-    if (origin && !allowedOrigins.some(o => origin.startsWith(o.trim()))) {
+    if (!origin || !allowedOrigins.some(o => origin.startsWith(o.trim()))) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
     }
 
-    // Auth check: require session cookie
-    const cookieHeader = req.headers.cookie || '';
-    if (!cookieHeader.includes('__snfx_sid')) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    // --- SECURITY: The client IP must come from Express, which applies the
+    // configured trust-proxy setting. Reading X-Forwarded-For directly lets a
+    // caller forge a fresh identity per request and bypass both limits below. ---
+    const clientIp = getTrustedClientIp(req);
 
-    // --- WS connection limit per IP ---
-    const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
-    const currentConns = wsConnectionCounts.get(clientIp) || 0;
-    if (currentConns >= WS_MAX_CONNECTIONS) {
-      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    wsConnectionCounts.set(clientIp, currentConns + 1);
+    // --- SECURITY: Verify the session properly. This used to test whether the
+    // Cookie header merely contained the string '__snfx_sid', which any value
+    // satisfies — it authenticated nobody. Parse the signed cookie and require
+    // an authenticated session, matching social/ws.js. ---
+    sessionParser(req, {}, () => {
+      if (!req.session || !req.session.authenticated) {
+        logger.security('warn', 'Rejected unauthenticated realtime WebSocket upgrade', { ip: clientIp, origin }, clientIp);
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
+      // --- WS connection limit per IP ---
+      const currentConns = wsConnectionCounts.get(clientIp) || 0;
+      if (currentConns >= WS_MAX_CONNECTIONS) {
+        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wsConnectionCounts.set(clientIp, currentConns + 1);
+
+      openRealtimeProxy(req, socket, head, url, clientIp);
+    });
+  });
+
+  function openRealtimeProxy(req, socket, head, url, clientIp) {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
       const model = url.searchParams.get('model') || 'gpt-realtime';
       const wsBase = getLocalAIBase().replace(/^http/, 'ws');
@@ -2304,7 +2372,7 @@ initData().then(async () => {
         if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, 'Upstream error');
       });
     });
-  });
+  }
 
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
