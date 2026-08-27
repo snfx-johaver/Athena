@@ -400,6 +400,7 @@ export class VoiceController {
       };
 
       mediaRecorder.onstop = async () => {
+        const recordingDuration = Date.now() - (this._recordingStartTime || 0);
         this._cleanupRecording();
 
         if (chunks.length === 0) {
@@ -475,6 +476,12 @@ export class VoiceController {
   }
 
   async _transcribeAudio(audioBlob) {
+    if (audioBlob.size < 5000) {
+      console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping transcription');
+      this.resumeListening();
+      return;
+    }
+
     try {
       // Skip tiny audio blobs — not enough data for real speech
       if (audioBlob.size < 5000) {
@@ -514,6 +521,15 @@ export class VoiceController {
       const normalized = text.toLowerCase().replace(/[.!?,;:'"]/g, '').trim();
       const hallucinations = ['thank you', 'thanks for watching', 'thank you for watching', 'bye', 'you', 'the end', 'thanks', 'yeah', 'okay', 'hmm', 'uh', 'um'];
       if (hallucinations.includes(normalized) || normalized.length < 3) {
+        console.log('[Frost] Filtered hallucination:', text);
+        this.onTranscript('');
+        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
+        else this.resumeListening();
+        return;
+      }
+
+      const hallucinations = ['thank you', 'thanks for watching', 'bye', 'you', 'the end', 'thanks'];
+      if (hallucinations.some(h => text.toLowerCase() === h || text.toLowerCase() === h + '.')) {
         console.log('[Frost] Filtered hallucination:', text);
         this.onTranscript('');
         if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
@@ -633,6 +649,7 @@ export class VoiceController {
       if (this.wakeWordDetector) this.wakeWordDetector.pause();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', text.slice(0, 80) + (text.length > 80 ? '...' : ''));
+      console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
 
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
         method: 'POST',
@@ -655,6 +672,9 @@ export class VoiceController {
       if (!contentType.includes('audio')) {
         throw new Error('TTS returned non-audio response');
       }
+
+      const contentType = res.headers.get('content-type') || '';
+      console.log('[Frost] TTS response:', res.status, 'content-type:', contentType);
 
       const audioBlob = await res.blob();
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
@@ -691,12 +711,6 @@ export class VoiceController {
       await new Promise((resolve, reject) => {
         audio.onended = () => {
           if (revealTimer) clearInterval(revealTimer);
-          // Flush any remaining text
-          if (syncText) {
-            const words = syncText.split(/(\s+)/);
-            // Emit any unshown remainder at once
-            // (onResponse was called word-by-word, so remaining is handled)
-          }
           resolve();
         };
         audio.onerror = (e) => {
