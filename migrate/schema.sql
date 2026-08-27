@@ -152,6 +152,12 @@ ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS category   VARCHAR(80) DEFAULT
 ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS pinned     BOOLEAN DEFAULT FALSE;
 ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;
 
+-- At-a-glance synopsis shown on the index card, so a tab answers "what do I need
+-- to know" without opening anything. Validated server-side into a fixed shape
+-- ({status, headline, items}) rather than stored as free-form producer JSON —
+-- metadata already exists for that and is never rendered.
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS synopsis   JSONB DEFAULT '{}'::jsonb;
+
 -- agent_key doubles as the tab key so static tabs (overview, mcp, governance,
 -- council-map) can own boards too. Deliberately no FK for that reason.
 CREATE INDEX IF NOT EXISTS idx_frost_boards_agent ON frost_boards(agent_key, published_at DESC);

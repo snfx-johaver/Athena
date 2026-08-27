@@ -559,6 +559,7 @@ app.get('/api/content', (req, res) => {
 // ---- FROST COMMAND CENTER API ----
 // Structure lives here; only board CONTENT is pushed in from outside.
 const frostMarkdown = require('./lib/frostMarkdown');
+const frostSynopsis = require('./lib/frostSynopsis');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -647,6 +648,13 @@ function normaliseFrostBoard(raw, knownTabKeys) {
   const rawOrder = parseInt(raw.sort_order != null ? raw.sort_order : raw.sortOrder, 10);
   const sortOrder = Number.isFinite(rawOrder) ? Math.min(Math.max(rawOrder, -9999), 9999) : 0;
 
+  // Fall back to counting the body's own list items so a board that predates the
+  // synopsis contract still says something useful on its card. Derivation never
+  // invents a status — see deriveSynopsis().
+  const synopsis = frostSynopsis.normaliseSynopsis(raw.synopsis)
+    || frostMarkdown.deriveSynopsis(bodyMd)
+    || {};
+
   return {
     board: {
       slug,
@@ -664,6 +672,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
       category,
       pinned,
       sortOrder,
+      synopsis,
     },
   };
 }

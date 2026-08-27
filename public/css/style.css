@@ -5180,6 +5180,127 @@ body.blog-reader-open .blog-card {
 }
 .fcc-card-time { font-size: 0.68rem; color: var(--muted); }
 
+/* ---- SYNOPSIS ----
+   The at-a-glance block on a card: a status dot, one headline fact, and up to
+   three bullet titles. Deliberately tighter than body copy — it is a signal,
+   not reading material. */
+.fcc-syn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fcc-syn.is-derived { opacity: 0.78; }
+.fcc-syn-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fcc-syn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--fcc-status, var(--muted));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fcc-status, var(--muted)) 22%, transparent);
+}
+.fcc-syn-dot.is-green  { --fcc-status: #26de81; }
+.fcc-syn-dot.is-amber  { --fcc-status: #ff9f43; }
+.fcc-syn-dot.is-red    { --fcc-status: #ff4757; }
+.fcc-syn-dot.is-blue   { --fcc-status: #4a9eff; }
+.fcc-syn-dot.is-grey   { --fcc-status: #7a7a8c; }
+/* A red board must read as urgent at a glance, so it pulses rather than
+   relying on colour alone — colour is also unreliable for some readers. */
+.fcc-syn-dot.is-red { animation: fcc-pulse 2s ease-in-out infinite; }
+@keyframes fcc-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, #ff4757 22%, transparent); }
+  50%      { box-shadow: 0 0 0 6px color-mix(in srgb, #ff4757 8%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fcc-syn-dot.is-red { animation: none; }
+}
+.fcc-syn-headline {
+  font-family: var(--font);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fcc-syn-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fcc-syn-items li {
+  position: relative;
+  padding-left: 10px;
+  font-family: var(--font-body);
+  font-size: 0.73rem;
+  line-height: 1.4;
+  color: var(--muted);
+  /* Titles vary wildly in length; one line each keeps every card the same
+     shape, which is what makes a grid of them scannable. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fcc-syn-items li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--fcc-accent, var(--accent));
+  opacity: 0.6;
+}
+.fcc-syn-more { opacity: 0.55; font-style: italic; }
+.fcc-syn-more::before { display: none; }
+
+/* On the detail view the synopsis is a banner above the body, and there is room
+   to show every item rather than the card's first three. */
+.fcc-board .fcc-syn {
+  gap: 5px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border-left: 2px solid var(--fcc-accent, var(--accent));
+  border-radius: var(--radius-sm);
+}
+.fcc-board .fcc-syn-items li { white-space: normal; }
+
+/* Status roll-up on the Overview agent tiles. */
+.fcc-agent-tile { position: relative; }
+.fcc-agent-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--fcc-status, var(--muted));
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55);
+}
+.fcc-agent-dot.is-green { --fcc-status: #26de81; }
+.fcc-agent-dot.is-amber { --fcc-status: #ff9f43; }
+.fcc-agent-dot.is-red   { --fcc-status: #ff4757; }
+.fcc-agent-dot.is-blue  { --fcc-status: #4a9eff; }
+.fcc-agent-dot.is-grey  { --fcc-status: #7a7a8c; }
+
+.fcc-stat.is-alert {
+  border-color: color-mix(in srgb, #ff9f43 45%, transparent);
+}
+.fcc-stat.is-alert .fcc-stat-num { color: #ff9f43; }
+
 .fcc-no-match {
   color: var(--muted);
   font-size: 0.85rem;
