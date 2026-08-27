@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.6.0](https://github.com/snfx-johaver/snfx-online/compare/v4.5.2...v4.6.0) (2026-08-27)
+
+
+### Added
+
+* show an at-a-glance synopsis on command center cards ([4161894](https://github.com/snfx-johaver/snfx-online/commit/4161894f432167935f30c091b368c47ff48a4fd1))
+
 ## [4.5.2](https://github.com/snfx-johaver/snfx-online/compare/v4.5.1...v4.5.2) (2026-08-27)
 
 ## [4.5.1](https://github.com/snfx-johaver/snfx-online/compare/v4.5.0...v4.5.1) (2026-08-27)
