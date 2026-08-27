@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.4.0](https://github.com/snfx-johaver/snfx-online/compare/v4.3.4...v4.4.0) (2026-08-27)
+
+
+### Added
+
+* add frost command center behind auth with token-gated ingest ([de6c97f](https://github.com/snfx-johaver/snfx-online/commit/de6c97ffa453df12622d5bdd9f9813346741d94b))
+
+
+### Fixed
+
+* **security:** enforce authOnly sections server-side on /api/content ([aa17611](https://github.com/snfx-johaver/snfx-online/commit/aa1761109c3627d54ee1a1c91ac4ef581b51241e))
+
 ## [4.3.4](https://github.com/snfx-johaver/snfx-online/compare/v4.3.3...v4.3.4) (2026-08-26)
 
 
