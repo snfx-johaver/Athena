@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.4.1](https://github.com/snfx-johaver/snfx-online/compare/v4.4.0...v4.4.1) (2026-08-27)
+
+
+### Fixed
+
+* support board images and stop frost wake word retriggering ([3f7a67b](https://github.com/snfx-johaver/snfx-online/commit/3f7a67b28157f6882890070c475bdc1434628bf7))
+
 ## [4.4.0](https://github.com/snfx-johaver/snfx-online/compare/v4.3.4...v4.4.0) (2026-08-27)
 
 
