@@ -307,6 +307,20 @@ async function bodyLimits() {
 
 async function rateLimiting() {
   section('\u{1F6A6} Rate limiting');
+
+  // --- This check deliberately burns the login limiter: 10 attempts per 15
+  // minutes. Against production that is not a self-inflicted wound only, it is
+  // a site-wide outage of the login form, because the reverse proxy collapses
+  // every remote caller onto one address so they all share a single bucket
+  // (see SECURITY.md "Reverse proxy requirements"). So it runs by default only
+  // against a local server, and needs an explicit opt-in anywhere else. ---
+  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$|\/)/.test(BASE);
+  if (!isLocal && process.env.AUDIT_RATE_LIMIT !== '1') {
+    skip('login rate limiting',
+      'would lock out login site-wide for 15 minutes on a shared limiter bucket; set AUDIT_RATE_LIMIT=1 to run anyway');
+    return;
+  }
+
   let limited = false, last = 0;
   for (let i = 0; i < 25; i++) {
     const res = await raw('POST', '/api/login', { body: { username: 'ratelimit-probe', password: 'nope' } });
@@ -314,6 +328,9 @@ async function rateLimiting() {
     if (res.status === 429) { limited = true; break; }
   }
   ok(limited, `repeated failed logins are rate limited (last status ${last})`, 'HTTP endpoints: per-IP limits (auth)');
+  if (limited && !isLocal) {
+    console.log('  \u26A0 the login limiter is now exhausted for this address; it resets 15 minutes after the first attempt');
+  }
 }
 
 async function securityTxtAndDocs() {

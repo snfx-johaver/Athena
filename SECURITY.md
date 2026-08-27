@@ -42,10 +42,16 @@ panel — they are created `private`, so they are never publicly visible.
 Exit code is `0` when every check passes, `1` otherwise, so it drops into CI
 unchanged.
 
-**Run the rate-limit check last, or not at all against production.** It
-deliberately burns the per-IP auth limiter, which will lock that IP out of
-login for the limiter window. The script already orders it last for this
-reason.
+> **The rate-limit check is skipped against a remote host by default, and you
+> should think before overriding that.** It burns the login limiter — 10
+> attempts per 15 minutes. Because the proxy collapses every remote caller onto
+> one address (§6), that bucket is *shared by the entire internet*, so running
+> this check takes the login form down site-wide for the rest of the window.
+> Not just for you. Set `AUDIT_RATE_LIMIT=1` to run it anyway; it is ordered
+> last so everything else has already completed.
+>
+> Restarting the container clears the counters, since the limiter store is
+> in-process.
 
 ### What it covers
 
