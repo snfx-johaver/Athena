@@ -66,17 +66,27 @@ reason.
 
 ---
 
-## 2. Denial-of-service regression suite
+## 2. Offline unit suites
 
 ```powershell
-node tests/frost-markdown-dos.js
+npm test
 ```
 
-No server required. Guards the Markdown renderer against the payload classes
-that previously hung the event loop or backtracked quadratically — a single
-4-byte board body was once enough to take the whole site down, because
-`render()` runs inline on the request thread. Run this after any change to
+Runs both, no server or database required, so these are the cheapest checks to
+run and the ones CI gates on.
+
+**`tests/frost-markdown-dos.js`** guards the Markdown renderer against the
+payload classes that previously hung the event loop or backtracked
+quadratically — a single 4-byte board body was once enough to take the whole
+site down, because `render()` runs inline on the request thread. It also pins
+the URL-parsing behaviour: balanced parentheses must survive, and a rejected
+scheme must degrade to bare text with no stray bracket. Run after any change to
 `lib/frostMarkdown.js`.
+
+**`tests/trusted-ip.js`** pins client-IP resolution. The rule it defends: a
+caller-supplied `X-Forwarded-For` entry must never become the identity a rate
+limit is keyed on, or anyone can mint a fresh identity per request. Run after
+any change to `getTrustedClientIp` or to `trust proxy`.
 
 ---
 
@@ -133,8 +143,10 @@ docker compose config | grep -A3 'user:\|security_opt:'
 **This is currently unmet in production and needs an nginx change.**
 
 The app sets `trust proxy = 1`, which tells Express that exactly one proxy sits
-in front of it and that `X-Forwarded-For` may be believed. The upstream nginx
-does not send it. Confirmed by querying the audit log:
+in front of it and that `X-Forwarded-For` may be believed. The header *is* sent
+— but its value is already the LAN gateway, so the real client address was lost
+further upstream (a NAT hop, or a proxy that overwrites rather than appends).
+Confirmed by querying the audit log:
 
 ```sql
 select ip, count(*) from logs where created_at > now() - interval '2 hours'
@@ -153,8 +165,9 @@ Two consequences, neither of which the application can fix on its own:
    admin action is recorded against the gateway, so the log cannot answer
    "where did this come from".
 
-The server logs a one-shot warning at startup when it sees a remote request with
-no `X-Forwarded-For`. Fix it upstream:
+The server logs a one-shot warning when the address it resolves to is private,
+which is the symptom of exactly this. Fix it at whichever hop first terminates
+the public connection:
 
 ```nginx
 location / {
@@ -171,12 +184,19 @@ location / {
 }
 ```
 
-After changing it, re-run the audit and confirm new `logs.ip` values are real
-client addresses rather than `192.168.1.1`.
+`$proxy_add_x_forwarded_for` *appends* to any inbound value rather than
+replacing it, which is the part that matters. If a router or tunnel in front of
+nginx is source-NATing the connection, no nginx setting can recover the address
+— the fix has to happen there.
 
-Until `X-Forwarded-Proto` arrives, do **not** switch the session cookie to
-`secure: 'auto'` — `req.secure` would evaluate false on HTTPS and silently drop
-the Secure flag. The cookie is pinned on via `NODE_ENV=production` instead.
+Once real client addresses arrive, raise `trust proxy` to match the number of
+hops that append to the header, or the rightmost-but-one entry will be a proxy
+again. Re-run the audit and confirm new `logs.ip` values are public addresses.
+
+Until `X-Forwarded-Proto` is confirmed to arrive, do **not** switch the session
+cookie to `secure: 'auto'` — `req.secure` would evaluate false on HTTPS and
+silently drop the Secure flag. The cookie is pinned on via `NODE_ENV=production`
+instead.
 
 ---
 

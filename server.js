@@ -389,7 +389,23 @@ function ensureSessionState(req) {
 // mint a fresh identity per request, defeating any per-IP limit keyed on it.
 // Express with `trust proxy: N` walks N hops in from the right of
 // [socket, ...reversed XFF]; mirror that so both paths agree on identity. ---
-let warnedMissingForwardedFor = false;
+let warnedProxyIdentity = false;
+function warnProxyIdentity(reason, detail) {
+  if (warnedProxyIdentity) return;
+  warnedProxyIdentity = true;
+  console.warn(
+    `\u26a0\ufe0f  Client identification is degraded: ${reason} (${detail}). ` +
+    'Rate limits share one bucket across all remote callers and audit rows ' +
+    'cannot attribute an action to a caller. See SECURITY.md "Reverse proxy requirements".'
+  );
+}
+
+function isPrivateAddr(addr) {
+  const a = String(addr).replace(/^::ffff:/, '');
+  return /^(10\.|127\.|192\.168\.|169\.254\.|::1$|f[cd][0-9a-f]{2}:)/i.test(a)
+    || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(a);
+}
+
 function getTrustedClientIp(req) {
   const trust = app.get('trust proxy');
   const hops = Number.isInteger(trust) ? trust : (trust === true ? Infinity : 0);
@@ -399,19 +415,8 @@ function getTrustedClientIp(req) {
   const forwarded = String(req.headers['x-forwarded-for'] || '')
     .split(',').map(s => s.trim()).filter(Boolean);
   if (!forwarded.length) {
-    // --- SECURITY: 'trust proxy' is configured but the upstream is not sending
-    // X-Forwarded-For, so every remote client collapses onto the proxy's own
-    // address. Rate limits then share one bucket across the whole internet
-    // (one abuser can exhaust everyone's allowance) and audit rows record the
-    // proxy instead of the caller. Warn once — this needs an nginx fix, see
-    // SECURITY.md "Reverse proxy requirements". ---
-    if (!warnedMissingForwardedFor && !/^(::1|127\.|::ffff:127\.)/.test(socketAddr)) {
-      warnedMissingForwardedFor = true;
-      console.warn(
-        `\u26a0\ufe0f  trust proxy is ${JSON.stringify(trust)} but no X-Forwarded-For arrived from ` +
-        `${socketAddr} — rate limiting and audit logging cannot distinguish clients. ` +
-        'Add proxy_set_header X-Forwarded-For / X-Forwarded-Proto upstream.'
-      );
+    if (!isPrivateAddr(socketAddr)) {
+      warnProxyIdentity(`trust proxy is ${JSON.stringify(trust)} but no X-Forwarded-For arrived`, socketAddr);
     }
     return socketAddr;
   }
@@ -419,14 +424,28 @@ function getTrustedClientIp(req) {
   // addrs[0] is the immediate peer; each further entry is one hop further out.
   const addrs = [socketAddr, ...forwarded.slice().reverse()];
   const idx = Math.min(hops, addrs.length - 1);
-  return addrs[idx] || socketAddr;
+  const resolved = addrs[idx] || socketAddr;
+
+  // --- SECURITY: X-Forwarded-For arriving does not mean it is useful. If the
+  // address we settle on is itself private, the real client was already lost
+  // somewhere further out (a NAT gateway, or a proxy that overwrites rather
+  // than appends) and every remote caller collapses onto one identity. That is
+  // the state this deployment is in: the header contains the LAN gateway.
+  // Loopback is excluded because that is the container's own health check. ---
+  if (isPrivateAddr(resolved) && !/^(::1|127\.)/.test(String(resolved).replace(/^::ffff:/, ''))) {
+    warnProxyIdentity(
+      `X-Forwarded-For resolves to a private address after ${hops} hop(s)`,
+      `xff="${forwarded.join(', ')}" resolved=${resolved}`
+    );
+  }
+  return resolved;
 }
 
 // --- SECURITY: One-shot proxy sanity check. getTrustedClientIp only runs on
-// websocket upgrades, which are rare, so the missing-header warning would
-// almost never surface. Run the same probe on ordinary traffic instead. ---
+// websocket upgrades, which are rare, so the warning would almost never
+// surface. Run the same probe on ordinary traffic instead. ---
 app.use((req, res, next) => {
-  if (!warnedMissingForwardedFor) getTrustedClientIp(req);
+  if (!warnedProxyIdentity) getTrustedClientIp(req);
   next();
 });
 
