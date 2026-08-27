@@ -658,19 +658,85 @@
       : '<span class="fcc-badge fcc-badge--private">Private</span>';
   }
 
-  // Compact card for the index — summary only, never the body. This is what
-  // keeps an agent tab an overview instead of one enormous scroll.
+  // The synopsis is the point of the index: a card should answer "what do I need
+  // to know" without being opened. Server-validated into {status, headline,
+  // items}, but still escaped here — this is the last gate before the DOM.
+  const FROST_STATUS_WORD = {
+    green: 'OK', amber: 'Attention', red: 'Critical', blue: 'Active', grey: 'Idle',
+  };
+
+  function frostSynopsis(board, compact) {
+    const syn = board.synopsis;
+    if (!syn || typeof syn !== 'object') return '';
+
+    const status = FROST_STATUS_WORD[syn.status] ? syn.status : '';
+    const headline = String(syn.headline || '');
+    const items = Array.isArray(syn.items) ? syn.items.filter(Boolean) : [];
+    if (!status && !headline && !items.length) return '';
+
+    // A derived synopsis is a count of the body's bullets, not an assertion by
+    // the producer, so it is shown quieter to keep that distinction honest.
+    const cls = 'fcc-syn' + (syn.derived ? ' is-derived' : '');
+    const head = (status || headline)
+      ? '<span class="fcc-syn-head">' +
+          (status
+            ? '<span class="fcc-syn-dot is-' + status + '" title="' +
+              escapeHtml(FROST_STATUS_WORD[status]) + '"></span>'
+            : '') +
+          '<span class="fcc-syn-headline">' +
+            escapeHtml(headline || FROST_STATUS_WORD[status]) +
+          '</span>' +
+        '</span>'
+      : '';
+
+    const shown = compact ? items.slice(0, 3) : items;
+    const list = shown.length
+      ? '<ul class="fcc-syn-items">' +
+          shown.map(i => '<li>' + escapeHtml(String(i)) + '</li>').join('') +
+          (syn.truncated || shown.length < items.length
+            ? '<li class="fcc-syn-more">\u2026more</li>' : '') +
+        '</ul>'
+      : '';
+
+    return '<span class="' + cls + '">' + head + list + '</span>';
+  }
+
+  // Worst status across an agent's boards, for the Overview tile. Red wins over
+  // amber wins over blue — an agent with one critical board is not "OK".
+  const FROST_STATUS_RANK = { red: 4, amber: 3, blue: 2, green: 1, grey: 0 };
+
+  function frostWorstStatus(boards) {
+    let worst = '';
+    boards.forEach(b => {
+      const s = b.synopsis && b.synopsis.status;
+      if (!s || !FROST_STATUS_RANK[s]) return;
+      if (!worst || FROST_STATUS_RANK[s] > FROST_STATUS_RANK[worst]) worst = s;
+    });
+    return worst;
+  }
+
+  // Compact card for the index — synopsis and summary only, never the body.
+  // This is what keeps an agent tab an overview instead of one enormous scroll.
   function frostIndexCard(board) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const title = board.title || board.slug;
+    const syn = frostSynopsis(board, true);
+    const synText = board.synopsis
+      ? ((board.synopsis.headline || '') + ' ' +
+         (Array.isArray(board.synopsis.items) ? board.synopsis.items.join(' ') : ''))
+      : '';
     return '<button class="fcc-card' + (board.pinned ? ' is-pinned' : '') + '"' +
       ' data-fcc-board="' + escapeHtml(board.slug) + '"' +
-      ' data-fcc-search="' + escapeHtml((title + ' ' + (board.summary || '') + ' ' + (board.category || '')).toLowerCase()) + '">' +
+      ' data-fcc-search="' + escapeHtml((title + ' ' + (board.summary || '') + ' ' + (board.category || '') + ' ' + synText).toLowerCase()) + '">' +
       '<span class="fcc-card-head">' +
         (board.pinned ? '<span class="fcc-pin" title="Pinned">\u2605</span>' : '') +
         '<span class="fcc-card-title">' + escapeHtml(title) + '</span>' +
       '</span>' +
-      (board.summary ? '<span class="fcc-card-summary">' + escapeHtml(board.summary) + '</span>' : '') +
+      syn +
+      // The synopsis is the better signal, so the prose summary only appears
+      // when there is nothing sharper to show.
+      (!syn && board.summary
+        ? '<span class="fcc-card-summary">' + escapeHtml(board.summary) + '</span>' : '') +
       '<span class="fcc-card-meta">' + frostBadge(board) +
         (when ? '<span class="fcc-card-time">' + escapeHtml(when) + '</span>' : '') +
       '</span>' +
@@ -689,6 +755,7 @@
         '</div>' +
       '</header>' +
       (board.summary ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
+      frostSynopsis(board, false) +
       '<div class="fcc-board-body">' + (board.body_html || '') + '</div>' +
     '</article>';
   }
@@ -786,25 +853,38 @@
 
     // The tab artwork is a ~3:2 banner with the agent's name and tagline already
     // painted into it, so the tile shows the art and adds only the board count.
-    const tiles = agents.map(a =>
-      '<button class="fcc-agent-tile" data-fcc-tab="' + escapeHtml(a.key) + '"' +
+    const tiles = agents.map(a => {
+      // Roll the agent's worst board status up onto its tile, so Overview shows
+      // where attention is needed without opening every tab.
+      const worst = frostWorstStatus(frostBoardsFor(a.key, data));
+      return '<button class="fcc-agent-tile" data-fcc-tab="' + escapeHtml(a.key) + '"' +
         ' title="' + escapeHtml(a.name + (a.tagline ? ' — ' + a.tagline : '')) + '"' +
         ' style="--fcc-accent:' + escapeHtml(a.accent_color || '#6c63ff') + '">' +
+        (worst ? '<span class="fcc-agent-dot is-' + worst + '" title="' +
+          escapeHtml(FROST_STATUS_WORD[worst]) + '"></span>' : '') +
         (a.image_url
           ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(a.name) + '" loading="lazy" />'
           : '<span class="fcc-agent-name">' + escapeHtml(a.name) + '</span>') +
         '<span class="fcc-agent-count">' + (counts[a.key] || 0) + ' board' +
           ((counts[a.key] || 0) === 1 ? '' : 's') + '</span>' +
-      '</button>'
-    ).join('');
+      '</button>';
+    }).join('');
+
+    const needsAttention = boards.filter(b =>
+      b.synopsis && (b.synopsis.status === 'red' || b.synopsis.status === 'amber')).length;
 
     const stats =
       '<div class="fcc-stats">' +
         '<div class="fcc-stat"><span class="fcc-stat-num">' + boards.length + '</span><span class="fcc-stat-label">Boards</span></div>' +
         '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">Council</span></div>' +
-        '<div class="fcc-stat"><span class="fcc-stat-num">' +
-          boards.filter(b => b.visibility === 'private').length +
-          '</span><span class="fcc-stat-label">Private</span></div>' +
+        // Only worth a tile when there is something to attend to; a permanent
+        // "0 Attention" is noise that trains you to ignore the number.
+        (needsAttention
+          ? '<div class="fcc-stat is-alert"><span class="fcc-stat-num">' + needsAttention +
+            '</span><span class="fcc-stat-label">Attention</span></div>'
+          : '<div class="fcc-stat"><span class="fcc-stat-num">' +
+            boards.filter(b => b.visibility === 'private').length +
+            '</span><span class="fcc-stat-label">Private</span></div>') +
         '<div class="fcc-stat"><span class="fcc-stat-num">' +
           escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
           '</span><span class="fcc-stat-label">Last push</span></div>' +

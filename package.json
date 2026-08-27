@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "npm run test:unit",
-    "test:unit": "node tests/frost-markdown-dos.js && node tests/trusted-ip.js",
+    "test:unit": "node tests/frost-markdown-dos.js && node tests/frost-synopsis.js && node tests/trusted-ip.js",
     "test:security": "node tests/security-check.js",
     "test:site": "node tests/site-test.js",
     "test:dos": "node tests/frost-markdown-dos.js",

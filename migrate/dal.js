@@ -320,7 +320,7 @@ const frost = {
     const params = [];
     let query = `SELECT id, slug, agent_key, title, summary, body_html, visibility,
                         source_path, checksum, published_at, updated_at, metadata,
-                        category, pinned, sort_order
+                        category, pinned, sort_order, synopsis
                  FROM frost_boards WHERE 1=1`;
     let idx = 1;
     if (visibility) { query += ` AND visibility = $${idx++}`; params.push(visibility); }
@@ -345,8 +345,8 @@ const frost = {
       `INSERT INTO frost_boards
          (slug, agent_key, title, summary, body_md, body_html, visibility,
           source_path, checksum, published_at, updated_at, metadata,
-          category, pinned, sort_order)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14)
+          category, pinned, sort_order, synopsis)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14,$15)
        ON CONFLICT (slug) DO UPDATE SET
          agent_key    = EXCLUDED.agent_key,
          title        = EXCLUDED.title,
@@ -361,7 +361,8 @@ const frost = {
          metadata     = EXCLUDED.metadata,
          category     = EXCLUDED.category,
          pinned       = EXCLUDED.pinned,
-         sort_order   = EXCLUDED.sort_order
+         sort_order   = EXCLUDED.sort_order,
+         synopsis     = EXCLUDED.synopsis
        RETURNING id, slug, agent_key, visibility, published_at, updated_at,
                  (xmax = 0) AS inserted`,
       [
@@ -370,6 +371,7 @@ const frost = {
         board.sourcePath || '', board.checksum || '',
         board.publishedAt || new Date(), JSON.stringify(board.metadata || {}),
         board.category || '', board.pinned === true, board.sortOrder || 0,
+        JSON.stringify(board.synopsis || {}),
       ]
     );
     return rows[0];
