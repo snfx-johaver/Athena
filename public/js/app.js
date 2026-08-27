@@ -468,10 +468,11 @@
       if (builtinSections.has(section.id)) return;
       const titleEl = document.getElementById(section.id + '-title');
       const bodyEl = document.getElementById(section.id + '-body');
-      if (titleEl) titleEl.innerHTML = section.title || '';
-      // The command template renders itself from the Frost API — its stored body
-      // is a placeholder and must not overwrite an already-rendered cockpit.
-      if (bodyEl && section.template !== 'command') bodyEl.innerHTML = section.body || '';
+      // The command template renders itself from the Frost API. Its stored title and
+      // body are leftover page scaffolding, so they must not paint over the cockpit.
+      const isCommand = section.template === 'command';
+      if (titleEl) titleEl.innerHTML = isCommand ? '' : (section.title || '');
+      if (bodyEl && !isCommand) bodyEl.innerHTML = section.body || '';
     });
 
     // Gallery lightbox
@@ -3160,27 +3161,60 @@
         '</div>';
 
       // Mute button next to the orb
+      // --- Frost starts muted: the mic is never opened until this is switched on.
+      // The choice persists, and unmuting initialises the voice pipeline lazily. ---
+      var FROST_MUTE_KEY = 'frost:muted';
+      function frostReadMuted() {
+        try { return localStorage.getItem(FROST_MUTE_KEY) !== 'false'; } catch (e) { return true; }
+      }
+      function frostWriteMuted(v) {
+        try { localStorage.setItem(FROST_MUTE_KEY, v ? 'true' : 'false'); } catch (e) { /* ignore */ }
+      }
+
       var muteBtn = document.createElement('button');
       muteBtn.className = 'frost-mute-btn';
-      muteBtn.title = 'Mute Frost microphone';
-      muteBtn.innerHTML = '🎙️';
+      var startMuted = frostReadMuted();
+      if (startMuted) {
+        muteBtn.classList.add('muted');
+        muteBtn.innerHTML = '🚫';
+        muteBtn.title = 'Frost microphone is off — click to enable';
+      } else {
+        muteBtn.innerHTML = '🎙️';
+        muteBtn.title = 'Mute Frost microphone';
+      }
+
       muteBtn.addEventListener('click', function(e) {
         e.stopPropagation();
         var frost = window.Frost;
         if (!frost || !frost.voiceController) return;
         var vc = frost.voiceController;
         if (muteBtn.classList.contains('muted')) {
-          // Unmute
+          // Unmute — the pipeline may never have been initialised, so start it.
           muteBtn.classList.remove('muted');
           muteBtn.innerHTML = '🎙️';
           muteBtn.title = 'Mute Frost microphone';
+          frostWriteMuted(false);
           vc.muted = false;
-          vc.resumeListening();
+          if (typeof frost.startVoice === 'function') {
+            frost.startVoice().then(function(ok) {
+              if (ok) return;
+              // Permission refused or init failed — fall back to the muted state
+              // rather than showing a live mic that is not actually listening.
+              muteBtn.classList.add('muted');
+              muteBtn.innerHTML = '🚫';
+              muteBtn.title = 'Frost microphone is off — click to enable';
+              frostWriteMuted(true);
+              vc.muted = true;
+            });
+          } else {
+            vc.resumeListening();
+          }
         } else {
           // Mute
           muteBtn.classList.add('muted');
           muteBtn.innerHTML = '🚫';
-          muteBtn.title = 'Unmute Frost microphone';
+          muteBtn.title = 'Frost microphone is off — click to enable';
+          frostWriteMuted(true);
           vc.muted = true;
           if (vc.wakeWordDetector) vc.wakeWordDetector.pause();
           vc._setState('isListening', false);

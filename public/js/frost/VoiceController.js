@@ -1,5 +1,5 @@
-import { VOICE_CONFIG } from './config.js';
-import { WakeWordDetector } from './WakeWordDetector.js';
+import { VOICE_CONFIG } from './config.js?v=2';
+import { WakeWordDetector } from './WakeWordDetector.js?v=2';
 
 export class VoiceController {
   constructor(config = VOICE_CONFIG, callbacks = {}) {

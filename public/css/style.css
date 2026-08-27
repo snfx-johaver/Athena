@@ -4887,6 +4887,18 @@ body.blog-reader-open .blog-card {
   line-height: 1.7;
   color: var(--text);
 }
+
+/* Board images come from an external producer, so they must never be allowed to
+   dictate the cockpit's width or blow out the scroll container. */
+.fcc-board-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0;
+  border-radius: 8px;
+  border: 1px solid var(--fcc-border, rgba(255, 255, 255, 0.1));
+  background: rgba(255, 255, 255, 0.03);
+}
 .fcc-board-body > *:first-child { margin-top: 0; }
 .fcc-board-body > *:last-child { margin-bottom: 0; }
 .fcc-board-body h1,
