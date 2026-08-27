@@ -48,6 +48,34 @@ const mixed = timed('control paragraph after stranded fence', '```!\n\nreal para
 if (/real paragraph/.test(mixed)) { pass++; console.log('  \u2713 content after a stranded fence still renders'); }
 else { fail++; console.error('  \u2717 content after a stranded fence was dropped'); }
 
+// Balanced parentheses in URLs. The pattern used to stop at the first ")",
+// which truncated legitimate URLs, stranded the closing bracket in the output
+// and handed safeUrl a mangled string to validate.
+const wiki = timed('balanced-paren link', '[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))');
+if (/href="https:\/\/en\.wikipedia\.org\/wiki\/Mercury_\(planet\)"/.test(wiki) && !/\)</.test(wiki.replace(/\(planet\)/g, ''))) {
+  pass++; console.log('  \u2713 balanced-paren URL survives intact');
+} else { fail++; console.error(`  \u2717 balanced-paren URL was truncated: ${wiki}`); }
+
+const jsLink = timed('rejected javascript: link', '[js](javascript:alert(1))');
+if (!/javascript:/i.test(jsLink) && !/\)/.test(jsLink)) {
+  pass++; console.log('  \u2713 javascript: link degrades to bare label with no stray bracket');
+} else { fail++; console.error(`  \u2717 javascript: link left residue: ${jsLink}`); }
+
+const jsImg = timed('rejected javascript: image', '![js](javascript:alert(1))');
+if (!/javascript:/i.test(jsImg) && !/\)/.test(jsImg) && !/<img/.test(jsImg)) {
+  pass++; console.log('  \u2713 javascript: image degrades to bare alt text');
+} else { fail++; console.error(`  \u2717 javascript: image left residue: ${jsImg}`); }
+
+const img = timed('control image renders', '![logo](/images/frost/frost-logo.png)');
+if (/<img src="\/images\/frost\/frost-logo\.png"/.test(img) && /loading="lazy"/.test(img)) {
+  pass++; console.log('  \u2713 image markdown still renders');
+} else { fail++; console.error(`  \u2717 image markdown broke: ${img}`); }
+
+// The new URL pattern nests a quantifier; prove it cannot be made to blow up.
+timed('unbalanced paren flood in link', '[x](' + '('.repeat(5000));
+timed('alternating paren flood in link', '[x](' + 'a('.repeat(3000));
+timed('unclosed image url flood', '![x](' + 'a'.repeat(20000));
+
 console.log('\u2500'.repeat(52));
 console.log(`passed ${pass}   failed ${fail}`);
 process.exit(fail > 0 ? 1 : 0);

@@ -422,6 +422,14 @@ function getTrustedClientIp(req) {
   return addrs[idx] || socketAddr;
 }
 
+// --- SECURITY: One-shot proxy sanity check. getTrustedClientIp only runs on
+// websocket upgrades, which are rare, so the missing-header warning would
+// almost never surface. Run the same probe on ordinary traffic instead. ---
+app.use((req, res, next) => {
+  if (!warnedMissingForwardedFor) getTrustedClientIp(req);
+  next();
+});
+
 // --- SECURITY: Prevent browser from caching API responses (stale auth state) ---
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
