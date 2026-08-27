@@ -332,6 +332,13 @@ AUTHENTICATION & SESSIONS
                      for a genuinely plain-HTTP deployment. See SECURITY.md §6)
 - Fixation:         Session regenerated on login
 - Timeout:          8h idle (rolling cookie), 24h absolute lifetime
+                    (both route trees enforce the same rule — the absolute cap
+                     lives once in lib/sessionGuard.js and is applied by
+                     requireAuth, by the /social mount and its inner gate, and
+                     by both WebSocket upgrade handlers. /social previously
+                     checked only req.session.authenticated, so a session used
+                     exclusively there refreshed its rolling window forever and
+                     never reached the cap)
 - Cookie name:      __snfx_sid (avoid fingerprinting)
 - OIDC JWT:         RS256 signature verification with cached Microsoft keys
 
@@ -367,8 +374,16 @@ RATE LIMITING
 
 WEBSOCKET AUTHENTICATION
 -------------------------
-- Realtime AI:      Signed session cookie parsed and req.session.authenticated
-                    required. A missing Origin is rejected, not skipped.
+- Realtime AI:      Signed session cookie parsed and the same session-validity
+                    rule the HTTP routes use (authenticated + within the 24h
+                    absolute cap). A missing Origin is rejected, not skipped.
+- Social (/social/ws): Same origin allowlist and same session-validity rule.
+                    This path previously had no origin check at all.
+- Origin matching:  Exact, case-insensitive equality against ALLOWED_ORIGINS —
+                    never a prefix test. A prefix test would accept
+                    https://www.snfx.nl.evil.com for an allowed
+                    https://www.snfx.nl, because the attacker chooses the
+                    suffix. Configure full origins, no trailing slash.
 - Secrets:          The upstream LocalAI key is attached server-side only and is
                     never reachable by an unauthenticated caller.
 
@@ -452,9 +467,17 @@ NODE_ENV                  development          Production mode toggle
 PORT                      3000                 HTTP listen port
 SESSION_SECRET            (random on start)    Session encryption key
 INITIAL_ADMIN_PASSWORD    ChangeMe!2024        First-boot admin password
-ALLOWED_ORIGINS           http://localhost:3000 WebSocket origin whitelist
-REDIS_HOST                redis                Redis server address (container)
-REDIS_PORT                9998                 Redis port
+ALLOWED_ORIGINS           http://localhost:3000 WebSocket origin whitelist.
+                                               REQUIRED in production: the
+                                               localhost default matches no
+                                               real browser Origin, so every
+                                               upgrade is refused with 403 and
+                                               Frost voice silently stops
+                                               working. A startup warning is
+                                               logged when it is unset.
+REDIS_HOST                redis                Redis server address (compose
+                                               network alias; not host-published)
+REDIS_PORT                6379                 Redis port (in-container)
 PG_HOST                   192.168.1.5          PostgreSQL server
 PG_PORT                   9999                 PostgreSQL port
 PG_DATABASE               snfx                 Database name
