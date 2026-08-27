@@ -106,3 +106,61 @@ CREATE INDEX IF NOT EXISTS idx_logs_level_cat ON logs(level, category);
 -- EMBEDDINGS TABLE (pgvector — optional, skipped if extension unavailable)
 -- ============================================================================
 -- Applied separately in code only if pgvector extension exists
+
+-- ============================================================================
+-- >>> FROST COMMAND CENTER BEGIN
+-- Private cockpit surfaced in the "Command" section of the site.
+--
+-- Split of responsibility:
+--   STRUCTURE (agents, tab order, colours, imagery) is owned by snfx.nl and
+--   seeded below. External producers never define it.
+--   CONTENT (boards) is pushed in by Microsoft Scout via POST /api/frost/boards.
+--
+-- This block is delimited by the BEGIN/END markers because server.js extracts
+-- and applies it on boot — schema.sql as a whole is only run by migrate/run.js,
+-- so without this the tables would not exist after a plain deploy.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS frost_agents (
+  key          VARCHAR(40) PRIMARY KEY,
+  name         VARCHAR(80) NOT NULL,
+  tagline      TEXT DEFAULT '',
+  accent_color VARCHAR(20) DEFAULT '#6c63ff',
+  image_url    VARCHAR(255) DEFAULT '',
+  sort_order   INTEGER DEFAULT 0,
+  visible      BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS frost_boards (
+  id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  slug         VARCHAR(120) UNIQUE NOT NULL,
+  agent_key    VARCHAR(40),
+  title        VARCHAR(300) NOT NULL DEFAULT '',
+  summary      TEXT DEFAULT '',
+  body_md      TEXT DEFAULT '',
+  body_html    TEXT DEFAULT '',
+  visibility   VARCHAR(20) NOT NULL DEFAULT 'private',
+  source_path  VARCHAR(500) DEFAULT '',
+  checksum     VARCHAR(64) DEFAULT '',
+  published_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ DEFAULT NOW(),
+  metadata     JSONB DEFAULT '{}'
+);
+
+-- agent_key doubles as the tab key so static tabs (overview, mcp, governance,
+-- council-map) can own boards too. Deliberately no FK for that reason.
+CREATE INDEX IF NOT EXISTS idx_frost_boards_agent ON frost_boards(agent_key, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_frost_boards_visibility ON frost_boards(visibility);
+
+-- Council seed. Order mirrors the local cockpit tab strip.
+INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order) VALUES
+  ('nexus',    'NEXUS',    'Daily executive operations',              '#6c63ff', '/images/frost/nexus-tab.png',    1),
+  ('hub',      'HUB',      'Team leadership and MSX business context','#00d4aa', '/images/frost/hub-tab.png',      2),
+  ('atlas',    'ATLAS',    'Strategic thinking',                      '#4a9eff', '/images/frost/atlas-tab.png',    3),
+  ('sentinel', 'SENTINEL', 'Systems, secrets and boundaries',         '#ff4757', '/images/frost/sentinel-tab.png', 4),
+  ('forge',    'FORGE',    'Design, creation and innovation',         '#ff9f43', '/images/frost/forge-tab.png',    5),
+  ('keeper',   'KEEPER',   'Memory and knowledge — Second Brain',     '#a55eea', '/images/frost/keeper-tab.png',   6),
+  ('curator',  'CURATOR',  'Home, media and entertainment',           '#ff6b9d', '/images/frost/curator-tab.png',  7),
+  ('grid',     'GRID',     'Infrastructure and home lab',             '#26de81', '/images/frost/grid-tab.png',     8),
+  ('hearth',   'HEARTH',   'Family and personal life',                '#fd79a8', '/images/frost/hearth-tab.png',   9)
+ON CONFLICT (key) DO NOTHING;
+-- <<< FROST COMMAND CENTER END

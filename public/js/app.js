@@ -469,7 +469,9 @@
       const titleEl = document.getElementById(section.id + '-title');
       const bodyEl = document.getElementById(section.id + '-body');
       if (titleEl) titleEl.innerHTML = section.title || '';
-      if (bodyEl) bodyEl.innerHTML = section.body || '';
+      // The command template renders itself from the Frost API — its stored body
+      // is a placeholder and must not overwrite an already-rendered cockpit.
+      if (bodyEl && section.template !== 'command') bodyEl.innerHTML = section.body || '';
     });
 
     // Gallery lightbox
@@ -607,6 +609,9 @@
     try {
       const res = await fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' });
       renderSections(await res.json());
+      // Sections created after page load were never seen by the initial GSAP pass,
+      // and CSS holds .custom-page-body at opacity 0 until its tween runs.
+      if (window.wireCustomPageReveals) window.wireCustomPageReveals();
       if (window.ScrollTrigger) window.ScrollTrigger.refresh();
       return true;
     } catch (e) {
@@ -614,6 +619,196 @@
       return false;
     }
   }
+
+  // ---- FROST COMMAND CENTER ----
+  // The cockpit's STRUCTURE (tab strip, agent tiles, ordering, imagery) is owned
+  // by this site and comes from /api/frost/boards. Only the board bodies are
+  // pushed in from outside. The section is authOnly, so this only ever runs for
+  // an authenticated visitor — the endpoint enforces that independently.
+  let frostState = { loaded: false, activeTab: 'overview', data: null };
+
+  function frostTimeAgo(value) {
+    if (!value) return '';
+    const then = new Date(value).getTime();
+    if (Number.isNaN(then)) return '';
+    const mins = Math.floor((Date.now() - then) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return mins + 'm ago';
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return hrs + 'h ago';
+    const days = Math.floor(hrs / 24);
+    if (days < 30) return days + 'd ago';
+    return new Date(value).toLocaleDateString();
+  }
+
+  function frostBoardCard(board) {
+    const when = frostTimeAgo(board.published_at || board.updated_at);
+    const badge = board.visibility === 'public'
+      ? '<span class="fcc-badge fcc-badge--public">Public</span>'
+      : '<span class="fcc-badge fcc-badge--private">Private</span>';
+    // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
+    return '<article class="fcc-board">' +
+      '<header class="fcc-board-head">' +
+        '<h3 class="fcc-board-title">' + escapeHtml(board.title || board.slug) + '</h3>' +
+        '<div class="fcc-board-meta">' + badge +
+          (when ? '<span class="fcc-board-time">' + escapeHtml(when) + '</span>' : '') +
+        '</div>' +
+      '</header>' +
+      (board.summary ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
+      '<div class="fcc-board-body">' + (board.body_html || '') + '</div>' +
+    '</article>';
+  }
+
+  function frostRenderOverview(data) {
+    const boards = data.boards || [];
+    const agents = (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
+    const counts = {};
+    boards.forEach(b => { if (b.agent_key) counts[b.agent_key] = (counts[b.agent_key] || 0) + 1; });
+
+    const overviewBoards = boards.filter(b => b.agent_key === 'overview');
+    const latest = boards.slice().sort((a, b) =>
+      new Date(b.published_at || b.updated_at || 0) - new Date(a.published_at || a.updated_at || 0));
+
+    // The tab artwork is a ~3:2 banner with the agent's name and tagline already
+    // painted into it, so the tile shows the art and adds only the board count.
+    const tiles = agents.map(a =>
+      '<button class="fcc-agent-tile" data-fcc-tab="' + escapeHtml(a.key) + '"' +
+        ' title="' + escapeHtml(a.name + (a.tagline ? ' — ' + a.tagline : '')) + '"' +
+        ' style="--fcc-accent:' + escapeHtml(a.accent_color || '#6c63ff') + '">' +
+        (a.image_url
+          ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(a.name) + '" loading="lazy" />'
+          : '<span class="fcc-agent-name">' + escapeHtml(a.name) + '</span>') +
+        '<span class="fcc-agent-count">' + (counts[a.key] || 0) + ' board' +
+          ((counts[a.key] || 0) === 1 ? '' : 's') + '</span>' +
+      '</button>'
+    ).join('');
+
+    const stats =
+      '<div class="fcc-stats">' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' + boards.length + '</span><span class="fcc-stat-label">Boards</span></div>' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">Council</span></div>' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' +
+          boards.filter(b => b.visibility === 'private').length +
+          '</span><span class="fcc-stat-label">Private</span></div>' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' +
+          escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
+          '</span><span class="fcc-stat-label">Last push</span></div>' +
+      '</div>';
+
+    return stats +
+      overviewBoards.map(frostBoardCard).join('') +
+      '<div class="fcc-agent-grid">' + tiles + '</div>' +
+      (latest.length
+        ? '<h3 class="fcc-subhead">Recent activity</h3><ul class="fcc-recent">' +
+            latest.slice(0, 8).map(b =>
+              '<li><button class="fcc-recent-item" data-fcc-tab="' + escapeHtml(b.agent_key || 'overview') + '">' +
+                '<span class="fcc-recent-title">' + escapeHtml(b.title || b.slug) + '</span>' +
+                '<span class="fcc-recent-agent">' + escapeHtml((b.agent_key || '').toUpperCase()) + '</span>' +
+                '<span class="fcc-recent-time">' + escapeHtml(frostTimeAgo(b.published_at || b.updated_at)) + '</span>' +
+              '</button></li>').join('') +
+          '</ul>'
+        : '');
+  }
+
+  function frostRenderPanel(key, data) {
+    if (key === 'overview') return frostRenderOverview(data);
+    const boards = (data.boards || []).filter(b => b.agent_key === key);
+    const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+    if (!boards.length) {
+      return '<div class="fcc-empty">' +
+        '<h3>' + escapeHtml(tab.name) + '</h3>' +
+        '<p>No boards published here yet.</p>' +
+        (data.ingestConfigured
+          ? '<p class="fcc-empty-hint">Waiting on the next push from Frost.</p>'
+          : '<p class="fcc-empty-hint">Ingest is not configured — set FROST_INGEST_TOKEN to enable pushes.</p>') +
+      '</div>';
+    }
+    return boards.map(frostBoardCard).join('');
+  }
+
+  function frostSetTab(key) {
+    const root = document.querySelector('.fcc-cockpit');
+    if (!root || !frostState.data) return;
+    const tabs = frostState.data.tabs || [];
+    if (!tabs.some(t => t.key === key)) key = 'overview';
+    frostState.activeTab = key;
+
+    root.querySelectorAll('.fcc-tab').forEach(btn => {
+      const active = btn.dataset.fccTab === key;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.classList.toggle('is-active', active);
+    });
+    const panel = root.querySelector('.fcc-panel');
+    if (panel) {
+      const tab = tabs.find(t => t.key === key);
+      panel.style.setProperty('--fcc-accent', (tab && tab.accent_color) || '#6c63ff');
+      panel.innerHTML = frostRenderPanel(key, frostState.data);
+    }
+    if (window.ScrollTrigger) window.ScrollTrigger.refresh();
+  }
+
+  function frostRenderCockpit(container, data) {
+    frostState.data = data;
+    const tabs = data.tabs || [];
+    const strip = tabs.map(t => {
+      const isImage = !!t.image_url;
+      // The banner is cropped to the character on its right-hand side so the tab
+      // stays a readable pill rather than a squashed, unreadable poster.
+      return '<button class="fcc-tab' + (isImage ? ' fcc-tab--image' : '') + '"' +
+        ' role="tab" aria-selected="false" data-fcc-tab="' + escapeHtml(t.key) + '"' +
+        ' style="--fcc-accent:' + escapeHtml(t.accent_color || '#6c63ff') + '">' +
+        (isImage
+          ? '<img class="fcc-tab-img" src="' + escapeHtml(t.image_url) + '" alt="" aria-hidden="true" loading="lazy" />'
+          : '') +
+        '<span class="fcc-tab-label">' + escapeHtml(t.name) + '</span>' +
+      '</button>';
+    }).join('');
+
+    container.innerHTML =
+      '<div class="fcc-cockpit">' +
+        '<div class="fcc-tabstrip" role="tablist">' + strip + '</div>' +
+        '<div class="fcc-panel" role="tabpanel"></div>' +
+      '</div>';
+
+    container.querySelector('.fcc-tabstrip').addEventListener('click', e => {
+      const btn = e.target.closest('.fcc-tab');
+      if (btn) frostSetTab(btn.dataset.fccTab);
+    });
+    // Tiles and recent-activity rows jump to their tab.
+    container.addEventListener('click', e => {
+      const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
+      if (jump) frostSetTab(jump.dataset.fccTab);
+    });
+
+    frostSetTab(frostState.activeTab);
+  }
+
+  async function loadFrostCommand(force) {
+    const hosts = document.querySelectorAll('.custom-body--command');
+    if (!hosts.length) return;
+    if (frostState.loaded && !force) return;
+    try {
+      const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
+      if (!res.ok) {
+        // 401 simply means the session is gone; leave the shell in place.
+        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Command Center unavailable.</p></div>'; });
+        return;
+      }
+      const data = await res.json();
+      frostState.loaded = true;
+      hosts.forEach(host => frostRenderCockpit(host, data));
+    } catch (e) {
+      console.warn('[Frost] Failed to load command center:', e);
+    }
+  }
+  window.loadFrostCommand = loadFrostCommand;
+
+  // On logout the section may survive in the DOM, so wipe the rendered boards.
+  function resetFrostCommand() {
+    frostState = { loaded: false, activeTab: 'overview', data: null };
+    document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
+  }
+  window.resetFrostCommand = resetFrostCommand;
 
   // ---- GALLERY LIGHTBOX ----
   function initGalleryLightbox() {
@@ -994,30 +1189,39 @@
     });
 
     // Custom pages
-    gsap.utils.toArray('.section-custom').forEach(section => {
-      const label = section.querySelector('.section-label');
-      if (label) {
-        gsap.to(label, {
-          scrollTrigger: { trigger: label, start: 'top 80%', toggleActions: 'play none none reverse' },
-          opacity: 1, y: 0, duration: 0.8, ease: 'power3.out',
-        });
-      }
-      const title = section.querySelector('.custom-page-title');
-      if (title) {
-        gsap.to(title, {
-          scrollTrigger: { trigger: title, start: 'top 80%', toggleActions: 'play none none reverse' },
-          opacity: 1, y: 0, duration: 0.8, ease: 'power3.out',
-        });
-      }
-      const body = section.querySelector('.custom-page-body');
-      if (body) {
-        gsap.to(body, {
-          scrollTrigger: { trigger: body, start: 'top 85%', toggleActions: 'play none none reverse' },
-          opacity: 1, y: 0, duration: 0.8, delay: 0.15, ease: 'power3.out',
-        });
-      }
-    });
+    // Extracted so it can be re-run: sections added after page load (auth-only
+    // sections re-rendered on login) get fresh DOM that the initial pass never saw,
+    // and CSS leaves .custom-page-body at opacity 0 until its tween runs.
+    wireCustomPageReveals();
   }
+
+  function wireCustomPageReveals() {
+    if (!window.gsap) return;
+    // A re-render detaches the old nodes; drop their now-orphaned ScrollTriggers.
+    if (window.ScrollTrigger && typeof ScrollTrigger.getAll === 'function') {
+      ScrollTrigger.getAll().forEach(st => {
+        if (st.trigger && !document.body.contains(st.trigger)) st.kill();
+      });
+    }
+    gsap.utils.toArray('.section-custom').forEach(section => {
+      const reveal = (el, start, delay) => {
+        if (!el || el.dataset.revealWired) return;
+        el.dataset.revealWired = '1';
+        gsap.to(el, {
+          scrollTrigger: { trigger: el, start: start, toggleActions: 'play none none reverse' },
+          opacity: 1, y: 0, duration: 0.8, delay: delay || 0, ease: 'power3.out',
+        });
+      };
+      reveal(section.querySelector('.section-label'), 'top 80%');
+      reveal(section.querySelector('.custom-page-title'), 'top 80%');
+      reveal(section.querySelector('.custom-page-body'), 'top 85%', 0.15);
+    });
+    if (window.ScrollTrigger && typeof ScrollTrigger.refresh === 'function') {
+      ScrollTrigger.refresh();
+    }
+  }
+  window.wireCustomPageReveals = wireCustomPageReveals;
+
 
   // ---- NAV PARTICLES ----
   (function initNavParticles() {
@@ -1754,6 +1958,10 @@
         if (authed) {
           loadInfraLinks();
           if (typeof window.initSocialSection === 'function') window.initSocialSection();
+          if (typeof window.loadFrostCommand === 'function') window.loadFrostCommand();
+        } else if (typeof window.resetFrostCommand === 'function') {
+          // Drop the cockpit's contents so private board bodies do not linger.
+          window.resetFrostCommand();
         }
       };
       if (authed !== renderedAuthState) {

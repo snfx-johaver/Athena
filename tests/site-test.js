@@ -258,6 +258,55 @@ async function testSocialAPI() {
   }
 }
 
+async function testFrostCommandCenter() {
+  console.log('\n🧊 Frost Command Center');
+
+  // These assertions all resolve before the handlers touch the database, so they
+  // hold whether or not the frost_* tables or FROST_INGEST_TOKEN exist yet.
+  const oldCookie = cookie;
+  cookie = '';
+
+  const readAnon = await json('GET', '/api/frost/boards');
+  log(readAnon.status === 401, `GET /api/frost/boards anonymously → ${readAnon.status}`);
+  log(JSON.stringify(readAnon.data || {}).indexOf('body_html') === -1,
+    'Anonymous board read exposes no board content');
+
+  const ingestNoToken = await json('POST', '/api/frost/boards', { slug: 'probe', title: 'Probe' });
+  log(ingestNoToken.status === 401, `Ingest without a bearer token → ${ingestNoToken.status}`);
+
+  const ingestBadToken = await json('POST', '/api/frost/boards',
+    { slug: 'probe', title: 'Probe' },
+    { headers: { Authorization: 'Bearer not-the-real-token' } });
+  log(ingestBadToken.status === 401 || ingestBadToken.status === 503,
+    `Ingest with a wrong bearer token → ${ingestBadToken.status}`);
+
+  const adminAnon = await json('GET', '/api/admin/frost/stats');
+  log(adminAnon.status === 401, `Frost admin stats without auth → ${adminAnon.status}`);
+
+  cookie = oldCookie;
+}
+
+async function testDeliveredAssets() {
+  console.log('\n📦 Delivered Assets');
+
+  const res = await fetch(BASE + '/js/app.js');
+  const src = await res.text();
+
+  // Auth-only sections are withheld from the anonymous payload, so the client has
+  // to re-fetch and re-render on login. Those fresh nodes start at opacity 0 and
+  // stay invisible unless the scroll-reveal wiring is re-run for them.
+  log(/function reloadSections/.test(src), 'app.js re-fetches content on login');
+  log(/wireCustomPageReveals/.test(src), 'app.js exposes re-runnable reveal wiring');
+  log((src.match(/wireCustomPageReveals/g) || []).length >= 3,
+    'Reveal wiring is re-invoked after a post-login re-render');
+
+  const html = await (await fetch(BASE + '/')).text();
+  const appTag = html.match(/js\/app\.js\?v=(\d+)/);
+  log(!!appTag, `app.js is cache-busted (${appTag ? 'v=' + appTag[1] : 'MISSING'})`);
+  const cssTag = html.match(/css\/style\.css\?v=(\d+)/);
+  log(!!cssTag, `style.css is cache-busted (${cssTag ? 'v=' + cssTag[1] : 'MISSING'})`);
+}
+
 // ---- MAIN ----
 async function run() {
   console.log('═══════════════════════════════════════');
@@ -266,6 +315,8 @@ async function run() {
 
   try {
     await testPublicEndpoints();
+    await testFrostCommandCenter();
+    await testDeliveredAssets();
     const authed = await testAuthFlow();
     if (authed) {
       await testSocialAPI();
