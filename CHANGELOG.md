@@ -3,6 +3,26 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.5.0](https://github.com/snfx-johaver/snfx-online/compare/v4.4.1...v4.5.0) (2026-08-27)
+
+
+### Added
+
+* add per-agent board index with categories, pinning and filtering ([6c921dc](https://github.com/snfx-johaver/snfx-online/commit/6c921dca340ff5a41937dd830d91cbf9b97055dc))
+
+
+### Fixed
+
+* close websocket auth bypass, markdown dos and upload xss vectors ([14cb489](https://github.com/snfx-johaver/snfx-online/commit/14cb48966ace9b85ebb2fab163a636bb71c1c3a3))
+* detect degraded client ip attribution behind the proxy ([f91f79d](https://github.com/snfx-johaver/snfx-online/commit/f91f79d51438fc6798c8ac132033ebd93ea944f2))
+* keep balanced parentheses in board markdown urls ([b14c798](https://github.com/snfx-johaver/snfx-online/commit/b14c798e8c7a642a4c047226175f430b76ebc603))
+* set secure session cookie in production and return 413 on oversized bodies ([dca0ee7](https://github.com/snfx-johaver/snfx-online/commit/dca0ee7234cc6e04c970c98e31d7ed416482e371))
+
+
+### Documentation
+
+* add security testing runbook and contract audit suite ([a0e23ac](https://github.com/snfx-johaver/snfx-online/commit/a0e23acbe1f6e1b1eb89edde859bcab4712035db))
+
 ## [4.4.1](https://github.com/snfx-johaver/snfx-online/compare/v4.4.0...v4.4.1) (2026-08-27)
 
 
