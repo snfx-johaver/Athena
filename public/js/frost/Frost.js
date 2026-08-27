@@ -1,5 +1,5 @@
-import { VoiceController } from './VoiceController.js';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js';
+import { VoiceController } from './VoiceController.js?v=2';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=2';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -256,34 +256,64 @@ async function setupVoice() {
   });
 
   // Initialize wake word detection — request mic permission if needed
-  try {
-    let permState = 'prompt';
-    if (navigator.permissions) {
-      try {
-        const perm = await navigator.permissions.query({ name: 'microphone' });
-        permState = perm.state;
-      } catch {
-        // permissions API not available — try anyway
-      }
+  async function startVoice() {
+    // Already initialised: just un-pause the detector.
+    if (voiceController.wakeWordDetector) {
+      voiceController.muted = false;
+      voiceController.resumeListening();
+      return true;
     }
+    try {
+      let permState = 'prompt';
+      if (navigator.permissions) {
+        try {
+          const perm = await navigator.permissions.query({ name: 'microphone' });
+          permState = perm.state;
+        } catch {
+          // permissions API not available — try anyway
+        }
+      }
 
-    if (permState === 'granted') {
-      await voiceController.initialize();
-    } else if (permState === 'prompt') {
-      // Request mic permission by briefly getting a stream, then release it
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach(t => t.stop());
+      if (permState === 'granted') {
         await voiceController.initialize();
-      } catch (e) {
-        console.warn('[Frost] Mic permission denied:', e.message);
+        return true;
       }
+      if (permState === 'prompt') {
+        // Request mic permission by briefly getting a stream, then release it
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach(t => t.stop());
+          await voiceController.initialize();
+          return true;
+        } catch (e) {
+          console.warn('[Frost] Mic permission denied:', e.message);
+        }
+      }
+    } catch (e) {
+      console.warn('[Frost] Voice initialization failed:', e.message);
     }
-  } catch (e) {
-    console.warn('[Frost] Voice initialization failed:', e.message);
+    return false;
   }
 
-  window.Frost = { voiceController, config: VOICE_CONFIG };
+  // --- Frost is MUTED by default. Nothing opens the microphone until the listener
+  // is explicitly enabled, so a first-time visitor gets no permission prompt and
+  // no always-on mic. The preference persists once it is changed. ---
+  const FROST_MUTE_KEY = 'frost:muted';
+  let startMuted = true;
+  try {
+    startMuted = localStorage.getItem(FROST_MUTE_KEY) !== 'false';
+  } catch {
+    // storage unavailable (private mode) — stay muted, the safer default
+  }
+
+  voiceController.muted = startMuted;
+  if (!startMuted) {
+    await startVoice();
+  } else {
+    console.log('[Frost] Muted by default — microphone idle until enabled');
+  }
+
+  window.Frost = { voiceController, config: VOICE_CONFIG, startVoice };
   console.log('[Frost] Voice integration ready');
 }
 

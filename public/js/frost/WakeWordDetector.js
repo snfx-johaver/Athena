@@ -31,10 +31,14 @@ export class WakeWordDetector {
    * @param {Function} [options.onDetected] - Callback(confidence) on detection
    * @param {Function} [options.onAudioLevel] - Callback(rms) on each audio chunk (0-1 range)
    */
-  constructor({ threshold = 0.85, cooldownMs = 2000, consecutiveRequired = 3, onDetected = () => {}, onAudioLevel = null } = {}) {
+  constructor({ threshold = 0.85, cooldownMs = 2000, consecutiveRequired = 3, warmupMs = 1500, onDetected = () => {}, onAudioLevel = null } = {}) {
     this.threshold = threshold;
     this.cooldownMs = cooldownMs;
     this.consecutiveRequired = consecutiveRequired;
+    // Opening the mic produces a startup transient (AGC settling, a click as the
+    // stream connects) that can score high before any real speech. Ignore
+    // detections until the input has settled.
+    this.warmupMs = warmupMs;
     this.onDetected = onDetected;
     this.onAudioLevel = onAudioLevel;
 
@@ -55,6 +59,7 @@ export class WakeWordDetector {
     this.consecutiveHits = 0;
     this.running = false;
     this.modelsLoaded = false;
+    this.listeningSince = 0;
   }
 
   /**
@@ -161,6 +166,7 @@ export class WakeWordDetector {
     this.running = true;
     this._resetState();
     this._chunkCount = 0;
+    this.listeningSince = Date.now();
 
     console.log('[WakeWord] Listening for "Frost"...');
   }
@@ -277,10 +283,25 @@ export class WakeWordDetector {
       }
 
       const now = Date.now();
+
+      // The classifier scores a sliding window of the last 16 embeddings. Without a
+      // warm-up the mic's startup transient can fill that window and fire instantly.
+      if (this.listeningSince && (now - this.listeningSince) < this.warmupMs) {
+        this.consecutiveHits = 0;
+        return;
+      }
+
       if (this.consecutiveHits >= this.consecutiveRequired && (now - this.lastDetection) >= this.cooldownMs) {
         this.lastDetection = now;
-        this.consecutiveHits = 0;
         console.log(`[WakeWord] "Frost" detected! score=${score.toFixed(3)}`);
+
+        // --- Clear the context window, not just the hit counter. The 16 embeddings
+        // that just triggered stay in the buffer otherwise, so the very next chunk
+        // re-scores almost the same window, re-reaches the threshold, and fires
+        // again every cooldown period. Forcing a fresh window means real new audio
+        // is required before another detection is possible. ---
+        this._resetState();
+
         this.onDetected(score);
 
         // Dispatch browser event for WebGL frontend
@@ -312,6 +333,8 @@ export class WakeWordDetector {
     if (!this.modelsLoaded) return;
     this.running = true;
     this._resetState();
+    // Re-arm the warm-up: audio buffered while paused must not fire immediately.
+    this.listeningSince = Date.now();
     if (this.workletNode) {
       this.workletNode.port.postMessage('start');
     }
