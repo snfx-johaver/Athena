@@ -4619,3 +4619,432 @@ body.blog-reader-open .blog-card {
 .social-status-dot.green { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,0.5); }
 .social-status-dot.yellow { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.5); }
 .social-status-dot.red { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.5); }
+
+/* ============================================
+   FROST COMMAND CENTER
+   Private cockpit rendered into the Command section.
+   Built on the site's own tokens — deliberately not a copy of the
+   local Scout cockpit stylesheet.
+   ============================================ */
+.section-custom--command .section-content {
+  max-width: 1200px;
+  width: 100%;
+  /* The site gives every section exactly one viewport; anything taller is
+     clipped and unreachable. So the cockpit is bounded here and scrolls
+     internally instead of spilling out of its section. */
+  height: calc(100vh - 240px);
+  display: flex;
+  flex-direction: column;
+}
+.custom-body--command {
+  max-width: none;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fcc-cockpit {
+  --fcc-accent: var(--accent);
+  /* The section floats over an animated WebGL backdrop, so the cockpit needs its
+     own opaque surface or every panel reads as unreadable glass. */
+  --fcc-surface: rgba(12, 12, 20, 0.86);
+  --fcc-surface-raised: rgba(22, 22, 34, 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+  background: var(--fcc-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* ---- Tab strip ---- */
+.fcc-tabstrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  flex: 0 0 auto;
+}
+.fcc-tab {
+  --fcc-accent: var(--accent);
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 0.25s ease, background 0.25s ease, border-color 0.25s ease;
+}
+.fcc-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.fcc-tab.is-active {
+  color: var(--fcc-accent);
+  border-color: var(--fcc-accent);
+  background: color-mix(in srgb, var(--fcc-accent) 12%, transparent);
+}
+.fcc-tab--image {
+  padding: 4px 12px 4px 4px;
+}
+/* The source art is a ~3:2 banner with the name painted in; crop to the
+   character on its right so the tab stays a legible pill. */
+.fcc-tab-img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  object-position: 100% 40%;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  filter: grayscale(1) opacity(0.55);
+  transition: filter 0.25s ease;
+}
+.fcc-tab--image:hover .fcc-tab-img { filter: grayscale(0.3) opacity(0.85); }
+.fcc-tab--image.is-active .fcc-tab-img { filter: none; }
+
+/* ---- Panel ---- */
+.fcc-panel {
+  --fcc-accent: var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--fcc-accent, var(--accent)) transparent;
+}
+.fcc-panel::-webkit-scrollbar { width: 8px; }
+.fcc-panel::-webkit-scrollbar-track { background: transparent; }
+.fcc-panel::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fcc-accent, var(--accent)) 45%, transparent);
+  border-radius: 4px;
+}
+.fcc-panel::-webkit-scrollbar-thumb:hover {
+  background: var(--fcc-accent, var(--accent));
+}
+
+/* ---- Stats ---- */
+.fcc-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+  flex: 0 0 auto;
+}
+.fcc-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  background: var(--fcc-surface-raised, rgba(22, 22, 34, 0.9));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.fcc-stat-num {
+  font-family: var(--font);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--fcc-accent, var(--accent));
+}
+.fcc-stat-label {
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---- Agent grid ---- */
+.fcc-agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  flex: 0 0 auto;
+}
+.fcc-agent-tile {
+  --fcc-accent: var(--accent);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px;
+  text-align: left;
+  background: var(--fcc-surface-raised, rgba(22, 22, 34, 0.9));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.fcc-agent-tile:hover {
+  transform: translateY(-3px);
+  border-color: var(--fcc-accent);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--fcc-accent) 22%, transparent);
+}
+/* The banner already carries the agent's name and tagline, so the tile shows the
+   art at its native ratio and adds only the board count. */
+.fcc-agent-img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  /* Source banners range from 1.5:1 to 1.94:1; `contain` keeps the painted-in
+     name readable instead of cropping it off the wider ones. */
+  object-fit: contain;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: var(--radius-sm);
+  display: block;
+}
+.fcc-agent-name {
+  font-family: var(--font);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--fcc-accent);
+}
+.fcc-agent-count {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0 2px 2px;
+}
+
+/* ---- Boards ---- */
+.fcc-board {
+  padding: 20px 24px;
+  background: var(--fcc-surface-raised, rgba(22, 22, 34, 0.9));
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--fcc-accent, var(--accent));
+  border-radius: var(--radius);
+  flex: 0 0 auto;
+}
+.fcc-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.fcc-board-title {
+  font-family: var(--font);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+.fcc-board-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fcc-board-time {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.fcc-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.fcc-badge--private { color: var(--accent3); }
+.fcc-badge--public { color: var(--accent2); }
+.fcc-board-summary {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--text);
+  opacity: 0.72;
+  margin: 0 0 14px;
+}
+
+/* Board bodies are server-rendered Markdown, so scope typography tightly. */
+.fcc-board-body {
+  font-family: var(--font-body);
+  font-size: 0.92rem;
+  line-height: 1.7;
+  color: var(--text);
+}
+.fcc-board-body > *:first-child { margin-top: 0; }
+.fcc-board-body > *:last-child { margin-bottom: 0; }
+.fcc-board-body h1,
+.fcc-board-body h2,
+.fcc-board-body h3,
+.fcc-board-body h4 {
+  font-family: var(--font);
+  color: var(--fcc-accent, var(--accent));
+  margin: 22px 0 8px;
+  line-height: 1.3;
+}
+.fcc-board-body h1 { font-size: 1.2rem; }
+.fcc-board-body h2 { font-size: 1.05rem; }
+.fcc-board-body h3 { font-size: 0.95rem; }
+.fcc-board-body h4 { font-size: 0.88rem; }
+.fcc-board-body p { margin: 0 0 12px; }
+.fcc-board-body ul,
+.fcc-board-body ol { margin: 0 0 12px; padding-left: 22px; }
+.fcc-board-body li { margin-bottom: 5px; }
+.fcc-board-body a { color: var(--accent2); text-decoration: underline; }
+.fcc-board-body a:hover { color: var(--accent); }
+.fcc-board-body code {
+  font-family: 'SF Mono', 'Fira Code', Consolas, monospace;
+  font-size: 0.85em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(108, 99, 255, 0.12);
+  color: var(--accent2);
+}
+.fcc-board-body pre {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.fcc-board-body pre code {
+  padding: 0;
+  background: none;
+  color: var(--text);
+}
+.fcc-board-body blockquote {
+  margin: 0 0 14px;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--fcc-accent, var(--accent));
+  color: var(--text);
+  opacity: 0.8;
+}
+.fcc-board-body table {
+  width: 100%;
+  margin: 0 0 14px;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.fcc-board-body th,
+.fcc-board-body td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.fcc-board-body th {
+  font-family: var(--font);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fcc-board-body hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 18px 0;
+}
+
+/* ---- Recent activity ---- */
+.fcc-subhead {
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 6px 0 0;
+  flex: 0 0 auto;
+}
+.fcc-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.fcc-recent-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  text-align: left;
+  background: var(--fcc-surface-raised, rgba(22, 22, 34, 0.9));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.fcc-recent-item:hover {
+  border-color: var(--accent);
+  transform: translateX(3px);
+}
+.fcc-recent-title {
+  flex: 1;
+  font-size: 0.85rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fcc-recent-agent {
+  font-family: var(--font);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--accent);
+}
+.fcc-recent-time {
+  font-size: 0.68rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- Empty state ---- */
+.fcc-empty {
+  padding: 40px 24px;
+  text-align: center;
+  background: var(--fcc-surface-raised, rgba(22, 22, 34, 0.9));
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  flex: 0 0 auto;
+}
+.fcc-empty h3 {
+  font-family: var(--font);
+  font-size: 0.95rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fcc-accent, var(--accent));
+  margin: 0 0 8px;
+}
+.fcc-empty p { color: var(--muted); font-size: 0.88rem; margin: 0; }
+.fcc-empty-hint { margin-top: 6px !important; opacity: 0.7; font-size: 0.8rem !important; }
+
+@media (max-width: 768px) {
+  .section-custom--command .section-content { height: calc(100vh - 160px); }
+  .fcc-tabstrip { gap: 6px; padding: 8px; }
+  .fcc-tab { padding: 8px 12px; font-size: 0.7rem; }
+  .fcc-tab-img { width: 38px; height: 38px; }
+  .fcc-board { padding: 16px 18px; }
+  .fcc-agent-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+  .fcc-agent-img { height: 62px; }
+}

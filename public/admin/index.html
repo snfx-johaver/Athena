@@ -85,6 +85,9 @@
         <a href="#" class="sidebar-link" data-panel="infra">
           <span class="icon">🖥️</span> Systems
         </a>
+        <a href="#" class="sidebar-link" data-panel="command">
+          <span class="icon">❄️</span> Command
+        </a>
         <a href="#" class="sidebar-link" data-panel="integrations">
           <span class="icon">🔌</span> Integrations
         </a>
@@ -463,6 +466,65 @@
             <button class="btn btn-secondary" id="add-infra-btn">➕ Add System</button>
             <button class="btn btn-primary" id="save-infra-btn">💾 Save Links</button>
             <div id="infra-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Command Center Panel -->
+      <div class="panel" id="panel-command">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Frost Command Center</h2>
+            <p class="panel-desc">Boards pushed in by Frost. Private by default — flip a board to public only if it belongs on the open site.</p>
+          </div>
+          <div class="panel-header-actions">
+            <button class="btn btn-primary btn-sm" id="command-refresh-btn">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="logs-summary" id="command-summary"></div>
+
+        <div class="logs-filters">
+          <select id="command-filter-agent" class="input input-sm" title="Filter by tab">
+            <option value="">All tabs</option>
+          </select>
+          <select id="command-filter-visibility" class="input input-sm" title="Filter by visibility">
+            <option value="">All visibility</option>
+            <option value="private">Private</option>
+            <option value="public">Public</option>
+          </select>
+        </div>
+
+        <div class="logs-table-wrap">
+          <table class="logs-table" id="command-table">
+            <thead>
+              <tr>
+                <th>Board</th>
+                <th>Tab</th>
+                <th>Visibility</th>
+                <th>Updated</th>
+                <th>Source</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="command-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="content-block">
+          <h3>Ingest Log</h3>
+          <p class="block-desc">Every push from Frost is recorded here.</p>
+          <div class="logs-table-wrap">
+            <table class="logs-table" id="command-log-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Message</th>
+                  <th>IP</th>
+                </tr>
+              </thead>
+              <tbody id="command-log-tbody"></tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1187,7 +1249,7 @@
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=1"></script>
-  <script src="/js/admin.js?v=24"></script>
+  <script src="/js/admin.js?v=25"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1306,6 +1368,15 @@
           </div>
           <span class="template-name">Social</span>
           <span class="template-desc">Social media scheduler</span>
+        </div>
+        <div class="template-card" data-template="command">
+          <div class="template-preview template-preview--cards">
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+          </div>
+          <span class="template-name">Command</span>
+          <span class="template-desc">Frost Command Center cockpit</span>
         </div>
       </div>
     </div>

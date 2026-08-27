@@ -54,6 +54,14 @@ const uploadLimiter = rateLimit({
   message: { error: 'Upload limit reached, please try again later' },
 });
 
+const frostIngestLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 120,                  // generous for a batch push, still bounded
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Ingest rate limit reached' },
+});
+
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 
@@ -428,9 +436,235 @@ function verifyCsrf(req, res, next) {
 }
 
 // ---- PUBLIC API ----
+// --- SECURITY: authOnly sections are private. Strip them (and every field they
+// carry) before the document reaches an unauthenticated caller. The `authOnly`
+// flag used to be enforced in the browser only, which meant anyone could read
+// private section bodies straight off /api/content. ---
+function publicContentView(content) {
+  const view = { ...content };
+  if (Array.isArray(view.sections)) {
+    view.sections = view.sections.filter(s => !(s && s.authOnly));
+  }
+  return view;
+}
+
 app.get('/api/content', (req, res) => {
-  const content = readJSON('content.json');
-  res.json(content);
+  const content = readJSON('content.json') || {};
+  const authed = !!(req.session && req.session.authenticated);
+  // Never let a shared cache hand an authenticated document to an anonymous visitor.
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({ ...(authed ? content : publicContentView(content)), authenticated: authed });
+});
+
+// ---- FROST COMMAND CENTER API ----
+// Structure lives here; only board CONTENT is pushed in from outside.
+const frostMarkdown = require('./lib/frostMarkdown');
+
+// Static tabs owned by the site. Agent tabs come from the frost_agents table.
+const FROST_STATIC_TABS = [
+  { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
+  { key: 'mcp', name: 'MCP', accent_color: '#00d4aa', image_url: '', static: true },
+  { key: 'governance', name: 'Governance', accent_color: '#ff9f43', image_url: '', static: true },
+  { key: 'council-map', name: 'Council Map', accent_color: '#a55eea', image_url: '', static: true },
+];
+
+// --- SECURITY: the ingest token is the only credential for a write endpoint that
+// is not session-authenticated, so an unset/short token disables ingest entirely
+// rather than falling back to something guessable. ---
+function frostIngestToken() {
+  const token = String(process.env.FROST_INGEST_TOKEN || '').trim();
+  return token.length >= 32 ? token : '';
+}
+
+function requireFrostToken(req, res, next) {
+  const expected = frostIngestToken();
+  if (!expected) {
+    return res.status(503).json({ error: 'Ingest not configured' });
+  }
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    logger.security('warn', 'Frost ingest rejected: missing bearer token', { ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const provided = Buffer.from(match[1].trim());
+  const expectedBuf = Buffer.from(expected);
+  if (provided.length !== expectedBuf.length || !crypto.timingSafeEqual(provided, expectedBuf)) {
+    logger.security('warn', 'Frost ingest rejected: bad token', { ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  next();
+}
+
+function frostSlug(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s._-]/g, '')
+    .replace(/[\s._]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
+// Normalise one inbound board. Returns { board } or { error }.
+function normaliseFrostBoard(raw, knownTabKeys) {
+  if (!raw || typeof raw !== 'object') return { error: 'Board must be an object' };
+
+  const slug = frostSlug(raw.slug || raw.id || raw.title);
+  if (!slug) return { error: 'Board requires a slug' };
+
+  const agentKeyRaw = frostSlug(raw.agent_key || raw.agentKey || raw.agent || '');
+  // Unknown tab keys are dropped rather than silently creating orphan tabs.
+  const agentKey = knownTabKeys.has(agentKeyRaw) ? agentKeyRaw : null;
+
+  // The global JSON limit is 5 MB; a board body has no business being that large,
+  // and the rendered HTML is stored alongside it.
+  const MAX_BODY = 256 * 1024;
+  const rawBody = String(raw.body_md || raw.bodyMd || raw.body || raw.markdown || '');
+  if (rawBody.length > MAX_BODY) {
+    return { error: `Board body exceeds ${MAX_BODY} characters` };
+  }
+  const bodyMd = rawBody;
+
+  let publishedAt = new Date();
+  const rawDate = raw.published_at || raw.publishedAt;
+  if (rawDate) {
+    const parsed = new Date(rawDate);
+    if (!Number.isNaN(parsed.getTime())) publishedAt = parsed;
+  }
+
+  let metadata = {};
+  if (raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)) {
+    // Cap metadata so a producer cannot use it as unbounded storage.
+    const json = JSON.stringify(raw.metadata);
+    if (json.length <= 8192) metadata = raw.metadata;
+  }
+
+  return {
+    board: {
+      slug,
+      agentKey,
+      title: String(raw.title || '').slice(0, 300),
+      summary: String(raw.summary || frostMarkdown.excerpt(bodyMd)).slice(0, 1000),
+      bodyMd,
+      bodyHtml: frostMarkdown.render(bodyMd),
+      // --- DEFAULT DENY: a board is private unless the payload explicitly opts in. ---
+      visibility: raw.public === true ? 'public' : 'private',
+      sourcePath: String(raw.source_path || raw.sourcePath || '').slice(0, 500),
+      checksum: String(raw.checksum || '').replace(/[^a-f0-9]/gi, '').slice(0, 64),
+      publishedAt,
+      metadata,
+    },
+  };
+}
+
+// Ingest — bearer token only, no session, no CSRF (machine-to-machine).
+app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const incoming = Array.isArray(payload) ? payload
+      : Array.isArray(payload.boards) ? payload.boards
+      : [payload];
+
+    if (!incoming.length) return res.status(400).json({ error: 'No boards supplied' });
+    if (incoming.length > 100) return res.status(413).json({ error: 'Too many boards in one push (max 100)' });
+
+    const agents = await dal.frost.agents({ includeHidden: true });
+    const knownTabKeys = new Set([
+      ...agents.map(a => a.key),
+      ...FROST_STATIC_TABS.map(t => t.key),
+    ]);
+
+    const results = [];
+    const errors = [];
+    for (const raw of incoming) {
+      const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
+      if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
+      const saved = await dal.frost.upsertBoard(board);
+      results.push({
+        slug: saved.slug,
+        agent_key: saved.agent_key,
+        visibility: saved.visibility,
+        action: saved.inserted ? 'created' : 'updated',
+      });
+    }
+
+    // Audit every push so an unexpected write is traceable.
+    logger.security('info', `Frost ingest: ${results.length} board(s) accepted`, {
+      ip: req.ip,
+      accepted: results.map(r => `${r.slug}:${r.action}:${r.visibility}`),
+      rejected: errors,
+    }, req.ip);
+    dal.audit.log('frost-ingest', 'frost.boards.push', {
+      accepted: results.length, rejected: errors.length, slugs: results.map(r => r.slug),
+    }, req.ip);
+
+    res.json({ success: true, accepted: results.length, rejected: errors.length, results, errors });
+  } catch (err) {
+    logger.error('app', 'Frost ingest failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Ingest failed' });
+  }
+});
+
+// Read — private cockpit, so session-authenticated only.
+app.get('/api/frost/boards', requireAuth, async (req, res) => {
+  try {
+    const [agents, boards] = await Promise.all([
+      dal.frost.agents(),
+      dal.frost.listBoards({ agentKey: req.query.agent || undefined }),
+    ]);
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    res.json({
+      tabs: [
+        { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
+        ...agents.map(a => ({ ...a, static: false })),
+        ...FROST_STATIC_TABS.filter(t => t.key !== 'overview'),
+      ],
+      boards,
+      ingestConfigured: !!frostIngestToken(),
+    });
+  } catch (err) {
+    logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load boards' });
+  }
+});
+
+// Admin — flip visibility / remove a board.
+app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
+  const visibility = req.body && req.body.visibility;
+  if (visibility !== 'public' && visibility !== 'private') {
+    return res.status(400).json({ error: 'visibility must be "public" or "private"' });
+  }
+  try {
+    const updated = await dal.frost.setVisibility(frostSlug(req.params.slug), visibility);
+    if (!updated) return res.status(404).json({ error: 'Board not found' });
+    dal.audit.log(req.session.username, 'frost.board.visibility', { slug: updated.slug, visibility }, req.ip);
+    res.json({ success: true, ...updated });
+  } catch (err) {
+    res.status(500).json({ error: 'Update failed' });
+  }
+});
+
+app.delete('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const slug = frostSlug(req.params.slug);
+    const removed = await dal.frost.deleteBoard(slug);
+    if (!removed) return res.status(404).json({ error: 'Board not found' });
+    dal.audit.log(req.session.username, 'frost.board.delete', { slug }, req.ip);
+    res.json({ success: true, slug });
+  } catch (err) {
+    res.status(500).json({ error: 'Delete failed' });
+  }
+});
+
+app.get('/api/admin/frost/stats', requireAuth, async (req, res) => {
+  try {
+    res.json({ ...(await dal.frost.stats()), ingestConfigured: !!frostIngestToken() });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load stats' });
+  }
 });
 
 // Public settings (non-sensitive, for frontend)
@@ -1905,6 +2139,23 @@ initData().then(async () => {
   }
   // Ensure admin user exists in PostgreSQL
   await dal.users.ensureAdmin();
+  // Apply the Frost Command Center tables. schema.sql as a whole is only run by
+  // migrate/run.js, so the delimited block is extracted and applied here to keep
+  // a plain deploy self-sufficient. Every statement in it is idempotent.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const frostBlock = schemaSrc.split('-- >>> FROST COMMAND CENTER BEGIN')[1];
+    const frostSql = frostBlock && frostBlock.split('-- <<< FROST COMMAND CENTER END')[0];
+    if (frostSql && frostSql.trim()) {
+      await dal.getPool().query(frostSql);
+      console.log('[DAL] Frost Command Center schema applied');
+    } else {
+      console.warn('[DAL] Frost schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Frost schema note:', err.message);
+  }
   // Initialize logger with PG pool
   await logger.init(dal.getPool());
 
