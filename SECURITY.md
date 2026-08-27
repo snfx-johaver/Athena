@@ -1,0 +1,231 @@
+# Security testing — snfx.nl
+
+The security *contract* lives in `readme.txt` under **SECURITY MEASURES**. That
+section is the list of promises this site makes. This file is how you check the
+promises are still true.
+
+A documented control that is not actually enforced is itself a defect. If a
+check here fails, either fix the code or correct `readme.txt` — never leave the
+two disagreeing.
+
+---
+
+## 1. Automated contract audit
+
+`tests/security-check.js` asserts the `readme.txt` claims against a running
+server. Each assertion names the contract line it defends, so a failure tells
+you which promise broke.
+
+### Against production (read-only, safe)
+
+```powershell
+$env:SNFX_BASE = "https://www.snfx.nl"
+node tests/security-check.js
+```
+
+Anonymous checks only. Nothing is written. Safe to run any time.
+
+### Full run (includes authenticated and ingest probes)
+
+```powershell
+$env:SNFX_BASE          = "https://www.snfx.nl"
+$env:ADMIN_USER         = "<admin user>"
+$env:ADMIN_PASS         = "<admin pass>"
+$env:FROST_INGEST_TOKEN = "<ingest token>"
+node tests/security-check.js
+```
+
+The full run creates two throwaway boards prefixed `sec-audit-` and deletes
+them again. If the run is interrupted, remove any leftovers from the admin
+panel — they are created `private`, so they are never publicly visible.
+
+Exit code is `0` when every check passes, `1` otherwise, so it drops into CI
+unchanged.
+
+**Run the rate-limit check last, or not at all against production.** It
+deliberately burns the per-IP auth limiter, which will lock that IP out of
+login for the limiter window. The script already orders it last for this
+reason.
+
+### What it covers
+
+| Area | Checks |
+|---|---|
+| Network & transport | `X-Powered-By` absent, CSP `frame-ancestors 'none'`, `default-src`/`script-src` whitelists, `X-Content-Type-Options` |
+| Sessions | cookie named `__snfx_sid`, `HttpOnly`, `SameSite`, `Secure` over HTTPS, regeneration on login |
+| Error hygiene | login failures leak no password, hash or stack trace |
+| CSRF | missing token rejected, forged token rejected, non-JSON content-type rejected |
+| Private data | `/api/content` strips `authOnly` sections anonymously and still serves them when logged in; `/sitemap.xml` omits them |
+| Frost | read endpoint requires a session, ingest requires the bearer token, admin stats not anonymous |
+| Ingest hardening | default-deny visibility, `<script>` stripped, `javascript:` URLs stripped, inline handlers stripped, legitimate images survive |
+| Path traversal | encoded and unencoded escapes cannot reach `server.js` or `.env` |
+| WebSocket | a forged cookie with no `Origin` cannot upgrade; a foreign `Origin` cannot upgrade |
+| Uploads | SVG refused outright, HTML bytes under a `.png` name refused, undersized buffers refused |
+| Body limits | a 6MB body is refused |
+| Rate limiting | repeated failed logins reach `429` |
+
+---
+
+## 2. Offline unit suites
+
+```powershell
+npm test
+```
+
+Runs both, no server or database required, so these are the cheapest checks to
+run and the ones CI gates on.
+
+**`tests/frost-markdown-dos.js`** guards the Markdown renderer against the
+payload classes that previously hung the event loop or backtracked
+quadratically — a single 4-byte board body was once enough to take the whole
+site down, because `render()` runs inline on the request thread. It also pins
+the URL-parsing behaviour: balanced parentheses must survive, and a rejected
+scheme must degrade to bare text with no stray bracket. Run after any change to
+`lib/frostMarkdown.js`.
+
+**`tests/trusted-ip.js`** pins client-IP resolution. The rule it defends: a
+caller-supplied `X-Forwarded-For` entry must never become the identity a rate
+limit is keyed on, or anyone can mint a fresh identity per request. Run after
+any change to `getTrustedClientIp` or to `trust proxy`.
+
+---
+
+## 3. Functional regression suite
+
+```powershell
+node tests/site-test.js
+```
+
+Requires a server on `localhost:3000` plus `ADMIN_USER` / `ADMIN_PASS`.
+
+> **This suite overwrites `data/content.json`.** Always finish with
+> `git checkout -- data/content.json`.
+
+---
+
+## 4. Manual checks that cannot be automated
+
+These need a browser and a human.
+
+1. **Private sections are genuinely empty when logged out.** Open
+   `https://www.snfx.nl` in a private window, then
+   `curl https://www.snfx.nl/api/content`. Systems, TubeQR, Social and Command
+   must not appear in either.
+2. **They populate after login.** Log in through the username/password form —
+   *not* the Microsoft button, which opens a separate tab and puts the cookie
+   there — and confirm all four render their content.
+3. **The Frost wake word does not fire unprompted.** The microphone is muted by
+   default; confirm no detector is constructed until you unmute.
+4. **Uploads.** Rename a `.txt` to `.png` and try to upload it. The magic-byte
+   check must reject it.
+
+---
+
+## 5. Dependency and container posture
+
+```powershell
+npm audit --omit=dev
+```
+
+On the host:
+
+```bash
+docker compose config | grep -A3 'user:\|security_opt:'
+```
+
+`snfx-online` must run as the non-root `snfx` user with
+`no-new-privileges:true`, per the contract.
+
+---
+
+## 6. Reverse proxy requirements
+
+**This is currently unmet in production and needs an nginx change.**
+
+The app sets `trust proxy = 1`, which tells Express that exactly one proxy sits
+in front of it and that `X-Forwarded-For` may be believed. The header *is* sent
+— but its value is already the LAN gateway, so the real client address was lost
+further upstream (a NAT hop, or a proxy that overwrites rather than appends).
+Confirmed by querying the audit log:
+
+```sql
+select ip, count(*) from logs where created_at > now() - interval '2 hours'
+group by ip order by 2 desc;
+--  192.168.1.1 | 19     <- the gateway, not the caller
+--  ::1         |  1     <- the container's own health check
+```
+
+Two consequences, neither of which the application can fix on its own:
+
+1. **Rate limiting is global, not per-client.** Every remote caller keys onto
+   `192.168.1.1`, so they share one bucket. One abusive client can exhaust the
+   login limiter for everybody — a denial-of-service lever — and, in the other
+   direction, an attacker's own attempts are diluted among legitimate traffic.
+2. **Audit rows cannot attribute anything.** Every failed login, ingest and
+   admin action is recorded against the gateway, so the log cannot answer
+   "where did this come from".
+
+The server logs a one-shot warning when the address it resolves to is private,
+which is the symptom of exactly this. Fix it at whichever hop first terminates
+the public connection:
+
+```nginx
+location / {
+    proxy_pass http://192.168.1.5:9900;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # Required for the realtime AI and social websockets.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade    $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+`$proxy_add_x_forwarded_for` *appends* to any inbound value rather than
+replacing it, which is the part that matters. If a router or tunnel in front of
+nginx is source-NATing the connection, no nginx setting can recover the address
+— the fix has to happen there.
+
+Once real client addresses arrive, raise `trust proxy` to match the number of
+hops that append to the header, or the rightmost-but-one entry will be a proxy
+again. Re-run the audit and confirm new `logs.ip` values are public addresses.
+
+Until `X-Forwarded-Proto` is confirmed to arrive, do **not** switch the session
+cookie to `secure: 'auto'` — `req.secure` would evaluate false on HTTPS and
+silently drop the Secure flag. The cookie is pinned on via `NODE_ENV=production`
+instead.
+
+---
+
+## 7. When you change a security control
+
+1. Update the control in code.
+2. Update the matching line in `readme.txt` → SECURITY MEASURES.
+3. Update or add the assertion in `tests/security-check.js`.
+4. Re-run the audit against production after deploying.
+
+All four, every time. The audit is only worth having while it reflects reality.
+
+---
+
+## 8. Deliberate deviations
+
+Recorded so nobody "fixes" them back into a bug:
+
+- **`SameSite=lax`, not `strict`.** The Microsoft OIDC callback is a top-level
+  cross-site redirect. Under `strict` the browser withholds the session cookie
+  on that navigation, the OIDC state and nonce are lost, and SSO breaks. `lax`
+  still withholds the cookie on cross-site POSTs, and CSRF tokens cover the
+  rest.
+- **`unsafe-inline` / `unsafe-eval` in `script-src`.** Required by the Three.js
+  shader pipeline and the Quill editor. Tightening this means removing those
+  dependencies first.
+- **HSTS disabled.** TLS terminates at the upstream nginx; the origin speaks
+  plain HTTP on the internal network. The session cookie still carries `Secure`
+  (see §6) because the browser-facing connection is HTTPS.
+- **Sessions are in-process (MemoryStore).** Every container rebuild logs
+  everyone out. Acceptable for a single-operator site; revisit if the site ever
+  runs more than one Node instance, because sessions would not be shared.

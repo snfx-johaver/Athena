@@ -309,6 +309,10 @@ F. 3D SCENE (public/js/scene.js, FoxHead.js)
 SECURITY MEASURES
 ================================================================================
 
+How to verify these claims: see SECURITY.md, or run `npm run test:security`.
+Every control below has a matching assertion in tests/security-check.js. If a
+control changes, change the code, this list and that test together.
+
 NETWORK & TRANSPORT
 -------------------
 - Reverse proxy:    HTTPS termination at Synology NAS
@@ -319,21 +323,37 @@ NETWORK & TRANSPORT
 AUTHENTICATION & SESSIONS
 --------------------------
 - bcrypt:           12-round password hashing
-- Session:          httpOnly, SameSite=strict, secure auto-detect
+- Session:          httpOnly, SameSite=lax, Secure on by default in production
+                    (lax not strict: SameSite=strict would withhold the cookie
+                     on the Microsoft OIDC callback redirect and break SSO)
+                    (Secure is NOT derived from req.secure — the upstream nginx
+                     does not forward X-Forwarded-Proto, so it is keyed on
+                     NODE_ENV. Override with SESSION_COOKIE_SECURE=false only
+                     for a genuinely plain-HTTP deployment. See SECURITY.md §6)
 - Fixation:         Session regenerated on login
-- Timeout:          8h idle, 24h absolute lifetime
+- Timeout:          8h idle (rolling cookie), 24h absolute lifetime
 - Cookie name:      __snfx_sid (avoid fingerprinting)
 - OIDC JWT:         RS256 signature verification with cached Microsoft keys
 
 INPUT VALIDATION
 -----------------
 - Helmet CSP:       Script/style/img/connect source whitelists
+                    (script-src still carries 'unsafe-inline'/'unsafe-eval' for
+                     the Three.js shader pipeline and the Quill editor, so CSP
+                     is not an XSS backstop here — see SECURITY.md)
 - CSRF Protection:  Crypto-random tokens, timing-safe comparison
 - Content-Type:     Enforced on all API mutations
 - Body limits:      5MB JSON, 1MB URL-encoded, 100KB blog content
+                    (oversized bodies are rejected with 413, not 500 — the
+                     global error handler honours 4xx statuses)
 - Path traversal:   Basename extraction + startsWith guard
 - URL validation:   Protocol + hostname whitelist (LinkedIn, YouTube)
 - File uploads:     Extension whitelist, MIME match, magic byte check, 5MB max
+                    (no SVG: an uploaded SVG is a document context and would
+                     execute inline script in this origin. Uploads are served
+                     with a sandbox CSP.)
+- Log fields:       IP values validated to address shape before storage, and
+                    escaped again on render in the admin panel
 
 RATE LIMITING
 --------------
@@ -341,6 +361,16 @@ RATE LIMITING
 - WebSocket AI:     120 msg/min per IP, 5 concurrent connections max
 - WebSocket Social: 60 msg/min per user, auto-disconnect on breach
 - Stale cleanup:    Rate limit entries garbage-collected every 5 minutes
+- Client identity:  Derived through the trust-proxy chain, never from the raw
+                    first X-Forwarded-For entry (which a caller controls and
+                    could use to mint a fresh identity per request)
+
+WEBSOCKET AUTHENTICATION
+-------------------------
+- Realtime AI:      Signed session cookie parsed and req.session.authenticated
+                    required. A missing Origin is rejected, not skipped.
+- Secrets:          The upstream LocalAI key is attached server-side only and is
+                    never reachable by an unauthenticated caller.
 
 INFRASTRUCTURE
 --------------

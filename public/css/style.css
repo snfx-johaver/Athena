@@ -5051,6 +5051,200 @@ body.blog-reader-open .blog-card {
 .fcc-empty p { color: var(--muted); font-size: 0.88rem; margin: 0; }
 .fcc-empty-hint { margin-top: 6px !important; opacity: 0.7; font-size: 0.8rem !important; }
 
+/* ---- BOARD INDEX ----
+   An agent tab lists its boards as cards and opens one on click, so a tab with
+   many boards stays an overview instead of one unreadable scroll. */
+.fcc-index-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.fcc-index-title {
+  font-family: var(--font);
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--fcc-accent, var(--accent));
+  margin: 0;
+}
+.fcc-index-tagline {
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin: 4px 0 0;
+}
+.fcc-index-count {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+.fcc-filter {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 16px;
+  padding: 9px 12px;
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius);
+}
+.fcc-filter:focus {
+  outline: none;
+  border-color: var(--fcc-accent, var(--accent));
+}
+.fcc-filter::placeholder { color: var(--muted); }
+
+.fcc-group { margin-bottom: 20px; }
+.fcc-group[hidden] { display: none; }
+.fcc-group-title {
+  font-family: var(--font);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fcc-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.fcc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  padding: 14px 16px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-left: 3px solid var(--fcc-accent, var(--accent));
+  border-radius: var(--radius);
+  transition: background 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+}
+.fcc-card[hidden] { display: none; }
+.fcc-card:hover,
+.fcc-card:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--fcc-accent, var(--accent));
+  transform: translateY(-2px);
+  outline: none;
+}
+.fcc-card.is-pinned { background: rgba(255, 255, 255, 0.06); }
+.fcc-card-head { display: flex; align-items: baseline; gap: 6px; }
+.fcc-pin { color: var(--fcc-accent, var(--accent)); font-size: 0.75rem; flex: 0 0 auto; }
+.fcc-card-title {
+  font-family: var(--font);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+.fcc-card-summary {
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--muted);
+  /* Keep every card the same shape regardless of how much the producer wrote. */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fcc-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.fcc-card-time { font-size: 0.72rem; color: var(--muted); }
+
+.fcc-no-match {
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+  padding: 20px 0;
+  margin: 0;
+}
+
+/* ---- BOARD DETAIL ---- */
+.fcc-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding: 7px 12px;
+  font-family: var(--font);
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.fcc-back:hover,
+.fcc-back:focus-visible {
+  color: var(--fcc-accent, var(--accent));
+  border-color: var(--fcc-accent, var(--accent));
+  outline: none;
+}
+.fcc-detail-cat {
+  font-family: var(--font);
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fcc-accent, var(--accent));
+  margin: 0 0 8px;
+}
+.fcc-pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+.fcc-pager-btn {
+  max-width: 46%;
+  padding: 9px 13px;
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  color: var(--muted);
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.fcc-pager-btn:hover,
+.fcc-pager-btn:focus-visible {
+  color: var(--text);
+  border-color: var(--fcc-accent, var(--accent));
+  outline: none;
+}
+
 @media (max-width: 768px) {
   .section-custom--command .section-content { height: calc(100vh - 160px); }
   .fcc-tabstrip { gap: 6px; padding: 8px; }
@@ -5059,4 +5253,6 @@ body.blog-reader-open .blog-card {
   .fcc-board { padding: 16px 18px; }
   .fcc-agent-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
   .fcc-agent-img { height: 62px; }
+  .fcc-cards { grid-template-columns: 1fr; }
+  .fcc-index-head { flex-direction: column; gap: 8px; }
 }

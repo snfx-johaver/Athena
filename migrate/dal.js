@@ -139,12 +139,22 @@ const users = {
     // Create default admin if no users exist
     const { rows } = await getPool().query('SELECT COUNT(*) as count FROM admin_users');
     if (parseInt(rows[0].count) === 0) {
-      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD || 'ChangeMe!2024';
-      if (!process.env.INITIAL_ADMIN_PASSWORD) {
-        console.warn('⚠️  INITIAL_ADMIN_PASSWORD not set — using temporary default. Change immediately!');
+      // --- SECURITY: Fail closed. This previously fell back to a password
+      // literal committed to this repository, so a fresh database silently
+      // seeded a publicly-known admin credential and booted normally, with only
+      // a warning on stdout that nobody reads. Refusing to start is the correct
+      // outcome: it affects a first install only, and the alternative is an
+      // internet-facing admin account whose password is on GitHub. ---
+      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD;
+      if (!defaultPw) {
+        throw new Error(
+          'INITIAL_ADMIN_PASSWORD must be set to seed the first admin account. ' +
+          'Set it in .env, start once, then change the password in the admin panel.'
+        );
       }
-      await users.createUser('homeadmin', defaultPw, 'admin');
-      console.log('[DAL] Default admin user created');
+      const username = process.env.INITIAL_ADMIN_USERNAME || 'homeadmin';
+      await users.createUser(username, defaultPw, 'admin');
+      console.log(`[DAL] Default admin user created: ${username}`);
     }
   },
 
@@ -309,12 +319,15 @@ const frost = {
   async listBoards({ visibility, agentKey, limit = 200 } = {}) {
     const params = [];
     let query = `SELECT id, slug, agent_key, title, summary, body_html, visibility,
-                        source_path, checksum, published_at, updated_at, metadata
+                        source_path, checksum, published_at, updated_at, metadata,
+                        category, pinned, sort_order
                  FROM frost_boards WHERE 1=1`;
     let idx = 1;
     if (visibility) { query += ` AND visibility = $${idx++}`; params.push(visibility); }
     if (agentKey) { query += ` AND agent_key = $${idx++}`; params.push(agentKey); }
-    query += ` ORDER BY published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
+    // Pinned first, then the producer's explicit order, then newest.
+    query += ` ORDER BY pinned DESC, sort_order ASC,
+                        published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
     params.push(Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500));
     const { rows } = await getPool().query(query, params);
     return rows;
@@ -331,8 +344,9 @@ const frost = {
     const { rows } = await getPool().query(
       `INSERT INTO frost_boards
          (slug, agent_key, title, summary, body_md, body_html, visibility,
-          source_path, checksum, published_at, updated_at, metadata)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11)
+          source_path, checksum, published_at, updated_at, metadata,
+          category, pinned, sort_order)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14)
        ON CONFLICT (slug) DO UPDATE SET
          agent_key    = EXCLUDED.agent_key,
          title        = EXCLUDED.title,
@@ -344,7 +358,10 @@ const frost = {
          checksum     = EXCLUDED.checksum,
          published_at = EXCLUDED.published_at,
          updated_at   = NOW(),
-         metadata     = EXCLUDED.metadata
+         metadata     = EXCLUDED.metadata,
+         category     = EXCLUDED.category,
+         pinned       = EXCLUDED.pinned,
+         sort_order   = EXCLUDED.sort_order
        RETURNING id, slug, agent_key, visibility, published_at, updated_at,
                  (xmax = 0) AS inserted`,
       [
@@ -352,6 +369,7 @@ const frost = {
         board.bodyMd || '', board.bodyHtml || '', board.visibility || 'private',
         board.sourcePath || '', board.checksum || '',
         board.publishedAt || new Date(), JSON.stringify(board.metadata || {}),
+        board.category || '', board.pinned === true, board.sortOrder || 0,
       ]
     );
     return rows[0];
