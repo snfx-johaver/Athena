@@ -3,6 +3,250 @@
    WebGL-powered admin with glass-morphism overlays
    ============================================ */
 
+/* ============================================
+   DESIGN SYSTEM PRIMITIVES (vendored)
+
+   The admin panel deliberately does NOT load /ui/styles/components.css.
+   Both files defined 23 of the same class names but with different
+   conventions, and because CSS merges rules rather than replacing them,
+   any property admin.css did not explicitly declare silently leaked
+   through from the design system. That produced a string of invisible
+   bugs — an .active-based modal reveal fighting a .hidden-based one
+   (modal rendered at opacity 0), and a knob drawn on ::after fighting one
+   drawn on ::before (two overlapping toggle knobs).
+
+   admin.css already owns its own .btn-secondary, .btn-icon, .btn-saved,
+   .form-group, .glass-card, .modal*, .toggle-*, and .status-dot rules.
+   The primitives below are the only ones the admin markup consumed from
+   components.css without redefining, so they are vendored here verbatim.
+   Keep this block first so the cascade order matches the old link order.
+
+   /ui/styles/tokens.css (custom properties only) and /ui/styles/base.css
+   (nine utility classes, no overlap) are still loaded and are safe.
+   ============================================ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 500;
+  font-family: var(--font);
+  cursor: pointer;
+  transition: all 0.3s ease;
+  letter-spacing: 0.5px;
+  line-height: 1;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent), #5a52d5);
+  color: #fff;
+}
+.btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 20px rgba(108, 99, 255, 0.4);
+}
+
+.btn-danger {
+  background: rgba(255, 71, 87, 0.15);
+  color: var(--danger);
+  border: 1px solid rgba(255, 71, 87, 0.3);
+}
+.btn-danger:hover {
+  background: rgba(255, 71, 87, 0.25);
+}
+
+.btn-ms {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 24px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  font-family: var(--font);
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+.btn-ms:hover {
+  border-color: var(--accent);
+  background: var(--bg2);
+  transform: translateY(-1px);
+}
+
+.form-group--row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.label-hint {
+  color: var(--muted);
+  font-weight: normal;
+  text-transform: none;
+}
+
+.input,
+input[type="text"],
+input[type="email"],
+input[type="password"],
+textarea,
+select.input {
+  width: 100%;
+  padding: 12px 16px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 14px;
+  font-family: var(--font-body);
+  transition: border-color 0.3s;
+  outline: none;
+}
+
+.input:focus,
+input:focus,
+textarea:focus,
+select.input:focus {
+  border-color: var(--accent);
+}
+
+.input-color {
+  width: 50px;
+  height: 40px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg3);
+  cursor: pointer;
+}
+
+textarea { resize: vertical; }
+
+.status-msg {
+  font-size: 13px;
+  margin-top: 12px;
+  min-height: 18px;
+}
+.status-msg.success { color: var(--accent2); }
+.status-msg.error   { color: var(--danger); }
+
+.error-msg {
+  color: var(--danger);
+  font-size: 13px;
+  margin-top: 12px;
+  min-height: 18px;
+}
+
+.theme-toggle {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text);
+  transition: all 0.3s ease;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.theme-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: scale(1.1);
+}
+
+/* Icon visibility managed by theme.js via inline style */
+.theme-icon { transition: opacity 0.2s ease; }
+
+/* --------------------------------------------
+   Partially-overridden primitives.
+
+   admin.css declares its own version of each selector below, but only some
+   of the properties. The remainder used to come from components.css, so
+   they are vendored here verbatim and admin.css's later rules override the
+   overlapping properties exactly as before.
+
+   Deliberately NOT vendored, because these are the rules that caused the
+   bugs and admin.css fully owns the behaviour instead:
+     .modal-overlay.active                        (admin reveals via .hidden)
+     .toggle-slider::after                        (admin draws the knob on ::before)
+     .toggle-switch input:checked + .toggle-slider::after
+     .btn-icon:hover      (admin uses :hover:not(:disabled) on purpose)
+   Also skipped: .snfx-effects, .snfx-effect-btn, .gradient-text — the admin
+   markup never uses them.
+   -------------------------------------------- */
+
+.btn-icon {
+  padding: 8px;
+}
+
+.btn-saved {
+  background: linear-gradient(135deg, var(--accent2), #00b894) !important;
+  color: #fff !important;
+  border-color: var(--accent2) !important;
+}
+
+.form-group {
+  margin-bottom: 20px;
+}
+
+.form-group label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 1px;
+  color: var(--muted);
+  margin-bottom: 8px;
+  text-transform: uppercase;
+}
+
+.toggle-switch {
+  flex-shrink: 0;
+}
+
+.toggle-slider {
+  cursor: pointer;
+}
+
+.modal-header h3 {
+  font-family: var(--font);
+}
+
+.modal-close {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-close:hover {
+  border-color: var(--accent);
+}
+
+/* ============================================
+   END DESIGN SYSTEM PRIMITIVES
+   ============================================ */
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -19,6 +263,7 @@ html {
   width: 100%;
   height: 100%;
   z-index: 0;
+  pointer-events: none;
 }
 
 /* ---- Loader ---- */
@@ -183,7 +428,7 @@ body {
   margin-bottom: 32px;
 }
 
-/* ---- FORMS (admin-specific extensions; base in /ui/styles/components.css) ---- */
+/* ---- FORMS (admin-specific extensions; base in the vendored block above) ---- */
 .form-group {
   text-align: left;
 }
@@ -204,7 +449,7 @@ body {
   font-size: 13px;
 }
 
-/* Buttons — base styles in /ui/styles/components.css */
+/* Buttons — base styles in the vendored block above */
 
 /* Save button state (admin green variant) */
 .btn-saved {
@@ -1186,6 +1431,11 @@ input:checked + .toggle-slider--auth {
 }
 
 .toggle-switch input {
+  /* Visually hidden but still focusable, so the toggle stays keyboard
+     operable. Do not use `display: none` here — that removes it from the
+     tab order. */
+  display: block;
+  position: absolute;
   opacity: 0;
   width: 0;
   height: 0;
@@ -1198,6 +1448,12 @@ input:checked + .toggle-slider--auth {
   border: 1px solid var(--border);
   border-radius: 20px;
   transition: all 0.2s ease;
+}
+
+/* The knob is drawn on ::before (see below). This guard keeps a stray ::after
+   knob from any future shared stylesheet from rendering a second one. */
+.toggle-slider::after {
+  content: none;
 }
 
 .toggle-slider::before {
@@ -1819,17 +2075,22 @@ input:checked + .toggle-slider--auth {
 }
 
 /* ---- MODAL ---- */
+/* Visibility is driven by the .hidden class (see .hidden above), not by an
+   .active class. opacity and pointer-events are declared explicitly so the
+   shown state can never be left at a transparent default. */
 .modal-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.7);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
-  z-index: 1000;
+  z-index: 99999;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .modal-overlay.hidden {

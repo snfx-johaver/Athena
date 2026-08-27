@@ -139,12 +139,22 @@ const users = {
     // Create default admin if no users exist
     const { rows } = await getPool().query('SELECT COUNT(*) as count FROM admin_users');
     if (parseInt(rows[0].count) === 0) {
-      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD || 'ChangeMe!2024';
-      if (!process.env.INITIAL_ADMIN_PASSWORD) {
-        console.warn('⚠️  INITIAL_ADMIN_PASSWORD not set — using temporary default. Change immediately!');
+      // --- SECURITY: Fail closed. This previously fell back to a password
+      // literal committed to this repository, so a fresh database silently
+      // seeded a publicly-known admin credential and booted normally, with only
+      // a warning on stdout that nobody reads. Refusing to start is the correct
+      // outcome: it affects a first install only, and the alternative is an
+      // internet-facing admin account whose password is on GitHub. ---
+      const defaultPw = process.env.INITIAL_ADMIN_PASSWORD;
+      if (!defaultPw) {
+        throw new Error(
+          'INITIAL_ADMIN_PASSWORD must be set to seed the first admin account. ' +
+          'Set it in .env, start once, then change the password in the admin panel.'
+        );
       }
-      await users.createUser('homeadmin', defaultPw, 'admin');
-      console.log('[DAL] Default admin user created');
+      const username = process.env.INITIAL_ADMIN_USERNAME || 'homeadmin';
+      await users.createUser(username, defaultPw, 'admin');
+      console.log(`[DAL] Default admin user created: ${username}`);
     }
   },
 
@@ -293,6 +303,106 @@ const audit = {
   },
 };
 
+// ---- FROST COMMAND CENTER ----
+// Structure (agents) is owned by this site and seeded via schema.sql.
+// Content (boards) is pushed in by an external producer and is private by default.
+const frost = {
+  async agents({ includeHidden = false } = {}) {
+    const where = includeHidden ? '' : 'WHERE visible = TRUE';
+    const { rows } = await getPool().query(
+      `SELECT key, name, tagline, accent_color, image_url, sort_order, visible
+       FROM frost_agents ${where} ORDER BY sort_order ASC, key ASC`
+    );
+    return rows;
+  },
+
+  async listBoards({ visibility, agentKey, limit = 200 } = {}) {
+    const params = [];
+    let query = `SELECT id, slug, agent_key, title, summary, body_html, visibility,
+                        source_path, checksum, published_at, updated_at, metadata,
+                        category, pinned, sort_order, synopsis
+                 FROM frost_boards WHERE 1=1`;
+    let idx = 1;
+    if (visibility) { query += ` AND visibility = $${idx++}`; params.push(visibility); }
+    if (agentKey) { query += ` AND agent_key = $${idx++}`; params.push(agentKey); }
+    // Pinned first, then the producer's explicit order, then newest.
+    query += ` ORDER BY pinned DESC, sort_order ASC,
+                        published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
+    params.push(Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500));
+    const { rows } = await getPool().query(query, params);
+    return rows;
+  },
+
+  async getBoard(slug) {
+    const { rows } = await getPool().query('SELECT * FROM frost_boards WHERE slug = $1', [slug]);
+    return rows[0] || null;
+  },
+
+  // Upsert by slug. The caller is responsible for having already resolved
+  // visibility (default-deny) and rendered body_html safely.
+  async upsertBoard(board) {
+    const { rows } = await getPool().query(
+      `INSERT INTO frost_boards
+         (slug, agent_key, title, summary, body_md, body_html, visibility,
+          source_path, checksum, published_at, updated_at, metadata,
+          category, pinned, sort_order, synopsis)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14,$15)
+       ON CONFLICT (slug) DO UPDATE SET
+         agent_key    = EXCLUDED.agent_key,
+         title        = EXCLUDED.title,
+         summary      = EXCLUDED.summary,
+         body_md      = EXCLUDED.body_md,
+         body_html    = EXCLUDED.body_html,
+         visibility   = EXCLUDED.visibility,
+         source_path  = EXCLUDED.source_path,
+         checksum     = EXCLUDED.checksum,
+         published_at = EXCLUDED.published_at,
+         updated_at   = NOW(),
+         metadata     = EXCLUDED.metadata,
+         category     = EXCLUDED.category,
+         pinned       = EXCLUDED.pinned,
+         sort_order   = EXCLUDED.sort_order,
+         synopsis     = EXCLUDED.synopsis
+       RETURNING id, slug, agent_key, visibility, published_at, updated_at,
+                 (xmax = 0) AS inserted`,
+      [
+        board.slug, board.agentKey || null, board.title || '', board.summary || '',
+        board.bodyMd || '', board.bodyHtml || '', board.visibility || 'private',
+        board.sourcePath || '', board.checksum || '',
+        board.publishedAt || new Date(), JSON.stringify(board.metadata || {}),
+        board.category || '', board.pinned === true, board.sortOrder || 0,
+        JSON.stringify(board.synopsis || {}),
+      ]
+    );
+    return rows[0];
+  },
+
+  async setVisibility(slug, visibility) {
+    const { rows } = await getPool().query(
+      `UPDATE frost_boards SET visibility = $2, updated_at = NOW()
+       WHERE slug = $1 RETURNING slug, visibility`,
+      [slug, visibility]
+    );
+    return rows[0] || null;
+  },
+
+  async deleteBoard(slug) {
+    const { rowCount } = await getPool().query('DELETE FROM frost_boards WHERE slug = $1', [slug]);
+    return rowCount;
+  },
+
+  async stats() {
+    const { rows } = await getPool().query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE visibility = 'public')::int AS public,
+              COUNT(*) FILTER (WHERE visibility = 'private')::int AS private,
+              MAX(updated_at) AS last_push
+       FROM frost_boards`
+    );
+    return rows[0] || { total: 0, public: 0, private: 0, last_push: null };
+  },
+};
+
 // ---- HELPERS ----
 function slugify(text) {
   return String(text)
@@ -319,5 +429,6 @@ module.exports = {
   users,
   posts,
   audit,
+  frost,
   get pgAvailable() { return pgAvailable; },
 };

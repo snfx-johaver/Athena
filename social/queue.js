@@ -47,8 +47,8 @@ function serializeError(err) {
 function getRedisConfig() {
   const saved = loadRedisSettings();
   return {
-    host: saved.host || process.env.REDIS_HOST || '192.168.1.5',
-    port: parseInt(saved.port || process.env.REDIS_PORT || '9998', 10),
+    host: process.env.REDIS_HOST || saved.host || '192.168.1.5',
+    port: parseInt(process.env.REDIS_PORT || saved.port || '9998', 10),
     maxRetriesPerRequest: null,
   };
 }

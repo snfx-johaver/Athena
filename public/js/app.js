@@ -351,226 +351,688 @@
   }
 
   // ---- LOAD CONTENT FROM API ----
+  // /api/content omits authOnly sections for anonymous callers, so the document
+  // has to be re-fetched and re-rendered whenever the login state changes. All
+  // section rendering lives in renderSections() so it can be replayed as-is.
+  let renderedAuthState = false;
+  const renderedCustomIds = new Set();
+
+  const socialIcons = {
+    linkedin: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>',
+    github: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>',
+    xbox: '<svg viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M7.202 15.967a8 8 0 0 1-3.552-1.26c-.898-.585-1.101-.826-1.101-1.306 0-.965 1.062-2.656 2.879-4.583C6.459 7.723 7.897 6.44 8.052 6.475c.302.068 2.718 2.423 3.622 3.531 1.43 1.753 2.088 3.189 1.754 3.829-.254.486-1.83 1.437-2.987 1.802-.954.301-2.207.429-3.239.33zm-5.866-3.57C.589 11.253.212 10.127.03 8.497c-.06-.539-.038-.846.137-1.95.218-1.377 1.002-3.103 1.913-4.214.231-.283.38-.335.715-.249.389.1 1.178.49 1.892.933l.827.514-.655.822C3.646 5.878 2.403 8.22 1.643 10.544c-.271.827-.298 1.02-.307 1.852zm13.328 0c-.009-.832-.036-1.025-.307-1.852-.76-2.324-2.003-4.666-3.216-6.19l-.655-.823.827-.514c.714-.442 1.503-.833 1.892-.933.334-.086.484-.034.715.249.911 1.111 1.695 2.837 1.913 4.214.175 1.104.197 1.411.137 1.95-.182 1.63-.559 2.756-1.306 3.9zM8.005 1.072c-.385-.006-.769.048-1.137.16-.76.232-1.474.704-2.012 1.328l-.31.36.69.43c.381.237 1.044.678 1.477.982l.787.552.787-.552c.433-.304 1.096-.745 1.477-.982l.69-.43-.31-.36c-.538-.624-1.252-1.096-2.012-1.328a3.78 3.78 0 0 0-1.137-.16z"/></svg>',
+    twitter: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
+    x: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
+    instagram: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg>',
+    youtube: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M23.498 6.186a3.016 3.016 0 00-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 00.502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 002.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 002.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>',
+    email: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>'
+  };
+  function getSocialIcon(name, url = '') {
+    const key = name.toLowerCase().trim();
+    const href = String(url || '').toLowerCase();
+    if (!socialIcons[key] && (key.includes('xbox') || href.includes('xbox.com'))) return socialIcons.xbox;
+    return socialIcons[key] || '';
+  }
+
+  function renderSections(content) {
+    // The server only sends authOnly sections to authenticated callers, so
+    // remember which view the DOM currently reflects.
+    renderedAuthState = !!content.authenticated;
+
+    // Apply page ordering and visibility from unified sections
+    const hero = content.hero || {};
+    const sections = content.sections || [
+      { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about' },
+      { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin' },
+      { id: 'shop', label: 'Shop', visible: true, sortOrder: 2, template: 'shop' },
+      { id: 'contact', label: 'Contact', visible: true, sortOrder: 3, template: 'contact' },
+    ];
+    sections.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+
+    // Default authOnly for known admin-only sections (handles old data without the flag)
+    const authDefaultSections = new Set(['tubeqr', 'infra', 'social']);
+    sections.forEach(s => {
+      if (authDefaultSections.has(s.id) && s.authOnly === undefined) s.authOnly = true;
+    });
+
+    // Store globally so auth handler can show/hide authOnly sections
+    window._snfxSections = sections;
+    const scrollContainer = document.getElementById('scroll-container');
+    const builtinSections = new Set(['about', 'blog', 'shop', 'tubeqr', 'contact', 'infra', 'social']);
+    const activeSectionIds = new Set(sections.map(s => s.id));
+
+    // Drop custom sections rendered under a previous auth state that are no longer
+    // part of the document (private pages after logout) so their markup does not
+    // linger in the DOM.
+    Array.from(renderedCustomIds).forEach(id => {
+      if (activeSectionIds.has(id)) return;
+      renderedCustomIds.delete(id);
+      const stale = document.getElementById(id);
+      if (stale) (stale.closest('.section') || stale).remove();
+    });
+
+    // Hide builtin sections that are not in the active content
+    builtinSections.forEach(id => {
+      if (!activeSectionIds.has(id)) {
+        const el = document.getElementById(id);
+        if (el) {
+          const sectionEl = el.closest('.section') || el;
+          sectionEl.style.display = 'none';
+          sectionEl.classList.add('hidden');
+        }
+      }
+    });
+
+    // Create custom page sections if they don't exist yet
+    sections.forEach(section => {
+      if (builtinSections.has(section.id)) return;
+      renderedCustomIds.add(section.id);
+      if (document.getElementById(section.id)) return;
+      const template = section.template || 'text';
+      const sectionEl = document.createElement('section');
+      sectionEl.className = 'section section-custom section-custom--' + template;
+      sectionEl.id = section.id;
+      sectionEl.dataset.section = section.id;
+      sectionEl.innerHTML = `
+        <div class="section-content">
+          <div class="section-label">${escapeHtml(section.label)}</div>
+          <div class="custom-page-title" id="${section.id}-title"></div>
+          <div class="custom-page-body custom-body--${template}" id="${section.id}-body"></div>
+        </div>
+      `;
+      scrollContainer.appendChild(sectionEl);
+    });
+
+    // Reorder all sections and apply visibility
+    sections.forEach(section => {
+      const sectionEl = document.getElementById(section.id);
+      if (!sectionEl) return;
+      const el = sectionEl.closest('.section') || sectionEl;
+      if (section.visible && !section.authOnly) {
+        el.style.display = '';
+        el.classList.remove('hidden');
+        scrollContainer.appendChild(el);
+      } else if (section.visible && section.authOnly) {
+        // Auth-only: hidden by default, shown after login
+        el.style.display = '';
+        el.classList.add('hidden');
+        scrollContainer.appendChild(el);
+      } else {
+        el.style.display = 'none';
+        el.classList.add('hidden');
+      }
+    });
+
+    // Fill custom page content
+    sections.forEach(section => {
+      if (builtinSections.has(section.id)) return;
+      const titleEl = document.getElementById(section.id + '-title');
+      const bodyEl = document.getElementById(section.id + '-body');
+      // The command template renders itself from the Frost API. Its stored title and
+      // body are leftover page scaffolding, so they must not paint over the cockpit.
+      const isCommand = section.template === 'command';
+      if (titleEl) titleEl.innerHTML = isCommand ? '' : (section.title || '');
+      if (bodyEl && !isCommand) bodyEl.innerHTML = section.body || '';
+    });
+
+    // Gallery lightbox
+    initGalleryLightbox();
+
+    // Build nav links dynamically (all sections in sortOrder; auth-only start hidden)
+    const navLinks = document.querySelector('.nav-links');
+    const mobileMenu = document.getElementById('mobileMenu');
+    if (navLinks) {
+      // Remove all dynamic links (keep only elements with IDs like admin special links)
+      navLinks.querySelectorAll('a:not(.nav-logo)').forEach(a => a.remove());
+      sections.filter(s => s.visible).forEach(section => {
+        const a = document.createElement('a');
+        a.href = '#' + section.id;
+        a.textContent = section.label;
+        a.dataset.sectionId = section.id;
+        if (section.authOnly) {
+          a.classList.add('nav-admin', 'hidden');
+        }
+        navLinks.appendChild(a);
+      });
+    }
+    if (mobileMenu) {
+      mobileMenu.querySelectorAll('a').forEach(a => a.remove());
+      sections.filter(s => s.visible).forEach(section => {
+        const a = document.createElement('a');
+        a.href = '#' + section.id;
+        a.textContent = section.label;
+        a.dataset.sectionId = section.id;
+        if (section.authOnly) {
+          a.classList.add('mobile-admin', 'hidden');
+        }
+        mobileMenu.appendChild(a);
+      });
+    }
+
+    // Hero section
+    const heroMainTitleEl = document.getElementById('hero-main-title-content');
+    if (heroMainTitleEl && hero.mainTitle) {
+      heroMainTitleEl.innerHTML = hero.mainTitle;
+    }
+    const heroTitleEl = document.getElementById('hero-title-content');
+    if (heroTitleEl && hero.title) {
+      heroTitleEl.innerHTML = hero.title;
+    }
+    const heroSubEl = document.getElementById('hero-sub-content');
+    if (heroSubEl && hero.subtitle) {
+      heroSubEl.innerHTML = hero.subtitle;
+    }
+
+    // About section
+    const aboutSection = sections.find(s => s.id === 'about');
+    const aboutEl = document.getElementById('about-content');
+    if (aboutEl && aboutSection) {
+      aboutEl.innerHTML = aboutSection.body;
+    }
+
+    // Shop section
+    const shopSection = sections.find(s => s.id === 'shop');
+    const shopTitleEl = document.getElementById('shop-title-content');
+    if (shopTitleEl && shopSection) {
+      shopTitleEl.innerHTML = shopSection.title;
+    }
+    const shopMsgEl = document.getElementById('shop-message-content');
+    if (shopMsgEl && shopSection) {
+      shopMsgEl.innerHTML = shopSection.body;
+    }
+
+    // Contact title
+    const contactSection = sections.find(s => s.id === 'contact');
+    const contactTitleEl = document.getElementById('contact-title-content');
+    if (contactTitleEl && contactSection) {
+      contactTitleEl.innerHTML = contactSection.title;
+    }
+
+    // Contact links
+    const contactEl = document.getElementById('contact-links');
+    if (contactEl && contactSection) {
+      let html = '';
+      if (contactSection.email) {
+        html += `<a href="mailto:${escapeHtml(contactSection.email)}">${socialIcons.email}<span>${escapeHtml(contactSection.email)}</span></a>`;
+      }
+      if (contactSection.socials) {
+        contactSection.socials.forEach(s => {
+          const icon = getSocialIcon(s.name, s.url);
+          html += `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${icon}<span>${escapeHtml(s.name)}</span></a>`;
+        });
+      }
+      contactEl.innerHTML = html;
+    }
+  }
+
+  function renderPosts(posts) {
+    // Blog section
+    const blogEl = document.getElementById('blog-posts');
+    if (blogEl && posts.length) {
+      blogEl.innerHTML = posts.map(post => {
+        // LinkedIn badge if linked
+        const liBadge = post.linkedInUrl ? '<span class="blog-card-linkedin" title="Also on LinkedIn">' +
+          '<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
+          '</span>' : '';
+        return '<article class="blog-card" data-id="' + post.id + '">' +
+          '<div class="blog-card-body">' +
+          '<div class="blog-card-date">' + new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) + liBadge + '</div>' +
+          '<h3>' + escapeHtml(post.title) + '</h3>' +
+          '<p>' + escapeHtml(post.excerpt) + '</p>' +
+          '</div>' +
+          '<div class="blog-card-content blog-post-content">' + escapeHtml(post.content || '') + '</div>' +
+          '</article>';
+      }).join('');
+
+      // ---- Blog Reader ----
+      initBlogReader(posts);
+    }
+  }
+
   async function loadContent() {
     try {
       const [contentRes, postsRes] = await Promise.all([
-        fetch('/api/content'),
+        fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' }),
         fetch('/api/posts'),
       ]);
       const content = await contentRes.json();
       const posts = await postsRes.json();
-
-      // Apply page ordering and visibility from unified sections
-      const hero = content.hero || {};
-      const sections = content.sections || [
-        { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about' },
-        { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin' },
-        { id: 'shop', label: 'Shop', visible: true, sortOrder: 2, template: 'shop' },
-        { id: 'contact', label: 'Contact', visible: true, sortOrder: 3, template: 'contact' },
-      ];
-      sections.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-
-      // Default authOnly for known admin-only sections (handles old data without the flag)
-      const authDefaultSections = new Set(['tubeqr', 'infra', 'social']);
-      sections.forEach(s => {
-        if (authDefaultSections.has(s.id) && s.authOnly === undefined) s.authOnly = true;
-      });
-
-      // Store globally so auth handler can show/hide authOnly sections
-      window._snfxSections = sections;
-      const scrollContainer = document.getElementById('scroll-container');
-      const builtinSections = new Set(['about', 'blog', 'shop', 'tubeqr', 'contact', 'infra', 'social']);
-      const activeSectionIds = new Set(sections.map(s => s.id));
-
-      // Hide builtin sections that are not in the active content
-      builtinSections.forEach(id => {
-        if (!activeSectionIds.has(id)) {
-          const el = document.getElementById(id);
-          if (el) {
-            const sectionEl = el.closest('.section') || el;
-            sectionEl.style.display = 'none';
-            sectionEl.classList.add('hidden');
-          }
-        }
-      });
-
-      // Create custom page sections if they don't exist yet
-      sections.forEach(section => {
-        if (builtinSections.has(section.id)) return;
-        if (document.getElementById(section.id)) return;
-        const template = section.template || 'text';
-        const sectionEl = document.createElement('section');
-        sectionEl.className = 'section section-custom section-custom--' + template;
-        sectionEl.id = section.id;
-        sectionEl.dataset.section = section.id;
-        sectionEl.innerHTML = `
-          <div class="section-content">
-            <div class="section-label">${escapeHtml(section.label)}</div>
-            <div class="custom-page-title" id="${section.id}-title"></div>
-            <div class="custom-page-body custom-body--${template}" id="${section.id}-body"></div>
-          </div>
-        `;
-        scrollContainer.appendChild(sectionEl);
-      });
-
-      // Reorder all sections and apply visibility
-      sections.forEach(section => {
-        const sectionEl = document.getElementById(section.id);
-        if (!sectionEl) return;
-        const el = sectionEl.closest('.section') || sectionEl;
-        if (section.visible && !section.authOnly) {
-          el.style.display = '';
-          el.classList.remove('hidden');
-          scrollContainer.appendChild(el);
-        } else if (section.visible && section.authOnly) {
-          // Auth-only: hidden by default, shown after login
-          el.style.display = '';
-          el.classList.add('hidden');
-          scrollContainer.appendChild(el);
-        } else {
-          el.style.display = 'none';
-          el.classList.add('hidden');
-        }
-      });
-
-      // Fill custom page content
-      sections.forEach(section => {
-        if (builtinSections.has(section.id)) return;
-        const titleEl = document.getElementById(section.id + '-title');
-        const bodyEl = document.getElementById(section.id + '-body');
-        if (titleEl) titleEl.innerHTML = section.title || '';
-        if (bodyEl) bodyEl.innerHTML = section.body || '';
-      });
-
-      // Gallery lightbox
-      initGalleryLightbox();
-
-      // Build nav links dynamically (all sections in sortOrder; auth-only start hidden)
-      const navLinks = document.querySelector('.nav-links');
-      const mobileMenu = document.getElementById('mobileMenu');
-      if (navLinks) {
-        // Remove all dynamic links (keep only elements with IDs like admin special links)
-        navLinks.querySelectorAll('a:not(.nav-logo)').forEach(a => a.remove());
-        sections.filter(s => s.visible).forEach(section => {
-          const a = document.createElement('a');
-          a.href = '#' + section.id;
-          a.textContent = section.label;
-          a.dataset.sectionId = section.id;
-          if (section.authOnly) {
-            a.classList.add('nav-admin', 'hidden');
-          }
-          navLinks.appendChild(a);
-        });
-      }
-      if (mobileMenu) {
-        mobileMenu.querySelectorAll('a').forEach(a => a.remove());
-        sections.filter(s => s.visible).forEach(section => {
-          const a = document.createElement('a');
-          a.href = '#' + section.id;
-          a.textContent = section.label;
-          a.dataset.sectionId = section.id;
-          if (section.authOnly) {
-            a.classList.add('mobile-admin', 'hidden');
-          }
-          mobileMenu.appendChild(a);
-        });
-      }
-
-      // Hero section
-      const heroMainTitleEl = document.getElementById('hero-main-title-content');
-      if (heroMainTitleEl && hero.mainTitle) {
-        heroMainTitleEl.innerHTML = hero.mainTitle;
-      }
-      const heroTitleEl = document.getElementById('hero-title-content');
-      if (heroTitleEl && hero.title) {
-        heroTitleEl.innerHTML = hero.title;
-      }
-      const heroSubEl = document.getElementById('hero-sub-content');
-      if (heroSubEl && hero.subtitle) {
-        heroSubEl.innerHTML = hero.subtitle;
-      }
-
-      // About section
-      const aboutSection = sections.find(s => s.id === 'about');
-      const aboutEl = document.getElementById('about-content');
-      if (aboutEl && aboutSection) {
-        aboutEl.innerHTML = aboutSection.body;
-      }
-
-      // Shop section
-      const shopSection = sections.find(s => s.id === 'shop');
-      const shopTitleEl = document.getElementById('shop-title-content');
-      if (shopTitleEl && shopSection) {
-        shopTitleEl.innerHTML = shopSection.title;
-      }
-      const shopMsgEl = document.getElementById('shop-message-content');
-      if (shopMsgEl && shopSection) {
-        shopMsgEl.innerHTML = shopSection.body;
-      }
-
-      // Contact title
-      const contactSection = sections.find(s => s.id === 'contact');
-      const contactTitleEl = document.getElementById('contact-title-content');
-      if (contactTitleEl && contactSection) {
-        contactTitleEl.innerHTML = contactSection.title;
-      }
-
-      // Blog section
-      const blogEl = document.getElementById('blog-posts');
-      if (blogEl && posts.length) {
-        blogEl.innerHTML = posts.map(post => {
-          // LinkedIn badge if linked
-          const liBadge = post.linkedInUrl ? '<span class="blog-card-linkedin" title="Also on LinkedIn">' +
-            '<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
-            '</span>' : '';
-          return '<article class="blog-card" data-id="' + post.id + '">' +
-            '<div class="blog-card-body">' +
-            '<div class="blog-card-date">' + new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) + liBadge + '</div>' +
-            '<h3>' + escapeHtml(post.title) + '</h3>' +
-            '<p>' + escapeHtml(post.excerpt) + '</p>' +
-            '</div>' +
-            '<div class="blog-card-content blog-post-content">' + escapeHtml(post.content || '') + '</div>' +
-            '</article>';
-        }).join('');
-
-        // ---- Blog Reader ----
-        initBlogReader(posts);
-      }
-
-      // Contact links
-      const socialIcons = {
-        linkedin: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>',
-        github: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>',
-        xbox: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M4.102 21.033A11.947 11.947 0 0 0 12 24a11.947 11.947 0 0 0 7.898-2.967c1.857-1.632.702-4.986-1.658-7.997a62.721 62.721 0 0 0-2.876-3.406c-2.606-2.785-4.082-3.596-5.364-3.596-1.282 0-2.758.811-5.364 3.596a62.721 62.721 0 0 0-2.876 3.406c-2.36 3.011-3.515 6.365-1.658 7.997zM12 3.958s1.679-.754 3.675.14c1.995.894 2.919 1.856 2.919 1.856s-2.076 1.275-4.58 4.14a47.29 47.29 0 0 0-2.014 2.28 47.29 47.29 0 0 0-2.014-2.28C7.482 7.229 5.406 5.954 5.406 5.954s.924-.962 2.919-1.856C10.321 3.204 12 3.958 12 3.958zM2.355 5.39A11.947 11.947 0 0 1 12 0c3.691 0 7.03 1.672 9.245 4.302.1.118-.443.7-1.358 1.088-.915.389-1.913.496-1.913.496A11.948 11.948 0 0 0 12 2.292a11.948 11.948 0 0 0-5.974 3.594s-.998-.107-1.913-.496C3.198 5.001 2.255 5.508 2.355 5.39z"/></svg>',
-        twitter: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
-        x: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
-        instagram: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg>',
-        youtube: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M23.498 6.186a3.016 3.016 0 00-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 00.502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 002.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 002.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>',
-        email: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>'
-      };
-      function getSocialIcon(name) {
-        const key = name.toLowerCase().trim();
-        return socialIcons[key] || '';
-      }
-
-      const contactEl = document.getElementById('contact-links');
-      if (contactEl && contactSection) {
-        let html = '';
-        if (contactSection.email) {
-          html += `<a href="mailto:${escapeHtml(contactSection.email)}">${socialIcons.email}<span>${escapeHtml(contactSection.email)}</span></a>`;
-        }
-        if (contactSection.socials) {
-          contactSection.socials.forEach(s => {
-            const icon = getSocialIcon(s.name);
-            html += `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${icon}<span>${escapeHtml(s.name)}</span></a>`;
-          });
-        }
-        contactEl.innerHTML = html;
-      }
+      renderSections(content);
+      renderPosts(posts);
     } catch (e) {
       console.warn('Failed to load content:', e);
     }
   }
+
+  // Re-fetch and re-render just the sections. Used when the login state changes,
+  // because the server returns a different set of sections per auth state.
+  async function reloadSections() {
+    try {
+      const res = await fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' });
+      renderSections(await res.json());
+      // Sections created after page load were never seen by the initial GSAP pass,
+      // and CSS holds .custom-page-body at opacity 0 until its tween runs.
+      if (window.wireCustomPageReveals) window.wireCustomPageReveals();
+      if (window.ScrollTrigger) window.ScrollTrigger.refresh();
+      return true;
+    } catch (e) {
+      console.warn('Failed to reload content:', e);
+      return false;
+    }
+  }
+
+  // ---- FROST COMMAND CENTER ----
+  // The cockpit's STRUCTURE (tab strip, agent tiles, ordering, imagery) is owned
+  // by this site and comes from /api/frost/boards. Only the board bodies are
+  // pushed in from outside. The section is authOnly, so this only ever runs for
+  // an authenticated visitor — the endpoint enforces that independently.
+  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+
+  // A board whose agent_key the server could not resolve would otherwise render
+  // nowhere at all, so it falls back to Overview rather than vanishing.
+  function frostTabOf(board) {
+    return board.agent_key || 'overview';
+  }
+
+  function frostBoardsFor(key, data) {
+    return (data.boards || []).filter(b => frostTabOf(b) === key);
+  }
+
+  function frostTimeAgo(value) {
+    if (!value) return '';
+    const then = new Date(value).getTime();
+    if (Number.isNaN(then)) return '';
+    const mins = Math.floor((Date.now() - then) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return mins + 'm ago';
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return hrs + 'h ago';
+    const days = Math.floor(hrs / 24);
+    if (days < 30) return days + 'd ago';
+    return new Date(value).toLocaleDateString();
+  }
+
+  function frostBadge(board) {
+    return board.visibility === 'public'
+      ? '<span class="fcc-badge fcc-badge--public">Public</span>'
+      : '<span class="fcc-badge fcc-badge--private">Private</span>';
+  }
+
+  // The synopsis is the point of the index: a card should answer "what do I need
+  // to know" without being opened. Server-validated into {status, headline,
+  // items}, but still escaped here — this is the last gate before the DOM.
+  const FROST_STATUS_WORD = {
+    green: 'OK', amber: 'Attention', red: 'Critical', blue: 'Active', grey: 'Idle',
+  };
+
+  function frostSynopsis(board, compact) {
+    const syn = board.synopsis;
+    if (!syn || typeof syn !== 'object') return '';
+
+    const status = FROST_STATUS_WORD[syn.status] ? syn.status : '';
+    const headline = String(syn.headline || '');
+    const items = Array.isArray(syn.items) ? syn.items.filter(Boolean) : [];
+    if (!status && !headline && !items.length) return '';
+
+    // A derived synopsis is a count of the body's bullets, not an assertion by
+    // the producer, so it is shown quieter to keep that distinction honest.
+    const cls = 'fcc-syn' + (syn.derived ? ' is-derived' : '');
+    const head = (status || headline)
+      ? '<span class="fcc-syn-head">' +
+          (status
+            ? '<span class="fcc-syn-dot is-' + status + '" title="' +
+              escapeHtml(FROST_STATUS_WORD[status]) + '"></span>'
+            : '') +
+          '<span class="fcc-syn-headline">' +
+            escapeHtml(headline || FROST_STATUS_WORD[status]) +
+          '</span>' +
+        '</span>'
+      : '';
+
+    const shown = compact ? items.slice(0, 3) : items;
+    const list = shown.length
+      ? '<ul class="fcc-syn-items">' +
+          shown.map(i => '<li>' + escapeHtml(String(i)) + '</li>').join('') +
+          (syn.truncated || shown.length < items.length
+            ? '<li class="fcc-syn-more">\u2026more</li>' : '') +
+        '</ul>'
+      : '';
+
+    return '<span class="' + cls + '">' + head + list + '</span>';
+  }
+
+  // Worst status across an agent's boards, for the Overview tile. Red wins over
+  // amber wins over blue — an agent with one critical board is not "OK".
+  const FROST_STATUS_RANK = { red: 4, amber: 3, blue: 2, green: 1, grey: 0 };
+
+  function frostWorstStatus(boards) {
+    let worst = '';
+    boards.forEach(b => {
+      const s = b.synopsis && b.synopsis.status;
+      if (!s || !FROST_STATUS_RANK[s]) return;
+      if (!worst || FROST_STATUS_RANK[s] > FROST_STATUS_RANK[worst]) worst = s;
+    });
+    return worst;
+  }
+
+  // Compact card for the index — synopsis and summary only, never the body.
+  // This is what keeps an agent tab an overview instead of one enormous scroll.
+  function frostIndexCard(board) {
+    const when = frostTimeAgo(board.published_at || board.updated_at);
+    const title = board.title || board.slug;
+    const syn = frostSynopsis(board, true);
+    const synText = board.synopsis
+      ? ((board.synopsis.headline || '') + ' ' +
+         (Array.isArray(board.synopsis.items) ? board.synopsis.items.join(' ') : ''))
+      : '';
+    return '<button class="fcc-card' + (board.pinned ? ' is-pinned' : '') + '"' +
+      ' data-fcc-board="' + escapeHtml(board.slug) + '"' +
+      ' data-fcc-search="' + escapeHtml((title + ' ' + (board.summary || '') + ' ' + (board.category || '') + ' ' + synText).toLowerCase()) + '">' +
+      '<span class="fcc-card-head">' +
+        (board.pinned ? '<span class="fcc-pin" title="Pinned">\u2605</span>' : '') +
+        '<span class="fcc-card-title">' + escapeHtml(title) + '</span>' +
+      '</span>' +
+      syn +
+      // The synopsis is the better signal, so the prose summary only appears
+      // when there is nothing sharper to show.
+      (!syn && board.summary
+        ? '<span class="fcc-card-summary">' + escapeHtml(board.summary) + '</span>' : '') +
+      '<span class="fcc-card-meta">' + frostBadge(board) +
+        (when ? '<span class="fcc-card-time">' + escapeHtml(when) + '</span>' : '') +
+      '</span>' +
+    '</button>';
+  }
+
+  // Full board, used by the detail view.
+  function frostBoardCard(board) {
+    const when = frostTimeAgo(board.published_at || board.updated_at);
+    // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
+    return '<article class="fcc-board">' +
+      '<header class="fcc-board-head">' +
+        '<h3 class="fcc-board-title">' + escapeHtml(board.title || board.slug) + '</h3>' +
+        '<div class="fcc-board-meta">' + frostBadge(board) +
+          (when ? '<span class="fcc-board-time">' + escapeHtml(when) + '</span>' : '') +
+        '</div>' +
+      '</header>' +
+      (board.summary ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
+      frostSynopsis(board, false) +
+      '<div class="fcc-board-body">' + (board.body_html || '') + '</div>' +
+    '</article>';
+  }
+
+  // Group an agent's boards under their producer-supplied category headings.
+  // Uncategorised boards lead, so the common case stays a plain list.
+  function frostGroupByCategory(boards) {
+    const groups = [];
+    const index = new Map();
+    boards.forEach(b => {
+      const cat = (b.category || '').trim();
+      if (!index.has(cat)) {
+        const group = { category: cat, boards: [] };
+        index.set(cat, group);
+        groups.push(group);
+      }
+      index.get(cat).boards.push(b);
+    });
+    return groups.sort((a, b) => (a.category ? 1 : 0) - (b.category ? 1 : 0));
+  }
+
+  function frostRenderIndex(key, data) {
+    const boards = frostBoardsFor(key, data);
+    const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+
+    if (!boards.length) {
+      return '<div class="fcc-empty">' +
+        '<h3>' + escapeHtml(tab.name) + '</h3>' +
+        '<p>No boards published here yet.</p>' +
+        (data.ingestConfigured
+          ? '<p class="fcc-empty-hint">Waiting on the next push from Frost.</p>'
+          : '<p class="fcc-empty-hint">Ingest is not configured — set FROST_INGEST_TOKEN to enable pushes.</p>') +
+      '</div>';
+    }
+
+    const groups = frostGroupByCategory(boards).map(g =>
+      '<section class="fcc-group">' +
+        (g.category ? '<h4 class="fcc-group-title">' + escapeHtml(g.category) + '</h4>' : '') +
+        '<div class="fcc-cards">' + g.boards.map(frostIndexCard).join('') + '</div>' +
+      '</section>'
+    ).join('');
+
+    // A filter only earns its place once the list is long enough to need one.
+    const filter = boards.length > 6
+      ? '<input type="search" class="fcc-filter" placeholder="Filter ' +
+          escapeHtml(tab.name) + ' boards\u2026" aria-label="Filter boards" />'
+      : '';
+
+    return '<div class="fcc-index">' +
+      '<header class="fcc-index-head">' +
+        '<div>' +
+          '<h3 class="fcc-index-title">' + escapeHtml(tab.name) + '</h3>' +
+          (tab.tagline ? '<p class="fcc-index-tagline">' + escapeHtml(tab.tagline) + '</p>' : '') +
+        '</div>' +
+        '<span class="fcc-index-count">' + boards.length + ' board' + (boards.length === 1 ? '' : 's') + '</span>' +
+      '</header>' +
+      filter +
+      groups +
+      '<p class="fcc-no-match" hidden>Nothing matches that filter.</p>' +
+    '</div>';
+  }
+
+  function frostRenderDetail(key, data, slug) {
+    const boards = frostBoardsFor(key, data);
+    const board = boards.find(b => b.slug === slug);
+    const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+    if (!board) return frostRenderIndex(key, data);
+
+    const pos = boards.indexOf(board);
+    const prev = boards[pos - 1];
+    const next = boards[pos + 1];
+
+    return '<div class="fcc-detail">' +
+      '<button class="fcc-back" data-fcc-back="1">\u2190 All ' + escapeHtml(tab.name) + ' boards</button>' +
+      (board.category ? '<p class="fcc-detail-cat">' + escapeHtml(board.category) + '</p>' : '') +
+      frostBoardCard(board) +
+      '<nav class="fcc-pager">' +
+        (prev ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(prev.slug) + '">\u2190 ' +
+          escapeHtml(prev.title || prev.slug) + '</button>' : '<span></span>') +
+        (next ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(next.slug) + '">' +
+          escapeHtml(next.title || next.slug) + ' \u2192</button>' : '<span></span>') +
+      '</nav>' +
+    '</div>';
+  }
+
+  function frostRenderOverview(data) {
+    const boards = data.boards || [];
+    const agents = (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
+    const counts = {};
+    boards.forEach(b => { const k = frostTabOf(b); counts[k] = (counts[k] || 0) + 1; });
+
+    const overviewBoards = frostBoardsFor('overview', data);
+    const latest = boards.slice().sort((a, b) =>
+      new Date(b.published_at || b.updated_at || 0) - new Date(a.published_at || a.updated_at || 0));
+
+    // The tab artwork is a ~3:2 banner with the agent's name and tagline already
+    // painted into it, so the tile shows the art and adds only the board count.
+    const tiles = agents.map(a => {
+      // Roll the agent's worst board status up onto its tile, so Overview shows
+      // where attention is needed without opening every tab.
+      const worst = frostWorstStatus(frostBoardsFor(a.key, data));
+      return '<button class="fcc-agent-tile" data-fcc-tab="' + escapeHtml(a.key) + '"' +
+        ' title="' + escapeHtml(a.name + (a.tagline ? ' — ' + a.tagline : '')) + '"' +
+        ' style="--fcc-accent:' + escapeHtml(a.accent_color || '#6c63ff') + '">' +
+        (worst ? '<span class="fcc-agent-dot is-' + worst + '" title="' +
+          escapeHtml(FROST_STATUS_WORD[worst]) + '"></span>' : '') +
+        (a.image_url
+          ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(a.name) + '" loading="lazy" />'
+          : '<span class="fcc-agent-name">' + escapeHtml(a.name) + '</span>') +
+        '<span class="fcc-agent-count">' + (counts[a.key] || 0) + ' board' +
+          ((counts[a.key] || 0) === 1 ? '' : 's') + '</span>' +
+      '</button>';
+    }).join('');
+
+    const needsAttention = boards.filter(b =>
+      b.synopsis && (b.synopsis.status === 'red' || b.synopsis.status === 'amber')).length;
+
+    const stats =
+      '<div class="fcc-stats">' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' + boards.length + '</span><span class="fcc-stat-label">Boards</span></div>' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">Council</span></div>' +
+        // Only worth a tile when there is something to attend to; a permanent
+        // "0 Attention" is noise that trains you to ignore the number.
+        (needsAttention
+          ? '<div class="fcc-stat is-alert"><span class="fcc-stat-num">' + needsAttention +
+            '</span><span class="fcc-stat-label">Attention</span></div>'
+          : '<div class="fcc-stat"><span class="fcc-stat-num">' +
+            boards.filter(b => b.visibility === 'private').length +
+            '</span><span class="fcc-stat-label">Private</span></div>') +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' +
+          escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
+          '</span><span class="fcc-stat-label">Last push</span></div>' +
+      '</div>';
+
+    // Overview's own boards are listed, not inlined, for the same reason the
+    // agent tabs are: the section only gets one viewport.
+    const own = overviewBoards.length
+      ? '<section class="fcc-group"><h4 class="fcc-group-title">Briefings</h4>' +
+          '<div class="fcc-cards">' + overviewBoards.map(frostIndexCard).join('') + '</div></section>'
+      : '';
+
+    return stats + own +
+      '<div class="fcc-agent-grid">' + tiles + '</div>' +
+      (latest.length
+        ? '<h3 class="fcc-subhead">Recent activity</h3><ul class="fcc-recent">' +
+            latest.slice(0, 8).map(b =>
+              '<li><button class="fcc-recent-item" data-fcc-tab="' + escapeHtml(frostTabOf(b)) + '"' +
+                ' data-fcc-open="' + escapeHtml(b.slug) + '">' +
+                '<span class="fcc-recent-title">' + escapeHtml(b.title || b.slug) + '</span>' +
+                '<span class="fcc-recent-agent">' + escapeHtml(frostTabOf(b).toUpperCase()) + '</span>' +
+                '<span class="fcc-recent-time">' + escapeHtml(frostTimeAgo(b.published_at || b.updated_at)) + '</span>' +
+              '</button></li>').join('') +
+          '</ul>'
+        : '');
+  }
+
+  function frostRenderPanel(key, data) {
+    if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
+    if (frostState.activeBoard) return frostRenderDetail(key, data, frostState.activeBoard);
+    return frostRenderIndex(key, data);
+  }
+
+  // Client-side filtering hides nodes rather than re-rendering, so the input
+  // keeps focus and the caret while typing.
+  function frostWireFilter(panel) {
+    const input = panel.querySelector('.fcc-filter');
+    if (!input) return;
+    const empty = panel.querySelector('.fcc-no-match');
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      let visible = 0;
+      panel.querySelectorAll('.fcc-card').forEach(card => {
+        const hit = !q || (card.dataset.fccSearch || '').includes(q);
+        card.hidden = !hit;
+        if (hit) visible++;
+      });
+      // Collapse a group heading whose cards have all been filtered away.
+      panel.querySelectorAll('.fcc-group').forEach(group => {
+        group.hidden = !group.querySelector('.fcc-card:not([hidden])');
+      });
+      if (empty) empty.hidden = visible > 0;
+    });
+  }
+
+  function frostSetTab(key, boardSlug) {
+    const root = document.querySelector('.fcc-cockpit');
+    if (!root || !frostState.data) return;
+    const tabs = frostState.data.tabs || [];
+    if (!tabs.some(t => t.key === key)) key = 'overview';
+    frostState.activeTab = key;
+    frostState.activeBoard = boardSlug || null;
+
+    root.querySelectorAll('.fcc-tab').forEach(btn => {
+      const active = btn.dataset.fccTab === key;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.classList.toggle('is-active', active);
+    });
+    const panel = root.querySelector('.fcc-panel');
+    if (panel) {
+      const tab = tabs.find(t => t.key === key);
+      panel.style.setProperty('--fcc-accent', (tab && tab.accent_color) || '#6c63ff');
+      panel.innerHTML = frostRenderPanel(key, frostState.data);
+      panel.scrollTop = 0;
+      frostWireFilter(panel);
+    }
+    if (window.ScrollTrigger) window.ScrollTrigger.refresh();
+  }
+
+  function frostRenderCockpit(container, data) {
+    frostState.data = data;
+    const tabs = data.tabs || [];
+    const strip = tabs.map(t => {
+      const isImage = !!t.image_url;
+      // The banner is cropped to the character on its right-hand side so the tab
+      // stays a readable pill rather than a squashed, unreadable poster.
+      return '<button class="fcc-tab' + (isImage ? ' fcc-tab--image' : '') + '"' +
+        ' role="tab" aria-selected="false" data-fcc-tab="' + escapeHtml(t.key) + '"' +
+        ' style="--fcc-accent:' + escapeHtml(t.accent_color || '#6c63ff') + '">' +
+        (isImage
+          ? '<img class="fcc-tab-img" src="' + escapeHtml(t.image_url) + '" alt="" aria-hidden="true" loading="lazy" />'
+          : '') +
+        '<span class="fcc-tab-label">' + escapeHtml(t.name) + '</span>' +
+      '</button>';
+    }).join('');
+
+    container.innerHTML =
+      '<div class="fcc-cockpit">' +
+        '<div class="fcc-tabstrip" role="tablist">' + strip + '</div>' +
+        '<div class="fcc-panel" role="tabpanel"></div>' +
+      '</div>';
+
+    container.querySelector('.fcc-tabstrip').addEventListener('click', e => {
+      const btn = e.target.closest('.fcc-tab');
+      if (btn) frostSetTab(btn.dataset.fccTab);
+    });
+
+    container.addEventListener('click', e => {
+      // Open a board from its index card or from the detail pager.
+      const card = e.target.closest('[data-fcc-board]');
+      if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
+      // Back to the current tab's index.
+      if (e.target.closest('[data-fcc-back]')) { frostSetTab(frostState.activeTab, null); return; }
+      // Tiles and recent-activity rows jump to their tab, optionally straight
+      // to a specific board.
+      const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
+      if (jump) frostSetTab(jump.dataset.fccTab, jump.dataset.fccOpen || null);
+    });
+
+    frostSetTab(frostState.activeTab, frostState.activeBoard);
+  }
+
+  async function loadFrostCommand(force) {
+    const hosts = document.querySelectorAll('.custom-body--command');
+    if (!hosts.length) return;
+    if (frostState.loaded && !force) return;
+    try {
+      const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
+      if (!res.ok) {
+        // 401 simply means the session is gone; leave the shell in place.
+        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Command Center unavailable.</p></div>'; });
+        return;
+      }
+      const data = await res.json();
+      frostState.loaded = true;
+      hosts.forEach(host => frostRenderCockpit(host, data));
+    } catch (e) {
+      console.warn('[Frost] Failed to load command center:', e);
+    }
+  }
+  window.loadFrostCommand = loadFrostCommand;
+
+  // On logout the section may survive in the DOM, so wipe the rendered boards.
+  function resetFrostCommand() {
+    frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+    document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
+  }
+  window.resetFrostCommand = resetFrostCommand;
 
   // ---- GALLERY LIGHTBOX ----
   function initGalleryLightbox() {
@@ -951,30 +1413,39 @@
     });
 
     // Custom pages
-    gsap.utils.toArray('.section-custom').forEach(section => {
-      const label = section.querySelector('.section-label');
-      if (label) {
-        gsap.to(label, {
-          scrollTrigger: { trigger: label, start: 'top 80%', toggleActions: 'play none none reverse' },
-          opacity: 1, y: 0, duration: 0.8, ease: 'power3.out',
-        });
-      }
-      const title = section.querySelector('.custom-page-title');
-      if (title) {
-        gsap.to(title, {
-          scrollTrigger: { trigger: title, start: 'top 80%', toggleActions: 'play none none reverse' },
-          opacity: 1, y: 0, duration: 0.8, ease: 'power3.out',
-        });
-      }
-      const body = section.querySelector('.custom-page-body');
-      if (body) {
-        gsap.to(body, {
-          scrollTrigger: { trigger: body, start: 'top 85%', toggleActions: 'play none none reverse' },
-          opacity: 1, y: 0, duration: 0.8, delay: 0.15, ease: 'power3.out',
-        });
-      }
-    });
+    // Extracted so it can be re-run: sections added after page load (auth-only
+    // sections re-rendered on login) get fresh DOM that the initial pass never saw,
+    // and CSS leaves .custom-page-body at opacity 0 until its tween runs.
+    wireCustomPageReveals();
   }
+
+  function wireCustomPageReveals() {
+    if (!window.gsap) return;
+    // A re-render detaches the old nodes; drop their now-orphaned ScrollTriggers.
+    if (window.ScrollTrigger && typeof ScrollTrigger.getAll === 'function') {
+      ScrollTrigger.getAll().forEach(st => {
+        if (st.trigger && !document.body.contains(st.trigger)) st.kill();
+      });
+    }
+    gsap.utils.toArray('.section-custom').forEach(section => {
+      const reveal = (el, start, delay) => {
+        if (!el || el.dataset.revealWired) return;
+        el.dataset.revealWired = '1';
+        gsap.to(el, {
+          scrollTrigger: { trigger: el, start: start, toggleActions: 'play none none reverse' },
+          opacity: 1, y: 0, duration: 0.8, delay: delay || 0, ease: 'power3.out',
+        });
+      };
+      reveal(section.querySelector('.section-label'), 'top 80%');
+      reveal(section.querySelector('.custom-page-title'), 'top 80%');
+      reveal(section.querySelector('.custom-page-body'), 'top 85%', 0.15);
+    });
+    if (window.ScrollTrigger && typeof ScrollTrigger.refresh === 'function') {
+      ScrollTrigger.refresh();
+    }
+  }
+  window.wireCustomPageReveals = wireCustomPageReveals;
+
 
   // ---- NAV PARTICLES ----
   (function initNavParticles() {
@@ -1670,6 +2141,25 @@
       if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
     }
 
+    // Reveal/hide the authOnly sections and nav links already present in the DOM.
+    function applyAuthVisibility(authed) {
+      const sections = window._snfxSections || [];
+      const navLinks = document.querySelector('.nav-links');
+      const mobileMenu = document.getElementById('mobileMenu');
+      const method = authed ? 'remove' : 'add';
+
+      sections.filter(s => s.authOnly && (authed ? s.visible : true)).forEach(s => {
+        const el = document.getElementById(s.id);
+        if (el) (el.closest('.section') || el).classList[method]('hidden');
+      });
+      if (navLinks) {
+        navLinks.querySelectorAll('a.nav-admin').forEach(a => a.classList[method]('hidden'));
+      }
+      if (mobileMenu) {
+        mobileMenu.querySelectorAll('a.mobile-admin').forEach(a => a.classList[method]('hidden'));
+      }
+    }
+
     function showAuthState(authed) {
       isAuthenticated = authed;
       document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed } }));
@@ -1677,53 +2167,31 @@
         form.style.display = 'none';
         loggedInEl.classList.remove('hidden');
         if (navFox) navFox.classList.remove('hidden');
-
-        // Show all authOnly sections and their nav links
-        const sections = window._snfxSections || [];
-        sections.filter(s => s.visible && s.authOnly).forEach(s => {
-          const el = document.getElementById(s.id);
-          if (el) {
-            const sectionEl = el.closest('.section') || el;
-            sectionEl.classList.remove('hidden');
-          }
-        });
-
-        // Unhide auth-only nav links (already in correct sortOrder from init)
-        const navLinks = document.querySelector('.nav-links');
-        const mobileMenu = document.getElementById('mobileMenu');
-        if (navLinks) {
-          navLinks.querySelectorAll('a.nav-admin').forEach(a => a.classList.remove('hidden'));
-        }
-        if (mobileMenu) {
-          mobileMenu.querySelectorAll('a.mobile-admin').forEach(a => a.classList.remove('hidden'));
-        }
-
-        loadInfraLinks();
-        if (typeof window.initSocialSection === 'function') window.initSocialSection();
       } else {
         form.style.display = '';
         loggedInEl.classList.add('hidden');
         if (navFox) navFox.classList.add('hidden');
+      }
 
-        // Hide all authOnly sections and their nav links
-        const sections = window._snfxSections || [];
-        sections.filter(s => s.authOnly).forEach(s => {
-          const el = document.getElementById(s.id);
-          if (el) {
-            const sectionEl = el.closest('.section') || el;
-            sectionEl.classList.add('hidden');
-          }
-        });
-
-        // Re-hide auth-only nav links
-        const navLinks = document.querySelector('.nav-links');
-        const mobileMenu = document.getElementById('mobileMenu');
-        if (navLinks) {
-          navLinks.querySelectorAll('a.nav-admin').forEach(a => a.classList.add('hidden'));
+      // The server withholds authOnly sections from anonymous callers, so when the
+      // login state no longer matches the state the DOM was rendered from, the
+      // document must be re-fetched before those sections can be revealed —
+      // otherwise Systems/TubeQR/Social/Command would render empty after login.
+      const finish = () => {
+        applyAuthVisibility(authed);
+        if (authed) {
+          loadInfraLinks();
+          if (typeof window.initSocialSection === 'function') window.initSocialSection();
+          if (typeof window.loadFrostCommand === 'function') window.loadFrostCommand();
+        } else if (typeof window.resetFrostCommand === 'function') {
+          // Drop the cockpit's contents so private board bodies do not linger.
+          window.resetFrostCommand();
         }
-        if (mobileMenu) {
-          mobileMenu.querySelectorAll('a.mobile-admin').forEach(a => a.classList.add('hidden'));
-        }
+      };
+      if (authed !== renderedAuthState) {
+        reloadSections().then(finish);
+      } else {
+        finish();
       }
     }
 
@@ -2916,27 +3384,60 @@
         '</div>';
 
       // Mute button next to the orb
+      // --- Frost starts muted: the mic is never opened until this is switched on.
+      // The choice persists, and unmuting initialises the voice pipeline lazily. ---
+      var FROST_MUTE_KEY = 'frost:muted';
+      function frostReadMuted() {
+        try { return localStorage.getItem(FROST_MUTE_KEY) !== 'false'; } catch (e) { return true; }
+      }
+      function frostWriteMuted(v) {
+        try { localStorage.setItem(FROST_MUTE_KEY, v ? 'true' : 'false'); } catch (e) { /* ignore */ }
+      }
+
       var muteBtn = document.createElement('button');
       muteBtn.className = 'frost-mute-btn';
-      muteBtn.title = 'Mute Frost microphone';
-      muteBtn.innerHTML = '🎙️';
+      var startMuted = frostReadMuted();
+      if (startMuted) {
+        muteBtn.classList.add('muted');
+        muteBtn.innerHTML = '🚫';
+        muteBtn.title = 'Frost microphone is off — click to enable';
+      } else {
+        muteBtn.innerHTML = '🎙️';
+        muteBtn.title = 'Mute Frost microphone';
+      }
+
       muteBtn.addEventListener('click', function(e) {
         e.stopPropagation();
         var frost = window.Frost;
         if (!frost || !frost.voiceController) return;
         var vc = frost.voiceController;
         if (muteBtn.classList.contains('muted')) {
-          // Unmute
+          // Unmute — the pipeline may never have been initialised, so start it.
           muteBtn.classList.remove('muted');
           muteBtn.innerHTML = '🎙️';
           muteBtn.title = 'Mute Frost microphone';
+          frostWriteMuted(false);
           vc.muted = false;
-          vc.resumeListening();
+          if (typeof frost.startVoice === 'function') {
+            frost.startVoice().then(function(ok) {
+              if (ok) return;
+              // Permission refused or init failed — fall back to the muted state
+              // rather than showing a live mic that is not actually listening.
+              muteBtn.classList.add('muted');
+              muteBtn.innerHTML = '🚫';
+              muteBtn.title = 'Frost microphone is off — click to enable';
+              frostWriteMuted(true);
+              vc.muted = true;
+            });
+          } else {
+            vc.resumeListening();
+          }
         } else {
           // Mute
           muteBtn.classList.add('muted');
           muteBtn.innerHTML = '🚫';
-          muteBtn.title = 'Unmute Frost microphone';
+          muteBtn.title = 'Frost microphone is off — click to enable';
+          frostWriteMuted(true);
           vc.muted = true;
           if (vc.wakeWordDetector) vc.wakeWordDetector.pause();
           vc._setState('isListening', false);

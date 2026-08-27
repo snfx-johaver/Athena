@@ -631,8 +631,15 @@
 
   // ---- CONTENT EDITOR ----
 
+  const quillAvailable = typeof Quill !== 'undefined';
+  if (!quillAvailable) {
+    console.warn('[Admin] Quill editor not available. Rich text editing disabled.');
+  }
+
+  let SizeStyle, quillToolbar, fontList;
+  if (quillAvailable) {
   // Register pixel-based font sizes instead of Quill's default small/normal/large/huge
-  const SizeStyle = Quill.import('attributors/style/size');
+  SizeStyle = Quill.import('attributors/style/size');
   SizeStyle.whitelist = [
     '10px', '12px', '14px', '16px', '18px', '20px', '24px', '28px',
     '32px', '36px', '42px', '48px', '56px', '64px', '72px', '84px', '96px',
@@ -641,7 +648,7 @@
 
   // Register font families via style attributor (renders as inline font-family)
   const FontStyle = Quill.import('attributors/style/font');
-  const fontList = [
+  fontList = [
     'Arial', 'Georgia', 'Helvetica', 'Times New Roman', 'Courier New', 'Verdana',
     'Inter', 'Roboto', 'Open Sans', 'Montserrat', 'Poppins', 'Lato',
     'Space Grotesk', 'Playfair Display', 'DM Sans', 'JetBrains Mono',
@@ -697,8 +704,10 @@
       },
     },
   };
+  } // end if (quillAvailable)
 
   function createQuillEditor(selector, content, opts = {}) {
+    if (!quillAvailable) return { root: { innerHTML: content || '' }, getContents: () => ({ ops: [] }), getModule: () => null, on: () => {}, format: () => {}, setContents: () => {} };
     let modules;
     if (opts.toolbarSelector) {
       // Use a shared external toolbar
@@ -721,10 +730,28 @@
           btn.innerHTML = '<svg viewBox="0 0 18 18"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6c63ff"/><stop offset="100%" stop-color="#00d4aa"/></linearGradient></defs><text x="2" y="14" font-size="14" font-weight="bold" fill="url(#gg)">G</text></svg>';
           btn.title = 'Gradient text';
         }
+        labelToolbarControls(toolbar.container);
       }
     }
     editor.root.innerHTML = content || '';
     return editor;
+  }
+
+  // Quill builds its toolbar dynamically with unlabelled <select>/<button>
+  // elements, which trip accessibility audits. Give each one a name.
+  let toolbarLabelSeq = 0;
+  function labelToolbarControls(container) {
+    if (!container) return;
+    container.querySelectorAll('select,button,input').forEach(el => {
+      const format = (Array.from(el.classList).find(c => c.startsWith('ql-')) || 'ql-control').slice(3);
+      const name = format.replace(/[-_]/g, ' ').replace(/\b\w/g, s => s.toUpperCase());
+      if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', name);
+      if (!el.getAttribute('title')) el.setAttribute('title', name);
+      if (el.tagName === 'SELECT' || el.tagName === 'INPUT') {
+        if (!el.id) el.id = 'ql-' + format + '-' + (++toolbarLabelSeq);
+        if (!el.name) el.name = el.id;
+      }
+    });
   }
 
   // Create a section with one shared toolbar and multiple editors
@@ -902,6 +929,10 @@
     social: {
       title: '',
       body: '',
+    },
+    command: {
+      title: '<p>Command</p>',
+      body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
   };
 
@@ -1093,12 +1124,12 @@
 
   // Toggle section visibility from inline content-block switch
   window.toggleSectionVisibility = function(id, visible) {
-    // Sync page manager checkbox
-    const row = document.querySelector(`.page-row[data-page-id="${id}"]`);
-    if (row) {
-      const cb = row.querySelector('input[type="checkbox"]');
-      if (cb) cb.checked = visible;
-      const pages = getPageData();
+    // Update page manager data directly
+    const rows = document.querySelectorAll('.page-row[data-page-id]');
+    let pages = getPageData();
+    const idx = pages.findIndex(p => p.id === id);
+    if (idx !== -1) {
+      pages[idx].visible = visible;
       renderPageManager(pages);
     }
     // Dim the content block when hidden
@@ -1123,27 +1154,20 @@
   };
 
   // ---- TEMPLATE MODAL ----
-  document.getElementById('add-page-btn').addEventListener('click', () => {
-    document.getElementById('new-page-name').value = '';
-    document.getElementById('template-modal').classList.remove('hidden');
-    document.querySelectorAll('.template-card').forEach(c => c.classList.remove('selected'));
-  });
-
-  document.getElementById('template-modal-close').addEventListener('click', () => {
-    document.getElementById('template-modal').classList.add('hidden');
-  });
-
-  document.getElementById('template-modal').addEventListener('click', (e) => {
-    if (e.target.id === 'template-modal') {
-      document.getElementById('template-modal').classList.add('hidden');
-    }
-  });
-
-  document.querySelectorAll('.template-card').forEach(card => {
-    card.addEventListener('click', () => {
+  // Modal open/close handled by the controller script in index.html.
+  // The modal markup lives at <body> level *after* this script tag (so no
+  // ancestor stacking context can clip it), which means the .template-card
+  // elements do not exist yet when admin.js runs. Use event delegation on
+  // document rather than binding to each card at load time.
+  document.addEventListener('click', (ev) => {
+    const card = ev.target.closest('.template-card');
+    if (!card) return;
+    {
       const template = card.dataset.template;
       const builtinId = card.dataset.builtinId; // e.g. 'blog', 'tubeqr', 'infra', 'social'
       const builtinTemplates = new Set(['blog', 'tubeqr', 'infra', 'social']);
+      // The Command cockpit is private-first — it must never default to public.
+      const authOnlyTemplates = new Set([...builtinTemplates, 'command']);
 
       let id, name;
       if (builtinId) {
@@ -1173,7 +1197,7 @@
       const pages = getPageData();
       const newPage = { id, label: name, visible: true, template };
       // Builtin sections default to authOnly
-      if (builtinTemplates.has(template)) newPage.authOnly = true;
+      if (authOnlyTemplates.has(template)) newPage.authOnly = true;
       pages.push(newPage);
       renderPageManager(pages);
 
@@ -1194,7 +1218,7 @@
         const block = document.getElementById('custom-block-' + id);
         if (block) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 100);
-    });
+    }
   });
 
   // ---- CUSTOM PAGE EDITORS ----
@@ -3391,10 +3415,10 @@
         });
         return `<tr>
           <td>${time}</td>
-          <td><span class="log-level log-level--${entry.level}">${entry.level}</span></td>
-          <td><span class="log-cat">${entry.category}</span></td>
-          <td class="log-msg" title="${(entry.message || '').replace(/"/g, '&quot;')}">${escapeHtml((entry.message || '').slice(0, 200))}</td>
-          <td>${entry.ip || '—'}</td>
+          <td><span class="log-level log-level--${escapeHtml(entry.level)}">${escapeHtml(entry.level)}</span></td>
+          <td><span class="log-cat">${escapeHtml(entry.category)}</span></td>
+          <td class="log-msg" title="${escapeHtml(entry.message || '')}">${escapeHtml((entry.message || '').slice(0, 200))}</td>
+          <td>${escapeHtml(entry.ip || '—')}</td>
         </tr>`;
       }).join('');
     } catch (e) {
@@ -3477,13 +3501,13 @@
           month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
         });
         const details = entry.details ? escapeHtml(JSON.stringify(entry.details)).slice(0, 200) : '—';
-        const actionLabel = (entry.action || '').replace(/_/g, ' ');
+        const actionLabel = escapeHtml((entry.action || '').replace(/_/g, ' '));
         return `<tr>
           <td>${time}</td>
           <td>${escapeHtml(entry.username || '—')}</td>
           <td><span class="log-cat">${actionLabel}</span></td>
           <td class="log-msg" title="${details}">${details}</td>
-          <td>${entry.ip || '—'}</td>
+          <td>${escapeHtml(entry.ip || '—')}</td>
           <td><button class="btn btn-danger btn-sm audit-delete-btn" data-audit-id="${entry.id}">Delete</button></td>
         </tr>`;
       }).join('');
@@ -3529,6 +3553,155 @@
     auditPage = 0;
     loadAudit();
   });
+
+  // ---- FROST COMMAND CENTER PANEL ----
+  let commandBoards = [];
+  let commandTabs = [];
+
+  function commandTabName(key) {
+    const tab = commandTabs.find(t => t.key === key);
+    return tab ? tab.name : (key || '—');
+  }
+
+  async function loadCommand() {
+    const tbody = document.getElementById('command-tbody');
+    const summary = document.getElementById('command-summary');
+    try {
+      const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
+      if (!res.ok) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">Unable to load boards</td></tr>';
+        return;
+      }
+      const data = await res.json();
+      commandBoards = data.boards || [];
+      commandTabs = data.tabs || [];
+
+      // Populate the tab filter once, preserving the current choice.
+      const agentSel = document.getElementById('command-filter-agent');
+      const chosen = agentSel.value;
+      agentSel.innerHTML = '<option value="">All tabs</option>' +
+        commandTabs.map(t => `<option value="${escapeHtml(t.key)}">${escapeHtml(t.name)}</option>`).join('');
+      agentSel.value = chosen;
+
+      const stats = await fetch('/api/admin/frost/stats', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+      if (stats) {
+        summary.innerHTML =
+          `<strong>${stats.total}</strong> boards · ` +
+          `<strong>${stats.private}</strong> private · ` +
+          `<strong>${stats.public}</strong> public · ` +
+          `ingest ${stats.ingestConfigured
+            ? '<span style="color:#4ade80">configured</span>'
+            : '<span style="color:#f59e0b">not configured (set FROST_INGEST_TOKEN)</span>'}`;
+      }
+
+      renderCommandTable();
+      loadCommandLog();
+    } catch (e) {
+      console.warn('[Command] Load error:', e.message);
+    }
+  }
+
+  function renderCommandTable() {
+    const tbody = document.getElementById('command-tbody');
+    const agent = document.getElementById('command-filter-agent').value;
+    const visibility = document.getElementById('command-filter-visibility').value;
+
+    const rows = commandBoards.filter(b =>
+      (!agent || b.agent_key === agent) && (!visibility || b.visibility === visibility));
+
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">No boards yet — waiting for a push from Frost</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map(b => {
+      const when = b.updated_at ? new Date(b.updated_at).toLocaleString(undefined, {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+      }) : '—';
+      const isPublic = b.visibility === 'public';
+      return `<tr>
+        <td><strong>${escapeHtml(b.title || b.slug)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(b.slug)}</small></td>
+        <td>${escapeHtml(commandTabName(b.agent_key))}</td>
+        <td><span class="log-level log-level--${isPublic ? 'warn' : 'info'}">${escapeHtml(b.visibility)}</span></td>
+        <td>${when}</td>
+        <td><small style="color:var(--text-muted)">${escapeHtml((b.source_path || '—').slice(0, 48))}</small></td>
+        <td>
+          <button class="btn btn-sm" data-command-toggle="${escapeHtml(b.slug)}" data-next="${isPublic ? 'private' : 'public'}">
+            ${isPublic ? 'Make private' : 'Make public'}
+          </button>
+          <button class="btn btn-danger btn-sm" data-command-delete="${escapeHtml(b.slug)}">✕</button>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  async function loadCommandLog() {
+    const tbody = document.getElementById('command-log-tbody');
+    try {
+      const res = await fetch('/api/admin/logs?category=security&limit=50', { cache: 'no-store' });
+      const data = await res.json();
+      if (!data.available) {
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--text-muted)">Database unavailable — logs not active</td></tr>';
+        return;
+      }
+      const entries = (data.entries || []).filter(e => /frost ingest/i.test(e.message || ''));
+      if (!entries.length) {
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--text-muted)">No ingest activity recorded</td></tr>';
+        return;
+      }
+      tbody.innerHTML = entries.map(e => {
+        const time = new Date(e.created_at).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+        });
+        return `<tr>
+          <td>${time}</td>
+          <td class="log-msg">${escapeHtml((e.message || '').slice(0, 200))}</td>
+          <td>${escapeHtml(e.ip || '—')}</td>
+        </tr>`;
+      }).join('');
+    } catch (e) {
+      console.warn('[Command] Log load error:', e.message);
+    }
+  }
+
+  document.getElementById('command-tbody').addEventListener('click', async (ev) => {
+    const toggle = ev.target.closest('[data-command-toggle]');
+    const del = ev.target.closest('[data-command-delete]');
+
+    if (toggle) {
+      const slug = toggle.dataset.commandToggle;
+      const next = toggle.dataset.next;
+      if (next === 'public' && !confirm(`Make "${slug}" publicly visible? Anyone will be able to read it.`)) return;
+      toggle.disabled = true;
+      try {
+        const res = await fetch('/api/admin/frost/boards/' + encodeURIComponent(slug), {
+          method: 'PATCH',
+          headers: headers(),
+          body: JSON.stringify({ visibility: next }),
+        });
+        if (res.ok) loadCommand(); else toggle.disabled = false;
+      } catch { toggle.disabled = false; }
+      return;
+    }
+
+    if (del) {
+      const slug = del.dataset.commandDelete;
+      if (!confirm(`Delete board "${slug}"? The next push from Frost would recreate it.`)) return;
+      del.disabled = true;
+      try {
+        const res = await fetch('/api/admin/frost/boards/' + encodeURIComponent(slug), {
+          method: 'DELETE',
+          headers: headers(),
+        });
+        if (res.ok) loadCommand(); else del.disabled = false;
+      } catch { del.disabled = false; }
+    }
+  });
+
+  document.getElementById('command-refresh-btn').addEventListener('click', loadCommand);
+  document.getElementById('command-filter-agent').addEventListener('change', renderCommandTable);
+  document.getElementById('command-filter-visibility').addEventListener('change', renderCommandTable);
+  document.querySelector('.sidebar-link[data-panel="command"]').addEventListener('click', loadCommand);
 
   // ---- INIT ----
   bootAuth();

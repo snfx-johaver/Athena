@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "4.2.0",
+  "version": "4.6.0",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -8,7 +8,12 @@
     "dev": "node server.js",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "npm run test:unit",
+    "test:unit": "node tests/frost-markdown-dos.js && node tests/frost-synopsis.js && node tests/trusted-ip.js",
+    "test:security": "node tests/security-check.js",
+    "test:site": "node tests/site-test.js",
+    "test:dos": "node tests/frost-markdown-dos.js",
+    "test:ip": "node tests/trusted-ip.js",
     "migrate:dry-run": "node migrate/run.js --dry-run",
     "migrate:run": "node migrate/run.js",
     "migrate:verify": "node migrate/run.js --verify",
@@ -21,7 +26,7 @@
     "release:major": "commit-and-tag-version --release-as major",
     "release:patch": "commit-and-tag-version --release-as patch",
     "release:dry": "commit-and-tag-version --dry-run",
-    "prepare": "husky"
+    "prepare": "node -e \"const fs=require('fs');const path=require('path');const husky=path.join('node_modules','.bin',process.platform==='win32'?'husky.cmd':'husky');if(fs.existsSync(husky))require('child_process').execFileSync(husky,{stdio:'inherit'});\""
   },
   "keywords": [],
   "author": "",

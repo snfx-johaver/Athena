@@ -3,6 +3,105 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.6.0](https://github.com/snfx-johaver/snfx-online/compare/v4.5.2...v4.6.0) (2026-08-27)
+
+
+### Added
+
+* show an at-a-glance synopsis on command center cards ([4161894](https://github.com/snfx-johaver/snfx-online/commit/4161894f432167935f30c091b368c47ff48a4fd1))
+
+## [4.5.2](https://github.com/snfx-johaver/snfx-online/compare/v4.5.1...v4.5.2) (2026-08-27)
+
+## [4.5.1](https://github.com/snfx-johaver/snfx-online/compare/v4.5.0...v4.5.1) (2026-08-27)
+
+## [4.5.0](https://github.com/snfx-johaver/snfx-online/compare/v4.4.1...v4.5.0) (2026-08-27)
+
+
+### Added
+
+* add per-agent board index with categories, pinning and filtering ([6c921dc](https://github.com/snfx-johaver/snfx-online/commit/6c921dca340ff5a41937dd830d91cbf9b97055dc))
+
+
+### Fixed
+
+* close websocket auth bypass, markdown dos and upload xss vectors ([14cb489](https://github.com/snfx-johaver/snfx-online/commit/14cb48966ace9b85ebb2fab163a636bb71c1c3a3))
+* detect degraded client ip attribution behind the proxy ([f91f79d](https://github.com/snfx-johaver/snfx-online/commit/f91f79d51438fc6798c8ac132033ebd93ea944f2))
+* keep balanced parentheses in board markdown urls ([b14c798](https://github.com/snfx-johaver/snfx-online/commit/b14c798e8c7a642a4c047226175f430b76ebc603))
+* set secure session cookie in production and return 413 on oversized bodies ([dca0ee7](https://github.com/snfx-johaver/snfx-online/commit/dca0ee7234cc6e04c970c98e31d7ed416482e371))
+
+
+### Documentation
+
+* add security testing runbook and contract audit suite ([a0e23ac](https://github.com/snfx-johaver/snfx-online/commit/a0e23acbe1f6e1b1eb89edde859bcab4712035db))
+
+## [4.4.1](https://github.com/snfx-johaver/snfx-online/compare/v4.4.0...v4.4.1) (2026-08-27)
+
+
+### Fixed
+
+* support board images and stop frost wake word retriggering ([3f7a67b](https://github.com/snfx-johaver/snfx-online/commit/3f7a67b28157f6882890070c475bdc1434628bf7))
+
+## [4.4.0](https://github.com/snfx-johaver/snfx-online/compare/v4.3.4...v4.4.0) (2026-08-27)
+
+
+### Added
+
+* add frost command center behind auth with token-gated ingest ([de6c97f](https://github.com/snfx-johaver/snfx-online/commit/de6c97ffa453df12622d5bdd9f9813346741d94b))
+
+
+### Fixed
+
+* **security:** enforce authOnly sections server-side on /api/content ([aa17611](https://github.com/snfx-johaver/snfx-online/commit/aa1761109c3627d54ee1a1c91ac4ef581b51241e))
+
+## [4.3.4](https://github.com/snfx-johaver/snfx-online/compare/v4.3.3...v4.3.4) (2026-08-26)
+
+
+### Changed
+
+* **admin:** decouple admin panel from shared components.css ([ca77818](https://github.com/snfx-johaver/snfx-online/commit/ca77818033f7f52ab66990a0083d618fdee406df))
+
+## [4.3.3](https://github.com/snfx-johaver/snfx-online/compare/v4.3.2...v4.3.3) (2026-08-26)
+
+
+### Fixed
+
+* **admin:** bind template card clicks via delegation so pages can be created ([c9247a0](https://github.com/snfx-johaver/snfx-online/commit/c9247a000defd63bba0e35f5eb3d41b62bdf4bf7))
+
+## [4.3.2](https://github.com/snfx-johaver/snfx-online/compare/v4.3.1...v4.3.2) (2026-08-26)
+
+
+### Fixed
+
+* **admin:** repair add page modal, toggle rendering, and form accessibility ([558bd95](https://github.com/snfx-johaver/snfx-online/commit/558bd957d146325095159c36fb0cf26a6a079931))
+* **frost:** stop double TTS playback during voice conversations ([6cc176a](https://github.com/snfx-johaver/snfx-online/commit/6cc176a18c42c425ae21ddfbde6fda27118b27db))
+* **social:** let REDIS_HOST and REDIS_PORT override saved settings ([f76e81f](https://github.com/snfx-johaver/snfx-online/commit/f76e81f71afbc0770af15acc22812a7959ff2e7a))
+* **web:** correct xbox social icon and resolve it by url ([62129b2](https://github.com/snfx-johaver/snfx-online/commit/62129b2b36e4298e35f3c8c4312253078d6354e9))
+
+
+### Maintenance
+
+* **content:** update contact email and social links ([ffd3b2a](https://github.com/snfx-johaver/snfx-online/commit/ffd3b2acad9c08516b345babdfa8e31e93f0c2b8))
+* make husky prepare script tolerate a missing husky binary ([0792af0](https://github.com/snfx-johaver/snfx-online/commit/0792af00c697098105be001eca1b6671cbd899e5))
+
+## [4.3.1](https://github.com/snfx-johaver/snfx-online/compare/v4.3.0...v4.3.1) (2026-08-26)
+
+
+### Fixed
+
+* tts autoplay and hallucination filter improvements ([95185fb](https://github.com/snfx-johaver/snfx-online/commit/95185fb71c2f9de214122357dabd26de4088ab54))
+
+## [4.3.0](https://github.com/snfx-johaver/snfx-online/compare/v4.2.0...v4.3.0) (2026-08-26)
+
+
+### Added
+
+* continuous conversation mode on mic button ([b09ebbf](https://github.com/snfx-johaver/snfx-online/commit/b09ebbf5c5b09d61850afafcb3633a07836cab26))
+
+
+### Fixed
+
+* tts playback, whisper hallucinations, chat panel width ([e723a69](https://github.com/snfx-johaver/snfx-online/commit/e723a69b2efe65c08e606a98114b5d6998ee98a4))
+
 ## [4.2.0](https://github.com/snfx-johaver/snfx-online/compare/v4.1.0...v4.2.0) (2026-08-25)
 
 

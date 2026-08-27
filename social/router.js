@@ -158,10 +158,13 @@ function mapBlogPostRow(row) {
 }
 
 function serializeError(err) {
+  // --- SECURITY: No stack trace here. This object is persisted into
+  // post.metadata.lastError and returned to the client by
+  // GET /api/posts/:id/error, so a stack would hand over absolute filesystem
+  // paths and the internal module layout. Stacks belong in the server log. ---
   return {
     message: err.message || 'Unknown error',
     name: err.name || 'Error',
-    stack: err.stack || '',
     cause: err.cause ? String(err.cause.message || err.cause) : '',
     at: new Date().toISOString(),
   };
@@ -817,7 +820,7 @@ router.get('/api/status', async (req, res) => {
   try {
     const settings = loadSocialSettings();
     const redis = settings.redis || {};
-    status.redisConfig = { host: redis.host || '192.168.1.5', port: parseInt(redis.port || '9998', 10) };
+    status.redisConfig = { host: process.env.REDIS_HOST || redis.host || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || redis.port || '9998', 10) };
     await pingRedis(status.redisConfig, 1500);
     status.redis = true;
   } catch (err) {

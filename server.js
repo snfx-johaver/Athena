@@ -54,6 +54,14 @@ const uploadLimiter = rateLimit({
   message: { error: 'Upload limit reached, please try again later' },
 });
 
+const frostIngestLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 120,                  // generous for a batch push, still bounded
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Ingest rate limit reached' },
+});
+
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 
@@ -263,7 +271,22 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 if (!process.env.SESSION_SECRET) {
   console.warn('\u26a0\ufe0f  SESSION_SECRET not set \u2014 sessions will not persist across restarts');
 }
-const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true';
+// --- SECURITY: The session cookie must carry Secure wherever the site is
+// served over TLS, or a single plain-HTTP request leaks the session id in
+// clear. This defaults on in production rather than requiring an env var to be
+// remembered — an audit found the flag absent in production because
+// SESSION_COOKIE_SECURE had simply never been set. Explicit 'true'/'false'
+// still wins, so a plain-HTTP LAN deployment can opt out deliberately.
+// Note: 'auto' (req.secure) is NOT usable here — the upstream nginx does not
+// forward X-Forwarded-Proto, so req.secure is false even on HTTPS. ---
+const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true' ? true
+  : process.env.SESSION_COOKIE_SECURE === 'false' ? false
+  : process.env.NODE_ENV === 'production';
+// --- SECURITY: 'lax' rather than 'strict' is deliberate. The Microsoft OIDC
+// callback is a top-level cross-site redirect, and 'strict' would withhold the
+// cookie on that navigation, losing the state/nonce and breaking SSO. 'lax'
+// still withholds the cookie on cross-site POSTs, and CSRF tokens cover the
+// remaining surface. ---
 const SESSION_COOKIE_OPTIONS = {
   httpOnly: true,
   secure: SESSION_COOKIE_SECURE,
@@ -283,7 +306,7 @@ app.use(helmet({
       fontSrc: ["'self'", "fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com"],
       mediaSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://www.linkedin.com", "https://www.facebook.com"],
+      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
       frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
       // --- SECURITY: Prevent embedding in iframes (clickjacking) ---
@@ -342,6 +365,10 @@ app.use(session({
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
+  // --- SECURITY: 'rolling' makes maxAge an idle timeout rather than a fixed
+  // 8h-from-login expiry, which is what the security contract promises. The
+  // absolute 24h cap is enforced separately in requireAuth. ---
+  rolling: true,
   // --- SECURITY: Rename session cookie to avoid fingerprinting ---
   name: '__snfx_sid',
   cookie: SESSION_COOKIE_OPTIONS,
@@ -355,6 +382,72 @@ function ensureSessionState(req) {
     req.session.createdAt = Date.now();
   }
 }
+
+// --- SECURITY: WebSocket upgrades arrive as raw http.IncomingMessage objects,
+// so req.ip does not exist and there is no trust-proxy handling applied. Taking
+// the first X-Forwarded-For entry is wrong: a client controls that value and can
+// mint a fresh identity per request, defeating any per-IP limit keyed on it.
+// Express with `trust proxy: N` walks N hops in from the right of
+// [socket, ...reversed XFF]; mirror that so both paths agree on identity. ---
+let warnedProxyIdentity = false;
+function warnProxyIdentity(reason, detail) {
+  if (warnedProxyIdentity) return;
+  warnedProxyIdentity = true;
+  console.warn(
+    `\u26a0\ufe0f  Client identification is degraded: ${reason} (${detail}). ` +
+    'Rate limits share one bucket across all remote callers and audit rows ' +
+    'cannot attribute an action to a caller. See SECURITY.md "Reverse proxy requirements".'
+  );
+}
+
+function isPrivateAddr(addr) {
+  const a = String(addr).replace(/^::ffff:/, '');
+  return /^(10\.|127\.|192\.168\.|169\.254\.|::1$|f[cd][0-9a-f]{2}:)/i.test(a)
+    || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(a);
+}
+
+function getTrustedClientIp(req) {
+  const trust = app.get('trust proxy');
+  const hops = Number.isInteger(trust) ? trust : (trust === true ? Infinity : 0);
+  const socketAddr = (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (!hops) return socketAddr;
+
+  const forwarded = String(req.headers['x-forwarded-for'] || '')
+    .split(',').map(s => s.trim()).filter(Boolean);
+  if (!forwarded.length) {
+    if (!isPrivateAddr(socketAddr)) {
+      warnProxyIdentity(`trust proxy is ${JSON.stringify(trust)} but no X-Forwarded-For arrived`, socketAddr);
+    }
+    return socketAddr;
+  }
+
+  // addrs[0] is the immediate peer; each further entry is one hop further out.
+  const addrs = [socketAddr, ...forwarded.slice().reverse()];
+  const idx = Math.min(hops, addrs.length - 1);
+  const resolved = addrs[idx] || socketAddr;
+
+  // --- SECURITY: X-Forwarded-For arriving does not mean it is useful. If the
+  // address we settle on is itself private, the real client was already lost
+  // somewhere further out (a NAT gateway, or a proxy that overwrites rather
+  // than appends) and every remote caller collapses onto one identity. That is
+  // the state this deployment is in: the header contains the LAN gateway.
+  // Loopback is excluded because that is the container's own health check. ---
+  if (isPrivateAddr(resolved) && !/^(::1|127\.)/.test(String(resolved).replace(/^::ffff:/, ''))) {
+    warnProxyIdentity(
+      `X-Forwarded-For resolves to a private address after ${hops} hop(s)`,
+      `xff="${forwarded.join(', ')}" resolved=${resolved}`
+    );
+  }
+  return resolved;
+}
+
+// --- SECURITY: One-shot proxy sanity check. getTrustedClientIp only runs on
+// websocket upgrades, which are rare, so the warning would almost never
+// surface. Run the same probe on ordinary traffic instead. ---
+app.use((req, res, next) => {
+  if (!warnedProxyIdentity) getTrustedClientIp(req);
+  next();
+});
 
 // --- SECURITY: Prevent browser from caching API responses (stale auth state) ---
 app.use('/api', (req, res, next) => {
@@ -376,14 +469,28 @@ app.use(express.static(path.join(__dirname, 'public'), {
   redirect: false,
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
+    const isUpload = filePath.includes(`${path.sep}uploads${path.sep}`);
+    // --- SECURITY: An uploaded SVG navigated to directly is a document, and
+    // inline <script> inside it runs in this origin. nosniff does not stop that.
+    // Uploads are untrusted, so serve them as opaque bytes and force a download
+    // rather than a render. SVGs elsewhere under public/ are our own assets and
+    // still render normally. ---
+    if (isUpload && filePath.endsWith('.svg')) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      return;
+    }
     if (filePath.endsWith('.svg')) {
       res.setHeader('Content-Type', 'image/svg+xml');
       res.setHeader('X-Content-Type-Options', 'nosniff');
     }
     // Prevent uploads from being treated as HTML
-    if (filePath.includes('uploads')) {
+    if (isUpload) {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     }
   },
 }));
@@ -428,9 +535,254 @@ function verifyCsrf(req, res, next) {
 }
 
 // ---- PUBLIC API ----
+// --- SECURITY: authOnly sections are private. Strip them (and every field they
+// carry) before the document reaches an unauthenticated caller. The `authOnly`
+// flag used to be enforced in the browser only, which meant anyone could read
+// private section bodies straight off /api/content. ---
+function publicContentView(content) {
+  const view = { ...content };
+  if (Array.isArray(view.sections)) {
+    view.sections = view.sections.filter(s => !(s && s.authOnly));
+  }
+  return view;
+}
+
 app.get('/api/content', (req, res) => {
-  const content = readJSON('content.json');
-  res.json(content);
+  const content = readJSON('content.json') || {};
+  const authed = !!(req.session && req.session.authenticated);
+  // Never let a shared cache hand an authenticated document to an anonymous visitor.
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({ ...(authed ? content : publicContentView(content)), authenticated: authed });
+});
+
+// ---- FROST COMMAND CENTER API ----
+// Structure lives here; only board CONTENT is pushed in from outside.
+const frostMarkdown = require('./lib/frostMarkdown');
+const frostSynopsis = require('./lib/frostSynopsis');
+
+// Static tabs owned by the site. Agent tabs come from the frost_agents table.
+const FROST_STATIC_TABS = [
+  { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
+  { key: 'mcp', name: 'MCP', accent_color: '#00d4aa', image_url: '', static: true },
+  { key: 'governance', name: 'Governance', accent_color: '#ff9f43', image_url: '', static: true },
+  { key: 'council-map', name: 'Council Map', accent_color: '#a55eea', image_url: '', static: true },
+];
+
+// --- SECURITY: the ingest token is the only credential for a write endpoint that
+// is not session-authenticated, so an unset/short token disables ingest entirely
+// rather than falling back to something guessable. ---
+function frostIngestToken() {
+  const token = String(process.env.FROST_INGEST_TOKEN || '').trim();
+  return token.length >= 32 ? token : '';
+}
+
+function requireFrostToken(req, res, next) {
+  const expected = frostIngestToken();
+  if (!expected) {
+    return res.status(503).json({ error: 'Ingest not configured' });
+  }
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    logger.security('warn', 'Frost ingest rejected: missing bearer token', { ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const provided = Buffer.from(match[1].trim());
+  const expectedBuf = Buffer.from(expected);
+  if (provided.length !== expectedBuf.length || !crypto.timingSafeEqual(provided, expectedBuf)) {
+    logger.security('warn', 'Frost ingest rejected: bad token', { ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  next();
+}
+
+function frostSlug(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s._-]/g, '')
+    .replace(/[\s._]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
+// Normalise one inbound board. Returns { board } or { error }.
+function normaliseFrostBoard(raw, knownTabKeys) {
+  if (!raw || typeof raw !== 'object') return { error: 'Board must be an object' };
+
+  const slug = frostSlug(raw.slug || raw.id || raw.title);
+  if (!slug) return { error: 'Board requires a slug' };
+
+  const agentKeyRaw = frostSlug(raw.agent_key || raw.agentKey || raw.agent || '');
+  // Unknown tab keys are dropped rather than silently creating orphan tabs.
+  const agentKey = knownTabKeys.has(agentKeyRaw) ? agentKeyRaw : null;
+
+  // The global JSON limit is 5 MB; a board body has no business being that large,
+  // and the rendered HTML is stored alongside it.
+  const MAX_BODY = 256 * 1024;
+  const rawBody = String(raw.body_md || raw.bodyMd || raw.body || raw.markdown || '');
+  if (rawBody.length > MAX_BODY) {
+    return { error: `Board body exceeds ${MAX_BODY} characters` };
+  }
+  const bodyMd = rawBody;
+
+  let publishedAt = new Date();
+  const rawDate = raw.published_at || raw.publishedAt;
+  if (rawDate) {
+    const parsed = new Date(rawDate);
+    if (!Number.isNaN(parsed.getTime())) publishedAt = parsed;
+  }
+
+  let metadata = {};
+  if (raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)) {
+    // Cap metadata so a producer cannot use it as unbounded storage.
+    const json = JSON.stringify(raw.metadata);
+    if (json.length <= 8192) metadata = raw.metadata;
+  }
+
+  // Organisation hints. The producer groups and orders its own boards within a
+  // tab; it still does not get to define the tabs themselves.
+  const category = String(raw.category || raw.group || '').trim().slice(0, 80);
+  const pinned = raw.pinned === true;
+  const rawOrder = parseInt(raw.sort_order != null ? raw.sort_order : raw.sortOrder, 10);
+  const sortOrder = Number.isFinite(rawOrder) ? Math.min(Math.max(rawOrder, -9999), 9999) : 0;
+
+  // Fall back to counting the body's own list items so a board that predates the
+  // synopsis contract still says something useful on its card. Derivation never
+  // invents a status — see deriveSynopsis().
+  const synopsis = frostSynopsis.normaliseSynopsis(raw.synopsis)
+    || frostMarkdown.deriveSynopsis(bodyMd)
+    || {};
+
+  return {
+    board: {
+      slug,
+      agentKey,
+      title: String(raw.title || '').slice(0, 300),
+      summary: String(raw.summary || frostMarkdown.excerpt(bodyMd)).slice(0, 1000),
+      bodyMd,
+      bodyHtml: frostMarkdown.render(bodyMd),
+      // --- DEFAULT DENY: a board is private unless the payload explicitly opts in. ---
+      visibility: raw.public === true ? 'public' : 'private',
+      sourcePath: String(raw.source_path || raw.sourcePath || '').slice(0, 500),
+      checksum: String(raw.checksum || '').replace(/[^a-f0-9]/gi, '').slice(0, 64),
+      publishedAt,
+      metadata,
+      category,
+      pinned,
+      sortOrder,
+      synopsis,
+    },
+  };
+}
+
+// Ingest — bearer token only, no session, no CSRF (machine-to-machine).
+app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const incoming = Array.isArray(payload) ? payload
+      : Array.isArray(payload.boards) ? payload.boards
+      : [payload];
+
+    if (!incoming.length) return res.status(400).json({ error: 'No boards supplied' });
+    if (incoming.length > 100) return res.status(413).json({ error: 'Too many boards in one push (max 100)' });
+
+    const agents = await dal.frost.agents({ includeHidden: true });
+    const knownTabKeys = new Set([
+      ...agents.map(a => a.key),
+      ...FROST_STATIC_TABS.map(t => t.key),
+    ]);
+
+    const results = [];
+    const errors = [];
+    for (const raw of incoming) {
+      const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
+      if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
+      const saved = await dal.frost.upsertBoard(board);
+      results.push({
+        slug: saved.slug,
+        agent_key: saved.agent_key,
+        visibility: saved.visibility,
+        action: saved.inserted ? 'created' : 'updated',
+      });
+    }
+
+    // Audit every push so an unexpected write is traceable.
+    logger.security('info', `Frost ingest: ${results.length} board(s) accepted`, {
+      ip: req.ip,
+      accepted: results.map(r => `${r.slug}:${r.action}:${r.visibility}`),
+      rejected: errors,
+    }, req.ip);
+    dal.audit.log('frost-ingest', 'frost.boards.push', {
+      accepted: results.length, rejected: errors.length, slugs: results.map(r => r.slug),
+    }, req.ip);
+
+    res.json({ success: true, accepted: results.length, rejected: errors.length, results, errors });
+  } catch (err) {
+    logger.error('app', 'Frost ingest failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Ingest failed' });
+  }
+});
+
+// Read — private cockpit, so session-authenticated only.
+app.get('/api/frost/boards', requireAuth, async (req, res) => {
+  try {
+    const [agents, boards] = await Promise.all([
+      dal.frost.agents(),
+      dal.frost.listBoards({ agentKey: req.query.agent || undefined }),
+    ]);
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    res.json({
+      tabs: [
+        { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
+        ...agents.map(a => ({ ...a, static: false })),
+        ...FROST_STATIC_TABS.filter(t => t.key !== 'overview'),
+      ],
+      boards,
+      ingestConfigured: !!frostIngestToken(),
+    });
+  } catch (err) {
+    logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load boards' });
+  }
+});
+
+// Admin — flip visibility / remove a board.
+app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
+  const visibility = req.body && req.body.visibility;
+  if (visibility !== 'public' && visibility !== 'private') {
+    return res.status(400).json({ error: 'visibility must be "public" or "private"' });
+  }
+  try {
+    const updated = await dal.frost.setVisibility(frostSlug(req.params.slug), visibility);
+    if (!updated) return res.status(404).json({ error: 'Board not found' });
+    dal.audit.log(req.session.username, 'frost.board.visibility', { slug: updated.slug, visibility }, req.ip);
+    res.json({ success: true, ...updated });
+  } catch (err) {
+    res.status(500).json({ error: 'Update failed' });
+  }
+});
+
+app.delete('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const slug = frostSlug(req.params.slug);
+    const removed = await dal.frost.deleteBoard(slug);
+    if (!removed) return res.status(404).json({ error: 'Board not found' });
+    dal.audit.log(req.session.username, 'frost.board.delete', { slug }, req.ip);
+    res.json({ success: true, slug });
+  } catch (err) {
+    res.status(500).json({ error: 'Delete failed' });
+  }
+});
+
+app.get('/api/admin/frost/stats', requireAuth, async (req, res) => {
+  try {
+    res.json({ ...(await dal.frost.stats()), ingestConfigured: !!frostIngestToken() });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load stats' });
+  }
 });
 
 // Public settings (non-sensitive, for frontend)
@@ -914,8 +1266,13 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   }
 
   // Validate file extension
+  // --- SECURITY: .svg is deliberately absent. An SVG served as image/svg+xml
+  // and navigated to directly is a document context, so inline <script> inside
+  // it executes in this origin — nosniff does not prevent that, and uploads are
+  // cached immutable for 7d, making such a payload durable. There is no use
+  // case here that a PNG does not cover. ---
   const ext = path.extname(filename).toLowerCase();
-  const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.mp4', '.webm', '.ogg', '.mov'];
+  const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.mp4', '.webm', '.ogg', '.mov'];
   if (!allowed.includes(ext)) {
     return res.status(400).json({ error: 'File type not allowed' });
   }
@@ -931,7 +1288,7 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   const mimeAllowed = {
     '.jpg': ['image/jpeg'], '.jpeg': ['image/jpeg'],
     '.png': ['image/png'], '.gif': ['image/gif'],
-    '.webp': ['image/webp'], '.svg': ['image/svg+xml'],
+    '.webp': ['image/webp'],
     '.mp4': ['video/mp4'], '.webm': ['video/webm'],
     '.ogg': ['video/ogg', 'audio/ogg'], '.mov': ['video/quicktime'],
   };
@@ -941,25 +1298,36 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
 
   const buffer = Buffer.from(matches[2], 'base64');
 
-  // --- SECURITY: Validate magic bytes for common image formats ---
+  // --- SECURITY: Validate magic bytes. Every allowed extension must have a
+  // signature and every signature must actually be checked. Previously the
+  // video types had no entry, so `if (expectedMagic && ...)` skipped validation
+  // silently, and a buffer shorter than its own signature also skipped it —
+  // both let arbitrary bytes through under a trusted extension. Unknown
+  // extensions and undersized buffers now fail closed. ---
   const magicBytes = {
-    '.jpg': [0xFF, 0xD8, 0xFF],
-    '.jpeg': [0xFF, 0xD8, 0xFF],
-    '.png': [0x89, 0x50, 0x4E, 0x47],
-    '.gif': [0x47, 0x49, 0x46],
-    '.webp': null, // RIFF header checked separately
+    '.jpg': [[0xFF, 0xD8, 0xFF]],
+    '.jpeg': [[0xFF, 0xD8, 0xFF]],
+    '.png': [[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]],
+    '.gif': [[0x47, 0x49, 0x46, 0x38]],
+    '.webp': [[0x52, 0x49, 0x46, 0x46]],           // RIFF, WEBP confirmed below
+    '.mp4': [[0x66, 0x74, 0x79, 0x70]],            // 'ftyp' at offset 4
+    '.mov': [[0x66, 0x74, 0x79, 0x70]],            // 'ftyp' at offset 4
+    '.webm': [[0x1A, 0x45, 0xDF, 0xA3]],           // EBML
+    '.ogg': [[0x4F, 0x67, 0x67, 0x53]],            // 'OggS'
   };
-  const expectedMagic = magicBytes[ext];
-  if (expectedMagic && buffer.length >= expectedMagic.length) {
-    const matches = expectedMagic.every((b, i) => buffer[i] === b);
-    if (!matches) {
-      return res.status(400).json({ error: 'File content does not match expected format' });
-    }
+  const offset = (ext === '.mp4' || ext === '.mov') ? 4 : 0;
+  const signatures = magicBytes[ext];
+  if (!signatures) {
+    return res.status(400).json({ error: 'File type not allowed' });
   }
-  if (ext === '.webp' && buffer.length >= 12) {
-    if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') {
-      return res.status(400).json({ error: 'File content does not match expected format' });
-    }
+  const signatureOk = signatures.some(sig =>
+    buffer.length >= offset + sig.length && sig.every((b, i) => buffer[offset + i] === b)
+  );
+  if (!signatureOk) {
+    return res.status(400).json({ error: 'File content does not match expected format' });
+  }
+  if (ext === '.webp' && (buffer.length < 12 || buffer.toString('ascii', 8, 12) !== 'WEBP')) {
+    return res.status(400).json({ error: 'File content does not match expected format' });
   }
 
   // --- SECURITY: Reduced file size limit to 5MB ---
@@ -1729,6 +2097,7 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
 // Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  console.log('[TTS] Request received:', { voice, inputLen: input?.length, model });
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';
   try {
@@ -1884,8 +2253,20 @@ app.use((req, res, next) => {
 // --- LOGGING: Express error handler — logs to PG before responding ---
 app.use(logger.expressErrorHandler());
 
-// --- SECURITY: Global error handler — never leak stack traces ---
+// --- SECURITY: Global error handler — never leak stack traces.
+// Client errors carry their own status (413 for an oversized body, 400 for
+// malformed JSON). Collapsing those into 500 hid real 4xx behind a server-fault
+// signal and made oversized-body rejection look like a crash. Only the status
+// is honoured — the message is still ours, never the thrown one. ---
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err && (err.status || err.statusCode));
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    const message = status === 413 ? 'Payload too large'
+      : status === 400 ? 'Bad request'
+      : 'Request rejected';
+    return res.status(status).json({ error: message });
+  }
   res.status(500).json({ error: 'Internal server error' });
 });
 
@@ -1904,6 +2285,23 @@ initData().then(async () => {
   }
   // Ensure admin user exists in PostgreSQL
   await dal.users.ensureAdmin();
+  // Apply the Frost Command Center tables. schema.sql as a whole is only run by
+  // migrate/run.js, so the delimited block is extracted and applied here to keep
+  // a plain deploy self-sufficient. Every statement in it is idempotent.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const frostBlock = schemaSrc.split('-- >>> FROST COMMAND CENTER BEGIN')[1];
+    const frostSql = frostBlock && frostBlock.split('-- <<< FROST COMMAND CENTER END')[0];
+    if (frostSql && frostSql.trim()) {
+      await dal.getPool().query(frostSql);
+      console.log('[DAL] Frost Command Center schema applied');
+    } else {
+      console.warn('[DAL] Frost schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Frost schema note:', err.message);
+  }
   // Initialize logger with PG pool
   await logger.init(dal.getPool());
 
@@ -1964,33 +2362,49 @@ initData().then(async () => {
       return;
     }
 
-    // --- SECURITY: Validate WebSocket origin ---
+    // --- SECURITY: Validate WebSocket origin. An absent Origin must fail, not
+    // skip the check: browsers always send one, so a request without it is a
+    // non-browser client (wscat, a script) and is exactly what we mean to
+    // exclude from a proxy that holds our upstream API key. ---
     const origin = req.headers.origin || '';
     const allowedOrigins = (process.env.ALLOWED_ORIGINS || `http://localhost:${PORT}`).split(',');
-    if (origin && !allowedOrigins.some(o => origin.startsWith(o.trim()))) {
+    if (!origin || !allowedOrigins.some(o => origin.startsWith(o.trim()))) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
     }
 
-    // Auth check: require session cookie
-    const cookieHeader = req.headers.cookie || '';
-    if (!cookieHeader.includes('__snfx_sid')) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    // --- SECURITY: The client IP must come from Express, which applies the
+    // configured trust-proxy setting. Reading X-Forwarded-For directly lets a
+    // caller forge a fresh identity per request and bypass both limits below. ---
+    const clientIp = getTrustedClientIp(req);
 
-    // --- WS connection limit per IP ---
-    const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
-    const currentConns = wsConnectionCounts.get(clientIp) || 0;
-    if (currentConns >= WS_MAX_CONNECTIONS) {
-      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    wsConnectionCounts.set(clientIp, currentConns + 1);
+    // --- SECURITY: Verify the session properly. This used to test whether the
+    // Cookie header merely contained the string '__snfx_sid', which any value
+    // satisfies — it authenticated nobody. Parse the signed cookie and require
+    // an authenticated session, matching social/ws.js. ---
+    sessionParser(req, {}, () => {
+      if (!req.session || !req.session.authenticated) {
+        logger.security('warn', 'Rejected unauthenticated realtime WebSocket upgrade', { ip: clientIp, origin }, clientIp);
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
+      // --- WS connection limit per IP ---
+      const currentConns = wsConnectionCounts.get(clientIp) || 0;
+      if (currentConns >= WS_MAX_CONNECTIONS) {
+        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wsConnectionCounts.set(clientIp, currentConns + 1);
+
+      openRealtimeProxy(req, socket, head, url, clientIp);
+    });
+  });
+
+  function openRealtimeProxy(req, socket, head, url, clientIp) {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
       const model = url.searchParams.get('model') || 'gpt-realtime';
       const wsBase = getLocalAIBase().replace(/^http/, 'ws');
@@ -2033,7 +2447,7 @@ initData().then(async () => {
         if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, 'Upstream error');
       });
     });
-  });
+  }
 
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
