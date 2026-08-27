@@ -272,6 +272,11 @@ if (!process.env.SESSION_SECRET) {
   console.warn('\u26a0\ufe0f  SESSION_SECRET not set \u2014 sessions will not persist across restarts');
 }
 const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true';
+// --- SECURITY: 'lax' rather than 'strict' is deliberate. The Microsoft OIDC
+// callback is a top-level cross-site redirect, and 'strict' would withhold the
+// cookie on that navigation, losing the state/nonce and breaking SSO. 'lax'
+// still withholds the cookie on cross-site POSTs, and CSRF tokens cover the
+// remaining surface. ---
 const SESSION_COOKIE_OPTIONS = {
   httpOnly: true,
   secure: SESSION_COOKIE_SECURE,
@@ -350,6 +355,10 @@ app.use(session({
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
+  // --- SECURITY: 'rolling' makes maxAge an idle timeout rather than a fixed
+  // 8h-from-login expiry, which is what the security contract promises. The
+  // absolute 24h cap is enforced separately in requireAuth. ---
+  rolling: true,
   // --- SECURITY: Rename session cookie to avoid fingerprinting ---
   name: '__snfx_sid',
   cookie: SESSION_COOKIE_OPTIONS,

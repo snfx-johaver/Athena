@@ -9,6 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "echo \"Error: no test specified\" && exit 1",
+    "test:security": "node tests/security-check.js",
+    "test:site": "node tests/site-test.js",
     "migrate:dry-run": "node migrate/run.js --dry-run",
     "migrate:run": "node migrate/run.js",
     "migrate:verify": "node migrate/run.js --verify",

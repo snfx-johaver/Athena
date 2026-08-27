@@ -309,6 +309,10 @@ F. 3D SCENE (public/js/scene.js, FoxHead.js)
 SECURITY MEASURES
 ================================================================================
 
+How to verify these claims: see SECURITY.md, or run `npm run test:security`.
+Every control below has a matching assertion in tests/security-check.js. If a
+control changes, change the code, this list and that test together.
+
 NETWORK & TRANSPORT
 -------------------
 - Reverse proxy:    HTTPS termination at Synology NAS
@@ -319,9 +323,11 @@ NETWORK & TRANSPORT
 AUTHENTICATION & SESSIONS
 --------------------------
 - bcrypt:           12-round password hashing
-- Session:          httpOnly, SameSite=strict, secure auto-detect
+- Session:          httpOnly, SameSite=lax, secure auto-detect
+                    (lax not strict: SameSite=strict would withhold the cookie
+                     on the Microsoft OIDC callback redirect and break SSO)
 - Fixation:         Session regenerated on login
-- Timeout:          8h idle, 24h absolute lifetime
+- Timeout:          8h idle (rolling cookie), 24h absolute lifetime
 - Cookie name:      __snfx_sid (avoid fingerprinting)
 - OIDC JWT:         RS256 signature verification with cached Microsoft keys
 
