@@ -8,6 +8,8 @@
  */
 
 const { WebSocketServer } = require('ws');
+const { resolveAllowedOrigins, isOriginAllowed } = require('../lib/allowedOrigins');
+const { evaluateSession, SESSION_OK } = require('../lib/sessionGuard');
 
 // --- WS Rate Limiting (per-user message throttle for multi-user readiness) ---
 const wsUserMessageCounts = new Map(); // username -> { count, resetAt }
@@ -42,9 +44,26 @@ class SocialWs {
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (url.pathname !== '/social/ws') return; // Let other handlers deal with it
 
-      // Parse session for auth
+      // --- SECURITY: Enforce the WebSocket origin allowlist, exactly as
+      // /api/ai/realtime does in server.js. This path had no origin check at
+      // all: it accepted an upgrade from any origin, and from a non-browser
+      // client sending no Origin header, relying solely on the session cookie.
+      // An absent Origin fails closed for the same reason it does there —
+      // browsers always send one. The comparison is exact, never a prefix
+      // test, so https://www.snfx.nl.evil.com cannot pass as
+      // https://www.snfx.nl. ---
+      const origin = req.headers.origin || '';
+      if (!isOriginAllowed(origin, resolveAllowedOrigins(process.env, process.env.PORT || 3000))) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      // Parse session for auth. Uses the same validity rule as the HTTP routes
+      // (lib/sessionGuard.js), so a socket cannot outlive the absolute 24h
+      // session cap that requireAuth enforces.
       sessionParser(req, {}, () => {
-        if (!req.session || !req.session.authenticated) {
+        if (evaluateSession(req) !== SESSION_OK) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;

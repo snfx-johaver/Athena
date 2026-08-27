@@ -14,6 +14,7 @@ const fs = require('fs');
 const net = require('net');
 const { getPool, migrate, testConnection } = require('./db');
 const { schedulePost, cancelPost, getQueueStats } = require('./queue');
+const sessionGuard = require('../lib/sessionGuard');
 const embeddings = require('./embeddings');
 const { encrypt, decrypt } = require('./crypto');
 const LinkedInProvider = require('./providers/linkedinProvider');
@@ -23,16 +24,15 @@ const formatter = require('../lib/linkedinFormatter');
 const router = express.Router();
 
 // ---- Auth Middleware (applied to all routes in this router) ----
-router.use((req, res, next) => {
-  if (!req.session || !req.session.authenticated) {
-    // API requests get 401, page requests get redirect
-    if (req.path.startsWith('/api/')) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
-    return res.redirect('/?login=required');
-  }
-  next();
-});
+// --- SECURITY: This is the same guard server.js applies at the /social mount,
+// deliberately kept here as defence in depth so the router is not safe only by
+// virtue of how it happens to be mounted. It shares one definition of session
+// validity with requireAuth (lib/sessionGuard.js): authenticated AND within the
+// absolute 24h age cap. This gate previously checked only
+// req.session.authenticated and omitted the cap, so a session used exclusively
+// against /social/* kept refreshing its rolling 8h idle window and never
+// expired. API requests get 401, page requests get redirected. ---
+router.use(sessionGuard.requireAuthOrRedirect);
 
 // ---- Helper: get or create social user from session ----
 async function getOrCreateUser(session) {
