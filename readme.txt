@@ -323,9 +323,13 @@ NETWORK & TRANSPORT
 AUTHENTICATION & SESSIONS
 --------------------------
 - bcrypt:           12-round password hashing
-- Session:          httpOnly, SameSite=lax, secure auto-detect
+- Session:          httpOnly, SameSite=lax, Secure on by default in production
                     (lax not strict: SameSite=strict would withhold the cookie
                      on the Microsoft OIDC callback redirect and break SSO)
+                    (Secure is NOT derived from req.secure — the upstream nginx
+                     does not forward X-Forwarded-Proto, so it is keyed on
+                     NODE_ENV. Override with SESSION_COOKIE_SECURE=false only
+                     for a genuinely plain-HTTP deployment. See SECURITY.md §6)
 - Fixation:         Session regenerated on login
 - Timeout:          8h idle (rolling cookie), 24h absolute lifetime
 - Cookie name:      __snfx_sid (avoid fingerprinting)
@@ -340,6 +344,8 @@ INPUT VALIDATION
 - CSRF Protection:  Crypto-random tokens, timing-safe comparison
 - Content-Type:     Enforced on all API mutations
 - Body limits:      5MB JSON, 1MB URL-encoded, 100KB blog content
+                    (oversized bodies are rejected with 413, not 500 — the
+                     global error handler honours 4xx statuses)
 - Path traversal:   Basename extraction + startsWith guard
 - URL validation:   Protocol + hostname whitelist (LinkedIn, YouTube)
 - File uploads:     Extension whitelist, MIME match, magic byte check, 5MB max

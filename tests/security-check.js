@@ -213,9 +213,11 @@ async function ingestHardening(admin) {
   if (!INGEST_TOKEN) { skip('ingest payload hardening', 'FROST_INGEST_TOKEN not set'); return; }
 
   const auth = { Authorization: `Bearer ${INGEST_TOKEN}` };
-  const stamp = Date.now();
-  const slug = `sec-audit-${stamp}`;
-  const xssSlug = `sec-audit-${stamp}-xss`;
+  // --- Stable slugs, deliberately. Ingest upserts, so re-running the audit
+  // overwrites these two rows rather than leaving a fresh pair behind every
+  // time. Both stay private, so they are never publicly visible. ---
+  const slug = 'sec-audit-probe';
+  const xssSlug = 'sec-audit-probe-xss';
 
   const created = await raw('POST', '/api/frost/boards', {
     headers: auth,
@@ -265,7 +267,7 @@ async function ingestHardening(admin) {
       if (del.status !== 200) console.log(`  \u26A0 could not remove probe board ${s} (${del.status})`);
     }
   } else {
-    console.log(`  \u26A0 probe boards ${slug} and ${xssSlug} were left in place (private); remove them from the admin panel`);
+    console.log(`  \u26A0 probe boards ${slug} and ${xssSlug} were left in place (private, stable slugs — a re-run overwrites rather than accumulates)`);
   }
 }
 

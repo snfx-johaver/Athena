@@ -128,7 +128,59 @@ docker compose config | grep -A3 'user:\|security_opt:'
 
 ---
 
-## 6. When you change a security control
+## 6. Reverse proxy requirements
+
+**This is currently unmet in production and needs an nginx change.**
+
+The app sets `trust proxy = 1`, which tells Express that exactly one proxy sits
+in front of it and that `X-Forwarded-For` may be believed. The upstream nginx
+does not send it. Confirmed by querying the audit log:
+
+```sql
+select ip, count(*) from logs where created_at > now() - interval '2 hours'
+group by ip order by 2 desc;
+--  192.168.1.1 | 19     <- the gateway, not the caller
+--  ::1         |  1     <- the container's own health check
+```
+
+Two consequences, neither of which the application can fix on its own:
+
+1. **Rate limiting is global, not per-client.** Every remote caller keys onto
+   `192.168.1.1`, so they share one bucket. One abusive client can exhaust the
+   login limiter for everybody — a denial-of-service lever — and, in the other
+   direction, an attacker's own attempts are diluted among legitimate traffic.
+2. **Audit rows cannot attribute anything.** Every failed login, ingest and
+   admin action is recorded against the gateway, so the log cannot answer
+   "where did this come from".
+
+The server logs a one-shot warning at startup when it sees a remote request with
+no `X-Forwarded-For`. Fix it upstream:
+
+```nginx
+location / {
+    proxy_pass http://192.168.1.5:9900;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # Required for the realtime AI and social websockets.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade    $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+After changing it, re-run the audit and confirm new `logs.ip` values are real
+client addresses rather than `192.168.1.1`.
+
+Until `X-Forwarded-Proto` arrives, do **not** switch the session cookie to
+`secure: 'auto'` — `req.secure` would evaluate false on HTTPS and silently drop
+the Secure flag. The cookie is pinned on via `NODE_ENV=production` instead.
+
+---
+
+## 7. When you change a security control
 
 1. Update the control in code.
 2. Update the matching line in `readme.txt` → SECURITY MEASURES.
@@ -139,7 +191,7 @@ All four, every time. The audit is only worth having while it reflects reality.
 
 ---
 
-## 7. Deliberate deviations
+## 8. Deliberate deviations
 
 Recorded so nobody "fixes" them back into a bug:
 
@@ -151,8 +203,9 @@ Recorded so nobody "fixes" them back into a bug:
 - **`unsafe-inline` / `unsafe-eval` in `script-src`.** Required by the Three.js
   shader pipeline and the Quill editor. Tightening this means removing those
   dependencies first.
-- **HSTS disabled.** TLS terminates at the Synology reverse proxy; the origin
-  speaks HTTP on the internal network.
+- **HSTS disabled.** TLS terminates at the upstream nginx; the origin speaks
+  plain HTTP on the internal network. The session cookie still carries `Secure`
+  (see §6) because the browser-facing connection is HTTPS.
 - **Sessions are in-process (MemoryStore).** Every container rebuild logs
   everyone out. Acceptable for a single-operator site; revisit if the site ever
   runs more than one Node instance, because sessions would not be shared.

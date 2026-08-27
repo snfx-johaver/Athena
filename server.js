@@ -271,7 +271,17 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 if (!process.env.SESSION_SECRET) {
   console.warn('\u26a0\ufe0f  SESSION_SECRET not set \u2014 sessions will not persist across restarts');
 }
-const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true';
+// --- SECURITY: The session cookie must carry Secure wherever the site is
+// served over TLS, or a single plain-HTTP request leaks the session id in
+// clear. This defaults on in production rather than requiring an env var to be
+// remembered — an audit found the flag absent in production because
+// SESSION_COOKIE_SECURE had simply never been set. Explicit 'true'/'false'
+// still wins, so a plain-HTTP LAN deployment can opt out deliberately.
+// Note: 'auto' (req.secure) is NOT usable here — the upstream nginx does not
+// forward X-Forwarded-Proto, so req.secure is false even on HTTPS. ---
+const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true' ? true
+  : process.env.SESSION_COOKIE_SECURE === 'false' ? false
+  : process.env.NODE_ENV === 'production';
 // --- SECURITY: 'lax' rather than 'strict' is deliberate. The Microsoft OIDC
 // callback is a top-level cross-site redirect, and 'strict' would withhold the
 // cookie on that navigation, losing the state/nonce and breaking SSO. 'lax'
@@ -379,6 +389,7 @@ function ensureSessionState(req) {
 // mint a fresh identity per request, defeating any per-IP limit keyed on it.
 // Express with `trust proxy: N` walks N hops in from the right of
 // [socket, ...reversed XFF]; mirror that so both paths agree on identity. ---
+let warnedMissingForwardedFor = false;
 function getTrustedClientIp(req) {
   const trust = app.get('trust proxy');
   const hops = Number.isInteger(trust) ? trust : (trust === true ? Infinity : 0);
@@ -387,7 +398,23 @@ function getTrustedClientIp(req) {
 
   const forwarded = String(req.headers['x-forwarded-for'] || '')
     .split(',').map(s => s.trim()).filter(Boolean);
-  if (!forwarded.length) return socketAddr;
+  if (!forwarded.length) {
+    // --- SECURITY: 'trust proxy' is configured but the upstream is not sending
+    // X-Forwarded-For, so every remote client collapses onto the proxy's own
+    // address. Rate limits then share one bucket across the whole internet
+    // (one abuser can exhaust everyone's allowance) and audit rows record the
+    // proxy instead of the caller. Warn once — this needs an nginx fix, see
+    // SECURITY.md "Reverse proxy requirements". ---
+    if (!warnedMissingForwardedFor && !/^(::1|127\.|::ffff:127\.)/.test(socketAddr)) {
+      warnedMissingForwardedFor = true;
+      console.warn(
+        `\u26a0\ufe0f  trust proxy is ${JSON.stringify(trust)} but no X-Forwarded-For arrived from ` +
+        `${socketAddr} — rate limiting and audit logging cannot distinguish clients. ` +
+        'Add proxy_set_header X-Forwarded-For / X-Forwarded-Proto upstream.'
+      );
+    }
+    return socketAddr;
+  }
 
   // addrs[0] is the immediate peer; each further entry is one hop further out.
   const addrs = [socketAddr, ...forwarded.slice().reverse()];
@@ -2190,8 +2217,20 @@ app.use((req, res, next) => {
 // --- LOGGING: Express error handler — logs to PG before responding ---
 app.use(logger.expressErrorHandler());
 
-// --- SECURITY: Global error handler — never leak stack traces ---
+// --- SECURITY: Global error handler — never leak stack traces.
+// Client errors carry their own status (413 for an oversized body, 400 for
+// malformed JSON). Collapsing those into 500 hid real 4xx behind a server-fault
+// signal and made oversized-body rejection look like a crash. Only the status
+// is honoured — the message is still ours, never the thrown one. ---
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err && (err.status || err.statusCode));
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    const message = status === 413 ? 'Payload too large'
+      : status === 400 ? 'Bad request'
+      : 'Request rejected';
+    return res.status(status).json({ error: message });
+  }
   res.status(500).json({ error: 'Internal server error' });
 });
 
