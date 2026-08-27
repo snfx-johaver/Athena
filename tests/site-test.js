@@ -46,7 +46,12 @@ async function testPublicEndpoints() {
   log(status === 200, `GET /api/content → ${status}`);
   log(data && data.hero, 'Response has hero object');
   log(data && Array.isArray(data.sections), 'Response has sections array');
-  log(data && data.sections.length >= 5, `Sections count: ${data?.sections?.length}`);
+  log(data && data.sections.length >= 1, `Sections count: ${data?.sections?.length}`);
+
+  // --- SECURITY: authOnly sections are private and must never be served anonymously ---
+  log(data && data.authenticated === false, 'Anonymous content view is flagged unauthenticated');
+  const leaked = (data?.sections || []).filter(s => s.authOnly);
+  log(leaked.length === 0, `No authOnly sections leaked anonymously${leaked.length ? ` (leaked: ${leaked.map(s => s.id).join(', ')})` : ''}`);
 
   // Verify section structure
   if (data && data.sections.length > 0) {
@@ -55,6 +60,14 @@ async function testPublicEndpoints() {
     log('authOnly' in s, 'Section has authOnly field');
     log('template' in s, 'Section has template field');
   }
+
+  // Sitemap must not advertise private sections either
+  const sitemapRes = await request('GET', '/sitemap.xml');
+  const sitemapXml = await sitemapRes.text();
+  log(sitemapRes.status === 200, `GET /sitemap.xml → ${sitemapRes.status}`);
+  const sitemapIds = [...sitemapXml.matchAll(/<loc>[^<]*#([^<]+)<\/loc>/g)].map(m => m[1]);
+  const publicIds = new Set((data?.sections || []).filter(s => s.visible).map(s => s.id));
+  log(sitemapIds.every(id => publicIds.has(id)), `Sitemap only lists publicly visible sections (${sitemapIds.join(', ') || 'none'})`);
 
   // Verify hero structure
   if (data && data.hero) {
@@ -149,6 +162,19 @@ async function testAdminContent() {
   const contactSection = verify.data?.sections?.find(s => s.id === 'contact');
   log(contactSection?.email === 'test@test.com', 'Contact email persisted');
   log(contactSection?.socials?.length === 1, 'Contact socials persisted');
+
+  // --- SECURITY: the same document must not expose authOnly sections anonymously ---
+  log(verify.data?.authenticated === true, 'Authenticated content view is flagged authenticated');
+  log(verify.data?.sections?.some(s => s.authOnly), 'Authenticated caller still receives authOnly sections');
+
+  const savedCookie = cookie;
+  cookie = '';
+  const anon = await json('GET', '/api/content');
+  cookie = savedCookie;
+  const anonIds = (anon.data?.sections || []).map(s => s.id);
+  log(!anonIds.includes('infra') && !anonIds.includes('social'), `Private sections withheld from anonymous callers (got: ${anonIds.join(', ') || 'none'})`);
+  log((anon.data?.sections || []).every(s => !s.authOnly), 'No authOnly section reaches an anonymous caller');
+  log(JSON.stringify(anon.data || {}).indexOf('"authOnly":true') === -1, 'Anonymous payload carries no private section bodies');
 
   // Restore original content
   if (get.data) {

@@ -428,9 +428,25 @@ function verifyCsrf(req, res, next) {
 }
 
 // ---- PUBLIC API ----
+// --- SECURITY: authOnly sections are private. Strip them (and every field they
+// carry) before the document reaches an unauthenticated caller. The `authOnly`
+// flag used to be enforced in the browser only, which meant anyone could read
+// private section bodies straight off /api/content. ---
+function publicContentView(content) {
+  const view = { ...content };
+  if (Array.isArray(view.sections)) {
+    view.sections = view.sections.filter(s => !(s && s.authOnly));
+  }
+  return view;
+}
+
 app.get('/api/content', (req, res) => {
-  const content = readJSON('content.json');
-  res.json(content);
+  const content = readJSON('content.json') || {};
+  const authed = !!(req.session && req.session.authenticated);
+  // Never let a shared cache hand an authenticated document to an anonymous visitor.
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({ ...(authed ? content : publicContentView(content)), authenticated: authed });
 });
 
 // Public settings (non-sensitive, for frontend)
