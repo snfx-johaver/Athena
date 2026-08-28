@@ -1,9 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!--
+    Arctic fox. The glyph is the fox emoji, kept deliberately: its shaded,
+    dimensional artwork is what makes the mark read well at 16px, and a
+    hand-drawn vector flattens it.
+
+    A colour emoji is painted by the platform emoji font (COLR/CBDT/sbix), which
+    carries its own palette, so a `fill` attribute does nothing to it. Rotating
+    the hue is the way to recolour one, and it happens to be exactly right here:
+    it swings the saturated orange fur round to blue while leaving the white
+    muzzle and the near-black eyes and nose untouched, because neutral tones
+    have no hue to rotate. Orange fox in, snow fox out.
+
+    color-interpolation-filters="sRGB" is load-bearing. The SVG default is
+    linearRGB, which washes the result out to a pale chalky blue.
+  -->
   <defs>
-    <linearGradient id="foxGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#6c63ff"/>
-      <stop offset="100%" style="stop-color:#00d4aa"/>
-    </linearGradient>
+    <filter id="snow" x="-25%" y="-25%" width="150%" height="150%"
+            color-interpolation-filters="sRGB">
+      <feColorMatrix type="hueRotate" values="220"/>
+    </filter>
   </defs>
-  <text y="0.9em" font-size="90" text-anchor="middle" x="50%">🦊</text>
+  <text y="0.9em" font-size="90" text-anchor="middle" x="50%" filter="url(#snow)">&#x1F98A;</text>
 </svg>
