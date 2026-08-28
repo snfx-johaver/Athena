@@ -10,6 +10,7 @@
 const { router, getProviders, loadSocialSettings } = require('./router');
 const { getPool, migrate } = require('./db');
 const { startWorker, setWsEmitter, getRedisConfig } = require('./queue');
+const { runStartupReconcile } = require('./reconcile');
 const socialWs = require('./ws');
 
 /**
@@ -59,6 +60,14 @@ async function init(server, sessionParser) {
 
     const providers = getProviders();
     startWorker(providers);
+
+    // Reconcile scheduled posts against live queue jobs. Runs only once both
+    // halves of the scheduler's state are actually available — the DB migrate
+    // above and a reachable Redis here — because it compares the two. It is
+    // deliberately not awaited: a consistency sweep must not hold up boot, and
+    // runStartupReconcile swallows its own failures so it can never prevent the
+    // site from coming up.
+    runStartupReconcile().catch(() => {});
   } catch (err) {
     console.warn('[Social] Worker deferred (Redis not available):', err.message);
   }

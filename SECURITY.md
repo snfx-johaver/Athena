@@ -65,7 +65,7 @@ unchanged.
 | Frost | read endpoint requires a session, ingest requires the bearer token, admin stats not anonymous |
 | Ingest hardening | default-deny visibility, `<script>` stripped, `javascript:` URLs stripped, inline handlers stripped, legitimate images survive |
 | Path traversal | encoded and unencoded escapes cannot reach `server.js` or `.env` |
-| WebSocket | a forged cookie with no `Origin` cannot upgrade; a foreign `Origin` cannot upgrade |
+| WebSocket | a forged cookie with no `Origin` cannot upgrade; a foreign `Origin` cannot upgrade (exact match — a domain that merely *starts with* an allowed origin is refused) |
 | Uploads | SVG refused outright, HTML bytes under a `.png` name refused, undersized buffers refused |
 | Body limits | a 6MB body is refused |
 | Rate limiting | repeated failed logins reach `429` |
@@ -93,6 +93,28 @@ scheme must degrade to bare text with no stray bracket. Run after any change to
 caller-supplied `X-Forwarded-For` entry must never become the identity a rate
 limit is keyed on, or anyone can mint a fresh identity per request. Run after
 any change to `getTrustedClientIp` or to `trust proxy`.
+
+**`tests/ws-origin.js`** pins the WebSocket origin allowlist. The rule it
+defends: the comparison is exact equality, never a prefix test. A prefix test
+hands the attacker the suffix — with `https://www.snfx.nl` allowed, a page at
+`https://www.snfx.nl.evil.com` sends an `Origin` that `startsWith` the allowed
+value and was accepted. An absent `Origin` must still fail closed. Run after
+any change to `lib/allowedOrigins.js` or to either upgrade handler.
+
+**`tests/social-auth-boundary.js`** pins the `/social` trust boundary. Two
+rules: a route registered *above* the router's inline gate must still be
+refused, because the guard also sits at the mount in `server.js`; and the
+absolute session cap must apply to `/social` exactly as it does to
+`requireAuth`, while the six HTML page routes still redirect to
+`/?login=required` instead of emitting `401` JSON at a browser. Run after any
+change to `lib/sessionGuard.js`, to either mount, or to the session cookie.
+
+**`tests/social-reconcile.js`** pins the scheduled-post boot reconciler. The
+rule it defends is a negative one: reconciliation must never cause a duplicate
+publish. It asserts that the reconciler never removes a job, never re-adds
+against a job id that already exists in any state, and never fires a post that
+was missed by more than the grace window. Run after any change to
+`social/reconcile.js` or `social/queue.js`.
 
 ---
 
@@ -235,3 +257,16 @@ Recorded so nobody "fixes" them back into a bug:
 - **Sessions are in-process (MemoryStore).** Every container rebuild logs
   everyone out. Acceptable for a single-operator site; revisit if the site ever
   runs more than one Node instance, because sessions would not be shared.
+- **The boot reconciler does not publish past-due posts.** A scheduled post
+  whose job was lost and whose time passed by more than
+  `SOCIAL_RECONCILE_GRACE_MINUTES` (default 60) is marked `failed` and surfaced
+  in the UI rather than published on startup. Firing a backlog of stale posts
+  at a real audience is worse than not firing them; the existing retry endpoint
+  makes it a one-click human decision. Inside the grace window it does catch up
+  automatically, on the assumption that a short restart should not lose a post.
+- **The reconciler never removes or re-adds an existing job.** Any job that
+  exists — delayed, active, completed or failed — means the row is left alone.
+  That, plus BullMQ's `EXISTS`-guarded add on the deterministic `publish-<id>`
+  job id, is what makes a duplicate publish impossible. Do not "improve" it
+  into a cancel-then-reschedule; that is the one shape that could re-fire work
+  that already ran.

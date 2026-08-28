@@ -20,6 +20,13 @@ const social = require('./social');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
+const sessionGuard = require('./lib/sessionGuard');
+const {
+  resolveAllowedOrigins,
+  isOriginAllowed,
+  isOriginConfigMissing,
+  originConfigWarning,
+} = require('./lib/allowedOrigins');
 const formatter = require('./lib/linkedinFormatter');
 const pkg = require('./package.json');
 const app = express();
@@ -507,18 +514,13 @@ app.get('/', (req, res) => {
 });
 
 // ---- AUTH MIDDLEWARE ----
-function requireAuth(req, res, next) {
-  if (!req.session || !req.session.authenticated) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-  // --- SECURITY: Absolute session timeout (24 hours) regardless of activity ---
-  const MAX_SESSION_AGE = 24 * 60 * 60 * 1000;
-  if (req.session.createdAt && Date.now() - req.session.createdAt > MAX_SESSION_AGE) {
-    req.session.destroy(() => {});
-    return res.status(401).json({ error: 'Session expired' });
-  }
-  next();
-}
+// --- SECURITY: The session-validity rule (authenticated AND inside the
+// absolute 24h age cap) lives in lib/sessionGuard.js and nowhere else. It used
+// to be written out here and again, incompletely, inside social/router.js —
+// that second copy omitted the age check, so the same cookie had two different
+// lifetimes depending on which route tree it was presented to. Both trees now
+// share one definition; only the rejection response differs. ---
+const requireAuth = sessionGuard.requireAuth;
 
 // --- SECURITY: Methods that cannot change state, so they carry no CSRF risk.
 // Keeping them exempt is what lets the OAuth start/callback GETs survive the
@@ -2254,9 +2256,23 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 });
 
 // ---- SOCIAL MODULE ----
-// The router applies its own session check; the CSRF guard sits in front so an
-// unsafe request is rejected before it reaches any handler.
-app.use('/social', verifyCsrfUnsafe, social.router);
+// --- SECURITY: Guard the mount, not just the routes. Authentication for
+// /social used to live only in a router.use() inside social/router.js. Every
+// route happened to be registered below it, so nothing was exposed — but the
+// guarantee was positional: any route added above that line would have been
+// silently public, with no test and no reviewer prompt to catch it. /tubeqr
+// already had its guard at the mount; /social now matches.
+//
+// requireAuthOrRedirect is the same session-validity rule as requireAuth
+// (lib/sessionGuard.js) with the /social response shape: /api/ paths get 401
+// JSON, and the six HTML page routes (/, /dashboard, /composer, /calendar,
+// /accounts, /admin) still redirect to /?login=required so a browser
+// navigation lands on the login page instead of raw JSON. req.path is
+// mount-relative here, exactly as it is inside the router, so the two agree.
+//
+// The CSRF guard sits behind it so an unsafe request is rejected before it
+// reaches any handler. ---
+app.use('/social', sessionGuard.requireAuthOrRedirect, verifyCsrfUnsafe, social.router);
 
 // ---- HEALTH CHECK (for Docker/orchestration probes) ----
 app.get('/api/health', (req, res) => {
@@ -2326,6 +2342,19 @@ initData().then(async () => {
   // Initialize logger with PG pool
   await logger.init(dal.getPool());
 
+  // --- SECURITY: Make a missing WebSocket origin allowlist loud instead of
+  // silent. With ALLOWED_ORIGINS unset the fallback is http://localhost:PORT,
+  // which no browser ever sends, so every WebSocket upgrade from the real site
+  // is rejected with 403 and Frost voice simply stops working with nothing in
+  // the logs explaining why. This warns rather than throws on purpose: the
+  // failure is closed and feature-level, and taking the whole site down over a
+  // broken WebSocket would be a far worse outcome than a degraded one. ---
+  if (isOriginConfigMissing(process.env)) {
+    const message = originConfigWarning(PORT);
+    console.warn(`\u26a0\ufe0f  ${message}`);
+    logger.security('warn', message, { allowedOriginsConfigured: false, port: PORT });
+  }
+
   const server = http.createServer(app);
 
   // Session parser for WebSocket auth
@@ -2386,10 +2415,13 @@ initData().then(async () => {
     // --- SECURITY: Validate WebSocket origin. An absent Origin must fail, not
     // skip the check: browsers always send one, so a request without it is a
     // non-browser client (wscat, a script) and is exactly what we mean to
-    // exclude from a proxy that holds our upstream API key. ---
+    // exclude from a proxy that holds our upstream API key.
+    // The comparison is exact (lib/allowedOrigins.js), not a prefix test. It
+    // used to be `origin.startsWith(allowed)`, which any attacker-registered
+    // domain sharing the prefix defeats: with https://www.snfx.nl allowed,
+    // https://www.snfx.nl.evil.com startsWith it and was accepted. ---
     const origin = req.headers.origin || '';
-    const allowedOrigins = (process.env.ALLOWED_ORIGINS || `http://localhost:${PORT}`).split(',');
-    if (!origin || !allowedOrigins.some(o => origin.startsWith(o.trim()))) {
+    if (!isOriginAllowed(origin, resolveAllowedOrigins(process.env, PORT))) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
@@ -2402,11 +2434,15 @@ initData().then(async () => {
 
     // --- SECURITY: Verify the session properly. This used to test whether the
     // Cookie header merely contained the string '__snfx_sid', which any value
-    // satisfies — it authenticated nobody. Parse the signed cookie and require
-    // an authenticated session, matching social/ws.js. ---
+    // satisfies — it authenticated nobody. Parse the signed cookie and apply
+    // the same validity rule the HTTP routes use (lib/sessionGuard.js), so an
+    // upgrade cannot outlive the absolute 24h session cap that requireAuth
+    // enforces. A raw upgrade has no Express response, so the verdict is
+    // written to the socket directly instead of going through a guard. ---
     sessionParser(req, {}, () => {
-      if (!req.session || !req.session.authenticated) {
-        logger.security('warn', 'Rejected unauthenticated realtime WebSocket upgrade', { ip: clientIp, origin }, clientIp);
+      const verdict = sessionGuard.evaluateSession(req);
+      if (verdict !== sessionGuard.SESSION_OK) {
+        logger.security('warn', 'Rejected realtime WebSocket upgrade', { ip: clientIp, origin, verdict }, clientIp);
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
