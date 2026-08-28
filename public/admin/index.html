@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=12" />
+  <link rel="stylesheet" href="/css/admin.css?v=13" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -36,7 +36,7 @@
   <div id="login-screen">
     <div class="login-container">
       <a href="/" class="login-back" title="Back to site">← Back to site</a>
-      <div class="login-logo">🦊 SNFX</div>
+      <div class="login-logo"><span class="fox-emoji">🦊</span> SNFX</div>
       <h1>My Space</h1>
       <p class="login-sub">Secure admin area</p>
       <form id="login-form">
@@ -70,7 +70,7 @@
     <!-- Sidebar -->
     <aside class="sidebar" id="admin-sidebar" role="navigation" aria-label="Admin navigation">
       <div class="sidebar-logo">
-        <span>🦊</span> SNFX
+        <span class="fox-emoji">🦊</span> SNFX
       </div>
       <nav class="sidebar-nav">
         <a href="#" class="sidebar-link active" data-panel="dashboard">
@@ -104,7 +104,7 @@
           <span class="icon">👥</span> Users
         </a>
         <a href="#" class="sidebar-link" data-panel="models3d">
-          <span class="icon">🦊</span> 3D Models
+          <span class="icon fox-emoji">🦊</span> 3D Models
         </a>
         <a href="#" class="sidebar-link" data-panel="settings">
           <span class="icon">⚙️</span> Settings
@@ -973,7 +973,7 @@
 
         <div class="settings-sections">
           <div class="content-block">
-            <h3>🦊 Model &amp; Texture</h3>
+            <h3><span class="fox-emoji">🦊</span> Model &amp; Texture</h3>
             <p class="block-desc">Select the main model and optionally apply a texture to it.</p>
             <div class="form-group">
               <label for="set-main-model">Main Model (center)</label>

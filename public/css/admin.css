@@ -304,6 +304,11 @@ html {
 :root {
   --bg: transparent;
   --card-bg: rgba(18, 18, 28, 0.85);
+  /* Arctic fox. See the matching token in style.css: it lives here rather than
+     in tokens.css because tokens.css ships without a cache-buster while this
+     file has one, and a stale tokens.css would leave this undefined and
+     silently restore the orange fox. */
+  --fox-hue: 220deg;
 }
 
 body {
@@ -313,6 +318,14 @@ body {
 }
 
 .hidden { display: none !important; }
+
+/* Applied to the fox emoji itself, never to a container. .icon is not the hook:
+   fourteen sidebar icons share that class and only one of them is a fox.
+   -webkit-text-fill-color opts the emoji out of any gradient-clipped parent. */
+.fox-emoji {
+  -webkit-text-fill-color: initial;
+  filter: hue-rotate(var(--fox-hue));
+}
 
 /* ---- Mobile Hamburger Menu ---- */
 .admin-menu-toggle {
