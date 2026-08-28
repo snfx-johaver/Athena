@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.7.2](https://github.com/snfx-johaver/snfx-online/compare/v4.7.1...v4.7.2) (2026-08-28)
+
+
+### Fixed
+
+* stop publishing redis to the lan and track the compose topology ([#13](https://github.com/snfx-johaver/snfx-online/issues/13)) ([e4de410](https://github.com/snfx-johaver/snfx-online/commit/e4de41072c3c7b91dfd2ca73cd268b736d31d090))
+
 ## [4.7.1](https://github.com/snfx-johaver/snfx-online/compare/v4.7.0...v4.7.1) (2026-08-28)
 
 
