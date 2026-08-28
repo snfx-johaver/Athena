@@ -1,5 +1,29 @@
+# ============================================================================
+# TEMPLATE -- NOT USABLE IN PLACE. Do not run `docker compose up --build` from
+# this directory.
+#
+# This file is deployed to the FLAT APPLICATION ROOT, alongside server.js,
+# package.json, lib/ and public/. Every relative path below is resolved from
+# there, not from the directory this file happens to sit in inside the repo.
+#
+# `build: .` therefore means THE APPLICATION ROOT. Building in place resolves
+# it to Deployment/ instead, which holds a stale June copy of the app: an older
+# server.js, and none of lib/allowedOrigins.js, lib/sessionGuard.js,
+# lib/redisDefaults.js or social/reconcile.js.
+#
+# That build SUCCEEDS. It produces an image with the prefix-matching WebSocket
+# origin check, no shared session guard and no boot reconciler -- silently
+# reverting the entire security pass, from a file that looks authoritative
+# because it is tracked and tested. tests/docker-build-context.js guards
+# against exactly that.
+#
+# To deploy: copy this file and Dockerfile to the application root and build
+# there.
+# ============================================================================
 services:
   snfx-online:
+    # Resolved from the application root after deployment -- NOT from
+    # Deployment/. See the header above.
     build: .
     container_name: snfx-online
     restart: unless-stopped
