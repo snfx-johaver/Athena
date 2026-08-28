@@ -3,6 +3,12 @@ node_modules
 .gitignore
 Deployment/data
 *.md
+# The Dockerfile COPYs this legal attribution file into the image, so it must
+# survive the *.md exclusion above. Order matters: .dockerignore resolves
+# last-match-wins, so this negation has to stay BELOW the *.md line or it is
+# silently overridden and the build fails with
+# '"/THIRD_PARTY_NOTICES.md": not found'.
+!THIRD_PARTY_NOTICES.md
 wakeword/
 tests/
 bin/
