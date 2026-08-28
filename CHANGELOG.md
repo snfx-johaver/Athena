@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.7.4](https://github.com/snfx-johaver/snfx-online/compare/v4.7.3...v4.7.4) (2026-08-28)
+
+
+### Fixed
+
+* **deploy:** guard the compose template, and actually run the guards in CI ([#15](https://github.com/snfx-johaver/snfx-online/issues/15)) ([55c1425](https://github.com/snfx-johaver/snfx-online/commit/55c1425e597a2274f2af8cd013c643dbf655f02f))
+
 ## [4.7.3](https://github.com/snfx-johaver/snfx-online/compare/v4.7.2...v4.7.3) (2026-08-28)
 
 
