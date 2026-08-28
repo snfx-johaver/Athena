@@ -627,6 +627,7 @@ snfx-online/
 
   lib/                        Shared modules (COPYed into the image)
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
+    canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
