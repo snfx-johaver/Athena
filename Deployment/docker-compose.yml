@@ -1,0 +1,87 @@
+services:
+  snfx-online:
+    build: .
+    container_name: snfx-online
+    restart: unless-stopped
+
+    ports:
+      - "9900:3000"
+
+    volumes:
+      # Persistent JSON data (users, posts, content, settings)
+      - ./data:/app/data
+
+    env_file:
+      - .env
+
+    environment:
+      - NODE_ENV=production
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PG_HOST=192.168.1.5
+      - PG_PORT=9999
+      - PG_DATABASE=snfx
+      - PG_USER=homeadmin
+
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+    # Temporary filesystem for Node.js runtime needs
+    tmpfs:
+      - /tmp
+
+    # Resource limits
+    mem_limit: 1g
+    mem_reservation: 256m
+
+    # Security
+    security_opt:
+      - no-new-privileges:true
+
+    # Logging limits prevent disk exhaustion
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Intentionally NOT host-published. Redis runs with no password, so any
+  # ports: mapping here exposes the entire keyspace to the LAN unauthenticated
+  # -- DBSIZE and the full keyspace were readable from the LAN interface while
+  # "9998:6379" was published. The app does not need it: it reaches Redis over
+  # the compose network via the service alias `redis` on 6379 (see REDIS_HOST
+  # above). Do not add a ports: block to this service. If you need to inspect
+  # Redis from the host, use `docker compose exec redis redis-cli` instead of
+  # publishing the port. tests/redis-defaults.js fails the build if this comes
+  # back.
+  redis:
+    image: redis:7-alpine
+    container_name: snfx-redis
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  redis-data:

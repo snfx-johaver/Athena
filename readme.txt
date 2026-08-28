@@ -213,10 +213,15 @@ REDIS (BullMQ job queue)
 ------------------------
   Host: redis:6379 (compose network alias only - NOT published to the host)
   Purpose: Async job processing for social media publishing
-  Config: appendonly persistence, 128MB max, allkeys-lru eviction
+  Config: appendonly persistence, 128MB max, noeviction policy
   Note:   Redis runs with no password, so it must never be given a host port
           mapping. It is reachable only from other services on the compose
           network. Reaching it from the LAN would be unauthenticated access.
+          The policy is noeviction, not allkeys-lru, on purpose: this Redis
+          backs a job queue, so evicting a key under memory pressure would
+          silently destroy a scheduled post. noeviction makes Redis refuse
+          writes instead, which surfaces as a loud error rather than a post
+          that never publishes.
 
 
 ================================================================================
@@ -422,8 +427,18 @@ Services:
       so a host port mapping would expose the whole keyspace to the LAN.
     - Healthcheck: redis-cli ping every 15s
     - Persistent: appendonly yes
-    - Memory: 128MB max, allkeys-lru eviction
+    - Memory: 128MB max, noeviction (never evict: these are queued jobs)
     - Depends: snfx-online waits for redis healthy
+
+  Deployment/ is gitignored because the app source under it is a copy and
+  .env / data/ hold live secrets and state. docker-compose.yml is the one
+  tracked exception (.gitignore uses "Deployment/*" plus a negation), because
+  it declares which ports reach the LAN and that is a security boundary worth
+  reviewing. tests/redis-defaults.js parses it and fails if the redis service
+  ever regains a ports: block.
+
+  The tracked copy is the template. The file that actually runs is the one on
+  the NAS, so diff them before a rebuild if they may have drifted.
 
 DOCKERFILE (Deployment/Dockerfile)
 ----------------------------------
