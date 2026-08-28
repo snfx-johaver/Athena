@@ -145,6 +145,8 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('readme.md', rules), true, 'a stray root .md is still excluded');
   eq(isExcluded('tests/docker-build-context.js', rules), true, 'tests/ is excluded');
   eq(isExcluded('bin/yt-dlp', rules), true, 'bin/ is excluded');
+  eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
+  eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');
   eq(isExcluded('server.js', rules), false, 'an ordinary source file is not excluded');
 
   // -------------------------------------------------------------------------
@@ -180,6 +182,77 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(/ARG\s+YTDLP_VERSION=\S+/.test(dockerfile), true, 'yt-dlp version is declared as a build ARG');
   eq(/yt-dlp==\$\{YTDLP_VERSION\}/.test(dockerfile), true, 'the pip install consumes the pinned ARG');
   eq(/pip3?\s+install[^\n]*\syt-dlp(\s|$)/.test(dockerfile), false, 'no unpinned yt-dlp install remains');
+}
+
+// ---------------------------------------------------------------------------
+// The in-place build foot-gun.
+//
+// Deployment/docker-compose.yml declares `build: .`. That file is deployed to
+// the flat application root, so `.` means the application root. But the file
+// physically sits in Deployment/, so running `docker compose up --build` from
+// there resolves `.` to Deployment/ instead.
+//
+// Deployment/ has historically held a stale June copy of the app -- an older
+// server.js and none of the security modules added since. That build SUCCEEDS
+// and yields an image with the prefix-matching origin check, no session guard
+// and no boot reconciler. Tracking the compose file made this worse, not
+// better: the file now looks authoritative because it is versioned and tested.
+//
+// NOTE ON ABSENCE. Unlike the existence guards at the top of this file, absence
+// here is the SAFE state and correctly passes. A fresh clone contains only the
+// two tracked files under Deployment/, so an in-place build fails loudly at
+// `COPY server.js` instead of silently producing a stale image. This guard is
+// therefore aimed at working copies that still carry the old bundle -- it is
+// not a vacuous pass, because there is nothing to catch when the copy is gone.
+// ---------------------------------------------------------------------------
+
+const DEPLOY_DIR = path.join(ROOT, 'Deployment');
+const STALE_SENTINELS = ['server.js', 'package.json', 'config.js'];
+const SECURITY_MODULES = [
+  'lib/allowedOrigins.js',
+  'lib/sessionGuard.js',
+  'lib/redisDefaults.js',
+  'social/reconcile.js',
+];
+
+// Compare with line endings normalised, so a CRLF checkout cannot fail this
+// for a difference that does not exist in the file's content.
+const readNormalised = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+
+// Control: the modules an in-place build would drop must exist at the root.
+for (const rel of SECURITY_MODULES) {
+  eq(fs.existsSync(path.join(ROOT, rel)), true, `the repo root has ${rel}`);
+}
+
+// The compose file must keep saying so. A silent deletion of that header puts
+// the next person straight back into the trap.
+const COMPOSE_PATH = path.join(DEPLOY_DIR, 'docker-compose.yml');
+if (fs.existsSync(COMPOSE_PATH)) {
+  const compose = fs.readFileSync(COMPOSE_PATH, 'utf8');
+  eq(/NOT USABLE IN PLACE/.test(compose), true, 'the compose file is marked as a template');
+  eq(/application root/i.test(compose), true, 'the compose file explains that build: . is the application root');
+}
+
+let staleBundlePresent = false;
+for (const rel of STALE_SENTINELS) {
+  const sibling = path.join(DEPLOY_DIR, rel);
+  if (!fs.existsSync(sibling)) continue;
+
+  staleBundlePresent = true;
+  const mine = readNormalised(sibling);
+  const canonical = readNormalised(path.join(ROOT, rel));
+  eq(mine === canonical, true,
+    `Deployment/${rel} matches the repo root (${mine.length} vs ${canonical.length} chars)`);
+}
+
+// If any app copy is there at all, the security modules must be too -- their
+// absence is precisely what makes the stale image dangerous rather than merely
+// out of date.
+if (staleBundlePresent) {
+  for (const rel of SECURITY_MODULES) {
+    eq(fs.existsSync(path.join(DEPLOY_DIR, rel)), true,
+      `Deployment/${rel} exists, so an in-place build would not drop it`);
+  }
 }
 
 console.log('\u2500'.repeat(52));

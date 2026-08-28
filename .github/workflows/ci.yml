@@ -36,11 +36,17 @@ jobs:
 
       - run: npm ci
 
-      - name: Markdown denial-of-service regression
-        run: npm run test:dos
-
-      - name: Trusted client IP resolution
-        run: npm run test:ip
+      # Runs the whole unit suite (npm test -> test:unit), not a hand-picked
+      # subset. Listing individual scripts here meant tests added later were
+      # never enforced: ws-origin, social-auth-boundary, social-reconcile,
+      # redis-defaults and docker-build-context all existed but never ran in
+      # CI, so the boundaries they guard were only checked if someone happened
+      # to run npm test locally. Adding a test to test:unit is now enough.
+      #
+      # test:security and test:site are deliberately excluded -- they need a
+      # running server and are covered by the "Verify server starts" step.
+      - name: Unit tests
+        run: npm test
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high

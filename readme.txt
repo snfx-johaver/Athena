@@ -431,14 +431,33 @@ Services:
     - Depends: snfx-online waits for redis healthy
 
   Deployment/ is gitignored because the app source under it is a copy and
-  .env / data/ hold live secrets and state. docker-compose.yml is the one
-  tracked exception (.gitignore uses "Deployment/*" plus a negation), because
-  it declares which ports reach the LAN and that is a security boundary worth
-  reviewing. tests/redis-defaults.js parses it and fails if the redis service
-  ever regains a ports: block.
+  .env / data/ hold live secrets and state. Two files are tracked exceptions
+  (.gitignore uses "Deployment/*" plus negations):
 
-  The tracked copy is the template. The file that actually runs is the one on
-  the NAS, so diff them before a rebuild if they may have drifted.
+    docker-compose.yml   declares which ports reach the LAN, a security
+                         boundary worth reviewing. tests/redis-defaults.js
+                         parses it and fails if the redis service ever
+                         regains a ports: block.
+    Dockerfile           defines the image contents and the yt-dlp pin.
+                         tests/docker-build-context.js parses its COPY
+                         instructions and fails if any source is excluded
+                         by .dockerignore.
+
+  Both are TEMPLATES. The files that actually run are the ones on the NAS,
+  so diff them before a rebuild if they may have drifted.
+
+  IMPORTANT -- "Deployment/" means two different things:
+
+    on the NAS   the flat application root: compose file, Dockerfile and the
+                 whole app side by side. "build: ." resolves to the app.
+    in the repo  a gitignored directory holding only those two tracked files
+                 in a fresh clone, or a stale hand-made copy of the app in a
+                 working checkout.
+
+  So "build: ." is correct on the NAS and wrong in the repo. Building in
+  place from a clone fails at COPY server.js; building in place from a
+  working checkout that still has an old copy SUCCEEDS and silently produces
+  an image without the current security code. See BUILD & DEPLOY below.
 
 DOCKERFILE (Deployment/Dockerfile)
 ----------------------------------
@@ -454,27 +473,43 @@ DOCKERFILE (Deployment/Dockerfile)
 
 DEPLOYMENT FOLDER STRUCTURE
 ---------------------------
-  Deployment/
+  This is the layout ON THE NAS, where the deployment directory is the flat
+  application root. In the repo, Deployment/ holds only the two tracked
+  template files (see above) -- not this tree.
+
+  Deployment/                 (NAS: the application root)
     Dockerfile              Multi-stage production build
-    .dockerignore           Excludes dev files from build context
     docker-compose.yml      Container orchestration
+    .dockerignore           Build context filter, deployed from the repo root
     package.json            Dependencies
     package-lock.json       Pinned versions
     server.js               Express entry point
     .env                    Environment variables (git-ignored)
     apps/tubeqr/            YouTube downloader module
     data/                   JSON data files
+    lib/                    Shared modules (origin allowlist, session guard)
     migrate/                Migration tooling & DAL
     public/                 All frontend assets
     social/                 Social scheduler module
 
+  There is one tracked .dockerignore, at the repo root, and it is deployed
+  alongside the app to the flat application root -- which is where its
+  relative paths are meant to be evaluated.
+
 BUILD & DEPLOY
 --------------
-  cd Deployment
-  docker compose build          # Build image (installs deps)
-  docker compose up -d          # Start containers
-  docker compose logs -f        # Watch logs
-  docker compose restart        # Restart after code changes
+  Run these ON THE NAS, in the application root -- the directory that holds
+  the deployed compose file alongside server.js and the rest of the app:
+
+    docker compose build          # Build image (installs deps)
+    docker compose up -d          # Start containers
+    docker compose logs -f        # Watch logs
+    docker compose restart        # Restart after code changes
+
+  Do NOT run these inside a repo checkout's Deployment/ directory. "build: ."
+  resolves to the working directory, so in a checkout it builds whatever
+  stale app copy happens to be sitting there rather than the current source.
+  Deploy the app to the application root first, then build there.
 
 
 ================================================================================

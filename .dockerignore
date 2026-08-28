@@ -1,7 +1,12 @@
 node_modules
 .git
 .gitignore
-Deployment/data
+# Live runtime state: users.json, settings, content and migration logs. This is
+# a mounted volume and nothing COPYs it, so it has no business in the build
+# context. It was previously written "Deployment/data", which is relative to the
+# repo root and therefore matched nothing once this file was deployed to the
+# flat application root -- so data/ was uploaded to the daemon on every build.
+data/
 *.md
 # The Dockerfile COPYs this legal attribution file into the image, so it must
 # survive the *.md exclusion above. Order matters: .dockerignore resolves
