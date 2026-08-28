@@ -408,7 +408,7 @@ INFRASTRUCTURE
 DEPLOYMENT
 ================================================================================
 
-DOCKER COMPOSE (Deployment/docker-compose.yml)
+DOCKER COMPOSE (docker-compose.yml)
 ----------------------------------------------
 Services:
   snfx-online (Node.js app)
@@ -430,9 +430,8 @@ Services:
     - Memory: 128MB max, noeviction (never evict: these are queued jobs)
     - Depends: snfx-online waits for redis healthy
 
-  Deployment/ is gitignored because the app source under it is a copy and
-  .env / data/ hold live secrets and state. Two files are tracked exceptions
-  (.gitignore uses "Deployment/*" plus negations):
+  docker-compose.yml and Dockerfile live at the REPO ROOT, beside the source
+  they build:
 
     docker-compose.yml   declares which ports reach the LAN, a security
                          boundary worth reviewing. tests/redis-defaults.js
@@ -443,23 +442,33 @@ Services:
                          instructions and fails if any source is excluded
                          by .dockerignore.
 
-  Both are TEMPLATES. The files that actually run are the ones on the NAS,
-  so diff them before a rebuild if they may have drifted.
+  They were previously in a Deployment/ subdirectory. "build: ." resolves
+  against the directory compose runs in, so from a checkout it pointed at that
+  subdirectory -- which held an old copy of the app. Every COPY source
+  resolved there, so the build SUCCEEDED and produced an image without the
+  current security modules. Silent, not loud. Keeping both files beside the
+  source removes the ambiguity: "." is the application either way.
 
-  IMPORTANT -- "Deployment/" means two different things:
+  A leftover Deployment/ directory in a working checkout is an untracked
+  duplicate. Nothing reads from it, .dockerignore keeps it out of the build
+  context, and it is safe to delete. tests/docker-build-context.js fails while
+  it is still present.
 
-    on the NAS   the flat application root: compose file, Dockerfile and the
-                 whole app side by side. "build: ." resolves to the app.
-    in the repo  a gitignored directory holding only those two tracked files
-                 in a fresh clone, or a stale hand-made copy of the app in a
-                 working checkout.
+  The files that actually run are the ones on the NAS, so diff them before a
+  rebuild if they may have drifted.
 
-  So "build: ." is correct on the NAS and wrong in the repo. Building in
-  place from a clone fails at COPY server.js; building in place from a
-  working checkout that still has an old copy SUCCEEDS and silently produces
-  an image without the current security code. See BUILD & DEPLOY below.
+  RESIDUAL CAVEAT -- the image is now correct from either location, but the
+  runtime paths are not deployment-neutral:
 
-DOCKERFILE (Deployment/Dockerfile)
+    ./data:/app/data   mounts the checkout's own data/, not live NAS state.
+    env_file: .env     reads the checkout's own .env. That file is gitignored,
+                       so in a fresh clone it does not exist and compose stops
+                       with an error before starting anything.
+
+  So a local "up --build" builds the right image but runs it against local
+  data. See BUILD & DEPLOY below.
+
+DOCKERFILE (Dockerfile)
 ----------------------------------
   Stage 1 (deps):   npm ci --omit=dev in node:24-alpine
   Stage 2 (runtime): Install python3/ffmpeg/yt-dlp, copy node_modules,
@@ -473,14 +482,14 @@ DOCKERFILE (Deployment/Dockerfile)
 
 DEPLOYMENT FOLDER STRUCTURE
 ---------------------------
-  This is the layout ON THE NAS, where the deployment directory is the flat
-  application root. In the repo, Deployment/ holds only the two tracked
-  template files (see above) -- not this tree.
+  The application root on the NAS is flat: the compose file, Dockerfile and
+  .dockerignore sit at the top level beside the app. The repo root now has the
+  same shape, which is what makes "build: ." mean the same thing in both.
 
-  Deployment/                 (NAS: the application root)
+  application root            (NAS, and mirrored by the repo root)
     Dockerfile              Multi-stage production build
     docker-compose.yml      Container orchestration
-    .dockerignore           Build context filter, deployed from the repo root
+    .dockerignore           Build context filter
     package.json            Dependencies
     package-lock.json       Pinned versions
     server.js               Express entry point
@@ -492,24 +501,20 @@ DEPLOYMENT FOLDER STRUCTURE
     public/                 All frontend assets
     social/                 Social scheduler module
 
-  There is one tracked .dockerignore, at the repo root, and it is deployed
-  alongside the app to the flat application root -- which is where its
-  relative paths are meant to be evaluated.
-
 BUILD & DEPLOY
 --------------
-  Run these ON THE NAS, in the application root -- the directory that holds
-  the deployed compose file alongside server.js and the rest of the app:
+  Run these ON THE NAS, in the application root:
 
     docker compose build          # Build image (installs deps)
     docker compose up -d          # Start containers
     docker compose logs -f        # Watch logs
     docker compose restart        # Restart after code changes
 
-  Do NOT run these inside a repo checkout's Deployment/ directory. "build: ."
-  resolves to the working directory, so in a checkout it builds whatever
-  stale app copy happens to be sitting there rather than the current source.
-  Deploy the app to the application root first, then build there.
+  "build: ." is the directory compose runs in. Because the compose file now
+  lives beside the source in both places, that is the application either way --
+  a build from a checkout produces a correct image rather than a stale one.
+  What it does NOT give you is production runtime state: ./data and .env are
+  the checkout's own. Deploy first, then build there.
 
 
 ================================================================================
@@ -585,6 +590,9 @@ PROJECT FILE STRUCTURE
 snfx-online/
   server.js                   Express app entry point
   package.json                Dependencies & scripts
+  Dockerfile                  Multi-stage production build
+  docker-compose.yml          Container orchestration
+  .dockerignore               Build context filter
   .env                        Environment variables (git-ignored)
   readme.txt                  This file
 
@@ -661,12 +669,6 @@ snfx-online/
     data/                     Training data
     models/                   Trained models
     training/                 Python scripts
-
-  Deployment/                 Production-ready Docker deployment
-    Dockerfile                Multi-stage build
-    .dockerignore             Build context filter
-    docker-compose.yml        Container orchestration
-    (mirrors root structure)
 
 
 ================================================================================
