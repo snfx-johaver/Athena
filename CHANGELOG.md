@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.7.5](https://github.com/snfx-johaver/snfx-online/compare/v4.7.4...v4.7.5) (2026-08-28)
+
+
+### Changed
+
+* **deploy:** move the compose file and dockerfile to the repo root ([#16](https://github.com/snfx-johaver/snfx-online/issues/16)) ([4f7639f](https://github.com/snfx-johaver/snfx-online/commit/4f7639ff32989fe4ad0de7a792964fcbb37e7452))
+
 ## [4.7.4](https://github.com/snfx-johaver/snfx-online/compare/v4.7.3...v4.7.4) (2026-08-28)
 
 
