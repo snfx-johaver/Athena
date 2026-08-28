@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.8.0](https://github.com/snfx-johaver/snfx-online/compare/v4.7.6...v4.8.0) (2026-08-28)
+
+
+### Added
+
+* **server:** redirect the snfx.nl apex to the canonical www host ([5f89be5](https://github.com/snfx-johaver/snfx-online/commit/5f89be5fb3519be23e174f3bac2640ae5c9c5035))
+
 ## [4.7.6](https://github.com/snfx-johaver/snfx-online/compare/v4.7.5...v4.7.6) (2026-08-28)
 
 
