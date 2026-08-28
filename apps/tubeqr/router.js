@@ -331,7 +331,7 @@ router.post('/api/video/download/start', async (req, res) => {
     const missingTools = getMissingMediaTools();
     if (missingTools.length) {
       return res.status(500).json({
-        error: `Server media tooling is incomplete: ${missingTools.join(', ')} not found. Rebuild the Docker image from Deployment/Dockerfile or install ffmpeg/ffprobe/yt-dlp on the host.`,
+        error: `Server media tooling is incomplete: ${missingTools.join(', ')} not found. Rebuild the Docker image from the Dockerfile at the application root, or install ffmpeg/ffprobe/yt-dlp on the host.`,
       });
     }
 

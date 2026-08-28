@@ -34,7 +34,7 @@ function eq(actual, expected, name) {
 }
 
 const ROOT = path.join(__dirname, '..');
-const DOCKERFILE_PATH = path.join(ROOT, 'Deployment', 'Dockerfile');
+const DOCKERFILE_PATH = path.join(ROOT, 'Dockerfile');
 const DOCKERIGNORE_PATH = path.join(ROOT, '.dockerignore');
 
 console.log('\ndocker build context\n' + '\u2500'.repeat(52));
@@ -42,7 +42,7 @@ console.log('\ndocker build context\n' + '\u2500'.repeat(52));
 // ---------------------------------------------------------------------------
 // Anti-vacuous guards. Everything below is conditional on these.
 // ---------------------------------------------------------------------------
-eq(fs.existsSync(DOCKERFILE_PATH), true, 'Deployment/Dockerfile is tracked and readable');
+eq(fs.existsSync(DOCKERFILE_PATH), true, 'Dockerfile is tracked at the repo root and readable');
 eq(fs.existsSync(DOCKERIGNORE_PATH), true, '.dockerignore is tracked and readable');
 
 // ---------------------------------------------------------------------------
@@ -147,6 +147,7 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('bin/yt-dlp', rules), true, 'bin/ is excluded');
   eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
   eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');
+  eq(isExcluded('Deployment/server.js', rules), true, 'a legacy Deployment/ copy is excluded from the build context');
   eq(isExcluded('server.js', rules), false, 'an ordinary source file is not excluded');
 
   // -------------------------------------------------------------------------
@@ -185,29 +186,28 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
 }
 
 // ---------------------------------------------------------------------------
-// The in-place build foot-gun.
+// The build context is the repo root, and must stay unambiguous.
 //
-// Deployment/docker-compose.yml declares `build: .`. That file is deployed to
-// the flat application root, so `.` means the application root. But the file
-// physically sits in Deployment/, so running `docker compose up --build` from
-// there resolves `.` to Deployment/ instead.
+// The Dockerfile and compose file used to live in Deployment/. `build: .`
+// resolves against the directory the compose file is invoked from, so in a
+// checkout it pointed at Deployment/ -- which held an old copy of the app.
+// Every COPY source resolved there, so the build SUCCEEDED and produced an
+// image with the prefix-matching origin check, no shared session guard and no
+// boot reconciler. A silent revert of the entire security pass.
 //
-// Deployment/ has historically held a stale June copy of the app -- an older
-// server.js and none of the security modules added since. That build SUCCEEDS
-// and yields an image with the prefix-matching origin check, no session guard
-// and no boot reconciler. Tracking the compose file made this worse, not
-// better: the file now looks authoritative because it is versioned and tested.
+// Both files now sit at the repo root, beside the source they build, so `.`
+// means the same thing in the repo and on the application root. That also makes
+// the "COPY source exists in the repo" assertions above load-bearing rather
+// than coincidental: ROOT is now genuinely the build context.
 //
-// NOTE ON ABSENCE. Unlike the existence guards at the top of this file, absence
-// here is the SAFE state and correctly passes. A fresh clone contains only the
-// two tracked files under Deployment/, so an in-place build fails loudly at
-// `COPY server.js` instead of silently producing a stale image. This guard is
-// therefore aimed at working copies that still carry the old bundle -- it is
-// not a vacuous pass, because there is nothing to catch when the copy is gone.
+// What remains is the leftover directory itself. It is ~612 MB of untracked
+// duplicate, it is excluded from the build context by .dockerignore, and it is
+// safe to delete -- so this asserts it is gone. A fresh clone and CI pass
+// trivially; a working checkout that still has it fails until it is removed.
+// That failure is the intended nudge, not a defect.
 // ---------------------------------------------------------------------------
 
 const DEPLOY_DIR = path.join(ROOT, 'Deployment');
-const STALE_SENTINELS = ['server.js', 'package.json', 'config.js'];
 const SECURITY_MODULES = [
   'lib/allowedOrigins.js',
   'lib/sessionGuard.js',
@@ -215,44 +215,24 @@ const SECURITY_MODULES = [
   'social/reconcile.js',
 ];
 
-// Compare with line endings normalised, so a CRLF checkout cannot fail this
-// for a difference that does not exist in the file's content.
-const readNormalised = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+eq(fs.existsSync(DEPLOY_DIR), false,
+  'no legacy Deployment/ directory remains (delete it: it is an untracked local '
+  + 'duplicate, nothing builds or reads from it)');
 
-// Control: the modules an in-place build would drop must exist at the root.
+// Control: the modules a stale build used to drop must exist at the root, which
+// is now the build context.
 for (const rel of SECURITY_MODULES) {
-  eq(fs.existsSync(path.join(ROOT, rel)), true, `the repo root has ${rel}`);
+  eq(fs.existsSync(path.join(ROOT, rel)), true, `the build context has ${rel}`);
 }
 
-// The compose file must keep saying so. A silent deletion of that header puts
-// the next person straight back into the trap.
-const COMPOSE_PATH = path.join(DEPLOY_DIR, 'docker-compose.yml');
+// The compose file must be beside the source it builds. If it drifts back into
+// a subdirectory, `build: .` silently means something else again.
+const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yml');
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable');
 if (fs.existsSync(COMPOSE_PATH)) {
   const compose = fs.readFileSync(COMPOSE_PATH, 'utf8');
-  eq(/NOT USABLE IN PLACE/.test(compose), true, 'the compose file is marked as a template');
-  eq(/application root/i.test(compose), true, 'the compose file explains that build: . is the application root');
-}
-
-let staleBundlePresent = false;
-for (const rel of STALE_SENTINELS) {
-  const sibling = path.join(DEPLOY_DIR, rel);
-  if (!fs.existsSync(sibling)) continue;
-
-  staleBundlePresent = true;
-  const mine = readNormalised(sibling);
-  const canonical = readNormalised(path.join(ROOT, rel));
-  eq(mine === canonical, true,
-    `Deployment/${rel} matches the repo root (${mine.length} vs ${canonical.length} chars)`);
-}
-
-// If any app copy is there at all, the security modules must be too -- their
-// absence is precisely what makes the stale image dangerous rather than merely
-// out of date.
-if (staleBundlePresent) {
-  for (const rel of SECURITY_MODULES) {
-    eq(fs.existsSync(path.join(DEPLOY_DIR, rel)), true,
-      `Deployment/${rel} exists, so an in-place build would not drop it`);
-  }
+  eq(/^\s*build:\s*\.\s*$/m.test(compose), true, 'the app service builds from the compose file directory');
+  eq(/RESIDUAL CAVEAT/.test(compose), true, 'the compose file still documents what is not deployment-neutral');
 }
 
 console.log('\u2500'.repeat(52));

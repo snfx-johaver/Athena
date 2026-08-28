@@ -7,6 +7,13 @@ node_modules
 # repo root and therefore matched nothing once this file was deployed to the
 # flat application root -- so data/ was uploaded to the daemon on every build.
 data/
+# Legacy deployment bundle. Now that the Dockerfile and compose file sit at the
+# repo root, `build: .` makes the repo root the build context -- so a working
+# checkout that still carries the old ~612 MB copy of the app under Deployment/
+# would upload all of it to the daemon on every build. Nothing COPYs from it.
+# There is no such directory on the NAS, so this line is inert in production and
+# purely a local safeguard.
+Deployment/
 *.md
 # The Dockerfile COPYs this legal attribution file into the image, so it must
 # survive the *.md exclusion above. Order matters: .dockerignore resolves

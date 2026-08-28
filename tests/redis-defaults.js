@@ -86,15 +86,15 @@ eq(resolveRedisHost('') === '192.168.1.5', false, 'the withdrawn host is never a
 // the LAN -- DBSIZE and the full keyspace were readable from the LAN interface
 // while "9998:6379" was published.
 //
-// This is also why Deployment/docker-compose.yml is tracked despite the rest
-// of Deployment/ being gitignored: an untracked file cannot be reviewed and
-// cannot be tested. A fresh clone would not contain it, so this test would
-// have passed vacuously forever while the hole sat open. Hence the existence
-// assertion below -- if the file stops being tracked, this must go RED, not
-// quietly green.
+// This is also why docker-compose.yml is tracked: an untracked file cannot be
+// reviewed and cannot be tested. It was untracked until the hole was found, and
+// a fresh clone would not have contained it, so this test would have passed
+// vacuously forever while the hole sat open. Hence the existence assertion
+// below -- if the file stops being tracked, or moves without this test moving
+// with it, this must go RED, not quietly green.
 // ---------------------------------------------------------------------------
 
-const COMPOSE_PATH = path.join(__dirname, '..', 'Deployment', 'docker-compose.yml');
+const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.yml');
 
 // Minimal indentation-aware reader. Deliberately dependency-free: js-yaml is
 // only present transitively here, so importing it would make this test vanish
@@ -135,7 +135,7 @@ function parseComposeServices(text) {
   return services;
 }
 
-eq(fs.existsSync(COMPOSE_PATH), true, 'Deployment/docker-compose.yml is tracked and readable');
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable');
 
 if (fs.existsSync(COMPOSE_PATH)) {
   const services = parseComposeServices(fs.readFileSync(COMPOSE_PATH, 'utf8'));
