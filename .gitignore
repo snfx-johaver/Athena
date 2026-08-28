@@ -16,8 +16,22 @@ build/
 # Binary downloads and temp files
 bin/
 
-# Deployment bundle (built separately)
-Deployment/
+# Deployment bundle (built separately).
+#
+# The app source under Deployment/ is a copy, and .env / data/ hold live
+# secrets and runtime state, so the folder stays ignored.
+#
+# docker-compose.yml is the deliberate exception. It declares which ports are
+# published to the LAN, which is a security boundary, and it was previously
+# invisible to review: the redis service published an unauthenticated 9998:6379
+# to the whole network and nothing in version control could catch it. Track it
+# so that topology is reviewable and testable.
+#
+# NOTE: "Deployment/*" (not "Deployment/") is load-bearing. Git does not
+# descend into an excluded directory, so a !negation under "Deployment/" would
+# never take effect.
+Deployment/*
+!Deployment/docker-compose.yml
 
 # Logs
 *.log

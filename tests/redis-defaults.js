@@ -17,6 +17,8 @@
 //
 // Run: node tests/redis-defaults.js
 
+const fs = require('fs');
+const path = require('path');
 const {
   DEFAULT_REDIS_HOST,
   DEFAULT_REDIS_PORT,
@@ -74,6 +76,93 @@ eq(resolveRedisPort('70000'), 6379, 'a port above 65535 is rejected');
 // The whole point: nothing resolves to the removed mapping by default.
 eq(resolveRedisPort('') === 9998, false, 'the withdrawn port is never a default');
 eq(resolveRedisHost('') === '192.168.1.5', false, 'the withdrawn host is never a default');
+
+// ---------------------------------------------------------------------------
+// The compose topology itself.
+//
+// Everything above defends the CODE against the withdrawn endpoint. This
+// section defends the one line that actually publishes it. Redis has no
+// password, so a ports: mapping on that service exposes the whole keyspace to
+// the LAN -- DBSIZE and the full keyspace were readable from the LAN interface
+// while "9998:6379" was published.
+//
+// This is also why Deployment/docker-compose.yml is tracked despite the rest
+// of Deployment/ being gitignored: an untracked file cannot be reviewed and
+// cannot be tested. A fresh clone would not contain it, so this test would
+// have passed vacuously forever while the hole sat open. Hence the existence
+// assertion below -- if the file stops being tracked, this must go RED, not
+// quietly green.
+// ---------------------------------------------------------------------------
+
+const COMPOSE_PATH = path.join(__dirname, '..', 'Deployment', 'docker-compose.yml');
+
+// Minimal indentation-aware reader. Deliberately dependency-free: js-yaml is
+// only present transitively here, so importing it would make this test vanish
+// on an unrelated dependency change.
+function parseComposeServices(text) {
+  const services = {};
+  let inServices = false;
+  let current = null;
+
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\t/g, '    ');
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+
+    const indent = line.length - line.trimStart().length;
+
+    // A key at column 0 ends the services block (e.g. the top-level volumes:).
+    if (indent === 0) {
+      inServices = line.trim() === 'services:';
+      current = null;
+      continue;
+    }
+    if (!inServices) continue;
+
+    if (indent === 2) {
+      const m = line.trim().match(/^([A-Za-z0-9._-]+):\s*$/);
+      current = m ? m[1] : null;
+      if (current) services[current] = { keys: new Set(), body: [] };
+      continue;
+    }
+
+    if (!current) continue;
+    services[current].body.push(line.trim());
+    if (indent === 4) {
+      const m = line.trim().match(/^([A-Za-z0-9._-]+):/);
+      if (m) services[current].keys.add(m[1]);
+    }
+  }
+  return services;
+}
+
+eq(fs.existsSync(COMPOSE_PATH), true, 'Deployment/docker-compose.yml is tracked and readable');
+
+if (fs.existsSync(COMPOSE_PATH)) {
+  const services = parseComposeServices(fs.readFileSync(COMPOSE_PATH, 'utf8'));
+
+  // Control assertions. If the parser silently stopped understanding the file,
+  // the redis check below would pass for the wrong reason.
+  eq(Object.prototype.hasOwnProperty.call(services, 'redis'), true, 'the redis service is found');
+  eq(Object.prototype.hasOwnProperty.call(services, 'snfx-online'), true, 'the app service is found');
+  eq(services['snfx-online'].keys.has('ports'), true, 'the parser does detect a ports: block (app publishes one)');
+  eq(services['snfx-online'].body.includes('- "9900:3000"'), true, 'the app is still published on 9900:3000');
+
+  // The actual regression guard.
+  eq(services.redis.keys.has('ports'), false, 'the redis service declares no ports: block');
+  eq(services.redis.body.some((l) => /6379/.test(l) && /^-\s*["']?\d+:/.test(l)), false, 'nothing publishes 6379 to the host');
+  eq(services.redis.body.some((l) => /9998/.test(l)), false, 'the withdrawn 9998 mapping is absent');
+
+  // The rest of the service must survive: this test must not be satisfiable by
+  // deleting the redis service outright.
+  for (const key of ['image', 'volumes', 'command', 'healthcheck', 'mem_limit', 'security_opt', 'logging']) {
+    eq(services.redis.keys.has(key), true, `the redis service still declares ${key}`);
+  }
+
+  // allkeys-lru would silently evict queued BullMQ jobs under memory pressure,
+  // which is the same silent-omission failure the boot reconciler exists to
+  // catch. noeviction makes Redis refuse writes instead of dropping jobs.
+  eq(services.redis.body.some((l) => /--maxmemory-policy noeviction/.test(l)), true, 'redis refuses writes rather than evicting queued jobs');
+}
 
 console.log('\u2500'.repeat(52));
 console.log(`passed ${pass}   failed ${fail}\n`);
