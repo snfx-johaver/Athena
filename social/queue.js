@@ -13,6 +13,7 @@
 
 const { Queue, Worker, QueueEvents } = require('bullmq');
 const { getPool } = require('./db');
+const { resolveRedisHost, resolveRedisPort } = require('../lib/redisDefaults');
 const fs = require('fs');
 const path = require('path');
 
@@ -47,8 +48,8 @@ function serializeError(err) {
 function getRedisConfig() {
   const saved = loadRedisSettings();
   return {
-    host: process.env.REDIS_HOST || saved.host || '192.168.1.5',
-    port: parseInt(process.env.REDIS_PORT || saved.port || '9998', 10),
+    host: resolveRedisHost(process.env.REDIS_HOST, saved.host),
+    port: resolveRedisPort(process.env.REDIS_PORT, saved.port),
     maxRetriesPerRequest: null,
   };
 }

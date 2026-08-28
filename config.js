@@ -5,6 +5,8 @@
  */
 require('dotenv').config();
 
+const { DEFAULT_REDIS_HOST, DEFAULT_REDIS_PORT } = require('./lib/redisDefaults');
+
 function required(name) {
   const value = process.env[name];
   if (!value && process.env.NODE_ENV === 'production') {
@@ -36,8 +38,8 @@ module.exports = {
   },
 
   redis: {
-    host: optional('REDIS_HOST', '192.168.1.5'),
-    port: parseInt(optional('REDIS_PORT', '9998'), 10),
+    host: optional('REDIS_HOST', DEFAULT_REDIS_HOST),
+    port: parseInt(optional('REDIS_PORT', String(DEFAULT_REDIS_PORT)), 10),
   },
 
   localai: {
