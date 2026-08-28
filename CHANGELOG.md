@@ -3,6 +3,32 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.7.0](https://github.com/snfx-johaver/snfx-online/compare/v4.6.2...v4.7.0) (2026-08-28)
+
+
+### Added
+
+* reconcile scheduled social posts on boot ([1cdb94a](https://github.com/snfx-johaver/snfx-online/commit/1cdb94a71e9aab2ca9bb1cc0d00b1d862f70b549))
+
+
+### Fixed
+
+* enforce one session rule and exact websocket origins ([efa9a13](https://github.com/snfx-johaver/snfx-online/commit/efa9a13fbf259ec2f0c3e98b43f1f2810d0a1945))
+* quote the commit-msg hook argument so paths with spaces work ([569e2c7](https://github.com/snfx-johaver/snfx-online/commit/569e2c70496bdc53df2f04febc010a116a7a0593))
+* recolour the favicon to a snow fox ([40424d0](https://github.com/snfx-johaver/snfx-online/commit/40424d08599ba947fbea9374b4155f54c978677d)), closes [#x1F98](https://github.com/snfx-johaver/snfx-online/issues/x1F98)
+* recolour the inline fox emoji to match the snow fox favicon ([23ac872](https://github.com/snfx-johaver/snfx-online/commit/23ac872034d82ad10213e89ee55329acab60286f))
+
+
+### Documentation
+
+* correct stale redis and origin guidance in env example ([b3425fa](https://github.com/snfx-johaver/snfx-online/commit/b3425fa0c7a4e676ca17f0bd2f35b3a0f845a7ad))
+* record the hardened trust boundaries ([ee6c523](https://github.com/snfx-johaver/snfx-online/commit/ee6c523437fdc7cc01f0dd45cccde979bbc4e663))
+
+
+### Maintenance
+
+* sync package-lock version with package.json ([b5e06ae](https://github.com/snfx-johaver/snfx-online/commit/b5e06ae5e2ecbc2c012ba7d0ce241de995bbbd4f))
+
 ## [4.6.2](https://github.com/snfx-johaver/snfx-online/compare/v4.6.1...v4.6.2) (2026-08-27)
 
 
