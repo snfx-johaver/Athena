@@ -211,9 +211,12 @@ SETTINGS.JSON SCHEMA
 
 REDIS (BullMQ job queue)
 ------------------------
-  Host: redis (container) / 192.168.1.5:9998 (external)
+  Host: redis:6379 (compose network alias only - NOT published to the host)
   Purpose: Async job processing for social media publishing
   Config: appendonly persistence, 128MB max, allkeys-lru eviction
+  Note:   Redis runs with no password, so it must never be given a host port
+          mapping. It is reachable only from other services on the compose
+          network. Reaching it from the LAN would be unauthenticated access.
 
 
 ================================================================================
@@ -405,7 +408,7 @@ DOCKER COMPOSE (Deployment/docker-compose.yml)
 Services:
   snfx-online (Node.js app)
     - Build: Multi-stage Dockerfile (deps at build time, non-root user)
-    - Port: 8000:3000
+    - Port: 9900:3000
     - Healthcheck: wget /api/health every 30s (3 retries, 30s grace)
     - Volumes: data/ (read-write), .env (read-only)
     - Memory: 1GB limit, 256MB reservation
@@ -414,7 +417,9 @@ Services:
 
   redis (BullMQ backing store)
     - Image: redis:7-alpine
-    - Port: 9998:6379
+    - Port: none - deliberately not published to the host. The app reaches it
+      over the compose network via the 'redis' alias. Redis has no password,
+      so a host port mapping would expose the whole keyspace to the LAN.
     - Healthcheck: redis-cli ping every 15s
     - Persistent: appendonly yes
     - Memory: 128MB max, allkeys-lru eviction
@@ -630,7 +635,12 @@ RUNNING LOCALLY
    Admin panel at http://localhost:3000/admin
 
 5. (Optional) Start Redis for social scheduler:
-     docker run -d -p 9998:6379 redis:7-alpine
+     docker run -d -p 127.0.0.1:6379:6379 redis:7-alpine
+
+   Bind to 127.0.0.1 explicitly. A bare '-p 6379:6379' listens on 0.0.0.0 and
+   exposes an unauthenticated Redis to your whole network.
+   For local dev set REDIS_HOST=localhost (the 'redis' alias in .env.example
+   only resolves inside the compose network).
 
 6. PostgreSQL at 192.168.1.5:9999 (database: snfx, user: homeadmin)
 
