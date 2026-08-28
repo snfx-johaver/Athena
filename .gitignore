@@ -16,24 +16,22 @@ build/
 # Binary downloads and temp files
 bin/
 
-# Deployment bundle (built separately).
+# Legacy deployment bundle.
 #
-# The app source under Deployment/ is a copy, and .env / data/ hold live
-# secrets and runtime state, so the folder stays ignored.
+# docker-compose.yml and Dockerfile now live at the repo root, where `build: .`
+# resolves to the application itself. Nothing under Deployment/ is tracked any
+# more, so this needs no negations -- the "Deployment/*" form that used to be
+# load-bearing (git does not descend into an excluded directory, so a !negation
+# under "Deployment/" would never fire) is no longer required. The plain form is
+# now the correct one; please do not "simplify" it back to the starred version
+# expecting a negation to work.
 #
-# docker-compose.yml and Dockerfile are the deliberate exceptions. Together
-# they define the build and the network topology, which is a security boundary,
-# and both were previously invisible to review: the redis service published an
-# unauthenticated 9998:6379 to the whole network, and the Dockerfile drifted out
-# of sync with the tracked .dockerignore until a build failed on a missing
-# COPY source. Track them so the build is reviewable and testable.
-#
-# NOTE: "Deployment/*" (not "Deployment/") is load-bearing. Git does not
-# descend into an excluded directory, so a !negation under "Deployment/" would
-# never take effect.
-Deployment/*
-!Deployment/docker-compose.yml
-!Deployment/Dockerfile
+# The directory is kept ignored rather than dropped from this file because
+# working checkouts may still hold the old ~612 MB copy of the app. Un-ignoring
+# it would flood `git status` with hundreds of entries and turn a stray
+# `git add -A` into a very bad afternoon. It is a local artifact and safe to
+# delete; tests/docker-build-context.js fails while it is still present.
+Deployment/
 
 # Logs
 *.log

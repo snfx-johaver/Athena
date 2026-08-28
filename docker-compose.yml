@@ -1,29 +1,30 @@
 # ============================================================================
-# TEMPLATE -- NOT USABLE IN PLACE. Do not run `docker compose up --build` from
-# this directory.
+# Deployed to the application root, and lives at the repo root, so `build: .`
+# means the same thing in both places: the application itself.
 #
-# This file is deployed to the FLAT APPLICATION ROOT, alongside server.js,
-# package.json, lib/ and public/. Every relative path below is resolved from
-# there, not from the directory this file happens to sit in inside the repo.
+# This file and the Dockerfile used to sit in Deployment/. That made `build: .`
+# resolve to a stale copy of the app when run from a checkout, producing an
+# image without the current security modules -- and the build SUCCEEDED, so the
+# failure was silent. Keeping both files beside the source they build removes
+# that ambiguity rather than papering over it with a warning.
 #
-# `build: .` therefore means THE APPLICATION ROOT. Building in place resolves
-# it to Deployment/ instead, which holds a stale June copy of the app: an older
-# server.js, and none of lib/allowedOrigins.js, lib/sessionGuard.js,
-# lib/redisDefaults.js or social/reconcile.js.
+# RESIDUAL CAVEAT. The image is now correct from either location, but the
+# runtime paths below are not deployment-neutral:
 #
-# That build SUCCEEDS. It produces an image with the prefix-matching WebSocket
-# origin check, no shared session guard and no boot reconciler -- silently
-# reverting the entire security pass, from a file that looks authoritative
-# because it is tracked and tested. tests/docker-build-context.js guards
-# against exactly that.
+#   ./data:/app/data   mounts the checkout's own data/, not live NAS state.
+#   env_file: .env     reads the checkout's own .env. That file is gitignored,
+#                      so in a fresh clone it does not exist and compose stops
+#                      with an error before starting anything.
 #
-# To deploy: copy this file and Dockerfile to the application root and build
-# there.
+# So a local `up --build` builds the right image but runs it against local data.
+# In a clone it fails loudly on the missing .env; in a working checkout it comes
+# up against whatever that checkout happens to hold. Deploy to the application
+# root and run it there.
 # ============================================================================
 services:
   snfx-online:
-    # Resolved from the application root after deployment -- NOT from
-    # Deployment/. See the header above.
+    # The repo root and the application root are the same content, so this
+    # resolves to the current source either way. See the header above.
     build: .
     container_name: snfx-online
     restart: unless-stopped
