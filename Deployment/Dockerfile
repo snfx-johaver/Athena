@@ -1,0 +1,56 @@
+# ============================================================================
+# SNFX-Online Production Dockerfile
+# Multi-stage build: dependencies installed at build time, not at runtime
+# ============================================================================
+
+# Stage 1: Install Node.js dependencies
+FROM node:24-alpine AS deps
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
+
+# Stage 2: Production image
+FROM node:24-alpine
+ENV NODE_ENV=production
+
+# Install system dependencies (python3 for yt-dlp, ffmpeg for media processing)
+#
+# yt-dlp MUST stay pinned. An unpinned "pip3 install yt-dlp" resolves at build
+# time and then silently freezes inside a cached layer: the image keeps serving
+# whatever version happened to be current when that layer was first built, while
+# YouTube moves on underneath it. That is what produced the HTTP 403 download
+# failures. The fix is not to unpin it -- unpinning is what caused the freeze --
+# but to bump this ARG deliberately, which invalidates the layer below it.
+ARG YTDLP_VERSION=2026.8.19
+RUN apk add --no-cache python3 py3-pip ffmpeg wget \
+    && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}"
+
+WORKDIR /app
+
+# Copy node_modules from builder stage
+COPY --from=deps /app/node_modules ./node_modules
+
+# Copy application code
+COPY package.json package-lock.json server.js config.js THIRD_PARTY_NOTICES.md ./
+COPY apps/ ./apps/
+COPY lib/ ./lib/
+COPY social/ ./social/
+COPY migrate/ ./migrate/
+COPY public/ ./public/
+
+# Create data directory (will be mounted as volume)
+RUN mkdir -p /app/data
+
+# Non-root user for security
+RUN addgroup -S snfx && adduser -S snfx -G snfx
+RUN chown -R snfx:snfx /app
+USER snfx
+
+EXPOSE 3000
+
+# Healthcheck using wget (available in alpine)
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=30s \
+  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1
+
+CMD ["node", "server.js"]
