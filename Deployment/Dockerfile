@@ -22,6 +22,9 @@ ENV NODE_ENV=production
 # YouTube moves on underneath it. That is what produced the HTTP 403 download
 # failures. The fix is not to unpin it -- unpinning is what caused the freeze --
 # but to bump this ARG deliberately, which invalidates the layer below it.
+#
+# The `update-yt-dlp` User Script upgrades the running container daily, so this
+# pin is only the floor a fresh build starts from. Bump it occasionally.
 ARG YTDLP_VERSION=2026.8.19
 RUN apk add --no-cache python3 py3-pip ffmpeg wget \
     && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}"
