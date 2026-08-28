@@ -15,6 +15,12 @@ const net = require('net');
 const { getPool, migrate, testConnection } = require('./db');
 const { schedulePost, cancelPost, getQueueStats } = require('./queue');
 const sessionGuard = require('../lib/sessionGuard');
+const {
+  DEFAULT_REDIS_HOST,
+  DEFAULT_REDIS_PORT,
+  resolveRedisHost,
+  resolveRedisPort,
+} = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
 const { encrypt, decrypt } = require('./crypto');
 const LinkedInProvider = require('./providers/linkedinProvider');
@@ -95,7 +101,7 @@ function loadSocialSettings() {
   } catch {}
   return {
     postgres: { host: '192.168.1.5', port: 9999, database: 'snfx', user: 'homeadmin', password: '' },
-    redis: { host: '192.168.1.5', port: 9998 },
+    redis: { host: DEFAULT_REDIS_HOST, port: DEFAULT_REDIS_PORT },
     linkedin: { clientId: '', clientSecret: '', redirectUri: '' },
     instagram: { clientId: '', clientSecret: '', redirectUri: '' },
     embeddings: { enabled: false, model: 'text-embedding-ada-002' },
@@ -171,8 +177,8 @@ function serializeError(err) {
 }
 
 function pingRedis({ host, port }, timeoutMs = 2500) {
-  const redisHost = host || '192.168.1.5';
-  const redisPort = parseInt(port || '9998', 10);
+  const redisHost = resolveRedisHost(host);
+  const redisPort = resolveRedisPort(port);
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(redisPort, redisHost);
     sock.setTimeout(timeoutMs);
@@ -820,7 +826,10 @@ router.get('/api/status', async (req, res) => {
   try {
     const settings = loadSocialSettings();
     const redis = settings.redis || {};
-    status.redisConfig = { host: process.env.REDIS_HOST || redis.host || '192.168.1.5', port: parseInt(process.env.REDIS_PORT || redis.port || '9998', 10) };
+    status.redisConfig = {
+      host: resolveRedisHost(process.env.REDIS_HOST, redis.host),
+      port: resolveRedisPort(process.env.REDIS_PORT, redis.port),
+    };
     await pingRedis(status.redisConfig, 1500);
     status.redis = true;
   } catch (err) {
