@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.7.1](https://github.com/snfx-johaver/snfx-online/compare/v4.7.0...v4.7.1) (2026-08-28)
+
+
+### Fixed
+
+* default redis to the compose alias instead of the withdrawn port ([191dc2b](https://github.com/snfx-johaver/snfx-online/commit/191dc2b78e783c552b61f4da4f0f8ce4bcd857cc))
+
+
+### Documentation
+
+* correct the redis and app port references in the runbook ([2fae179](https://github.com/snfx-johaver/snfx-online/commit/2fae1797b573d401214e991c2baef9c3a2599ff2))
+
 ## [4.7.0](https://github.com/snfx-johaver/snfx-online/compare/v4.6.2...v4.7.0) (2026-08-28)
 
 
