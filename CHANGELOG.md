@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.7.3](https://github.com/snfx-johaver/snfx-online/compare/v4.7.2...v4.7.3) (2026-08-28)
+
+
+### Fixed
+
+* track the dockerfile and keep the attribution file in the build context ([#14](https://github.com/snfx-johaver/snfx-online/issues/14)) ([4c0dd93](https://github.com/snfx-johaver/snfx-online/commit/4c0dd9382055a0b40316feb20beb7aa59b26c05e))
+
 ## [4.7.2](https://github.com/snfx-johaver/snfx-online/compare/v4.7.1...v4.7.2) (2026-08-28)
 
 
