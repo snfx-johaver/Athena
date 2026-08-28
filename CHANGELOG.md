@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.6.3](https://github.com/snfx-johaver/snfx-online/compare/v4.6.2...v4.6.3) (2026-08-28)
+
+
+### Fixed
+
+* recolour the favicon to a snow fox ([40424d0](https://github.com/snfx-johaver/snfx-online/commit/40424d08599ba947fbea9374b4155f54c978677d)), closes [#x1F98](https://github.com/snfx-johaver/snfx-online/issues/x1F98)
+* recolour the inline fox emoji to match the snow fox favicon ([23ac872](https://github.com/snfx-johaver/snfx-online/commit/23ac872034d82ad10213e89ee55329acab60286f))
+
 ## [4.6.2](https://github.com/snfx-johaver/snfx-online/compare/v4.6.1...v4.6.2) (2026-08-27)
 
 
