@@ -22,6 +22,7 @@ const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
+const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const {
   resolveAllowedOrigins,
   isOriginAllowed,
@@ -36,6 +37,31 @@ const DATA_DIR = path.join(__dirname, 'data');
 
 // --- SECURITY: Trust first proxy (Synology reverse proxy) for correct IP detection ---
 app.set('trust proxy', 1);
+
+// --- SECURITY: Canonical host redirect. This must stay ABOVE the session and
+// rate-limit layers, and it must stay first.
+//
+// The apex and www were both served directly, with no redirect between them.
+// SESSION_COOKIE_OPTIONS sets no `domain`, so __snfx_sid is a host-only cookie
+// and the two hosts therefore held two entirely separate sessions. That is not
+// a cosmetic inconsistency: the LinkedIn OAuth start writes
+// `req.session.oauthState` (social/router.js) and the callback compares it,
+// while the registered callback URL is pinned to www. Beginning a reconnect on
+// the apex thus returned the user to a *different* session and failed with
+// "400 Invalid OAuth state" — an error that reads as a LinkedIn fault and is
+// not one. Microsoft sign-in broke identically, because MS_REDIRECT_URI is
+// `window.location.origin + '/auth-redirect.html'` (public/js/admin.js,
+// public/js/app.js) and only the www URI is registered in Entra. Collapsing
+// onto one host fixes both and needs no Entra change.
+//
+// Ordering: mounted before the session middleware so an apex request cannot
+// mint a throwaway session cookie on its way out, and before the rate limiters
+// so redirects do not consume a caller's budget.
+//
+// Only the exact apex is matched, and the destination is a hardcoded constant —
+// never derived from Host, X-Forwarded-Host or any other request input, which
+// would make this an open redirect. See lib/canonicalHost.js. ---
+app.use(canonicalHostRedirect);
 
 // --- SECURITY: Rate limiters ---
 const globalLimiter = rateLimit({
@@ -291,8 +317,14 @@ if (!process.env.SESSION_SECRET) {
 // remembered — an audit found the flag absent in production because
 // SESSION_COOKIE_SECURE had simply never been set. Explicit 'true'/'false'
 // still wins, so a plain-HTTP LAN deployment can opt out deliberately.
-// Note: 'auto' (req.secure) is NOT usable here — the upstream nginx does not
-// forward X-Forwarded-Proto, so req.secure is false even on HTTPS. ---
+// Note: 'auto' (req.secure) is deliberately NOT used, even though the DSM
+// reverse proxy does now forward X-Forwarded-Proto (verified 2026-08-28 via
+// /robots.txt, which echoes req.protocol: the apex reports https through the
+// vhost and http when the app is hit directly). An earlier revision of this
+// comment claimed the header was not forwarded; that described the previous,
+// since-lost vhost. Deriving the flag from NODE_ENV is still the safer of the
+// two, because a proxy that stops sending the header would silently drop
+// Secure from the cookie rather than fail loudly. ---
 const SESSION_COOKIE_SECURE = process.env.SESSION_COOKIE_SECURE === 'true' ? true
   : process.env.SESSION_COOKIE_SECURE === 'false' ? false
   : process.env.NODE_ENV === 'production';
