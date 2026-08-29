@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.8.1](https://github.com/snfx-johaver/snfx-online/compare/v4.8.0...v4.8.1) (2026-08-29)
+
+
+### Fixed
+
+* **frost:** restore the voice module by removing duplicate declarations ([0dcce19](https://github.com/snfx-johaver/snfx-online/commit/0dcce194770853312145917f7f7565b3873b39c5))
+
 ## [4.8.0](https://github.com/snfx-johaver/snfx-online/compare/v4.7.6...v4.8.0) (2026-08-28)
 
 
