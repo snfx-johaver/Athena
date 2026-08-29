@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.8.4](https://github.com/snfx-johaver/snfx-online/compare/v4.8.3...v4.8.4) (2026-08-29)
+
+
+### Fixed
+
+* **server:** permit googletagmanager as an image source in the CSP ([358334a](https://github.com/snfx-johaver/snfx-online/commit/358334aa24611a8cdec5b621b7014f36f3ef9ae4))
+
 ## [4.8.3](https://github.com/snfx-johaver/snfx-online/compare/v4.8.2...v4.8.3) (2026-08-29)
 
 
