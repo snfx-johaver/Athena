@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.9.0](https://github.com/snfx-johaver/snfx-online/compare/v4.8.4...v4.9.0) (2026-08-29)
+
+
+### Added
+
+* **ci:** require a ?v= bump when a shipped asset under public/ changes ([c8e294c](https://github.com/snfx-johaver/snfx-online/commit/c8e294c2be3cad3ce9ff5d7d448c68e62ae874ad))
+
 ## [4.8.4](https://github.com/snfx-johaver/snfx-online/compare/v4.8.3...v4.8.4) (2026-08-29)
 
 
