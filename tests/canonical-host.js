@@ -184,12 +184,50 @@ const libSrc = fs.readFileSync(LIB_PATH, 'utf8');
 // --- Comments are stripped before every source assertion below. A raw
 // indexOf would be satisfied by a *commented-out* mount, so "temporarily
 // disabled" would read as "present and correctly ordered" -- precisely the
-// artefact this kind of static check is prone to. The `[^:]` guard keeps the
-// `//` of a `://` URL scheme from being mistaken for a line comment. ---
+// artefact this kind of static check is prone to.
+//
+// This scans rather than regex-replaces, because string literals must survive
+// intact. The regex version this replaces treated the `/*` inside
+// "https://*.google-analytics.com" (a CSP wildcard host in the server.js
+// helmet block) as a block-comment opener, then ran to the next real `*/`
+// ~1700 lines later and deleted `app.use(session(` along with everything else
+// in between. The ordering assertions below then failed against a source file
+// that was entirely correct. Any string containing `/*` or `//` detonates a
+// regex-only stripper; only a scanner that knows where strings begin and end
+// is safe here. ---
 function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:])\/\/[^\r\n]*/g, '$1');
+  let out = '';
+  for (let i = 0; i < src.length;) {
+    const c = src[i], next = src[i + 1];
+
+    // String and template literals pass through untouched.
+    if (c === '"' || c === "'" || c === '`') {
+      out += c;
+      for (i++; i < src.length;) {
+        if (src[i] === '\\') { out += src[i] + (src[i + 1] || ''); i += 2; continue; }
+        out += src[i];
+        if (src[i] === c) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+
+    if (c === '/' && next === '*') {
+      for (i += 2; i < src.length && !(src[i] === '*' && src[i + 1] === '/'); i++);
+      i += 2;
+      out += ' ';
+      continue;
+    }
+
+    if (c === '/' && next === '/') {
+      for (i += 2; i < src.length && src[i] !== '\n' && src[i] !== '\r'; i++);
+      continue;
+    }
+
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 const serverCode = stripComments(serverSrc);
