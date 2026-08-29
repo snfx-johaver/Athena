@@ -688,6 +688,7 @@ snfx-online/
     docker-build-context.js   COPY sources survive .dockerignore
     redis-defaults.js         Redis defaults & compose topology
     readme-layout.js          This structure tree matches the repo
+    csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
     social-auth-boundary.js   /social mount-level auth
     social-reconcile.js       Boot reconciler behaviour
