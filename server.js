@@ -346,13 +346,13 @@ app.use(helmet({
       // --- SECURITY: Disable upgrade-insecure-requests (no HTTPS on local network) ---
       upgradeInsecureRequests: null,
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com"],
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
       fontSrc: ["'self'", "fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com"],
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com"],
       mediaSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com"],
+      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
       frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
       // --- SECURITY: Prevent embedding in iframes (clickjacking) ---
