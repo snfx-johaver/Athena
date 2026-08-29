@@ -1,5 +1,5 @@
-import { VoiceController } from './VoiceController.js?v=2';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=2';
+import { VoiceController } from './VoiceController.js?v=3';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
