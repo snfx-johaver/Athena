@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.8.3](https://github.com/snfx-johaver/snfx-online/compare/v4.8.2...v4.8.3) (2026-08-29)
+
+
+### Fixed
+
+* **frost:** bump the frost module version so the parse fix reaches cached browsers ([7535f52](https://github.com/snfx-johaver/snfx-online/commit/7535f5295b39118b856efadb13de61f26d7a139f))
+
 ## [4.8.2](https://github.com/snfx-johaver/snfx-online/compare/v4.8.1...v4.8.2) (2026-08-29)
 
 
