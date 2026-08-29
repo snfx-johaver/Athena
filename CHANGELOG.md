@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.8.2](https://github.com/snfx-johaver/snfx-online/compare/v4.8.1...v4.8.2) (2026-08-29)
+
+
+### Fixed
+
+* **server:** permit Google Analytics origins in the Content-Security-Policy ([f2f2444](https://github.com/snfx-johaver/snfx-online/commit/f2f24443dd547dfcab51bfbbd6d8c16d6685b7f6))
+
 ## [4.8.1](https://github.com/snfx-johaver/snfx-online/compare/v4.8.0...v4.8.1) (2026-08-29)
 
 

@@ -1,0 +1,324 @@
+// Regression probe for the Content-Security-Policy in server.js.
+//
+// The bug this defends against: public/index.html has, since the initial
+// commit, fetched /api/settings/public and injected
+// `https://www.googletagmanager.com/gtag/js?id=<gaId>`. That origin was never
+// added to the CSP. `git log -S googletagmanager -- server.js` returns nothing
+// for the entire history, so every page load was answered with a script-src
+// violation and Google Analytics never collected a single event. Not a
+// regression -- a feature that never worked once.
+//
+// It survived for months because nothing checked. There was no test in this
+// directory that read the CSP at all, so a directive could be missing from the
+// initial commit onward and no run would ever go red. That absence is the real
+// defect; the missing origin is just what it let through.
+//
+// Two layers, because one alone would be misleading:
+//
+//   Layer A walks public/ and asserts every external origin the site actually
+//   fetches is permitted by some directive. It catches the general shape of the
+//   bug -- adding a CDN or a font host and forgetting the policy.
+//
+//   Layer B asserts the GA4 origins specifically, against the SERIALISED
+//   header. Layer A is structurally blind to them: gtag.js synthesises the
+//   collect endpoints at runtime, so `www.google-analytics.com` and friends
+//   appear nowhere in public/ and no scanner over that directory can ever see
+//   them. A scanner on its own would have left the connectSrc and imgSrc
+//   additions completely unguarded while looking like coverage.
+//
+// Layer B reads the emitted header rather than the source array on purpose.
+// `https://*.google-analytics.com` is load-bearing -- EU visitors are routed to
+// region-specific collect endpoints such as region1.google-analytics.com, and
+// this site is served from the Netherlands, so that is the ordinary path. A
+// serialisation quirk that dropped or rewrote the wildcard would yield a fix
+// that passes a source-level assertion and still drops every beacon. The
+// directives are extracted statically from server.js and handed to the real
+// helmet, so what is asserted is what helmet actually puts on the wire.
+//
+// server.js calls server.listen() inside initData().then() and requires
+// PostgreSQL, so it cannot be required here. The same static-file plus
+// equivalent-runtime split that tests/canonical-host.js uses applies.
+//
+// Layer A extracts by a whitelist of fetch-bearing contexts rather than a
+// blacklist of known false positives. A blacklist needs maintenance and rots
+// silently; a whitelist fails closed, and the sentinel assertions below catch
+// it if it fails too closed. Metadata that merely NAMES a URL is not a
+// subresource and must not be asserted -- rel=canonical, og:url, JSON-LD @id
+// and url fields, schema namespaces, and the placeholder= attributes in
+// public/admin/index.html that show example URLs in input fields. Asserting
+// those would push someone to widen the policy for a request that is never
+// made.
+//
+// Run: node tests/csp-external-origins.js
+
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const helmet = require('helmet');
+
+const ROOT = path.join(__dirname, '..');
+const SERVER_PATH = path.join(ROOT, 'server.js');
+const PUBLIC_DIR = path.join(ROOT, 'public');
+
+let pass = 0, fail = 0;
+function ok(cond, name, detail) {
+  if (cond) { pass++; console.log(`  \u2713 ${name}`); }
+  else { fail++; console.error(`  \u2717 ${name}${detail ? `\n      ${detail}` : ''}`); }
+}
+
+console.log('\ncsp external origins\n' + '\u2500'.repeat(52));
+
+// ---------------------------------------------------------------------------
+// The CSP, lifted out of server.js.
+// ---------------------------------------------------------------------------
+
+ok(fs.existsSync(SERVER_PATH), 'server.js is present and readable',
+  `expected a file at ${SERVER_PATH}`);
+ok(fs.existsSync(PUBLIC_DIR), 'public/ is present and readable',
+  `expected a directory at ${PUBLIC_DIR}`);
+
+const serverSrc = fs.readFileSync(SERVER_PATH, 'utf8');
+
+// Take the directives object literal by brace balance rather than by regex, so
+// a reformat that moves entries onto separate lines does not break parsing.
+function extractDirectivesSource(src) {
+  const key = 'directives: {';
+  const at = src.indexOf(key);
+  if (at === -1) return null;
+  const open = at + key.length - 1;
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) return src.slice(open, i + 1);
+    }
+  }
+  return null;
+}
+
+const directivesSrc = extractDirectivesSource(serverSrc);
+ok(directivesSrc !== null, 'the helmet contentSecurityPolicy directives block is found in server.js',
+  'expected a "directives: {" object literal -- the helmet config was probably restructured');
+
+// Evaluating the literal keeps this honest: the values asserted below are the
+// ones server.js actually passes to helmet, not a copy that can drift.
+let directives = {};
+if (directivesSrc) {
+  // eslint-disable-next-line no-new-func
+  directives = new Function(`return (${directivesSrc});`)();
+}
+
+const directiveNames = Object.keys(directives);
+ok(directiveNames.length >= 10,
+  `the directives block parses to a plausible policy (${directiveNames.length} directives)`,
+  'too few directives parsed -- the extraction probably grabbed the wrong object');
+
+for (const required of ['defaultSrc', 'scriptSrc', 'connectSrc', 'imgSrc', 'styleSrc', 'fontSrc']) {
+  ok(Object.prototype.hasOwnProperty.call(directives, required),
+    `the policy defines ${required}`);
+}
+
+// ---------------------------------------------------------------------------
+// The serialised header, from the real helmet.
+// ---------------------------------------------------------------------------
+
+function directiveTokens(header, name) {
+  for (const part of header.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed === name || trimmed.startsWith(name + ' ')) {
+      return trimmed.slice(name.length).trim().split(/\s+/).filter(Boolean);
+    }
+  }
+  return null;
+}
+
+function serialiseCsp(cb) {
+  const app = express();
+  app.use(helmet({ contentSecurityPolicy: { directives } }));
+  app.get('/', (req, res) => res.type('text/plain').send('ok'));
+
+  const server = http.createServer(app);
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    http.get({ host: '127.0.0.1', port, path: '/' }, (res) => {
+      res.resume();
+      res.on('end', () => server.close(() => cb(res.headers['content-security-policy'] || '')));
+    }).on('error', () => server.close(() => cb('')));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Layer A -- every origin the site fetches must be permitted.
+// ---------------------------------------------------------------------------
+
+// A CSP source permits a host if it matches exactly, or via a leading *. label
+// wildcard. Scheme is ignored when comparing, since a source may or may not
+// carry one and both forms permit the host.
+function sourcePermits(source, host) {
+  let s = String(source).trim();
+  if (s.startsWith("'")) return false;
+  s = s.replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
+  if (!s) return false;
+  if (s === '*') return true;
+  if (s === host) return true;
+  if (s.startsWith('*.')) return host === s.slice(2) || host.endsWith(s.slice(1));
+  return false;
+}
+
+function permittedAnywhere(host) {
+  return Object.entries(directives).some(([name, sources]) =>
+    Array.isArray(sources) && name !== 'frameAncestors' && sources.some(s => sourcePermits(s, host)));
+}
+
+const HOST_RE = /^(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/;
+function addHost(map, raw, file, line) {
+  const host = String(raw).toLowerCase();
+  if (!HOST_RE.test(host)) return;
+  if (!map.has(host)) map.set(host, []);
+  map.get(host).push(`${file}:${line}`);
+}
+
+const lineOf = (src, index) => src.slice(0, index).split('\n').length;
+
+// `rel` values that cause a browser to fetch the href. Anything else -- most
+// importantly `canonical` -- names a URL without requesting it.
+const FETCHING_REL = /\b(stylesheet|preconnect|dns-prefetch|preload|modulepreload|icon|apple-touch-icon|manifest)\b/i;
+
+function scanHtml(src, file, map) {
+  // JSON-LD is metadata describing the page, never a subresource. Removed
+  // first so its @context and url fields cannot reach the matchers below.
+  const cleaned = src.replace(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][\s\S]*?<\/script>/gi, '');
+
+  // src= on any element is always a fetch.
+  for (const m of cleaned.matchAll(/\bsrc\s*=\s*["'](https:\/\/[^"']+)["']/gi)) {
+    addHost(map, new URL(m[1]).hostname, file, lineOf(cleaned, m.index));
+  }
+
+  // href= only counts on <link>, and only for a fetching rel.
+  for (const tag of cleaned.matchAll(/<link\b[^>]*>/gi)) {
+    const html = tag[0];
+    const rel = html.match(/\brel\s*=\s*["']([^"']+)["']/i);
+    const href = html.match(/\bhref\s*=\s*["'](https:\/\/[^"']+)["']/i);
+    if (!rel || !href || !FETCHING_REL.test(rel[1])) continue;
+    addHost(map, new URL(href[1]).hostname, file, lineOf(cleaned, tag.index));
+  }
+
+  // Inline <script> bodies, including importmaps, behave like a .js file.
+  for (const block of cleaned.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    scanScript(block[1], file, map, lineOf(cleaned, block.index) - 1);
+  }
+}
+
+// Only URLs inside quoted string literals are treated as fetches. That excludes
+// prose in comments, and `placeholder="https://..."`-style example text never
+// reaches here because attributes are matched by name above.
+function scanScript(src, file, map, lineOffset = 0) {
+  src.split(/\r?\n/).forEach((line, i) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
+    for (const m of line.matchAll(/["'`]\s*(https:\/\/[A-Za-z0-9.*-]+)/g)) {
+      try { addHost(map, new URL(m[1]).hostname, file, lineOffset + i + 1); } catch { /* not a URL */ }
+    }
+  });
+}
+
+// url( followed directly by https:// . Structurally excludes url("data:...."),
+// which is where the http://www.w3.org/2000/svg namespaces live.
+function scanCss(src, file, map) {
+  for (const m of src.matchAll(/url\(\s*["']?(https:\/\/[^"')]+)/gi)) {
+    try { addHost(map, new URL(m[1]).hostname, file, lineOf(src, m.index)); } catch { /* not a URL */ }
+  }
+}
+
+const scanned = new Map();
+(function walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) { walk(full); continue; }
+    const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+    const src = fs.readFileSync(full, 'utf8');
+    if (/\.html?$/i.test(entry.name)) scanHtml(src, rel, scanned);
+    else if (/\.m?js$/i.test(entry.name)) scanScript(src, rel, scanned);
+    else if (/\.css$/i.test(entry.name)) scanCss(src, rel, scanned);
+  }
+})(PUBLIC_DIR);
+
+// Anti-vacuous. A scanner that matched nothing would make every assertion below
+// trivially true -- the same silent-green failure as the bug being fixed.
+ok(scanned.size >= 6,
+  `the scanner found a plausible number of fetched origins (${scanned.size})`,
+  'too few origins matched -- the extraction patterns have probably gone stale');
+
+for (const sentinel of ['www.googletagmanager.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com']) {
+  ok(scanned.has(sentinel), `the scanner sees ${sentinel} among the fetched origins`,
+    'a scanner that misses a known subresource cannot be trusted to catch a new one');
+}
+
+// The false positives that must NOT be treated as subresources. Named
+// explicitly so that a future loosening of the matchers fails loudly here
+// rather than quietly widening the policy.
+for (const metadata of ['snfx.nl', 'schema.org', 'yourdomain.com', 'www.w3.org']) {
+  ok(!scanned.has(metadata), `${metadata} is not mistaken for a fetched subresource`,
+    'this URL is metadata or example text, not a request -- the CSP must not be widened for it');
+}
+
+for (const [host, where] of [...scanned].sort()) {
+  ok(permittedAnywhere(host), `the CSP permits ${host}`,
+    `referenced at ${where.slice(0, 3).join(', ')} but no directive allows it`);
+}
+
+// ---------------------------------------------------------------------------
+// Layer B -- the GA4 origins, asserted on the wire.
+// ---------------------------------------------------------------------------
+
+serialiseCsp((header) => {
+  ok(header.length > 0, 'helmet emits a Content-Security-Policy header for the policy',
+    'no header came back -- the serialisation harness failed, so nothing below is meaningful');
+
+  ok(/script-src /.test(header) && /connect-src /.test(header) && /img-src /.test(header),
+    'the serialised header carries script-src, connect-src and img-src');
+
+  // The tag itself. Without this the script never loads and nothing else matters.
+  const scriptTokens = directiveTokens(header, 'script-src') || [];
+  ok(scriptTokens.includes('https://www.googletagmanager.com'),
+    'script-src permits https://www.googletagmanager.com on the wire',
+    `script-src was: ${scriptTokens.join(' ') || '(absent)'}`);
+
+  // Where the measurement data actually goes.
+  const connectTokens = directiveTokens(header, 'connect-src') || [];
+  for (const origin of [
+    'https://www.google-analytics.com',
+    'https://*.google-analytics.com',
+    'https://analytics.google.com',
+    'https://www.googletagmanager.com',
+  ]) {
+    ok(connectTokens.includes(origin), `connect-src permits ${origin} on the wire`,
+      `connect-src was: ${connectTokens.join(' ') || '(absent)'}`);
+  }
+
+  // The image-beacon fallback transport.
+  const imgTokens = directiveTokens(header, 'img-src') || [];
+  for (const origin of ['https://www.google-analytics.com', 'https://*.google-analytics.com']) {
+    ok(imgTokens.includes(origin), `img-src permits ${origin} on the wire`,
+      `img-src was: ${imgTokens.join(' ') || '(absent)'}`);
+  }
+
+  // The wildcard is the point. EU traffic lands on regionN.google-analytics.com,
+  // and this site is served from the Netherlands, so an exact-host-only policy
+  // would load the tag and then silently drop every beacon.
+  ok(connectTokens.some(t => t === 'https://*.google-analytics.com'),
+    'the regional-endpoint wildcard survives serialisation intact in connect-src',
+    'without the literal wildcard, region1.google-analytics.com is blocked');
+  ok(sourcePermits('https://*.google-analytics.com', 'region1.google-analytics.com'),
+    'the wildcard covers region1.google-analytics.com');
+
+  // The directive the original violation named. Kept as a literal string so the
+  // failure reads as the browser error it corresponds to.
+  ok(!/script-src 'self' 'unsafe-inline' 'unsafe-eval' cdn\.jsdelivr\.net cdn\.quilljs\.com;/.test(header),
+    'script-src is no longer the exact policy that blocked gtag in production');
+
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail === 0 ? 0 : 1);
+});
