@@ -35,6 +35,15 @@
 // directives are extracted statically from server.js and handed to the real
 // helmet, so what is asserted is what helmet actually puts on the wire.
 //
+// Layer B was then wrong a second time, and the same way. The first fix added
+// googletagmanager to script-src and the analytics hosts to connect-src and
+// img-src, this suite went green, and production still logged five img-src
+// violations per page load -- gtag pings itself with IMAGES aimed at the
+// SCRIPT host. Layer B only ever asserts the origins somebody thought of, so
+// it is exactly as complete as the imagination of whoever last edited it.
+// Anything learned from a browser belongs here immediately, spelled out, or it
+// will be missing again.
+//
 // server.js calls server.listen() inside initData().then() and requires
 // PostgreSQL, so it cannot be required here. The same static-file plus
 // equivalent-runtime split that tests/canonical-host.js uses applies.
@@ -298,12 +307,39 @@ serialiseCsp((header) => {
       `connect-src was: ${connectTokens.join(' ') || '(absent)'}`);
   }
 
-  // The image-beacon fallback transport.
+  // The image-beacon transports, and the diagnostic pings.
+  //
+  // `www.googletagmanager.com` in img-src is the gap that f2f2444 left open and
+  // that this suite went green through. gtag sends its own health pings --
+  // e=gtm.init (twice), e=gtm.js, e=gtag.config, e=gtm.dom -- as IMAGES to the
+  // host it was loaded from. That is an img-src request to the *script* host,
+  // a combination nobody thought to enumerate, so script-src listed
+  // googletagmanager and img-src did not, and five requests per page load were
+  // [FAILED] csp in production. Collection itself kept working -- the
+  // /g/collect beacon is a POST to the regional host and 204s -- so the site
+  // looked healthy from every angle except the console.
+  //
+  // Layer A cannot reach this and never could: these URLs are synthesised by
+  // the gtag runtime and appear in no file under public/. Only an assertion on
+  // the serialised header closes it.
   const imgTokens = directiveTokens(header, 'img-src') || [];
-  for (const origin of ['https://www.google-analytics.com', 'https://*.google-analytics.com']) {
+  for (const origin of [
+    'https://www.google-analytics.com',
+    'https://*.google-analytics.com',
+    'https://www.googletagmanager.com',
+  ]) {
     ok(imgTokens.includes(origin), `img-src permits ${origin} on the wire`,
       `img-src was: ${imgTokens.join(' ') || '(absent)'}`);
   }
+
+  // The same requirement stated as the rule rather than as a token, so it still
+  // holds if the origin is ever expressed as a wildcard or gains a scheme: the
+  // host the tag is fetched from must be a permitted image source too, because
+  // the tag pings itself.
+  const TAG_HOST = 'www.googletagmanager.com';
+  ok(scriptTokens.some(t => sourcePermits(t, TAG_HOST)) && imgTokens.some(t => sourcePermits(t, TAG_HOST)),
+    'the tag host is permitted as an image source, not only as a script source',
+    `script-src was: ${scriptTokens.join(' ') || '(absent)'}\n      img-src was: ${imgTokens.join(' ') || '(absent)'}`);
 
   // The wildcard is the point. EU traffic lands on regionN.google-analytics.com,
   // and this site is served from the Netherlands, so an exact-host-only policy
@@ -318,6 +354,12 @@ serialiseCsp((header) => {
   // failure reads as the browser error it corresponds to.
   ok(!/script-src 'self' 'unsafe-inline' 'unsafe-eval' cdn\.jsdelivr\.net cdn\.quilljs\.com;/.test(header),
     'script-src is no longer the exact policy that blocked gtag in production');
+
+  // Likewise for the second violation, quoted from the browser verbatim. This
+  // is the exact img-src that shipped in f2f2444 and that the console reported
+  // five times per page load.
+  ok(!/img-src 'self' data: blob: media\.licdn\.com i\.ytimg\.com \*\.ytimg\.com https:\/\/www\.google-analytics\.com https:\/\/\*\.google-analytics\.com;/.test(header),
+    'img-src is no longer the exact policy that blocked the gtag diagnostic pings in production');
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
