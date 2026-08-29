@@ -696,6 +696,7 @@ snfx-online/
     frost-synopsis.js         Synopsis generation
     trusted-ip.js             Proxy / trusted-IP handling
     client-js-parse.js        Browser JS under public/ actually parses
+    static-asset-versioning.js  Changed assets bump their ?v= cache key
 
   wakeword/
     frost-collect.js          Data collection script

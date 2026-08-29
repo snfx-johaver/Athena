@@ -1,0 +1,482 @@
+// Regression probe for the cache-busting version parameters on static assets.
+//
+// The bug this defends against: 0dcce19 fixed a fatal parse error in
+// public/js/frost/VoiceController.js and shipped it to production. The origin
+// served the corrected file, `node --check` was clean, CI was green -- and not
+// one existing visitor received the fix.
+//
+// Static assets are served with `Cache-Control: public, max-age=604800,
+// immutable`. `immutable` tells the browser never to revalidate, so anyone who
+// had loaded the site in the previous seven days kept the BROKEN copy. The
+// only way to reach them is to change the URL, and the URL is versioned by
+// hand with a `?v=N` query parameter. 0dcce19 changed the file and did not
+// touch any `?v=`, so the deploy was silently inert. It took a second commit
+// (7535f52) to actually deliver it.
+//
+// That is the same failure shape as the outage it was fixing: a mechanism that
+// reports success while doing nothing. Nothing in CI looked at it, because the
+// coupling lives between a file's CONTENT and a version number written in a
+// DIFFERENT file. Neither file is wrong on its own; only the pair is wrong.
+//
+// So: if a file under public/ changes, every `?v=` reference to it must go up
+// in the same change. That naturally cascades -- bumping Frost.js's reference
+// to VoiceController.js edits Frost.js, which is itself referenced from
+// index.html with a `?v=`, so that must bump too. It terminates at index.html,
+// which nothing references with a version (it is served `no-store`).
+//
+// The guard can itself be born vacuous, which is the trap worth naming.
+// `actions/checkout` defaults to `fetch-depth: 1`; with no history
+// `git merge-base` finds nothing, the diff is empty, and a naive
+// implementation reports GREEN -- reproducing exactly the silent success it
+// exists to prevent. Base resolution therefore FAILS LOUDLY and never skips,
+// and ci.yml carries `fetch-depth: 0` to make the history available.
+//
+// For the same reason the rule engine is a pure function exercised against
+// synthetic fixtures below, including a step-by-step walk of the real
+// VoiceController -> Frost -> index.html cascade. Those assertions hold
+// regardless of what the working diff happens to contain, so a run with an
+// empty diff still proves the engine works rather than proving nothing.
+//
+// Run: node tests/static-asset-versioning.js
+//
+// Environment overrides (used by the mutation matrix, not by CI):
+//   ASSET_VERSION_GUARD_BASE   revision to diff from (default: merge base)
+//   ASSET_VERSION_GUARD_HEAD   revision to diff to   (default: HEAD)
+//   ASSET_VERSION_GUARD_STRICT set to 1 to also require that every shipped
+//                              asset carries a version at all (see below)
+
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+
+let pass = 0, fail = 0;
+function ok(cond, name, detail) {
+  if (cond) { pass++; console.log(`  \u2713 ${name}`); }
+  else { fail++; console.error(`  \u2717 ${name}${detail ? `\n      ${detail}` : ''}`); }
+}
+
+console.log('\nstatic asset cache-busting\n' + '\u2500'.repeat(52));
+
+// ---- git plumbing ----
+
+function git(args) {
+  const run = spawnSync('git', args, {
+    cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  if (run.error) return { ok: false, status: -1, stdout: '', stderr: run.error.message };
+  return { ok: run.status === 0, status: run.status, stdout: run.stdout || '', stderr: run.stderr || '' };
+}
+
+// Only files that a browser actually loads can carry a reference that matters,
+// so the scan is confined to public/. Restricting it is not just an
+// optimisation: prose elsewhere in the repo legitimately quotes specifiers
+// like `./VoiceController.js?v=3` -- this file does, a few lines below -- and
+// scanning repo-wide turns that documentation into a phantom reference
+// pointing at a file that does not exist. -I keeps git from matching stray
+// bytes inside binaries; public/models/*.glb contain sequences that look like
+// `?v=3`.
+const REF_PATHSPEC = ['public/'];
+const REF_EXTENSIONS = /\.(html|js|css)$/;
+const REF_PATTERN = '[A-Za-z0-9_./-]+\\?v=[0-9]+';
+const REF_RE = /([A-Za-z0-9_./-]+)\?v=(\d+)/;
+
+// A reference is written either absolute from the web root (`/js/app.js?v=18`,
+// where the web root is public/) or relative to the file holding it
+// (`./VoiceController.js?v=3`). Both must land on the same repo path.
+function resolveRef(fromFile, spec) {
+  if (spec.startsWith('/')) return path.posix.normalize('public' + spec);
+  return path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec));
+}
+
+function collectRefs(rev) {
+  const run = git(['grep', '-I', '-n', '-o', '-E', REF_PATTERN, rev, '--', ...REF_PATHSPEC]);
+  // git grep exits 1 for "no matches", which is a legitimate empty result.
+  // Anything above that is a real failure and must not look like "no refs".
+  if (!run.ok && run.status !== 1) {
+    return { ok: false, error: run.stderr.trim() || `git grep exited ${run.status}` };
+  }
+  const refs = [];
+  for (const line of run.stdout.split(/\r?\n/)) {
+    if (!line.startsWith(rev + ':')) continue;
+    const m = /^(.+?):(\d+):(.+)$/.exec(line.slice(rev.length + 1));
+    if (!m) continue;
+    if (!REF_EXTENSIONS.test(m[1])) continue;
+    const hit = REF_RE.exec(m[3]);
+    if (!hit) continue;
+    refs.push({
+      from: m[1], line: Number(m[2]), spec: hit[1],
+      version: Number(hit[2]), target: resolveRef(m[1], hit[1]),
+    });
+  }
+  return { ok: true, refs };
+}
+
+function indexRefs(refs) {
+  const map = new Map();
+  for (const r of refs) {
+    if (!map.has(r.target)) map.set(r.target, []);
+    map.get(r.target).push(r);
+  }
+  return map;
+}
+
+function changedUnderPublic(base, head) {
+  const run = git(['diff', '--name-status', base, head, '--', 'public/']);
+  if (!run.ok) return { ok: false, error: run.stderr.trim() || `git diff exited ${run.status}` };
+  const changed = [];
+  for (const line of run.stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.split('\t');
+    const status = parts[0][0];
+    // Renames and copies report the destination last. A rename changes the URL
+    // outright, so it mints a fresh cache key and needs no bump.
+    const file = parts[parts.length - 1];
+    changed.push({ status, path: file });
+  }
+  return { ok: true, changed };
+}
+
+// ---- the rule engine (pure; unit-tested against fixtures below) ----
+//
+// Only status M matters. An added file has never been cached by anyone, and a
+// deleted one cannot be served, so neither needs a bump.
+
+function evaluate({ changed, baseIndex, headIndex }) {
+  const violations = [];
+  const unversioned = [];
+  for (const f of changed) {
+    if (f.status !== 'M') continue;
+    const before = baseIndex.get(f.path) || [];
+    const after = headIndex.get(f.path) || [];
+    if (before.length === 0 && after.length === 0) { unversioned.push(f.path); continue; }
+    if (after.length === 0) {
+      violations.push({ file: f.path, kind: 'reference-lost',
+        detail: 'was referenced with ?v= before this change, but no longer is' });
+      continue;
+    }
+    // -1 when the file gains its first reference in this change: any version
+    // then counts as an increase, which is right because the old URL was
+    // unversioned and is not what we are trying to displace.
+    const was = before.length ? Math.max(...before.map(r => r.version)) : -1;
+    const now = Math.min(...after.map(r => r.version));
+    if (!(now > was)) {
+      violations.push({ file: f.path, kind: 'not-bumped', was, now,
+        detail: after.map(r => `${r.from}:${r.line} -> ${r.spec}?v=${r.version}`) });
+    }
+  }
+  return { violations, unversioned };
+}
+
+// One file referenced at two different versions means the cache is already
+// split: some pages serve v=17 while others serve v=18, so a visitor's copy
+// depends on which page they landed on first.
+function findDivergent(index) {
+  const out = [];
+  for (const [target, refs] of index) {
+    const versions = [...new Set(refs.map(r => r.version))].sort((a, b) => a - b);
+    if (versions.length > 1) {
+      out.push({ target, versions, refs: refs.map(r => `${r.from}:${r.line} (v=${r.version})`) });
+    }
+  }
+  return out;
+}
+
+// The stricter variant: an asset referenced with no version at all can never be
+// invalidated, because there is no parameter to change. It is DISABLED by
+// default -- it starts red on a known file, and the point of this work is a
+// guard, not a red build. See ALLOWLIST below.
+const UNVERSIONED_ALLOWLIST = [
+  // Loaded by WakeWordDetector.js:140 via audioWorklet.addModule() with no
+  // version parameter. It is a live instance of exactly the bug above: if it
+  // ever changes, it is stuck in `immutable` cache with no way to displace it.
+  // Tracked separately and deliberately out of scope here, so the strict check
+  // does not fail the build on a pre-existing condition.
+  'public/js/frost/wake-word-processor.js',
+];
+
+function findUnversionedAssets(assets, index, allowlist) {
+  const allowed = new Set(allowlist);
+  return assets.filter(a => !allowed.has(a) && !index.has(a));
+}
+
+// ---- self tests: prove the engine distinguishes the cases ----
+//
+// Without these, an engine that returned "no violations" unconditionally would
+// make the real check below silently green -- the bug, again.
+
+function fixture(entries) {
+  return indexRefs(entries.map(([target, from, version]) => ({
+    target, from, line: 1, spec: target, version,
+  })));
+}
+
+const M = p => ({ status: 'M', path: p });
+
+{
+  const base = fixture([['public/js/app.js', 'public/index.html', 18]]);
+  const head = fixture([['public/js/app.js', 'public/index.html', 18]]);
+  const r = evaluate({ changed: [M('public/js/app.js')], baseIndex: base, headIndex: head });
+  ok(r.violations.length === 1 && r.violations[0].kind === 'not-bumped',
+    'a changed asset whose version stayed the same is a violation',
+    'the engine waved through the exact shape of the production bug');
+}
+
+{
+  const base = fixture([['public/js/app.js', 'public/index.html', 18]]);
+  const head = fixture([['public/js/app.js', 'public/index.html', 19]]);
+  const r = evaluate({ changed: [M('public/js/app.js')], baseIndex: base, headIndex: head });
+  ok(r.violations.length === 0, 'the same change with the version bumped is clean',
+    'the engine rejects a correct change, so it can never be satisfied');
+}
+
+{
+  const base = fixture([['public/js/app.js', 'public/index.html', 18]]);
+  const head = fixture([['public/js/app.js', 'public/index.html', 17]]);
+  const r = evaluate({ changed: [M('public/js/app.js')], baseIndex: base, headIndex: head });
+  ok(r.violations.length === 1, 'a version that goes DOWN is still a violation',
+    'a decrease can collide with a version a browser already holds');
+}
+
+{
+  const empty = fixture([]);
+  const r = evaluate({ changed: [M('public/index.html')], baseIndex: empty, headIndex: empty });
+  ok(r.violations.length === 0 && r.unversioned.includes('public/index.html'),
+    'a changed file that nothing references with ?v= is reported, not failed',
+    'index.html is served no-store and has no version to bump');
+}
+
+{
+  const base = fixture([]);
+  const head = fixture([['public/js/new.js', 'public/index.html', 1]]);
+  const r = evaluate({ changed: [{ status: 'A', path: 'public/js/new.js' }], baseIndex: base, headIndex: head });
+  ok(r.violations.length === 0, 'a newly added asset needs no bump',
+    'nobody can hold a cached copy of a file that did not exist');
+}
+
+{
+  const base = fixture([['public/js/app.js', 'public/index.html', 18]]);
+  const head = fixture([]);
+  const r = evaluate({ changed: [M('public/js/app.js')], baseIndex: base, headIndex: head });
+  ok(r.violations.length === 1 && r.violations[0].kind === 'reference-lost',
+    'dropping the ?v= from a changed asset is a violation',
+    'deleting the parameter would silently disable busting for that file');
+}
+
+// ---- the cascade, walked one step at a time ----
+//
+// This is the real graph from 0dcce19. Each step is the state of the tree
+// after the previous fix, so the walk shows the guard demanding each link in
+// turn and then, crucially, letting go.
+
+const CASCADE_BASE = fixture([
+  ['public/js/frost/VoiceController.js', 'public/js/frost/Frost.js', 2],
+  ['public/js/frost/config.js', 'public/js/frost/Frost.js', 2],
+  ['public/js/frost/config.js', 'public/js/frost/VoiceController.js', 2],
+  ['public/js/frost/WakeWordDetector.js', 'public/js/frost/VoiceController.js', 2],
+  ['public/js/frost/Frost.js', 'public/index.html', 2],
+]);
+
+{
+  // Step 0: exactly what 0dcce19 did -- edit the file, bump nothing.
+  const r = evaluate({
+    changed: [M('public/js/frost/VoiceController.js')],
+    baseIndex: CASCADE_BASE, headIndex: CASCADE_BASE,
+  });
+  ok(r.violations.length === 1 && r.violations[0].file === 'public/js/frost/VoiceController.js',
+    'cascade step 0: editing VoiceController.js alone is rejected',
+    'this is the 0dcce19 shape -- if it passes here the guard is pointless');
+}
+
+{
+  // Step 1: bump the specifier inside Frost.js. That edits Frost.js, which is
+  // itself versioned from index.html -- so stopping here is still wrong.
+  const head = fixture([
+    ['public/js/frost/VoiceController.js', 'public/js/frost/Frost.js', 3],
+    ['public/js/frost/config.js', 'public/js/frost/Frost.js', 3],
+    ['public/js/frost/config.js', 'public/js/frost/VoiceController.js', 3],
+    ['public/js/frost/WakeWordDetector.js', 'public/js/frost/VoiceController.js', 3],
+    ['public/js/frost/Frost.js', 'public/index.html', 2],
+  ]);
+  const r = evaluate({
+    changed: [M('public/js/frost/VoiceController.js'), M('public/js/frost/Frost.js')],
+    baseIndex: CASCADE_BASE, headIndex: head,
+  });
+  ok(r.violations.length === 1 && r.violations[0].file === 'public/js/frost/Frost.js',
+    'cascade step 1: bumping only VoiceController.js and stopping is still rejected',
+    'Frost.js was edited by the bump, so its own reference is now stale');
+}
+
+{
+  // Step 2: bump Frost.js in index.html. index.html is referenced by nothing
+  // with a version, so the chain ends here rather than running forever.
+  const head = fixture([
+    ['public/js/frost/VoiceController.js', 'public/js/frost/Frost.js', 3],
+    ['public/js/frost/config.js', 'public/js/frost/Frost.js', 3],
+    ['public/js/frost/config.js', 'public/js/frost/VoiceController.js', 3],
+    ['public/js/frost/WakeWordDetector.js', 'public/js/frost/VoiceController.js', 3],
+    ['public/js/frost/Frost.js', 'public/index.html', 3],
+  ]);
+  const r = evaluate({
+    changed: [
+      M('public/js/frost/VoiceController.js'),
+      M('public/js/frost/Frost.js'),
+      M('public/index.html'),
+    ],
+    baseIndex: CASCADE_BASE, headIndex: head,
+  });
+  ok(r.violations.length === 0, 'cascade step 2: bumping the whole chain is accepted',
+    'a guard that cannot be satisfied is as useless as one that always passes');
+  ok(r.unversioned.includes('public/index.html'),
+    'cascade terminates: index.html is the end of the chain, not another link',
+    'if index.html demanded a bump the cascade could never close');
+}
+
+{
+  const divergent = findDivergent(fixture([
+    ['public/js/app.js', 'public/index.html', 18],
+    ['public/js/app.js', 'public/admin/index.html', 17],
+  ]));
+  ok(divergent.length === 1 && divergent[0].versions.join(',') === '17,18',
+    'the same asset referenced at two versions is detected',
+    'a split cache serves different copies depending on the entry page');
+}
+
+{
+  const consistent = findDivergent(fixture([
+    ['public/images/favicon.svg', 'public/index.html', 2],
+    ['public/images/favicon.svg', 'public/admin/index.html', 2],
+  ]));
+  ok(consistent.length === 0, 'the same asset at the same version everywhere is not flagged',
+    'favicon.svg is referenced from three pages and is legitimately uniform');
+}
+
+{
+  const index = fixture([['public/js/app.js', 'public/index.html', 18]]);
+  const found = findUnversionedAssets(
+    ['public/js/app.js', 'public/js/orphan.js', 'public/js/frost/wake-word-processor.js'],
+    index, UNVERSIONED_ALLOWLIST);
+  ok(found.length === 1 && found[0] === 'public/js/orphan.js',
+    'the strict variant finds unversioned assets and honours the allowlist',
+    'wake-word-processor.js is allowlisted, so only the genuine orphan is reported');
+}
+
+// ---- resolve the revisions to compare ----
+//
+// Loud on failure, never skipped. A guard that cannot find its base has not
+// "found no problems"; it has failed to look, and those are different results.
+
+const HEAD_REV = process.env.ASSET_VERSION_GUARD_HEAD || 'HEAD';
+
+function resolveBase() {
+  const explicit = process.env.ASSET_VERSION_GUARD_BASE;
+  const candidates = [...new Set(explicit ? [explicit]
+    : [process.env.GITHUB_BASE_REF && `origin/${process.env.GITHUB_BASE_REF}`, 'origin/main', 'main']
+      .filter(Boolean))];
+  const tried = [];
+  for (const ref of candidates) {
+    if (!git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).ok) {
+      tried.push(`${ref} (no such commit)`); continue;
+    }
+    const mb = git(['merge-base', ref, HEAD_REV]);
+    if (mb.ok && mb.stdout.trim()) return { ok: true, ref, base: mb.stdout.trim() };
+    tried.push(`${ref} (no merge base with ${HEAD_REV})`);
+  }
+  return { ok: false, tried };
+}
+
+const resolved = resolveBase();
+ok(resolved.ok, 'the base revision to compare against is resolvable',
+  resolved.ok ? '' : [
+    'could not determine a base, so NO diff was examined.',
+    `tried: ${resolved.tried.join('; ')}`,
+    'in CI this usually means a shallow clone -- actions/checkout defaults to',
+    'fetch-depth: 1, which leaves no history for git merge-base. Set',
+    'fetch-depth: 0 on the checkout step. Failing rather than passing here is',
+    'deliberate: a guard that cannot see the diff must not report success.',
+  ].join('\n      '));
+
+// ---- the actual check ----
+
+const headRefs = collectRefs(HEAD_REV);
+ok(headRefs.ok, `the reference scan at ${HEAD_REV} completed`,
+  headRefs.ok ? '' : headRefs.error);
+
+const headIndex = headRefs.ok ? indexRefs(headRefs.refs) : new Map();
+
+// Anti-vacuous: an empty scan would make every assertion below trivially true,
+// which is the failure mode this whole file exists to prevent.
+ok(headRefs.ok && headRefs.refs.length >= 15,
+  `the scan found a meaningful number of versioned references (${headRefs.ok ? headRefs.refs.length : 0})`,
+  'too few matched -- the pattern or the pathspec is probably wrong');
+
+// Sentinels across both reference styles, so a resolver that handles only one
+// form cannot pass. The first is absolute from the web root, the second is
+// relative to the importing module.
+for (const [target, from] of [
+  ['public/js/frost/Frost.js', 'public/index.html'],
+  ['public/js/frost/VoiceController.js', 'public/js/frost/Frost.js'],
+]) {
+  ok((headIndex.get(target) || []).some(r => r.from === from),
+    `resolved the reference to ${target} from ${from}`,
+    'the reference exists in the tree but the resolver did not land on it');
+}
+
+// Every versioned reference must point at a file that is actually shipped. A
+// typo here is a 404 that no amount of version bumping will fix.
+const tracked = git(['ls-tree', '-r', '--name-only', HEAD_REV]);
+const trackedSet = new Set(tracked.ok ? tracked.stdout.split(/\r?\n/).filter(Boolean) : []);
+const dangling = headRefs.ok
+  ? headRefs.refs.filter(r => !trackedSet.has(r.target)).map(r => `${r.from}:${r.line} -> ${r.spec}`)
+  : [];
+ok(tracked.ok && dangling.length === 0, 'every versioned reference points at a tracked file',
+  dangling.join('\n      '));
+
+const divergent = findDivergent(headIndex);
+ok(divergent.length === 0, 'no asset is referenced at two different versions',
+  divergent.map(d => `${d.target} at v=${d.versions.join(' and v=')}\n      ${d.refs.join('\n      ')}`).join('\n      '));
+
+if (resolved.ok && headRefs.ok) {
+  const baseRefs = collectRefs(resolved.base);
+  ok(baseRefs.ok, 'the reference scan at the base revision completed',
+    baseRefs.ok ? '' : baseRefs.error);
+
+  const diff = changedUnderPublic(resolved.base, HEAD_REV);
+  ok(diff.ok, 'the diff against the base revision was readable',
+    diff.ok ? '' : diff.error);
+
+  if (baseRefs.ok && diff.ok) {
+    const result = evaluate({
+      changed: diff.changed,
+      baseIndex: indexRefs(baseRefs.refs),
+      headIndex,
+    });
+
+    const modified = diff.changed.filter(f => f.status === 'M').length;
+    console.log(`\n  comparing ${resolved.base.slice(0, 7)} (${resolved.ref}) -> ${HEAD_REV}: `
+      + `${diff.changed.length} changed under public/, ${modified} modified`);
+    for (const u of result.unversioned) {
+      console.log(`  note: ${u} changed but nothing references it with ?v= -- nothing to bump`);
+    }
+
+    ok(result.violations.length === 0,
+      'every changed asset under public/ had its ?v= reference bumped',
+      result.violations.map(v => v.kind === 'not-bumped'
+        ? `${v.file} changed but its version stayed at v=${v.now} (was v=${v.was})\n      `
+          + `${[].concat(v.detail).join('\n      ')}\n      `
+          + 'bump it, or the deploy will not reach anyone holding a cached copy'
+        : `${v.file}: ${v.detail}`).join('\n      '));
+
+    if (process.env.ASSET_VERSION_GUARD_STRICT === '1') {
+      const assets = [...trackedSet].filter(p => p.startsWith('public/')
+        && /\.(js|css)$/.test(p) && !p.includes('/wakeword/'));
+      const orphans = findUnversionedAssets(assets, headIndex, UNVERSIONED_ALLOWLIST);
+      ok(orphans.length === 0, 'every shipped asset carries a version parameter (strict)',
+        orphans.join('\n      '));
+    }
+  }
+}
+
+console.log(`\npassed ${pass}   failed ${fail}\n`);
+process.exit(fail === 0 ? 0 : 1);
