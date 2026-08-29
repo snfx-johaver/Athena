@@ -528,15 +528,6 @@ export class VoiceController {
         return;
       }
 
-      const hallucinations = ['thank you', 'thanks for watching', 'bye', 'you', 'the end', 'thanks'];
-      if (hallucinations.some(h => text.toLowerCase() === h || text.toLowerCase() === h + '.')) {
-        console.log('[Frost] Filtered hallucination:', text);
-        this.onTranscript('');
-        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
-        else this.resumeListening();
-        return;
-      }
-
       console.log('[Frost] Transcript:', text);
       this.onTranscript(text);
 
@@ -672,9 +663,6 @@ export class VoiceController {
       if (!contentType.includes('audio')) {
         throw new Error('TTS returned non-audio response');
       }
-
-      const contentType = res.headers.get('content-type') || '';
-      console.log('[Frost] TTS response:', res.status, 'content-type:', contentType);
 
       const audioBlob = await res.blob();
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
