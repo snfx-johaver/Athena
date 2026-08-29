@@ -44,6 +44,13 @@
 // Anything learned from a browser belongs here immediately, spelled out, or it
 // will be missing again.
 //
+// Both layers were, until the denial assertions below, entirely one-sided:
+// they proved origins were PERMITTED and never that anything was REFUSED. A
+// policy widened by appending "*" satisfies every positive assertion in this
+// file, so the suite would have called an allow-everything img-src correct.
+// Any future origin added here should come with the matching proof that the
+// directive still denies.
+//
 // server.js calls server.listen() inside initData().then() and requires
 // PostgreSQL, so it cannot be required here. The same static-file plus
 // equivalent-runtime split that tests/canonical-host.js uses applies.
@@ -340,6 +347,44 @@ serialiseCsp((header) => {
   ok(scriptTokens.some(t => sourcePermits(t, TAG_HOST)) && imgTokens.some(t => sourcePermits(t, TAG_HOST)),
     'the tag host is permitted as an image source, not only as a script source',
     `script-src was: ${scriptTokens.join(' ') || '(absent)'}\n      img-src was: ${imgTokens.join(' ') || '(absent)'}`);
+
+  // An allowlist is only an allowlist if it still refuses something.
+  //
+  // Every assertion above is either `includes(origin)` or `!test(exact broken
+  // policy)`, and ADDITIVE widening defeats both at once. Append "*" to imgSrc
+  // and all three includes still hold, the tag-host rule still holds, and the
+  // negative regex below stops matching because the string changed -- so its
+  // `!test` returns true. The suite goes green on a policy that permits every
+  // image on the internet.
+  //
+  // Only the additive case was undetected. REPLACING the list outright
+  // (imgSrc: ["*"]) was already caught, because the includes checks go false
+  // when the tokens they name disappear. That distinction matters: nobody
+  // rewrites a CSP list, they append one origin to it, which is exactly how
+  // this directive has grown twice already -- so the undetected case is also
+  // the realistic one.
+  //
+  // Stated with sourcePermits rather than a token comparison so it survives the
+  // wildcard being written as "*", "https://*", or a scheme form.
+  //
+  // The sentinels are chosen so that no legitimate policy could ever permit
+  // them. `example.com` is reserved by RFC 2606 and can never be a real origin.
+  // The lookalike probes the one branch in sourcePermits that could be sloppy:
+  // `*.google-analytics.com` matches by endsWith, and a matcher that compared
+  // without the leading dot would permit a domain someone else can register.
+  // Neither is matchable by any current source -- including `data:` and
+  // `blob:`, which sourcePermits reduces to the bare tokens "data" and "blob"
+  // and which therefore match no dotted host. A scheme source collapses to a
+  // bare label, so a sentinel must contain a dot to stay outside their reach.
+  //
+  // These cannot pass vacuously through a sourcePermits that always returns
+  // false: the tag-host assertion directly above would go red first.
+  for (const denied of ['evil.example.com', 'evil-google-analytics.com']) {
+    ok(!imgTokens.some(t => sourcePermits(t, denied)),
+      `img-src still refuses ${denied} on the wire`,
+      `img-src was: ${imgTokens.join(' ') || '(absent)'}\n      ` +
+      `permitted by: ${imgTokens.filter(t => sourcePermits(t, denied)).join(' ') || '(none)'}`);
+  }
 
   // The wildcard is the point. EU traffic lands on regionN.google-analytics.com,
   // and this site is served from the Netherlands, so an exact-host-only policy
