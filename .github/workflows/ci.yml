@@ -28,6 +28,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # tests/static-asset-versioning.js diffs the PR against its merge
+          # base to check that changed files under public/ bumped their ?v=
+          # cache key. The default fetch-depth of 1 leaves no history for
+          # git merge-base, so the guard cannot resolve a base -- it fails
+          # loudly rather than reporting a vacuous green, which would be the
+          # very failure it exists to catch.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
