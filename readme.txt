@@ -694,6 +694,7 @@ snfx-online/
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
     trusted-ip.js             Proxy / trusted-IP handling
+    client-js-parse.js        Browser JS under public/ actually parses
 
   wakeword/
     frost-collect.js          Data collection script
