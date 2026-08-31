@@ -5400,3 +5400,336 @@ body.blog-reader-open .blog-card {
   .fcc-cards { grid-template-columns: 1fr; }
   .fcc-index-head { flex-direction: column; gap: 8px; }
 }
+
+/* ============================================
+   KOMETA (.kmt-*)
+   Replaces the standalone kometa-web page, which was styled GitHub-dark
+   (#0d1117 / #58a6ff). Reusing that palette here would produce a page that is
+   visibly a different product embedded in this one, so this is built on the
+   same tokens and the same idiom as the command cockpit above: an opaque
+   surface over the WebGL backdrop, one bounded viewport, internal scrolling.
+   ============================================ */
+.section-custom--kometa .section-content {
+  max-width: 1200px;
+  width: 100%;
+  /* Same constraint as the cockpit: a section gets exactly one viewport, and
+     anything taller is clipped and unreachable. */
+  height: calc(100vh - 240px);
+  display: flex;
+  flex-direction: column;
+}
+.custom-body--kometa {
+  max-width: none;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kmt-console {
+  --kmt-accent: var(--accent);
+  --kmt-surface: rgba(12, 12, 20, 0.86);
+  --kmt-surface-raised: rgba(22, 22, 34, 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  background: var(--kmt-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* ---- Tab strip ---- */
+.kmt-tabstrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  flex: 0 0 auto;
+}
+.kmt-tab {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 0.25s ease, background 0.25s ease, border-color 0.25s ease;
+}
+.kmt-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.kmt-tab.is-active {
+  color: var(--kmt-accent);
+  border-color: var(--kmt-accent);
+  background: color-mix(in srgb, var(--kmt-accent) 12%, transparent);
+}
+.kmt-tab:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 2px; }
+
+/* ---- Panel ---- */
+.kmt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--kmt-accent, var(--accent)) transparent;
+}
+.kmt-panel::-webkit-scrollbar { width: 8px; }
+.kmt-panel::-webkit-scrollbar-track { background: transparent; }
+.kmt-panel::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--kmt-accent, var(--accent)) 45%, transparent);
+  border-radius: 4px;
+}
+.kmt-panel::-webkit-scrollbar-thumb:hover { background: var(--kmt-accent, var(--accent)); }
+
+/* ---- Copy blocks ---- */
+.kmt-hint,
+.kmt-notice {
+  margin: 0;
+  padding: 9px 12px;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--muted);
+  background: var(--kmt-surface-raised);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--kmt-accent);
+  border-radius: var(--radius-sm);
+  flex: 0 0 auto;
+}
+.kmt-hint strong { color: var(--text); }
+.kmt-notice.is-ok { border-left-color: var(--accent2); color: var(--text); }
+.kmt-notice.is-error { border-left-color: var(--danger); color: var(--text); }
+.kmt-notice-detail { display: block; margin-top: 4px; font-size: 0.72rem; color: var(--muted); }
+
+.kmt-empty {
+  padding: 22px;
+  text-align: center;
+  background: var(--kmt-surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.kmt-empty h4 {
+  margin: 0 0 8px;
+  font-family: var(--font);
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.kmt-empty p { margin: 0 0 6px; font-size: 0.78rem; color: var(--muted); }
+.kmt-empty-path code { font-size: 0.72rem; color: var(--kmt-accent); word-break: break-all; }
+
+/* ---- People lists ---- */
+.kmt-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+  flex: 0 0 auto;
+}
+.kmt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  background: var(--kmt-surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.kmt-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kmt-list-title {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--kmt-accent);
+}
+.kmt-count {
+  font-family: var(--font);
+  font-size: 0.7rem;
+  color: var(--muted);
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.kmt-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.kmt-list-empty { margin: 0; font-size: 0.76rem; color: var(--muted); }
+.kmt-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.kmt-item:hover { border-color: var(--kmt-accent); }
+.kmt-item.is-dragging { opacity: 0.45; border-style: dashed; }
+.kmt-item-grip { color: var(--muted); font-size: 0.72rem; flex: 0 0 auto; }
+.kmt-item-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kmt-item-actions { display: flex; gap: 2px; flex: 0 0 auto; }
+.kmt-icon {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.kmt-icon:hover:not(:disabled) { color: var(--text); border-color: var(--kmt-accent); }
+.kmt-icon--danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
+.kmt-icon:disabled { opacity: 0.25; cursor: default; }
+.kmt-icon:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 1px; }
+
+/* ---- Controls ---- */
+.kmt-add { display: flex; gap: 6px; }
+.kmt-input,
+.kmt-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.kmt-input:focus,
+.kmt-select:focus { outline: none; border-color: var(--kmt-accent); }
+.kmt-select { flex: 0 1 240px; }
+.kmt-btn {
+  appearance: none;
+  padding: 6px 14px;
+  font-family: var(--font);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+.kmt-btn:hover:not(:disabled) { color: var(--text); border-color: var(--kmt-accent); }
+.kmt-btn:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 2px; }
+.kmt-btn:disabled { opacity: 0.4; cursor: default; }
+.kmt-btn--primary {
+  color: var(--kmt-accent);
+  border-color: var(--kmt-accent);
+  background: color-mix(in srgb, var(--kmt-accent) 12%, transparent);
+}
+.kmt-btn--primary:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--kmt-accent) 24%, transparent); }
+.kmt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 0 auto; }
+.kmt-dirty { font-family: var(--font); font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent3); }
+.kmt-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.74rem; color: var(--muted); }
+.kmt-meta { font-size: 0.72rem; color: var(--muted); margin-left: auto; }
+
+/* ---- Activity ---- */
+.kmt-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  flex: 0 0 auto;
+}
+.kmt-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  background: var(--kmt-surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.kmt-stat.is-alert { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.kmt-stat-num {
+  font-family: var(--font);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--kmt-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kmt-stat.is-alert .kmt-stat-num { color: var(--danger); }
+.kmt-stat-label { font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.kmt-logbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 0 auto; }
+.kmt-log {
+  flex: 1;
+  min-height: 160px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  font-family: 'JetBrains Mono', 'Fira Code', 'Source Code Pro', monospace;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  scrollbar-width: thin;
+  scrollbar-color: var(--kmt-accent) transparent;
+}
+.kmt-log::-webkit-scrollbar { width: 8px; height: 8px; }
+.kmt-log::-webkit-scrollbar-track { background: transparent; }
+.kmt-log::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--kmt-accent) 45%, transparent);
+  border-radius: 4px;
+}
+.kmt-log::-webkit-scrollbar-thumb:hover { background: var(--kmt-accent); }
+.kmt-log:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 2px; }
+.kmt-line { white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+.kmt-line.is-error { color: var(--danger); }
+.kmt-line.is-warning { color: var(--accent3); }
+.kmt-line.is-ok { color: var(--accent2); }
+.kmt-line.is-section { color: var(--kmt-accent); }
+
+@media (max-width: 768px) {
+  .section-custom--kometa .section-content { height: calc(100vh - 160px); }
+  .kmt-tabstrip { gap: 6px; padding: 8px; }
+  .kmt-tab { padding: 8px 12px; font-size: 0.7rem; }
+  .kmt-lists { grid-template-columns: 1fr; }
+  .kmt-select { flex: 1 1 100%; }
+  .kmt-meta { margin-left: 0; }
+}

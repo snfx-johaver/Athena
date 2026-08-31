@@ -845,6 +845,210 @@ app.get('/api/admin/frost/stats', requireAuth, async (req, res) => {
   }
 });
 
+// ---- KOMETA API ----
+// Replaces the standalone `kometa-web` container: a stdlib-only Python service
+// on NAS port 8008 with NO authentication at all, reachable by anything on the
+// LAN. Everything below is behind requireAuth, and every write is behind
+// verifyCsrf as well.
+//
+// NOT PORTED, deliberately: the original's "Run now" button and its busy
+// indicator. Both drove Kometa through the Docker socket, and a bind-mounted
+// Docker socket is root on the host. That was a defensible trade for a LAN-only
+// box and is not one for an internet-facing site, so there is no run trigger,
+// no status endpoint and no Docker dependency here. Kometa applies changes on
+// its own schedule (KOMETA_TIME=05:00) and the UI says so, so the absent button
+// reads as a design decision rather than a broken feature.
+const kometaPeople = require('./lib/kometaPeople');
+const kometaLog = require('./lib/kometaLog');
+const readline = require('readline');
+
+// The Kometa files live on the NAS and exist nowhere else. A fresh clone, a
+// local `npm start` and CI all lack them, so every path below treats "absent"
+// as a normal state that renders a message, never as an error and never as a
+// crash. `configured: false` is what the client keys off.
+const KOMETA_PEOPLE_FILE = process.env.KOMETA_PEOPLE_FILE
+  || '/app/kometa/workit/MovieDefaultCollection-People.yml';
+const KOMETA_LOGS_DIR = process.env.KOMETA_LOGS_DIR || '/app/kometa/logs';
+// --- Deliberate change from the original, which wrote backups next to the
+// source file. The container is granted write access to the single YAML file
+// and NOT to its parent directory, so a sibling backup would fail at exactly
+// the moment it is needed. Backups therefore go into the app's own data
+// directory, which it already owns. ---
+const KOMETA_BACKUP_DIR = process.env.KOMETA_BACKUP_DIR || '/app/data/kometa-backups';
+const KOMETA_BACKUP_KEEP = 10;
+
+function kometaBackupStamp(date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-` +
+    `${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
+}
+
+// Copy the current file aside, then prune to the newest KOMETA_BACKUP_KEEP.
+// A failure here is reported to the caller rather than swallowed: writing the
+// YAML without having secured a rollback is the one outcome worth refusing.
+async function kometaBackup(sourceText) {
+  await mkdir(KOMETA_BACKUP_DIR, { recursive: true });
+  const base = path.basename(KOMETA_PEOPLE_FILE);
+  const target = path.join(KOMETA_BACKUP_DIR, `${base}.${kometaBackupStamp()}.bak`);
+  await writeFile(target, sourceText, 'utf8');
+
+  const prefix = `${base}.`;
+  const entries = (await fs.promises.readdir(KOMETA_BACKUP_DIR))
+    .filter((name) => name.startsWith(prefix) && name.endsWith('.bak'))
+    .sort()
+    .reverse();
+  for (const stale of entries.slice(KOMETA_BACKUP_KEEP)) {
+    await fs.promises.unlink(path.join(KOMETA_BACKUP_DIR, stale)).catch(() => {});
+  }
+  return path.basename(target);
+}
+
+app.get('/api/kometa/people', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const text = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
+    res.json({ configured: true, ...kometaPeople.readPeople(text) });
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      return res.json({ configured: false, actors: [], directors: [], path: KOMETA_PEOPLE_FILE });
+    }
+    logger.error('app', 'Kometa people read failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to read the people file' });
+  }
+});
+
+app.put('/api/kometa/people', requireAuth, verifyCsrf, async (req, res) => {
+  const body = req.body || {};
+  const payload = {};
+  const rejected = [];
+
+  // Validated before anything is read or copied, so a bad request never
+  // produces a backup or touches the file. Invalid names are REJECTED with 400
+  // rather than dropped -- a silent drop leaves the user believing a name was
+  // saved when it was not, which is the worse failure.
+  for (const kind of kometaPeople.LIST_KINDS) {
+    if (body[kind] === undefined) continue;
+    const result = kometaPeople.validateList(body[kind]);
+    if (!result.ok) {
+      rejected.push(...result.errors.map((e) => ({ list: kind, ...e })));
+      continue;
+    }
+    payload[kind] = result.names;
+  }
+  if (rejected.length) {
+    return res.status(400).json({ error: 'Some names were rejected', rejected });
+  }
+  if (!Object.keys(payload).length) {
+    return res.status(400).json({ error: 'Supply at least one of: actors, directors' });
+  }
+
+  try {
+    const original = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
+    const { text, written, skipped } = kometaPeople.setPeople(original, payload);
+    const backup = await kometaBackup(original);
+    await writeFile(KOMETA_PEOPLE_FILE, text, 'utf8');
+
+    dal.audit.log(req.session.username, 'kometa.people.write', {
+      actors: written.actors ? written.actors.length : null,
+      directors: written.directors ? written.directors.length : null,
+      skipped,
+    }, req.ip);
+
+    res.json({
+      success: true,
+      backup,
+      counts: {
+        actors: written.actors ? written.actors.length : null,
+        directors: written.directors ? written.directors.length : null,
+      },
+      // Non-empty when a collection or key was missing from the file, in which
+      // case that block was left exactly as it was. Surfaced rather than
+      // swallowed so a partial application is visible in the UI.
+      skipped,
+    });
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      return res.status(503).json({ error: 'Kometa is not configured on this host', configured: false });
+    }
+    logger.error('app', 'Kometa people write failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to write the people file' });
+  }
+});
+
+app.get('/api/kometa/logs', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const names = (await fs.promises.readdir(KOMETA_LOGS_DIR)).filter(kometaLog.isValidLogName);
+    const logs = [];
+    for (const name of names.sort()) {
+      try {
+        const st = await fs.promises.stat(path.join(KOMETA_LOGS_DIR, name));
+        if (st.isFile()) logs.push({ name, size: st.size, mtime: st.mtime.toISOString() });
+      } catch {}
+    }
+    res.json({ configured: true, logs });
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+      return res.json({ configured: false, logs: [], path: KOMETA_LOGS_DIR });
+    }
+    logger.error('app', 'Kometa log list failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to list logs' });
+  }
+});
+
+// One pass over the file: statistics are folded over every line while a bounded
+// ring buffer keeps only the tail. The old dashboard shipped the whole 1.1 MB
+// file to the browser every 15 seconds and counted there; this returns a few
+// hundred lines and five numbers, and its memory is bounded by the tail size
+// rather than by the log.
+app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
+  const name = req.params.name;
+  if (!kometaLog.isValidLogName(name)) {
+    return res.status(400).json({ error: 'Unknown log file' });
+  }
+  const tailSize = kometaLog.clampTail(req.query.lines);
+  const filePath = path.join(KOMETA_LOGS_DIR, name);
+
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+
+  let stream;
+  try {
+    const st = await fs.promises.stat(filePath);
+    if (!st.isFile()) return res.status(400).json({ error: 'Unknown log file' });
+    stream = fs.createReadStream(filePath, { encoding: 'utf8' });
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    const acc = kometaLog.createStats();
+    const tail = new kometaLog.TailBuffer(tailSize);
+    const kinds = new kometaLog.TailBuffer(tailSize);
+    for await (const line of rl) {
+      kinds.push(kometaLog.KIND_CODE[kometaLog.accumulateLine(acc, line)]);
+      tail.push(line);
+    }
+    const stats = kometaLog.finalizeStats(acc);
+    res.json({
+      configured: true,
+      name,
+      lines: tail.toArray(),
+      // Parallel to `lines`: one classification code per line, so the browser
+      // colours the log without carrying a second copy of the rules.
+      kinds: kinds.toArray(),
+      stats,
+      totalLines: stats.totalLines,
+      bytes: st.size,
+    });
+  } catch (err) {
+    if (stream) stream.destroy();
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+      return res.json({ configured: false, name, lines: [], kinds: [], stats: null, totalLines: 0, bytes: 0 });
+    }
+    logger.error('app', 'Kometa log read failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to read the log' });
+  }
+});
+
 // Public settings (non-sensitive, for frontend)
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
