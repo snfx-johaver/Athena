@@ -312,6 +312,44 @@ F. 3D SCENE (public/js/scene.js, FoxHead.js)
 - Mobile detection: reduced pixel ratio & geometry LOD
 - Responsive camera
 
+G. KOMETA (authOnly section, template "kometa")
+------------------------------------------------
+Replaces the standalone `kometa-web` container, which ran on NAS port 8008 with
+no authentication of any kind. Two tabs, both behind requireAuth:
+
+  People    Edit the Favourite Actors / Favourite Directors lists. Each list is
+            mirrored into two YAML blocks on save — the favourites go into
+            "<Kind>" include AND into "Top <Kind>" exclude, so the generic Top
+            collection does not duplicate the per-person collections. Losing
+            that mirroring silently produces duplicate Plex collections.
+  Activity  Stat cards (last run status, last activity, errors, warnings,
+            collections touched) plus a tailed log viewer.
+
+Endpoints:
+  GET /api/kometa/people        { configured, actors, directors }
+  PUT /api/kometa/people        Validate -> back up -> write (requires CSRF)
+  GET /api/kometa/logs          Available meta*.log files
+  GET /api/kometa/logs/:name    Server-side tail + stats, computed in one pass
+
+Deliberate omissions vs kometa-web:
+  - No "Run now" button and no /api/status. The original triggered a container
+    restart through the Docker socket, which is root-equivalent on the NAS. That
+    was tolerable on a LAN-only port; it is not tolerable on an internet-facing
+    host. Kometa applies changes on its own scheduled run at 05:00 and the UI
+    says so, so the absent button does not read as a broken one.
+
+Name validation (lib/kometaPeople.js) is an allowlist, not a denylist: letters
+of any script, combining marks, digits, space, . ' ’ and -, first character must
+be a letter or digit, 100 chars per name, 200 entries per list. Invalid names
+are REJECTED with 400 and named back to the user — never silently dropped. The
+original wrote `indent + "- " + name` unescaped, so a name containing a newline
+injected arbitrary YAML.
+
+Config: KOMETA_PEOPLE_FILE, KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR (see .env.example).
+All optional — when the files are absent the API reports configured:false and the
+page renders a calm "not configured on this host" state, so a fresh clone, local
+`npm start` and CI are unaffected.
+
 
 ================================================================================
 SECURITY MEASURES
@@ -633,6 +671,8 @@ snfx-online/
     logger.js                 Structured logging
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
+    kometaPeople.js           Comment-preserving editor for Kometa's People YAML
+    kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
 
   migrate/
@@ -697,6 +737,7 @@ snfx-online/
     trusted-ip.js             Proxy / trusted-IP handling
     client-js-parse.js        Browser JS under public/ actually parses
     static-asset-versioning.js  Changed assets bump their ?v= cache key
+    kometa-people.js          Kometa YAML engine, validation & route hardening
 
   wakeword/
     frost-collect.js          Data collection script

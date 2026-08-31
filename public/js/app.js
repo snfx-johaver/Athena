@@ -357,6 +357,11 @@
   let renderedAuthState = false;
   const renderedCustomIds = new Set();
 
+  // Templates whose body is produced by a loader from an API rather than stored
+  // in content.json. renderSections must not paint their stored (empty) body
+  // over the rendered UI. See the "Fill custom page content" pass below.
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa']);
+
   const socialIcons = {
     linkedin: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>',
     github: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>',
@@ -468,11 +473,14 @@
       if (builtinSections.has(section.id)) return;
       const titleEl = document.getElementById(section.id + '-title');
       const bodyEl = document.getElementById(section.id + '-body');
-      // The command template renders itself from the Frost API. Its stored title and
-      // body are leftover page scaffolding, so they must not paint over the cockpit.
-      const isCommand = section.template === 'command';
-      if (titleEl) titleEl.innerHTML = isCommand ? '' : (section.title || '');
-      if (bodyEl && !isCommand) bodyEl.innerHTML = section.body || '';
+      // These templates render themselves from an API. Their stored title and
+      // body are leftover page scaffolding, and painting the (empty) body here
+      // would wipe the rendered UI out again -- the section would simply look
+      // blank. Anything added to SELF_RENDERING_TEMPLATES must therefore have a
+      // loader of its own; see loadFrostCommand / loadKometa.
+      const selfRendering = SELF_RENDERING_TEMPLATES.has(section.template);
+      if (titleEl) titleEl.innerHTML = selfRendering ? '' : (section.title || '');
+      if (bodyEl && !selfRendering) bodyEl.innerHTML = section.body || '';
     });
 
     // Gallery lightbox
@@ -1033,6 +1041,439 @@
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
+
+  // ---- KOMETA ----
+  // Replaces the `kometa-web` container, which had no authentication at all and
+  // was reachable by anything on the LAN. The section is authOnly and every
+  // endpoint below enforces the session independently.
+  //
+  // There is deliberately NO "run now" control. The original triggered Kometa
+  // through the Docker socket, which is root on the NAS; that is not a control
+  // an internet-facing page gets to have. Kometa picks changes up on its own
+  // scheduled run, and the UI says so in as many words so the absence reads as
+  // a decision rather than a broken button.
+  const KOMETA_RUN_TIME = '05:00';
+  const KOMETA_REFRESH_MS = 30000;
+  const KOMETA_LISTS = [
+    { kind: 'actors', title: 'Favourite Actors' },
+    { kind: 'directors', title: 'Favourite Directors' },
+  ];
+  const KOMETA_LINE_CLASS = { s: 'section', e: 'error', w: 'warning', o: 'ok', i: 'info' };
+
+  const kometaInitial = () => ({
+    loaded: false, tab: 'people', configured: null,
+    actors: [], directors: [], dirty: false, saving: false, notice: null,
+    peoplePath: '', logsPath: '',
+    logs: [], activeLog: '', logData: null, logsConfigured: null,
+    autoRefresh: true, loadingLog: false,
+  });
+  let kometaState = kometaInitial();
+  let kometaTimer = null;
+
+  function kometaFetch(url, options) {
+    return fetch(url, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, options || {}));
+  }
+
+  function kometaNotice() {
+    if (!kometaState.notice) return '';
+    const n = kometaState.notice;
+    return '<p class="kmt-notice is-' + n.kind + '" role="status">' + escapeHtml(n.text) +
+      (n.detail ? '<span class="kmt-notice-detail">' + escapeHtml(n.detail) + '</span>' : '') + '</p>';
+  }
+
+  function kometaSetNotice(kind, text, detail) {
+    kometaState.notice = text ? { kind: kind, text: text, detail: detail || '' } : null;
+  }
+
+  function kometaUnconfigured(what, where) {
+    return '<div class="kmt-empty">' +
+      '<h4>Kometa is not configured on this host</h4>' +
+      '<p>' + escapeHtml(what) + ' is not present here, so there is nothing to show. ' +
+      'This is expected on a local checkout — the files live on the NAS.</p>' +
+      (where ? '<p class="kmt-empty-path"><code>' + escapeHtml(where) + '</code></p>' : '') +
+    '</div>';
+  }
+
+  function kometaListMarkup(list) {
+    const names = kometaState[list.kind];
+    const items = names.map((name, i) =>
+      '<li class="kmt-item" draggable="true" data-kmt-kind="' + list.kind + '" data-kmt-index="' + i + '">' +
+        '<span class="kmt-item-grip" aria-hidden="true">\u2630</span>' +
+        '<span class="kmt-item-name">' + escapeHtml(name) + '</span>' +
+        '<span class="kmt-item-actions">' +
+          '<button type="button" class="kmt-icon" data-kmt-move="up"' + (i === 0 ? ' disabled' : '') +
+            ' aria-label="Move ' + escapeHtml(name) + ' up">\u2191</button>' +
+          '<button type="button" class="kmt-icon" data-kmt-move="down"' + (i === names.length - 1 ? ' disabled' : '') +
+            ' aria-label="Move ' + escapeHtml(name) + ' down">\u2193</button>' +
+          '<button type="button" class="kmt-icon kmt-icon--danger" data-kmt-remove="1"' +
+            ' aria-label="Remove ' + escapeHtml(name) + '">\u00d7</button>' +
+        '</span>' +
+      '</li>').join('');
+
+    return '<section class="kmt-list" data-kmt-list="' + list.kind + '">' +
+      '<header class="kmt-list-head">' +
+        '<h4 class="kmt-list-title">' + escapeHtml(list.title) + '</h4>' +
+        '<span class="kmt-count">' + names.length + '</span>' +
+      '</header>' +
+      (names.length
+        ? '<ul class="kmt-items">' + items + '</ul>'
+        : '<p class="kmt-list-empty">No names yet.</p>') +
+      '<form class="kmt-add" data-kmt-add="' + list.kind + '">' +
+        '<label class="visually-hidden" for="kmt-add-' + list.kind + '">Add to ' + escapeHtml(list.title) + '</label>' +
+        '<input class="kmt-input" id="kmt-add-' + list.kind + '" type="text" autocomplete="off"' +
+          ' maxlength="100" placeholder="Add a name\u2026" />' +
+        '<button class="kmt-btn" type="submit">Add</button>' +
+      '</form>' +
+    '</section>';
+  }
+
+  function kometaRenderPeople() {
+    if (kometaState.configured === false) {
+      return kometaUnconfigured('The Kometa people file', kometaState.peoplePath);
+    }
+    return '<p class="kmt-hint">' +
+        'Saved changes are picked up by Kometa\u2019s next scheduled run at <strong>' + KOMETA_RUN_TIME + '</strong>. ' +
+        'There is no run-now button: triggering Kometa needs Docker socket access, which this site deliberately does not have.' +
+      '</p>' +
+      kometaNotice() +
+      '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
+      '<div class="kmt-actions">' +
+        '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-save="1"' +
+          (kometaState.saving || !kometaState.dirty ? ' disabled' : '') + '>' +
+          (kometaState.saving ? 'Saving\u2026' : 'Save') + '</button>' +
+        '<button class="kmt-btn" type="button" data-kmt-reload="1">Reload from file</button>' +
+        '<span class="kmt-dirty" aria-live="polite">' +
+          (kometaState.dirty ? 'Unsaved changes' : '') + '</span>' +
+      '</div>';
+  }
+
+  function kometaStatCard(value, label, alert) {
+    return '<div class="kmt-stat' + (alert ? ' is-alert' : '') + '">' +
+      '<span class="kmt-stat-num">' + escapeHtml(String(value)) + '</span>' +
+      '<span class="kmt-stat-label">' + escapeHtml(label) + '</span></div>';
+  }
+
+  function kometaRenderActivity() {
+    if (kometaState.logsConfigured === false) {
+      return kometaUnconfigured('The Kometa log directory', kometaState.logsPath);
+    }
+    const data = kometaState.logData;
+    const stats = (data && data.stats) || null;
+    const options = kometaState.logs.map(l =>
+      '<option value="' + escapeHtml(l.name) + '"' + (l.name === kometaState.activeLog ? ' selected' : '') + '>' +
+        escapeHtml(l.name) + ' \u2014 ' + Math.round(l.size / 1024) + ' KB</option>').join('');
+
+    const cards = stats
+      ? kometaStatCard(stats.status, 'Last run', /error/i.test(stats.status)) +
+        kometaStatCard(stats.lastActivity || '\u2014', 'Last activity') +
+        kometaStatCard(stats.errors, 'Errors', stats.errors > 0) +
+        kometaStatCard(stats.warnings, 'Warnings', stats.warnings > 0) +
+        kometaStatCard(stats.collections, 'Collections')
+      : '';
+
+    const lines = data && data.lines && data.lines.length
+      ? data.lines.map((line, i) =>
+          '<div class="kmt-line is-' + (KOMETA_LINE_CLASS[(data.kinds || [])[i]] || 'info') + '">' +
+            escapeHtml(line) + '</div>').join('')
+      : '<div class="kmt-line is-info">' +
+          (kometaState.loadingLog ? 'Loading\u2026' : 'No log lines to show.') + '</div>';
+
+    return '<div class="kmt-stats">' + cards + '</div>' +
+      '<div class="kmt-logbar">' +
+        '<label class="visually-hidden" for="kmt-log-select">Log file</label>' +
+        '<select class="kmt-select" id="kmt-log-select" data-kmt-log-select="1"' +
+          (kometaState.logs.length ? '' : ' disabled') + '>' +
+          (options || '<option>No logs found</option>') + '</select>' +
+        '<button class="kmt-btn" type="button" data-kmt-log-refresh="1">Refresh</button>' +
+        '<label class="kmt-toggle"><input type="checkbox" data-kmt-auto="1"' +
+          (kometaState.autoRefresh ? ' checked' : '') + ' /> Auto-refresh</label>' +
+        (data ? '<span class="kmt-meta">' + escapeHtml(String(data.lines.length)) + ' of ' +
+          escapeHtml(String(data.totalLines)) + ' lines</span>' : '') +
+      '</div>' +
+      '<div class="kmt-log" role="log" aria-label="Kometa log tail" tabindex="0">' + lines + '</div>';
+  }
+
+  function kometaRenderPanel() {
+    return kometaState.tab === 'activity' ? kometaRenderActivity() : kometaRenderPeople();
+  }
+
+  // Re-render only the panel. The tab strip and the host element keep their
+  // identity, so a redraw does not steal focus from the page as a whole.
+  function kometaPaint() {
+    document.querySelectorAll('.custom-body--kometa .kmt-console').forEach(root => {
+      root.querySelectorAll('.kmt-tab').forEach(btn => {
+        const active = btn.dataset.kmtTab === kometaState.tab;
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.classList.toggle('is-active', active);
+      });
+      const panel = root.querySelector('.kmt-panel');
+      if (panel) panel.innerHTML = kometaRenderPanel();
+    });
+  }
+
+  function kometaMove(kind, index, delta) {
+    const list = kometaState[kind];
+    const to = index + delta;
+    if (to < 0 || to >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(to, 0, moved);
+    kometaState.dirty = true;
+    kometaSetNotice(null, '');
+    kometaPaint();
+    // Keep the keyboard on the control the user just pressed, or a repeated
+    // move means tabbing back through the whole list every time.
+    const selector = '.kmt-list[data-kmt-list="' + kind + '"] .kmt-item[data-kmt-index="' + to +
+      '"] [data-kmt-move="' + (delta < 0 ? 'up' : 'down') + '"]';
+    const next = document.querySelector(selector);
+    if (next && !next.disabled) next.focus();
+  }
+
+  async function kometaSave() {
+    if (kometaState.saving) return;
+    kometaState.saving = true;
+    kometaSetNotice(null, '');
+    kometaPaint();
+    try {
+      const res = await kometaFetch('/api/kometa/people', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+        body: JSON.stringify({ actors: kometaState.actors, directors: kometaState.directors }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // The server rejects an invalid name rather than dropping it, so say
+        // exactly which one and why. Silently discarding it would leave the
+        // list on screen disagreeing with the list on disk.
+        const detail = Array.isArray(data.rejected)
+          ? data.rejected.map(r => '"' + r.value + '" (' + r.reason + ')').join(', ')
+          : '';
+        kometaSetNotice('error', data.error || 'Save failed', detail);
+      } else {
+        kometaState.dirty = false;
+        const skipped = (data.skipped || []).length
+          ? ' Blocks not present in the file were left untouched: ' + data.skipped.join(', ') + '.'
+          : '';
+        kometaSetNotice('ok',
+          'Saved. Kometa applies this on its next scheduled run at ' + KOMETA_RUN_TIME + '.' + skipped,
+          data.backup ? 'Backup: ' + data.backup : '');
+      }
+    } catch (e) {
+      kometaSetNotice('error', 'Save failed: the request did not complete.');
+    } finally {
+      kometaState.saving = false;
+      kometaPaint();
+    }
+  }
+
+  async function kometaLoadPeople() {
+    try {
+      const res = await kometaFetch('/api/kometa/people');
+      if (!res.ok) { kometaSetNotice('error', 'Could not load the people lists.'); return; }
+      const data = await res.json();
+      kometaState.configured = data.configured !== false;
+      kometaState.peoplePath = data.path || '';
+      kometaState.actors = Array.isArray(data.actors) ? data.actors : [];
+      kometaState.directors = Array.isArray(data.directors) ? data.directors : [];
+      kometaState.dirty = false;
+    } catch (e) {
+      kometaSetNotice('error', 'Could not load the people lists.');
+    }
+  }
+
+  async function kometaLoadLogList() {
+    try {
+      const res = await kometaFetch('/api/kometa/logs');
+      if (!res.ok) return;
+      const data = await res.json();
+      kometaState.logsConfigured = data.configured !== false;
+      kometaState.logsPath = data.path || '';
+      kometaState.logs = Array.isArray(data.logs) ? data.logs : [];
+      if (!kometaState.activeLog && kometaState.logs.length) {
+        kometaState.activeLog = kometaState.logs[0].name;
+      }
+    } catch (e) { /* leave the previous list in place */ }
+  }
+
+  async function kometaLoadLog() {
+    if (!kometaState.activeLog) return;
+    kometaState.loadingLog = true;
+    try {
+      const res = await kometaFetch('/api/kometa/logs/' + encodeURIComponent(kometaState.activeLog));
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.configured === false) { kometaState.logsConfigured = false; return; }
+      kometaState.logData = data;
+    } catch (e) { /* keep whatever was on screen */ }
+    finally { kometaState.loadingLog = false; }
+  }
+
+  function kometaLogScrollToEnd() {
+    document.querySelectorAll('.custom-body--kometa .kmt-log').forEach(el => {
+      el.scrollTop = el.scrollHeight;
+    });
+  }
+
+  async function kometaShowActivity(scroll) {
+    if (!kometaState.logs.length) await kometaLoadLogList();
+    await kometaLoadLog();
+    kometaPaint();
+    if (scroll) kometaLogScrollToEnd();
+  }
+
+  // Polling stops whenever it would be pointless: another tab is selected, the
+  // browser tab is in the background, or the section is hidden. The old
+  // dashboard polled unconditionally every 15s.
+  function kometaTick() {
+    if (kometaState.tab !== 'activity') return;
+    if (document.visibilityState !== 'visible') return;
+    if (!kometaState.autoRefresh) return;
+    const host = document.querySelector('.custom-body--kometa');
+    if (!host || (host.closest('.section') || host).classList.contains('hidden')) return;
+    kometaShowActivity(true);
+  }
+
+  function kometaWire(container) {
+    container.addEventListener('click', (e) => {
+      const tab = e.target.closest('.kmt-tab');
+      if (tab) {
+        kometaState.tab = tab.dataset.kmtTab;
+        kometaPaint();
+        if (kometaState.tab === 'activity') kometaShowActivity(true);
+        return;
+      }
+      const move = e.target.closest('[data-kmt-move]');
+      if (move) {
+        const item = move.closest('.kmt-item');
+        kometaMove(item.dataset.kmtKind, Number(item.dataset.kmtIndex), move.dataset.kmtMove === 'up' ? -1 : 1);
+        return;
+      }
+      const remove = e.target.closest('[data-kmt-remove]');
+      if (remove) {
+        const item = remove.closest('.kmt-item');
+        kometaState[item.dataset.kmtKind].splice(Number(item.dataset.kmtIndex), 1);
+        kometaState.dirty = true;
+        kometaSetNotice(null, '');
+        kometaPaint();
+        return;
+      }
+      if (e.target.closest('[data-kmt-save]')) { kometaSave(); return; }
+      if (e.target.closest('[data-kmt-reload]')) {
+        kometaLoadPeople().then(() => {
+          kometaSetNotice('ok', 'Reloaded from the file on disk.');
+          kometaPaint();
+        });
+        return;
+      }
+      if (e.target.closest('[data-kmt-log-refresh]')) { kometaShowActivity(true); }
+    });
+
+    container.addEventListener('submit', (e) => {
+      const form = e.target.closest('[data-kmt-add]');
+      if (!form) return;
+      e.preventDefault();
+      const input = form.querySelector('.kmt-input');
+      const value = input.value.trim();
+      if (!value) return;
+      kometaState[form.dataset.kmtAdd].push(value);
+      kometaState.dirty = true;
+      kometaSetNotice(null, '');
+      kometaPaint();
+      // Put the caret back in the field that was just used so a run of
+      // additions does not need the mouse.
+      const again = container.querySelector('[data-kmt-add="' + form.dataset.kmtAdd + '"] .kmt-input');
+      if (again) again.focus();
+    });
+
+    container.addEventListener('change', (e) => {
+      if (e.target.matches('[data-kmt-log-select]')) {
+        kometaState.activeLog = e.target.value;
+        kometaState.logData = null;
+        kometaShowActivity(true);
+        return;
+      }
+      if (e.target.matches('[data-kmt-auto]')) kometaState.autoRefresh = e.target.checked;
+    });
+
+    // Drag-to-reorder is an enhancement layered on top of the move buttons,
+    // which remain the accessible path: pointer users get dragging, keyboard
+    // and screen-reader users get \u2191/\u2193 with focus carried along.
+    let dragFrom = null;
+    container.addEventListener('dragstart', (e) => {
+      const item = e.target.closest('.kmt-item');
+      if (!item) return;
+      dragFrom = { kind: item.dataset.kmtKind, index: Number(item.dataset.kmtIndex) };
+      item.classList.add('is-dragging');
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
+    container.addEventListener('dragover', (e) => {
+      const item = e.target.closest('.kmt-item');
+      if (!item || !dragFrom || item.dataset.kmtKind !== dragFrom.kind) return;
+      e.preventDefault();
+    });
+    container.addEventListener('drop', (e) => {
+      const item = e.target.closest('.kmt-item');
+      if (!item || !dragFrom || item.dataset.kmtKind !== dragFrom.kind) return;
+      e.preventDefault();
+      const to = Number(item.dataset.kmtIndex);
+      if (to !== dragFrom.index) {
+        const list = kometaState[dragFrom.kind];
+        const [moved] = list.splice(dragFrom.index, 1);
+        list.splice(to, 0, moved);
+        kometaState.dirty = true;
+        kometaSetNotice(null, '');
+        kometaPaint();
+      }
+      dragFrom = null;
+    });
+    container.addEventListener('dragend', () => {
+      dragFrom = null;
+      container.querySelectorAll('.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+    });
+  }
+
+  async function loadKometa(force) {
+    const hosts = document.querySelectorAll('.custom-body--kometa');
+    if (!hosts.length) return;
+    if (kometaState.loaded && !force) return;
+    kometaState.loaded = true;
+
+    hosts.forEach(host => {
+      host.innerHTML =
+        '<div class="kmt-console">' +
+          '<div class="kmt-tabstrip" role="tablist">' +
+            '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="people">People</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
+          '</div>' +
+          '<div class="kmt-panel" role="tabpanel"></div>' +
+        '</div>';
+      // The host element survives a re-render, so binding must happen once or a
+      // forced reload would stack a second set of handlers on it and every
+      // click would fire twice.
+      if (!host.dataset.kmtWired) {
+        kometaWire(host);
+        host.dataset.kmtWired = '1';
+      }
+    });
+
+    await kometaLoadPeople();
+    kometaPaint();
+    // The log list is cheap and tells the Activity tab what to offer before it
+    // is ever opened; the log body itself is only fetched on demand.
+    kometaLoadLogList().then(kometaPaint);
+
+    if (kometaTimer) clearInterval(kometaTimer);
+    kometaTimer = setInterval(kometaTick, KOMETA_REFRESH_MS);
+  }
+  window.loadKometa = loadKometa;
+
+  // On logout the section may survive in the DOM, so drop the rendered lists and
+  // log lines and stop polling — both are private.
+  function resetKometa() {
+    if (kometaTimer) { clearInterval(kometaTimer); kometaTimer = null; }
+    kometaState = kometaInitial();
+    document.querySelectorAll('.custom-body--kometa').forEach(h => { h.innerHTML = ''; });
+  }
+  window.resetKometa = resetKometa;
 
   // ---- GALLERY LIGHTBOX ----
   function initGalleryLightbox() {
@@ -2189,9 +2630,12 @@
           loadInfraLinks();
           if (typeof window.initSocialSection === 'function') window.initSocialSection();
           if (typeof window.loadFrostCommand === 'function') window.loadFrostCommand();
-        } else if (typeof window.resetFrostCommand === 'function') {
-          // Drop the cockpit's contents so private board bodies do not linger.
-          window.resetFrostCommand();
+          if (typeof window.loadKometa === 'function') window.loadKometa();
+        } else {
+          // Drop private content so board bodies and the Kometa lists do not
+          // linger in the DOM after logout.
+          if (typeof window.resetFrostCommand === 'function') window.resetFrostCommand();
+          if (typeof window.resetKometa === 'function') window.resetKometa();
         }
       };
       if (authed !== renderedAuthState) {
