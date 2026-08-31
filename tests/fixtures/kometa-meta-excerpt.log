@@ -1,0 +1,36 @@
+[2026-08-31 11:26:45,323] [kometa.py:462]             [INFO]     |====================================================================================================|
+[2026-08-31 11:26:45,323] [kometa.py:463]             [INFO]     |                                                                                                    |
+[2026-08-31 11:26:45,323] [kometa.py:464]             [INFO]     |                   __  ___  ______    ___  ___   _______  __________    ___                         |
+[2026-08-31 11:26:45,323] [kometa.py:465]             [INFO]     |                  |  |/  / /  __  \  |   \/   | |   ____||          |  /   \                        |
+[2026-08-31 11:26:45,323] [kometa.py:466]             [INFO]     |                  |  '  / |  |  |  | |  \  /  | |  |__   `---|  |---` /  ^  \                       |
+[2026-08-31 11:26:45,323] [kometa.py:467]             [INFO]     |                  |    <  |  |  |  | |  |\/|  | |   __|      |  |    /  /_\  \                      |
+[2026-08-31 11:26:45,323] [kometa.py:468]             [INFO]     |                  |  .  \ |  `--`  | |  |  |  | |  |____     |  |   /  _____  \                     |
+[2026-08-31 11:26:45,323] [kometa.py:469]             [INFO]     |                  |__|\__\ \______/  |__|  |__| |_______|    |__|  /__/     \__\                    |
+[2026-08-31 11:26:45,323] [kometa.py:470]             [INFO]     |                                                                                                    |
+[2026-08-31 11:26:45,331] [kometa.py:485]             [INFO]     |     Version: 2.4.8 (Docker: master)                                                                |
+[2026-08-31 11:26:45,347] [kometa.py:488]             [INFO]     |     Platform: Linux-6.18.38-Unraid-x86_64-with-glibc2.41                                           |
+[2026-08-31 11:26:45,347] [kometa.py:489]             [INFO]     |     Total Memory: 62 GB                                                                            |
+[2026-08-31 11:26:45,347] [kometa.py:490]             [INFO]     |     Available Memory: 43 GB                                                                        |
+[2026-08-31 11:26:45,347] [kometa.py:491]             [INFO]     |     Process Priority: normal                                                                       |
+[2026-08-31 11:26:45,347] [kometa.py:554]             [DEBUG]    |====================================================================================================|
+[2026-08-31 11:26:45,894] [overlays.py:507]           [WARNING]  | Plex Error: No Items found in Plex                                                                 |
+[2026-08-31 11:26:45,894] [overlays.py:524]           [WARNING]  | No Items found for Overlay File (0) 1080p-HDR                                                      |
+[2026-08-31 11:26:45,924] [overlays.py:524]           [WARNING]  | No Items found for Overlay File (0) 1080p-IMAX                                                     |
+[2026-08-31 11:26:45,944] [overlays.py:507]           [WARNING]  | Plex Error: No Items found in Plex                                                                 |
+[2026-08-31 11:26:45,733] [overlays.py:531]           [ERROR]    | Plex Error: resolution: No matches found with regex pattern (?i)480[pi]|SD                         |
+[2026-08-31 11:28:13,920] [overlays.py:235]           [ERROR]    |   Overlay Error: No poster found                                                                   |
+[2026-08-31 11:26:45,485] [meta.py:78]                [INFO]     |           Loading Collection File File: config/workit/MovieDefaultCollection-AudioNL.yml           |
+[2026-08-31 11:26:45,563] [meta.py:78]                [INFO]     |           Loading Overlay File 0 File: config/workit/MovieCustomOverlays-Resolution.yml            |
+[2026-08-31 11:26:45,584] [meta.py:78]                [INFO]     |            Loading Overlay File 1 File: config/workit/MovieCustomOverlays-Subtitle.yml             |
+[2026-08-31 11:26:45,585] [meta.py:78]                [INFO]     |             Loading Overlay File 2 File: config/workit/MovieCustomOverlays-AudioNL.yml             |
+[2026-08-31 11:26:45,642] [meta.py:78]                [INFO]     |           Loading Overlay File 0 File: config/workit/MovieCustomOverlays-Resolution.yml            |
+[2026-08-31 11:26:45,662] [meta.py:78]                [INFO]     |            Loading Overlay File 1 File: config/workit/MovieCustomOverlays-Subtitle.yml             |
+[2026-08-31 11:26:45,664] [meta.py:78]                [INFO]     |             Loading Overlay File 2 File: config/workit/MovieCustomOverlays-AudioNL.yml             |
+[2026-08-31 11:26:45,348] [kometa.py:605]             [INFO]     |                                       Starting Libraries Run                                       |
+[2026-08-31 11:28:50,526] [kometa.py:870]             [INFO]     |                                       Finished Libraries Run                                       |
+[2026-08-31 11:28:50,526] [kometa.py:859]             [INFO]     |                                                                                                    |
+[2026-08-31 11:28:50,526] [kometa.py:870]             [INFO]     |====================================================================================================|
+[2026-08-31 11:28:50,526] [kometa.py:870]             [INFO]     |                                       Finished Libraries Run                                       |
+[2026-08-31 11:28:50,527] [kometa.py:870]             [INFO]     |                                           Version: 2.4.8                                           |
+[2026-08-31 11:28:50,527] [kometa.py:870]             [INFO]     |      Start Time: 11:26:45 2026-08-31     Finished: 11:28:50 2026-08-31     Run Time: 0:02:05       |
+[2026-08-31 11:28:50,527] [kometa.py:870]             [INFO]     |====================================================================================================|
