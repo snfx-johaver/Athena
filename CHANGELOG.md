@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.10.0](https://github.com/snfx-johaver/snfx-online/compare/v4.9.1...v4.10.0) (2026-08-31)
+
+
+### Added
+
+* **kometa:** add authenticated Kometa page replacing kometa-web ([7a8d4c1](https://github.com/snfx-johaver/snfx-online/commit/7a8d4c11569000825a7e1a209188cafafc1e9cc3))
+
 ## [4.9.1](https://github.com/snfx-johaver/snfx-online/compare/v4.9.0...v4.9.1) (2026-08-29)
 
 ## [4.9.0](https://github.com/snfx-johaver/snfx-online/compare/v4.8.4...v4.9.0) (2026-08-29)
