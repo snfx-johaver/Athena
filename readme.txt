@@ -738,6 +738,8 @@ snfx-online/
     client-js-parse.js        Browser JS under public/ actually parses
     static-asset-versioning.js  Changed assets bump their ?v= cache key
     kometa-people.js          Kometa YAML engine, validation & route hardening
+    kometa-log.js             Kometa log stats, against real NAS log excerpts
+    fixtures/                 Byte-identical excerpts of real Kometa output
 
   wakeword/
     frost-collect.js          Data collection script

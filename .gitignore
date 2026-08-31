@@ -36,6 +36,11 @@ Deployment/
 # Logs
 *.log
 logs/
+# ...except the checked-in Kometa log fixtures. These are byte-for-byte excerpts of
+# real NAS output and are the only evidence tests/kometa-log.js has that its parsing
+# rules match reality. Without this negation `*.log` silently drops them from the
+# commit and CI fails on a missing fixture.
+!tests/fixtures/*.log
 
 # OS files
 .DS_Store

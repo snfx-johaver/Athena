@@ -934,6 +934,10 @@
       title: '<p>Command</p>',
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
+    kometa: {
+      title: '<p>Kometa</p>',
+      body: '<p>This section renders itself from the Kometa API — this body is not displayed.</p>',
+    },
   };
 
   let currentCustomPages = {};  // content.customPages
@@ -1166,8 +1170,11 @@
       const template = card.dataset.template;
       const builtinId = card.dataset.builtinId; // e.g. 'blog', 'tubeqr', 'infra', 'social'
       const builtinTemplates = new Set(['blog', 'tubeqr', 'infra', 'social']);
-      // The Command cockpit is private-first — it must never default to public.
-      const authOnlyTemplates = new Set([...builtinTemplates, 'command']);
+      // The Command cockpit and the Kometa page are private-first — neither may
+      // ever default to public. Kometa exposes a Plex library editor and a run
+      // log, so a section created here without authOnly would be served to
+      // anonymous visitors by publicContentView() until someone noticed.
+      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa']);
 
       let id, name;
       if (builtinId) {

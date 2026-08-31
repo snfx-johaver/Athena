@@ -43,7 +43,6 @@ const fs = require('fs');
 const path = require('path');
 
 const people = require('../lib/kometaPeople');
-const log = require('../lib/kometaLog');
 
 const {
   MAX_NAME_LENGTH,
@@ -375,105 +374,6 @@ same(getList(splitLines(written.text), 'Favourite Actors', 'include'), clean.nam
   'a validated list writes exactly its own entries, one line each');
 
 // ---------------------------------------------------------------------------
-// Layer 5 -- log filename allowlist.
-// ---------------------------------------------------------------------------
-
-eq(log.isValidLogName('meta.log'), true, 'meta.log is served');
-eq(log.isValidLogName('meta-1.log'), true, 'a rotated meta-1.log is served');
-eq(log.isValidLogName('meta-9.log'), true, 'a rotated meta-9.log is served');
-
-// --- SECURITY: an allowlist on the INPUT, not a prefix check on the output of
-// path.join. Everything below must be refused before a path is ever built. ---
-for (const bad of [
-  '../server.js', '../../etc/passwd', 'meta.log/../../server.js', './meta.log',
-  '/etc/passwd', 'C:\\Windows\\win.ini', '\\\\server\\share\\meta.log',
-  'meta.log\u0000.png', 'meta.log ', ' meta.log', 'META.LOG', 'meta.LOG',
-  'meta.log.bak', 'metaxlog', 'meta-.log', 'meta-a.log', 'other.log', '',
-  'meta.log\n', 'meta%2e%2e.log', '..%2fmeta.log', 'meta-1.log.gz',
-]) {
-  eq(log.isValidLogName(bad), false, `a log name is refused: ${JSON.stringify(bad)}`);
-}
-eq(log.isValidLogName(null), false, 'a null log name is refused');
-eq(log.isValidLogName(undefined), false, 'an undefined log name is refused');
-eq(log.isValidLogName(['meta.log']), false, 'an array log name is refused -- Express gives arrays for repeated params');
-
-eq(log.clampTail(50), 50, 'a small tail request is honoured');
-eq(log.clampTail(1e9), log.MAX_TAIL_LINES, 'an enormous tail request is clamped to the cap');
-eq(log.clampTail(0), log.DEFAULT_TAIL_LINES, 'a zero tail falls back to the default');
-eq(log.clampTail(-5), log.DEFAULT_TAIL_LINES, 'a negative tail falls back to the default');
-eq(log.clampTail('abc'), log.DEFAULT_TAIL_LINES, 'a non-numeric tail falls back to the default');
-
-// ---------------------------------------------------------------------------
-// Layer 6 -- log classification and the one-pass statistics.
-// ---------------------------------------------------------------------------
-
-eq(log.classifyLine('[2024-05-01 05:00:01] |  ERROR   | Could not connect'), 'error',
-  'the ERROR level column classifies as an error');
-eq(log.classifyLine('[2024-05-01 05:00:01] | CRITICAL | Plex unreachable'), 'error',
-  'the CRITICAL level column classifies as an error');
-eq(log.classifyLine('[2024-05-01 05:00:01] | WARNING  | No items found'), 'warning',
-  'the WARNING level column classifies as a warning');
-eq(log.classifyLine('[2024-05-01 05:00:02] |  INFO    | Connection Successful'), 'ok',
-  'a table row reporting success classifies as ok');
-eq(log.classifyLine('|==================================================|'), 'section',
-  'a banner rule classifies as a section');
-eq(log.classifyLine('  File "kometa.py", line 22, in error_handler'), 'info',
-  'a traceback line containing "error" but no table column is NOT an error');
-eq(log.classifyLine('Errors are handled downstream'), 'info',
-  'prose containing "error" without a table column is not an error');
-eq(log.classifyLine('[2024-05-01 05:00:01] |  INFO    | Loading config'), 'info',
-  'an ordinary info row is info');
-
-const LOG_FIXTURE = [
-  '|==================================================|',
-  '|      Kometa Daily Run                            |',
-  '|==================================================|',
-  '[2024-05-01 05:00:00] |  INFO    | Starting Daily Run',
-  '[2024-05-01 05:00:01] |  INFO    | Running Favourite Actors Collection',
-  '[2024-05-01 05:00:02] |  WARNING | No items found for Steve Buscemi',
-  '[2024-05-01 05:00:03] |  ERROR   | TMDb lookup failed',
-  '[2024-05-01 05:00:04] | CRITICAL | Plex timed out',
-  '[2024-05-01 05:00:05] |  INFO    | Finished Favourite Actors Collection',
-  '[2024-05-01 05:00:06] |  INFO    | Running Top Actors Collection',
-  '[2024-05-01 05:00:07] |  INFO    | Finished Daily Run',
-  '[2024-05-01 05:00:08] |  INFO    | Total Run Time 8 seconds',
-].filter(Boolean);
-
-const analyzed = log.analyze(LOG_FIXTURE);
-eq(analyzed.stats.errors, 2, 'both the ERROR and the CRITICAL row are counted as errors');
-eq(analyzed.stats.warnings, 1, 'the WARNING row is counted');
-eq(analyzed.stats.status, 'Finished (errors)',
-  'a run that finished WITH errors reports the third state, not plain Finished');
-eq(analyzed.stats.lastActivity, '2024-05-01 05:00:08',
-  'last activity is the final timestamp in the file');
-eq(analyzed.stats.totalLines, LOG_FIXTURE.length, 'every line is counted, not just the tail');
-ok(analyzed.stats.collections >= 2,
-  'the collections Kometa named are counted', `got ${analyzed.stats.collections}`);
-eq(analyzed.lines.length, LOG_FIXTURE.length, 'a short log is returned whole');
-eq(analyzed.kinds.length, analyzed.lines.length,
-  'the kinds array is exactly parallel to the lines array');
-eq(analyzed.kinds[analyzed.lines.indexOf('[2024-05-01 05:00:03] |  ERROR   | TMDb lookup failed')], 'e',
-  'the kind code lines up with the line it describes');
-
-const clean_run = log.analyze(LOG_FIXTURE.filter((l) => !/ERROR|CRITICAL/.test(l)));
-eq(clean_run.stats.status, 'Finished', 'a run with no errors reports plain Finished');
-eq(log.analyze(['[2024-05-01 05:00:00] |  INFO    | Starting Daily Run']).stats.status, 'Running',
-  'a started-but-unfinished run reports Running');
-eq(log.analyze([]).stats.status, 'Unknown', 'an empty log reports Unknown rather than a false Finished');
-same(log.analyze([]).lines, [], 'an empty log yields an empty tail');
-
-// The tail is the reason this module exists: the old dashboard shipped the
-// whole 1.1 MB file every 15 seconds.
-const BIG = Array.from({ length: 5000 }, (_, i) => `[2024-05-01 05:00:00] |  INFO    | line ${i}`);
-const tailed = log.analyze(BIG, 100);
-eq(tailed.lines.length, 100, 'only the requested tail is returned');
-eq(tailed.lines[99], BIG[4999], 'the tail ends at the END of the file');
-eq(tailed.lines[0], BIG[4900], 'the tail starts exactly `tail` lines from the end');
-eq(tailed.stats.totalLines, 5000, 'the statistics still cover the whole file, not just the tail');
-eq(log.analyze(BIG, 1e9).lines.length, Math.min(5000, log.MAX_TAIL_LINES),
-  'an enormous tail request cannot force the whole file into memory');
-
-// ---------------------------------------------------------------------------
 // Layer 7 -- route hardening, asserted against server.js itself.
 // ---------------------------------------------------------------------------
 
@@ -534,6 +434,71 @@ for (const key of ['KOMETA_PEOPLE_FILE', 'KOMETA_LOGS_DIR', 'KOMETA_BACKUP_DIR']
   ok(fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8').includes(key),
     `${key} is documented in .env.example`);
 }
+
+// ---------------------------------------------------------------------------
+// Layer 8 -- the admin template picker.
+//
+// The first version of this feature shipped every server route, the client
+// module, the CSS and 185 assertions, and was still unusable: the section it
+// renders can only be created from the admin UI's template picker, the picker
+// is a static list of cards in public/admin/index.html, and no admin file was
+// touched at all. The page could not be added. Nothing failed, because nothing
+// looked.
+//
+// A template is only reachable if THREE things line up, so all three are
+// asserted. The authOnly default is the one that matters most: a Kometa section
+// created without it is served to anonymous visitors by publicContentView(),
+// and it exposes a Plex library editor.
+// ---------------------------------------------------------------------------
+
+const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
+const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public/js/admin.js'), 'utf8');
+
+ok(/data-template="kometa"/.test(ADMIN_HTML),
+  'the picker offers a Kometa card',
+  'without a card the section cannot be created and the feature is unreachable');
+
+const KOMETA_CARD = /<div class="template-card" data-template="kometa"([^>]*)>/.exec(ADMIN_HTML);
+ok(KOMETA_CARD, 'the Kometa card is a .template-card, which is what the click handler matches');
+ok(KOMETA_CARD && !/data-builtin-id/.test(KOMETA_CARD[1]),
+  'the Kometa card carries no data-builtin-id, matching Command',
+  'data-builtin-id would make it a fixed-id singleton and suppress its editor block');
+
+// Deliberate: Command has no data-builtin-id either. Assert the precedent so
+// this stays a matched pair rather than a coincidence.
+const COMMAND_CARD = /<div class="template-card" data-template="command"([^>]*)>/.exec(ADMIN_HTML);
+ok(COMMAND_CARD && !/data-builtin-id/.test(COMMAND_CARD[1]),
+  'Command carries no data-builtin-id either -- Kometa follows it, not the builtins');
+
+const AUTH_ONLY = /const authOnlyTemplates = new Set\(\[([^\]]*)\]\)/.exec(ADMIN_JS);
+ok(AUTH_ONLY, 'admin.js declares the authOnly template set');
+ok(AUTH_ONLY && /'kometa'/.test(AUTH_ONLY[1]),
+  'a new Kometa section defaults to authOnly',
+  'SECURITY: without this the Plex people editor is created as a public section');
+ok(AUTH_ONLY && /'command'/.test(AUTH_ONLY[1]),
+  'Command is still in the authOnly set, so the addition did not displace it');
+
+ok(/\bkometa:\s*\{/.test(ADMIN_JS),
+  'admin.js has templateDefaults for kometa',
+  'without an entry it silently falls back to templateDefaults.text');
+
+// The client must exempt kometa from having its stored body painted over the
+// rendered UI, exactly as it does for command.
+const APP_JS = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const SELF_RENDERING = /SELF_RENDERING_TEMPLATES\s*=\s*new Set\(\[([^\]]*)\]\)/.exec(APP_JS);
+ok(SELF_RENDERING, 'app.js declares the self-rendering template set');
+ok(SELF_RENDERING && /'kometa'/.test(SELF_RENDERING[1]),
+  'kometa is self-rendering, so its stored body is not painted over the UI');
+ok(SELF_RENDERING && /'command'/.test(SELF_RENDERING[1]),
+  'command is still self-rendering');
+
+// --- The asset-versioning guard is bidirectional in spirit: changing admin.js
+// without bumping its ?v= leaves every admin browser on the cached copy, which
+// for this change means the picker card exists but clicking it creates a
+// PUBLIC section. Assert the reference exists at all, so a future edit that
+// drops it is caught here as well as by the guard. ---
+ok(/\/js\/admin\.js\?v=\d+/.test(ADMIN_HTML),
+  'admin.js is referenced with a ?v= so the picker change can actually reach a browser');
 
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);

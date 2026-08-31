@@ -1,0 +1,39 @@
+[2026-08-31 05:00:33,809] [kometa.py:462]             [INFO]     |====================================================================================================|
+[2026-08-31 05:00:33,809] [kometa.py:463]             [INFO]     |                                                                                                    |
+[2026-08-31 05:00:33,809] [kometa.py:464]             [INFO]     |                   __  ___  ______    ___  ___   _______  __________    ___                         |
+[2026-08-31 05:00:33,809] [kometa.py:465]             [INFO]     |                  |  |/  / /  __  \  |   \/   | |   ____||          |  /   \                        |
+[2026-08-31 05:00:33,809] [kometa.py:466]             [INFO]     |                  |  '  / |  |  |  | |  \  /  | |  |__   `---|  |---` /  ^  \                       |
+[2026-08-31 05:00:33,809] [kometa.py:467]             [INFO]     |                  |    <  |  |  |  | |  |\/|  | |   __|      |  |    /  /_\  \                      |
+[2026-08-31 05:00:33,809] [kometa.py:468]             [INFO]     |                  |  .  \ |  `--`  | |  |  |  | |  |____     |  |   /  _____  \                     |
+[2026-08-31 05:00:33,809] [kometa.py:469]             [INFO]     |                  |__|\__\ \______/  |__|  |__| |_______|    |__|  /__/     \__\                    |
+[2026-08-31 05:00:33,809] [kometa.py:470]             [INFO]     |                                                                                                    |
+[2026-08-31 05:00:33,824] [kometa.py:485]             [INFO]     |     Version: 2.4.8 (Docker: master)                                                                |
+[2026-08-31 05:00:33,847] [kometa.py:488]             [INFO]     |     Platform: Linux-6.18.38-Unraid-x86_64-with-glibc2.41                                           |
+[2026-08-31 05:00:33,847] [kometa.py:489]             [INFO]     |     Total Memory: 62 GB                                                                            |
+[2026-08-31 05:00:34,078] [util.py:567]               [WARNING]  | This file not scheduled to run                                                                     |
+[2026-08-31 05:00:34,078] [util.py:567]               [WARNING]  | This file not scheduled to run                                                                     |
+[2026-08-31 05:00:34,079] [util.py:567]               [WARNING]  | This file not scheduled to run                                                                     |
+[2026-08-31 05:00:56,929] [overlays.py:531]           [ERROR]    | Plex Error: No Items found in Plex                                                                 |
+[2026-08-31 05:00:57,885] [overlays.py:464]           [ERROR]    | Overlays Attempted on Once Upon a Time in the West: Overlay File (0) 1080p                         |
+[2026-08-31 05:00:58,134] [overlays.py:531]           [ERROR]    | Plex Error: resolution: No matches found with regex pattern (?i)480[pi]|SD                         |
+[2026-08-31 05:00:42,505] [kometa.py:1163]            [INFO]     |                           Running MovieCustom-Separators Collection File                           |
+[2026-08-31 05:00:42,508] [kometa.py:1271]            [INFO]     |========================== Running Audio Language Collections Collection ===========================|
+[2026-08-31 05:00:42,534] [kometa.py:1449]            [INFO]     |                           Finished Audio Language Collections Collection                           |
+[2026-08-31 05:00:42,537] [kometa.py:1271]            [INFO]     |============================ Running Resolution Collections Collection =============================|
+[2026-08-31 05:00:42,557] [kometa.py:1449]            [INFO]     |                             Finished Resolution Collections Collection                             |
+[2026-08-31 05:00:42,560] [kometa.py:1271]            [INFO]     |============================== Running Special Collections Collection ==============================|
+[2026-08-31 05:00:42,580] [kometa.py:1449]            [INFO]     |                              Finished Special Collections Collection                               |
+[2026-08-31 05:00:42,583] [kometa.py:1271]            [INFO]     |============================= Running Franchise Collections Collection =============================|
+[2026-08-31 05:00:42,618] [kometa.py:1449]            [INFO]     |                             Finished Franchise Collections Collection                              |
+[2026-08-31 05:00:42,621] [kometa.py:1271]            [INFO]     |========================== Running Favourite Actor Collections Collection ==========================|
+[2026-08-31 05:00:34,100] [meta.py:78]                [INFO]     |                             Loading Collection File Default: universe                              |
+[2026-08-31 05:00:34,122] [meta.py:78]                [INFO]     |                             Loading Collection File Default: franchise                             |
+[2026-08-31 05:00:41,185] [meta.py:78]                [INFO]     |               Loading Collection File File: config/workit/MovieCustom-Separators.yml               |
+[2026-08-31 05:00:41,189] [meta.py:78]                [INFO]     |           Loading Collection File File: config/workit/MovieDefaultCollection-People.yml            |
+[2026-08-31 05:00:41,863] [meta.py:78]                [INFO]     |               Loading Collection File File: config/workit/MovieCustom-Separators.yml               |
+[2026-08-31 05:00:33,848] [kometa.py:605]             [INFO]     |                                         Starting 05:00 Run                                         |
+[2026-08-31 05:02:29,576] [kometa.py:870]             [INFO]     |                                         Finished 05:00 Run                                         |
+[2026-08-31 05:02:29,576] [kometa.py:870]             [INFO]     |                                         Finished 05:00 Run                                         |
+[2026-08-31 05:02:29,576] [kometa.py:870]             [INFO]     |                                           Version: 2.4.8                                           |
+[2026-08-31 05:02:29,576] [kometa.py:870]             [INFO]     |      Start Time: 05:00:33 2026-08-31     Finished: 05:02:29 2026-08-31     Run Time: 0:01:55       |
+[2026-08-31 05:02:29,576] [kometa.py:870]             [INFO]     |====================================================================================================|
