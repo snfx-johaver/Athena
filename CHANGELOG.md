@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.10.1](https://github.com/snfx-johaver/snfx-online/compare/v4.10.0...v4.10.1) (2026-08-31)
+
+
+### Fixed
+
+* **kometa:** correct log parsing against real output and add admin template card ([#26](https://github.com/snfx-johaver/snfx-online/issues/26)) ([219a02f](https://github.com/snfx-johaver/snfx-online/commit/219a02f61c3a856df25cb7ea70ad8a0c21e03e79)), closes [#25](https://github.com/snfx-johaver/snfx-online/issues/25) [#25](https://github.com/snfx-johaver/snfx-online/issues/25)
+
 ## [4.10.0](https://github.com/snfx-johaver/snfx-online/compare/v4.9.1...v4.10.0) (2026-08-31)
 
 
