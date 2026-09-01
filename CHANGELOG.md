@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.12.2](https://github.com/snfx-johaver/snfx-online/compare/v4.12.1...v4.12.2) (2026-09-01)
+
+
+### Fixed
+
+* **social:** reject bypassable OAuth state and surface provider errors ([#34](https://github.com/snfx-johaver/snfx-online/issues/34)) ([17fa2d0](https://github.com/snfx-johaver/snfx-online/commit/17fa2d07357892d94645138e24ff2693247b3928))
+
 ## [4.12.1](https://github.com/snfx-johaver/snfx-online/compare/v4.12.0...v4.12.1) (2026-09-01)
 
 
