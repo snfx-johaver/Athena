@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.14.1](https://github.com/snfx-johaver/snfx-online/compare/v4.14.0...v4.14.1) (2026-09-01)
+
+
+### Fixed
+
+* **content:** align infra fallback markup with its stored heading ([#37](https://github.com/snfx-johaver/snfx-online/issues/37)) ([3092c39](https://github.com/snfx-johaver/snfx-online/commit/3092c39462bfbee24df9871b86a40ed05273e3d8))
+
 ## [4.14.0](https://github.com/snfx-johaver/snfx-online/compare/v4.13.0...v4.14.0) (2026-09-01)
 
 
