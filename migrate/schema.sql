@@ -167,15 +167,30 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_order
   ON frost_boards(agent_key, pinned DESC, sort_order ASC, published_at DESC);
 
 -- Council seed. Order mirrors the local cockpit tab strip.
+--
+-- ON CONFLICT (key) DO NOTHING means this list only ever INSERTS keys the
+-- database does not have yet. Editing an existing row here — its name, tagline,
+-- colour or sort_order — has NO effect on any database that already has that
+-- key. It changes what a FRESH deploy is born with, nothing else. Post-ship
+-- changes to a live row are therefore applied by hand, and this seed is then
+-- updated to match so a rebuild reproduces the same state.
+-- It is deliberately not DO UPDATE: a redeploy must never silently stomp
+-- hand-tuned tab ordering.
 INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order) VALUES
   ('nexus',    'NEXUS',    'Daily executive operations',              '#6c63ff', '/images/frost/nexus-tab.png',    1),
   ('hub',      'HUB',      'Team leadership and MSX business context','#00d4aa', '/images/frost/hub-tab.png',      2),
   ('atlas',    'ATLAS',    'Strategic thinking',                      '#4a9eff', '/images/frost/atlas-tab.png',    3),
   ('sentinel', 'SENTINEL', 'Systems, secrets and boundaries',         '#ff4757', '/images/frost/sentinel-tab.png', 4),
   ('forge',    'FORGE',    'Design, creation and innovation',         '#ff9f43', '/images/frost/forge-tab.png',    5),
-  ('keeper',   'KEEPER',   'Memory and knowledge — Second Brain',     '#a55eea', '/images/frost/keeper-tab.png',   6),
-  ('curator',  'CURATOR',  'Home, media and entertainment',           '#ff6b9d', '/images/frost/curator-tab.png',  7),
-  ('grid',     'GRID',     'Infrastructure and home lab',             '#26de81', '/images/frost/grid-tab.png',     8),
-  ('hearth',   'HEARTH',   'Family and personal life',                '#fd79a8', '/images/frost/hearth-tab.png',   9)
+  -- The memory-curator role runs as two agents in two trust domains: the work
+  -- side on Scout and the home side on OpenClaw. The work side KEEPS the
+  -- original 'keeper' key and is only renamed for display, so boards already
+  -- published under agent_key 'keeper' stay where they are and Scout's
+  -- publisher needs no change. 'keeper-life' is the new home-side key.
+  ('keeper',      'KEEPER WORK', 'Memory and knowledge - work side (Scout)',    '#a55eea', '/images/frost/keeper-tab.png', 6),
+  ('keeper-life', 'KEEPER LIFE', 'Memory and knowledge - home side (OpenClaw)', '#a55eea', '/images/frost/keeper-tab.png', 7),
+  ('curator',  'CURATOR',  'Home, media and entertainment',           '#ff6b9d', '/images/frost/curator-tab.png',  8),
+  ('grid',     'GRID',     'Infrastructure and home lab',             '#26de81', '/images/frost/grid-tab.png',     9),
+  ('hearth',   'HEARTH',   'Family and personal life',                '#fd79a8', '/images/frost/hearth-tab.png',  10)
 ON CONFLICT (key) DO NOTHING;
 -- <<< FROST COMMAND CENTER END
