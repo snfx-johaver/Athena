@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.18.6](https://github.com/snfx-johaver/snfx-online/compare/v4.18.5...v4.18.6) (2026-09-01)
+
+
+### Fixed
+
+* **admin:** save social credentials before starting the OAuth flow ([#47](https://github.com/snfx-johaver/snfx-online/issues/47)) ([db9003e](https://github.com/snfx-johaver/snfx-online/commit/db9003edeb3c9d98642a3200f009fe52ce9df5a3))
+
 ## [4.18.5](https://github.com/snfx-johaver/snfx-online/compare/v4.18.4...v4.18.5) (2026-09-01)
 
 
