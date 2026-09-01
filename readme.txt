@@ -732,6 +732,7 @@ snfx-online/
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     postOrder.js              Blog post read order & move-one-step arithmetic
+    featureDefaults.js        Public feature defaults: one source for read & write
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
 
   migrate/
@@ -822,6 +823,7 @@ snfx-online/
     git-hooks-install.js      Hooks really install, and pre-commit really blocks .env
     dockerfile-prepare-script.js  prepare's script is copied into the deps stage
     dead-asset-removal.js     Unreachable files stay deleted; loaded means used
+    settings-defaults-drop.js Settings keys are never discarded silently
     social-link-saves-first.js  Link saves credentials before redirecting
     social-oauth-callback.js  Callback state handling, scoped per provider
     vad-default.js            Voice-activity model has a stated default

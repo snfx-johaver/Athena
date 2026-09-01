@@ -24,6 +24,7 @@ const sessionGuard = require('./lib/sessionGuard');
 const postOrder = require('./lib/postOrder');
 const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
+const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const {
   resolveFrostEnabled,
@@ -1128,7 +1129,7 @@ app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
 // Public settings (non-sensitive, for frontend)
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
-  const defaults = settings.defaults || { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: true, musicLoggedIn: false };
+  const defaults = resolveDefaults(settings.defaults);
   res.json({
     gaId: publicGaId(settings),
     ...getPublicMicrosoftAuthSettings(settings),
@@ -1436,6 +1437,14 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
     'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture'];
   const normalizedResult = normalizeSettingsStore(current);
   const updated = { ...normalizedResult.settings };
+  // Keys the caller sent that this route refuses to persist. The allowlist is a
+  // security boundary and stays, but silently discarding a field while
+  // answering {success: true} is how a setting can appear to save and be gone
+  // on reload. Report them instead.
+  const TRANSPORT_KEYS = ['_csrf', 'csrfToken'];
+  const ignoredKeys = Object.keys(req.body).filter(
+    (k) => !ALLOWED_SETTINGS_KEYS.includes(k) && !TRANSPORT_KEYS.includes(k)
+  );
   for (const key of ALLOWED_SETTINGS_KEYS) {
     if (key in req.body) updated[key] = req.body[key];
   }
@@ -1476,19 +1485,9 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   }
   // Sanitize defaults
   if ('defaults' in req.body && typeof req.body.defaults === 'object') {
-    const musicVal = String(req.body.defaults.music || 'off').slice(0, 100);
-    updated.defaults = {
-      jellyfish: !!req.body.defaults.jellyfish,
-      bubbles: !!req.body.defaults.bubbles,
-      snowflakes: !!req.body.defaults.snowflakes,
-      theme: ['light', 'dark', 'auto'].includes(req.body.defaults.theme) ? req.body.defaults.theme : 'dark',
-      music: musicVal,
-      // Whether background music plays for logged-in users. Defaults to off, so
-      // an absent key must read as false rather than inheriting the previous
-      // value. This object REPLACES settings.defaults wholesale -- a key that is
-      // not named here is dropped silently on every save.
-      musicLoggedIn: !!req.body.defaults.musicLoggedIn,
-    };
+    const sanitized = sanitizeDefaults(req.body.defaults);
+    updated.defaults = sanitized.value;
+    ignoredKeys.push(...sanitized.ignored.map((k) => `defaults.${k}`));
   }
   // Sanitize modelTexture — must be a filename only
   if ('modelTexture' in req.body) {
@@ -1497,7 +1496,10 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   writeJSON('settings.json', updated);
   dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
   console.log(`[ADMIN] Settings updated by ${req.session.username}`);
-  res.json({ success: true });
+  if (ignoredKeys.length) {
+    console.warn(`[ADMIN] Settings keys ignored (not persisted): ${ignoredKeys.join(', ')}`);
+  }
+  res.json({ success: true, ignored: ignoredKeys });
 });
 
 app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
