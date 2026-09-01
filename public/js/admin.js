@@ -1597,7 +1597,7 @@
           <span class="page-template-badge">${escapeHtml(template)}</span>
         </div>
       </div>
-      <div id="ce-custom-toolbar-${id}" class="section-toolbar"></div>
+      ${fields.title || fields.body ? `<div id="ce-custom-toolbar-${id}" class="section-toolbar"></div>` : ''}
       <div class="form-group">
         <label>Section Label <small>(shown as nav label and as the kicker above the section)</small></label>
         <input type="text" class="input custom-page-label" value="${escapeHtml(label)}" data-page-id="${escapeHtml(id)}" />
@@ -1641,7 +1641,9 @@
     }
 
     // tubeqr, command and kometa show neither field, so there is nothing to
-    // build a toolbar around. createSectionEditors reads editorConfigs[0]
+    // build a toolbar around -- the toolbar div is not emitted for them either,
+    // since `.section-toolbar` is a bordered bar and an empty one just looks
+    // like a rendering fault. createSectionEditors reads editorConfigs[0]
     // unconditionally and would throw on the empty array, taking the rest of
     // the content panel's render down with it.
     const sectionEditors = editorConfigs.length ? createSectionEditors('#ce-custom-toolbar-' + id, editorConfigs) : [];
