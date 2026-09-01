@@ -1113,7 +1113,12 @@
     return '<section class="kmt-list" data-kmt-list="' + list.kind + '">' +
       '<header class="kmt-list-head">' +
         '<h4 class="kmt-list-title">' + escapeHtml(list.title) + '</h4>' +
-        '<span class="kmt-count">' + names.length + '</span>' +
+        '<span class="kmt-list-tools">' +
+          '<span class="kmt-count">' + names.length + '</span>' +
+          '<button type="button" class="kmt-icon kmt-sort" data-kmt-sort="' + list.kind + '"' +
+            (names.length < 2 ? ' disabled' : '') +
+            ' aria-label="Sort ' + escapeHtml(list.kind) + ' A to Z">A\u2013Z</button>' +
+        '</span>' +
       '</header>' +
       (names.length
         ? '<ul class="kmt-items">' + items + '</ul>'
@@ -1226,6 +1231,48 @@
       '"] [data-kmt-move="' + (delta < 0 ? 'up' : 'down') + '"]';
     const next = document.querySelector(selector);
     if (next && !next.disabled) next.focus();
+  }
+
+  // Sorting compares the FULL display name. Sorting by surname was considered
+  // and deliberately rejected rather than overlooked: it means guessing where
+  // the surname begins, and the guess is wrong often enough to be worse than
+  // no sort at all -- "Michael J. Fox" carries a middle initial, "Robert De
+  // Niro" has a two-word surname, and a mononym like "Cher" has none. The ask
+  // was "sort by alphabet", so this sorts on exactly what the row displays.
+  //
+  // sensitivity: 'base' folds both case and accents, so "emile" and "Emile"
+  // tie and "Émile" lands next to them instead of after "Z". That is not
+  // hypothetical here -- the server-side name allowlist explicitly permits
+  // accented letters, so accented names are expected input.
+  function kometaCompareNames(a, b) {
+    return String(a).trim().localeCompare(String(b).trim(), undefined, { sensitivity: 'base' });
+  }
+
+  function kometaSameOrder(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  // Client-side only, exactly like the move buttons: the new order lives in
+  // kometaState until Save writes it. There is no auto-save.
+  function kometaSort(kind) {
+    const list = kometaState[kind];
+    if (!Array.isArray(list) || list.length < 2) return;
+    const before = list.slice();
+    list.sort(kometaCompareNames);
+    // An already-sorted list has to stay clean. Marking it dirty would arm
+    // Save over a change that does not exist and invite a rewrite of a live
+    // file that says nothing new.
+    if (kometaSameOrder(before, list)) return;
+    kometaState.dirty = true;
+    kometaSetNotice(null, '');
+    kometaPaint();
+    // The repaint destroys the button that was just pressed, so put the
+    // keyboard back on it -- same reasoning as kometaMove.
+    const again = document.querySelector(
+      '.kmt-list[data-kmt-list="' + kind + '"] [data-kmt-sort]');
+    if (again && !again.disabled) again.focus();
   }
 
   async function kometaSave() {
@@ -1356,6 +1403,8 @@
         kometaPaint();
         return;
       }
+      const sort = e.target.closest('[data-kmt-sort]');
+      if (sort) { kometaSort(sort.dataset.kmtSort); return; }
       if (e.target.closest('[data-kmt-save]')) { kometaSave(); return; }
       if (e.target.closest('[data-kmt-reload]')) {
         kometaLoadPeople().then(() => {
