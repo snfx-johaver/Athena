@@ -57,23 +57,27 @@ const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), '
 // ---------------------------------------------------------------------------
 console.log('\n  the defaults sanitiser (server.js)');
 
-// Lifted from `const musicVal = ...` through the `};` that closes the literal,
-// both at four spaces inside the PUT handler.
-const SANITISER_SRC = (/^ {4}const musicVal = [^]*?^ {4}\};$/m.exec(SERVER_JS) || [null])[0];
+// The sanitiser used to be an inline object literal in the settings PUT handler.
+// It now lives in lib/featureDefaults.js so that the read and write paths share
+// one declaration; the assertions below are unchanged, only their source moved.
+const SANITISER_SRC = require('../lib/featureDefaults');
 
-// Anti-vacuous: without this, a failed lift would leave every assertion below
-// exercising an empty string and the suite would report success while the
-// sanitiser went unchecked.
-ok(typeof SANITISER_SRC === 'string' && SANITISER_SRC.includes('updated.defaults'),
-  'the defaults sanitiser was lifted out of server.js',
-  'the literal was reindented, renamed or removed -- assertions below would be vacuous');
+// Anti-vacuous: without this, a failed require would leave every assertion below
+// exercising undefined and the suite would report success while the sanitiser
+// went unchecked.
+ok(SANITISER_SRC && typeof SANITISER_SRC.sanitizeDefaults === 'function',
+  'the defaults sanitiser was loaded from lib/featureDefaults',
+  'the module was renamed or stopped exporting sanitizeDefaults -- assertions below would be vacuous');
 
-// Runs the shipped literal against a request body and returns what it produced.
+// The server must actually call it, or this suite would be testing a module the
+// running code has quietly stopped using.
+ok(/sanitizeDefaults\s*\(/.test(SERVER_JS) && /require\(['"]\.\/lib\/featureDefaults['"]\)/.test(SERVER_JS),
+  'server.js routes its settings writes through that sanitiser',
+  'the module is exercised here but no longer wired into the PUT handler');
+
+// Runs the shipped sanitiser against a request body and returns what it produced.
 function sanitise(bodyDefaults) {
-  const sandbox = { req: { body: { defaults: bodyDefaults } }, updated: {} };
-  vm.createContext(sandbox);
-  vm.runInContext(SANITISER_SRC, sandbox);
-  return sandbox.updated.defaults;
+  return SANITISER_SRC.sanitizeDefaults(bodyDefaults).value;
 }
 
 if (SANITISER_SRC) {
@@ -119,15 +123,25 @@ if (SANITISER_SRC) {
     `expected boolean, got ${typeof (stringy && stringy.musicLoggedIn)}`);
 }
 
-// The public endpoint's fallback literal is a separate copy of the same shape;
-// a key present in the sanitiser but missing here reads as undefined for every
-// visitor until an admin saves settings once.
-const FALLBACK_SRC = (/const defaults = settings\.defaults \|\| \{[^}]*\}/.exec(SERVER_JS) || [null])[0];
-ok(typeof FALLBACK_SRC === 'string' && FALLBACK_SRC.length > 20,
-  'the /api/settings/public fallback literal was located');
-ok(FALLBACK_SRC && /musicLoggedIn\s*:\s*false/.test(FALLBACK_SRC),
+// The public endpoint used to carry a *second* copy of this shape as an inline
+// fallback, and a key present in the sanitiser but missing there read as
+// undefined for every visitor until an admin saved settings once. That is the
+// bug this file was written for. Both paths now resolve through one declaration,
+// so the assertion is no longer "the two copies agree" but "there is one copy".
+const { resolveDefaults, FEATURE_DEFAULTS } = SANITISER_SRC;
+ok(typeof resolveDefaults === 'function' && FEATURE_DEFAULTS && typeof FEATURE_DEFAULTS === 'object',
+  'the public-settings fallback resolves through the shared declaration');
+ok(!/settings\.defaults\s*\|\|\s*\{/.test(SERVER_JS),
+  'no inline fallback literal survives in server.js',
+  'a second copy of the defaults shape is back -- it will drift out of step again');
+ok(resolveDefaults({}).musicLoggedIn === false,
   'the public-settings fallback defaults musicLoggedIn to false',
   'a fresh install would serve undefined instead of the documented default');
+// The original symptom, asserted directly: stored settings saved before a key
+// existed must not hide that key from the response.
+ok(resolveDefaults({ theme: 'dark' }).musicLoggedIn === false,
+  'musicLoggedIn is still served when stored settings predate it',
+  'stored defaults replaced the declaration wholesale -- the new key vanishes');
 
 // ---------------------------------------------------------------------------
 // B. The login decision -- the repeated-event trap
