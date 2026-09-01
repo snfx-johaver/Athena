@@ -205,10 +205,11 @@ function findDivergent(index) {
 // and now carry ?v=1. The other eight were never reachable from any page at
 // all -- public/js/FoxHead.js (removed from scene.js), public/js/theme.js (a
 // shim that nothing loads) and the six public/ui/animations/*.js ES modules,
-// which are a parallel implementation of the shipped public/ui/animations.js
-// IIFE and are imported by nothing. Those are excluded by REACHABILITY rather
-// than by an allowlist entry, so no policy exception was needed and this list
-// stayed empty.
+// which were a parallel implementation of the shipped public/ui/animations.js
+// IIFE and were imported by nothing. Those were excluded by REACHABILITY
+// rather than by an allowlist entry, so no policy exception was needed and
+// this list stayed empty. All eight were deleted outright in a later change,
+// once a live browser confirmed none of them was ever requested.
 //
 // Keep this list empty. Adding an entry re-opens a permanent staleness hole.
 const UNVERSIONED_ALLOWLIST = [];
@@ -227,10 +228,11 @@ function findUnversionedAssets(assets, index, allowlist) {
 // set is the set of assets a browser can actually REACH.
 //
 // Reachability starts at the HTML pages and follows references transitively,
-// because an ES module graph has depth: public/ui/animations/bubbles.js is
-// imported by animationManager.js, which nothing imports, so bubbles.js is
-// reachable only from an unreachable root and no browser ever requests it.
-// "Is it mentioned somewhere" would get that wrong.
+// because an ES module graph has depth: public/ui/animations/bubbles.js was
+// imported by animationManager.js, which nothing imported, so bubbles.js was
+// reachable only from an unreachable root and no browser ever requested it.
+// "Is it mentioned somewhere" would get that wrong. (Those files have since
+// been deleted; the transitive walk is what proved they were safe to delete.)
 //
 // The JS extractor is deliberately GENEROUS -- any quoted string that looks
 // like an asset path counts, which also catches loads that are not imports at

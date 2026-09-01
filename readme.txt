@@ -338,7 +338,7 @@ E. BLOG SYSTEM
 - LinkedIn URL validation for cross-posting
 - Public listing on homepage
 
-F. 3D SCENE (public/js/scene.js, FoxHead.js)
+F. 3D SCENE (public/js/scene.js)
 ---------------------------------------------
 - Three.js WebGL renderer with post-processing
 - Custom shaders: ChromaticAberration, UnrealBloom
@@ -758,7 +758,6 @@ snfx-online/
       app.js                  Public site logic
       admin.js                Admin panel logic
       scene.js                Three.js 3D scene
-      FoxHead.js              Fox model controller
       frost/
         config.js             AI config loader
         Frost.js              Frost UI controller
@@ -822,6 +821,7 @@ snfx-online/
     section-title-fallback.js  An empty title reads as deliberate, not as a failed save
     git-hooks-install.js      Hooks really install, and pre-commit really blocks .env
     dockerfile-prepare-script.js  prepare's script is copied into the deps stage
+    dead-asset-removal.js     Unreachable files stay deleted; loaded means used
     social-link-saves-first.js  Link saves credentials before redirecting
     social-oauth-callback.js  Callback state handling, scoped per provider
     vad-default.js            Voice-activity model has a stated default

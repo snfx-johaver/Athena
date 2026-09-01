@@ -140,18 +140,27 @@ const files = fs.existsSync(PUBLIC) ? walk(PUBLIC) : [];
 const rel = files.map(f => path.relative(ROOT, f).split(path.sep).join('/'));
 
 // Anti-vacuous: a walker that matched nothing would make every parse
-// assertion below trivially true.
-ok(rel.length >= 15,
+// assertion below trivially true. The floor was 15 until eight unreachable
+// files were deleted (public/js/FoxHead.js, public/js/theme.js and the six
+// public/ui/animations/*.js modules), which legitimately took the count to 14.
+// It is lowered rather than removed, but note the floor is the COARSE guard
+// here - a walker that failed to descend would find 0 files, since no .js sits
+// directly in public/. The sentinels below are what actually prove depth.
+ok(rel.length >= 12,
   `the walker found a meaningful number of files (${rel.length})`,
   'too few files matched -- the walker is probably not descending into public/');
 
 // Sentinels drawn from four different subtrees, so a walker that silently
-// drops whole branches cannot pass.
+// drops whole branches cannot pass. public/ui/animations/helix.js used to be
+// the deep sentinel; it was deleted as unreachable, so public/apps/tubeqr/
+// tubeqr.js takes its place at the same depth in a different subtree, and
+// public/ui/audio.js keeps public/ui/ itself covered.
 for (const sentinel of [
   'public/js/app.js',
   'public/js/frost/Frost.js',
   'public/js/frost/VoiceController.js',
-  'public/ui/animations/helix.js',
+  'public/apps/tubeqr/tubeqr.js',
+  'public/ui/audio.js',
 ]) {
   ok(rel.includes(sentinel), `walked deeply enough to see ${sentinel}`,
     'this file exists in the repo but the walker never reached it');
