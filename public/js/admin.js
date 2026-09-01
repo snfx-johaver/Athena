@@ -2187,8 +2187,15 @@
       loadPosts();
       loadDashboard();
     } else {
-      statusEl.textContent = '✕ Failed to save';
+      // Surface the server's reason. A generic "Failed to save" for a refused
+      // cover would leave the author guessing, which is barely better than the
+      // silent blanking this replaced.
+      let reason = '';
+      try { reason = ((await res.json()) || {}).error || ''; } catch {}
+      statusEl.textContent = reason ? '✕ ' + reason : '✕ Failed to save';
       statusEl.className = 'status-msg error';
+      setTimeout(() => { statusEl.textContent = ''; }, 6000);
+      return;
     }
     setTimeout(() => { statusEl.textContent = ''; }, 3000);
   });
