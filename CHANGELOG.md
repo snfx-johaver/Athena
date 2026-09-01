@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.19.0](https://github.com/snfx-johaver/snfx-online/compare/v4.18.7...v4.19.0) (2026-09-01)
+
+
+### Added
+
+* **cache:** version every reachable asset and turn strict mode on ([#49](https://github.com/snfx-johaver/snfx-online/issues/49)) ([8d59328](https://github.com/snfx-johaver/snfx-online/commit/8d5932800c0e7fe753bba92008c0567815b9b093))
+
 ## [4.18.7](https://github.com/snfx-johaver/snfx-online/compare/v4.18.6...v4.18.7) (2026-09-01)
 
 ## [4.18.6](https://github.com/snfx-johaver/snfx-online/compare/v4.18.5...v4.18.6) (2026-09-01)
