@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.11.4](https://github.com/snfx-johaver/snfx-online/compare/v4.11.3...v4.11.4) (2026-09-01)
+
+
+### Fixed
+
+* **compose:** take the bind address and Kometa host paths from .env ([#31](https://github.com/snfx-johaver/snfx-online/issues/31)) ([ab3827e](https://github.com/snfx-johaver/snfx-online/commit/ab3827edab1a5c49ce821481465b558c06f3649e))
+
 ## [4.11.3](https://github.com/snfx-johaver/snfx-online/compare/v4.11.2...v4.11.3) (2026-09-01)
 
 
