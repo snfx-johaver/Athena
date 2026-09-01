@@ -145,7 +145,13 @@ if (fs.existsSync(COMPOSE_PATH)) {
   eq(Object.prototype.hasOwnProperty.call(services, 'redis'), true, 'the redis service is found');
   eq(Object.prototype.hasOwnProperty.call(services, 'snfx-online'), true, 'the app service is found');
   eq(services['snfx-online'].keys.has('ports'), true, 'the parser does detect a ports: block (app publishes one)');
-  eq(services['snfx-online'].body.includes('- "9900:3000"'), true, 'the app is still published on 9900:3000');
+  // 9900 -> 3000 still, but the host interface now comes from BIND_ADDR rather
+  // than being omitted. An omitted address binds 0.0.0.0, which is the same
+  // hazard this file guards on the redis service; tests/compose-bind-address.js
+  // owns that argument in full. This control assertion only needs to keep
+  // proving the parser can see the app's published port.
+  eq(services['snfx-online'].body.some((l) => /^- "\$\{BIND_ADDR:-[^}]+\}:9900:3000"$/.test(l)), true,
+    'the app is still published on 9900:3000, with its host address from BIND_ADDR');
 
   // The actual regression guard.
   eq(services.redis.keys.has('ports'), false, 'the redis service declares no ports: block');
