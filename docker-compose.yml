@@ -8,17 +8,29 @@
 # failure was silent. Keeping both files beside the source they build removes
 # that ambiguity rather than papering over it with a warning.
 #
-# RESIDUAL CAVEAT. The image is now correct from either location, but the
-# runtime paths below are not deployment-neutral:
+# RESIDUAL CAVEAT. The image is now correct from either location, and the
+# database endpoint is now deployment-neutral, but one runtime path still is not:
 #
 #   ./data:/app/data   mounts the checkout's own data/, not live NAS state.
 #   env_file: .env     reads the checkout's own .env. That file is gitignored,
 #                      so in a fresh clone it does not exist and compose stops
-#                      with an error before starting anything.
+#                      with an error before starting anything. That is the
+#                      desired fail-safe: no .env, no accidental connection.
+#
+# The PG_* endpoint used to be hardcoded in environment: below. Because
+# environment: overrides env_file:, editing a checkout's own .env did nothing --
+# every checkout connected to the live production database no matter what its
+# .env said. Those four lines are gone, so the endpoint now comes from .env and
+# a checkout can be pointed at a different database by editing its own .env.
+# NODE_ENV and the REDIS_* pair stay here on purpose: `redis` is a compose
+# service alias, so it is network topology that is correct in every deployment,
+# not an environment-specific endpoint. Topology belongs in this file; endpoints
+# belong in .env. tests/compose-db-endpoint.js fails the build if a database
+# endpoint reappears here.
 #
 # So a local `up --build` builds the right image but runs it against local data.
 # In a clone it fails loudly on the missing .env; in a working checkout it comes
-# up against whatever that checkout happens to hold. Deploy to the application
+# up against whatever that checkout's .env points at. Deploy to the application
 # root and run it there.
 # ============================================================================
 services:
@@ -43,10 +55,6 @@ services:
       - NODE_ENV=production
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      - PG_HOST=192.168.1.5
-      - PG_PORT=9999
-      - PG_DATABASE=snfx
-      - PG_USER=homeadmin
 
     depends_on:
       redis:
