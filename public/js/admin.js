@@ -799,8 +799,18 @@
     return editors;
   }
 
+  // Filled from /api/content (authenticated only). Maps a section id to the
+  // heading index.html shows when the stored title is empty -- see
+  // lib/sectionTitleFallbacks.js. Module-scoped rather than threaded through
+  // createCustomPageEditor's four parameters and its two call sites, and it is
+  // always set before any editor renders because loadContent awaits the fetch
+  // first. Defaults to {} so an older server, or a failed parse, degrades to
+  // today's behaviour: no hint, rather than a hint that says nothing.
+  let sectionTitleFallbacks = {};
+
   async function loadContent() {
     const content = await (await fetch('/api/content')).json();
+    sectionTitleFallbacks = content.titleFallbacks || {};
     const hero = content.hero || {};
     const sections = content.sections || [
       { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about', title: '', body: '' },
@@ -1519,6 +1529,28 @@
     return leftHTML + '<hr>' + rightHTML;
   }
 
+  // The hint that makes an empty Title box readable as a deliberate state.
+  //
+  // Worded to be true in BOTH states rather than only appearing once the box is
+  // already empty: by then the author has cleared it, seen the old heading
+  // survive on the page, and drawn the obvious wrong conclusion. Saying it up
+  // front is what prevents the confusion instead of explaining it afterwards.
+  //
+  // Returns '' for shop and contact. Their headings have no literal text behind
+  // them, so clearing really does blank them and there is nothing to warn about
+  // -- an unconditional hint there would be actively false.
+  function titleFallbackHint(id) {
+    // Object.hasOwn, not a bare lookup: `id` comes from stored content, and
+    // `sectionTitleFallbacks['toString']` would otherwise resolve to a function
+    // off the prototype. The typeof check below already refuses it, but the two
+    // together say why rather than catching it by accident.
+    if (!Object.hasOwn(sectionTitleFallbacks, id)) return '';
+    const fallback = sectionTitleFallbacks[id];
+    if (typeof fallback !== 'string' || !fallback.trim()) return '';
+    return `<small class="form-hint">Leave this empty and the page keeps its built-in heading, `
+      + `&ldquo;${escapeHtml(fallback)}&rdquo;. Clearing it does not blank the heading.</small>`;
+  }
+
   function createCustomPageEditor(id, label, template, data) {
     const container = document.getElementById('custom-page-editors');
     const block = document.createElement('div');
@@ -1606,6 +1638,7 @@
       <div class="form-group">
         <label>Title</label>
         <div id="ce-custom-title-${id}" class="editor-title"></div>
+        ${titleFallbackHint(id)}
       </div>` : ''}
       ${bodyHTML}
     `;

@@ -22,6 +22,7 @@ const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
 const postOrder = require('./lib/postOrder');
+const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const {
@@ -677,7 +678,18 @@ app.get('/api/content', (req, res) => {
   // Never let a shared cache hand an authenticated document to an anonymous visitor.
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
-  res.json({ ...(authed ? content : publicContentView(content)), authenticated: authed });
+  // titleFallbacks tells the editor which headings survive an empty stored
+  // title, so it can say so instead of leaving the author to guess whether the
+  // save worked. Kept as a TOP-LEVEL key, deliberately not merged into each
+  // section: the admin PUTs the document back, and a field sitting inside a
+  // section object is a field that can be written to content.json. Up here the
+  // sanitiser rebuilds `sections` without it and it cannot round-trip.
+  //
+  // Authenticated only -- not secret (it is literally in the served HTML), but
+  // the anonymous payload has one job, and growing it for a field only the
+  // editor reads is how public response shapes drift.
+  const extra = authed ? { titleFallbacks: getSectionTitleFallbacks() } : {};
+  res.json({ ...(authed ? content : publicContentView(content)), ...extra, authenticated: authed });
 });
 
 // ---- FROST COMMAND CENTER API ----

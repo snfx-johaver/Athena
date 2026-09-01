@@ -732,6 +732,7 @@ snfx-online/
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     postOrder.js              Blog post read order & move-one-step arithmetic
+    sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
 
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
@@ -815,6 +816,7 @@ snfx-online/
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely
     section-heading-binding.js  Headings stay bound to their sections
+    section-title-fallback.js  An empty title reads as deliberate, not as a failed save
     social-link-saves-first.js  Link saves credentials before redirecting
     social-oauth-callback.js  Callback state handling, scoped per provider
     vad-default.js            Voice-activity model has a stated default
