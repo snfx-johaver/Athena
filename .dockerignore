@@ -99,7 +99,8 @@ Deployment/
 # '"/THIRD_PARTY_NOTICES.md": not found'.
 !THIRD_PARTY_NOTICES.md
 wakeword/
-scripts/
+# scripts/ is NOT ignored: package.json's `prepare` runs during npm ci and
+# requires scripts/install-git-hooks.js to be present in the deps stage.
 tests/
 bin/
 .env
