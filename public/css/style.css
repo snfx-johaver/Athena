@@ -14,10 +14,12 @@
   --card-bg: rgba(15, 15, 25, 0.8);
   --glow: 0 0 40px rgba(108, 99, 255, 0.3);
   /* Arctic fox. Rotates the emoji's orange fur to blue; matches the favicon's
-     SVG feColorMatrix exactly. Deliberately NOT in tokens.css, which ships
-     without a cache-buster while this file has one — a stale tokens.css would
-     leave this undefined, invalidate the filter, and silently restore the
-     orange fox. Token and uses must ship together. */
+     SVG feColorMatrix exactly. Kept here rather than in tokens.css so the token
+     and its uses ship in one file and cannot skew. The original reason was
+     stronger — tokens.css shipped with no cache-buster at all, so a stale copy
+     would leave this undefined, invalidate the filter and silently restore the
+     orange fox. tokens.css now carries ?v=, so that hazard is gone and moving
+     this is a safe refactor rather than a forbidden one. */
   --fox-hue: 220deg;
 }
 [data-theme="light"] {

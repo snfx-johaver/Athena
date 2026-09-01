@@ -304,10 +304,11 @@ html {
 :root {
   --bg: transparent;
   --card-bg: rgba(18, 18, 28, 0.85);
-  /* Arctic fox. See the matching token in style.css: it lives here rather than
-     in tokens.css because tokens.css ships without a cache-buster while this
-     file has one, and a stale tokens.css would leave this undefined and
-     silently restore the orange fox. */
+  /* Arctic fox. See the matching token in style.css. It lives here rather than
+     in tokens.css so the token and its uses ship together; the original reason
+     was that tokens.css shipped with no cache-buster, so a stale copy would
+     leave this undefined and silently restore the orange fox. tokens.css now
+     carries ?v=, so that constraint no longer applies. */
   --fox-hue: 220deg;
 }
 
