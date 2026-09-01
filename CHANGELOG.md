@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.21.3](https://github.com/snfx-johaver/snfx-online/compare/v4.21.2...v4.21.3) (2026-09-01)
+
+
+### Maintenance
+
+* **public:** delete eight unreachable assets and stop shipping unused animation code ([#54](https://github.com/snfx-johaver/snfx-online/issues/54)) ([6e35982](https://github.com/snfx-johaver/snfx-online/commit/6e35982d544d1975f6043496786f2abe2d5455e0))
+
 ## [4.21.2](https://github.com/snfx-johaver/snfx-online/compare/v4.21.1...v4.21.2) (2026-09-01)
 
 
