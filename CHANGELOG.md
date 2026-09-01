@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.16.0](https://github.com/snfx-johaver/snfx-online/compare/v4.15.0...v4.16.0) (2026-09-01)
+
+
+### Added
+
+* **compose:** show the snfx favicon on the Unraid Docker page ([#39](https://github.com/snfx-johaver/snfx-online/issues/39)) ([73f3e14](https://github.com/snfx-johaver/snfx-online/commit/73f3e14e2364a8fffadaaf858eb05c6e8a5b6205))
+
 ## [4.15.0](https://github.com/snfx-johaver/snfx-online/compare/v4.14.1...v4.15.0) (2026-09-01)
 
 
