@@ -292,7 +292,10 @@ async function initData() {
     const existingPosts = await dal.posts.list();
     if (existingPosts.length === 0) {
       await dal.posts.create({
-        id: '1',
+        // No explicit id: blog_posts.id is a uuid, and '1' is not one, so this
+        // INSERT always threw `invalid input syntax for type uuid` and the seed
+        // never landed -- silently, because the catch below only warns.
+        // dal.posts.create() falls back to crypto.randomUUID() when id is absent.
         title: 'The Future of AI in Enterprise',
         excerpt: 'How AI is reshaping the way enterprises think about strategy and innovation.',
         content: '<p>Artificial intelligence is no longer a future promise — it is here, transforming how enterprises operate at every level...</p>',
