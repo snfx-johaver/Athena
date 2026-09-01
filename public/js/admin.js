@@ -3216,48 +3216,89 @@
     });
   }
 
-  // Link LinkedIn Account (triggers OAuth flow)
-  if (document.getElementById('db-li-link-btn')) {
-    document.getElementById('db-li-link-btn').addEventListener('click', async () => {
-      const statusEl = document.getElementById('db-li-link-status');
-      try {
-        const res = await fetch('/social/api/oauth/linkedin', { headers: headers() });
-        const data = await res.json();
-        if (data.url) {
-          statusEl.textContent = 'Redirecting to LinkedIn...';
-          statusEl.className = 'status-msg success';
-          window.location.href = data.url;
-        } else {
-          statusEl.textContent = '✕ ' + (data.error || 'No OAuth URL — save credentials first');
-          statusEl.className = 'status-msg error';
-        }
-      } catch (e) {
-        statusEl.textContent = '✕ ' + e.message;
+  // A Link button that sits directly beneath a credentials form and then ignores
+  // what is typed there is a trap: the browser shows the new client id, the
+  // server redirects using the previously saved one, and the error comes back
+  // from the PROVIDER pointing at nothing the author can see on screen. That
+  // cost most of a day once. So Link saves this provider's credentials first,
+  // then starts the flow.
+  //
+  // Only this provider's section is sent. PUT /social/api/admin/settings merges
+  // per section and skips sections the body omits, so Postgres and Redis are
+  // untouched -- important, because those fields may be half-edited, and saving
+  // them as a side effect of clicking "Link" would be its own silent damage.
+  // A masked secret is discarded server-side, so re-sending the mask is a no-op
+  // rather than a way to overwrite the real secret with bullets.
+  async function linkSocialAccount(provider, opts) {
+    const statusEl = document.getElementById(opts.statusId);
+    const creds = {
+      clientId: (document.getElementById(opts.clientIdId) || {}).value || '',
+      clientSecret: (document.getElementById(opts.clientSecretId) || {}).value || '',
+      redirectUri: (document.getElementById(opts.redirectUriId) || {}).value || '',
+    };
+
+    // Refuse before saving anything if the form is obviously incomplete. The
+    // provider's own error for this is generic and arrives after a redirect.
+    if (!creds.clientId || !creds.clientSecret) {
+      statusEl.textContent = '✕ Enter the Client ID and Client Secret first';
+      statusEl.className = 'status-msg error';
+      return;
+    }
+
+    try {
+      statusEl.textContent = 'Saving credentials...';
+      statusEl.className = 'status-msg';
+      const saved = await fetch('/social/api/admin/settings', {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify({ [provider]: creds }),
+      });
+      if (!saved.ok) {
+        let reason = '';
+        try { reason = ((await saved.json()) || {}).error || ''; } catch {}
+        statusEl.textContent = '✕ Could not save credentials' + (reason ? ': ' + reason : '');
+        statusEl.className = 'status-msg error';
+        return;
+      }
+
+      const res = await fetch('/social/api/oauth/' + provider, { headers: headers() });
+      const data = await res.json();
+      if (data.url) {
+        statusEl.textContent = 'Redirecting to ' + opts.label + '...';
+        statusEl.className = 'status-msg success';
+        window.location.href = data.url;
+      } else {
+        statusEl.textContent = '✕ ' + (data.error || 'No OAuth URL — check the credentials above');
         statusEl.className = 'status-msg error';
       }
-    });
+    } catch (e) {
+      statusEl.textContent = '✕ ' + e.message;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  // Link LinkedIn Account (triggers OAuth flow)
+  if (document.getElementById('db-li-link-btn')) {
+    document.getElementById('db-li-link-btn').addEventListener('click', () =>
+      linkSocialAccount('linkedin', {
+        label: 'LinkedIn',
+        statusId: 'db-li-link-status',
+        clientIdId: 'db-li-client-id',
+        clientSecretId: 'db-li-client-secret',
+        redirectUriId: 'db-li-redirect-uri',
+      }));
   }
 
   // Link Instagram Account (triggers OAuth flow)
   if (document.getElementById('db-ig-link-btn')) {
-    document.getElementById('db-ig-link-btn').addEventListener('click', async () => {
-      const statusEl = document.getElementById('db-ig-link-status');
-      try {
-        const res = await fetch('/social/api/oauth/instagram', { headers: headers() });
-        const data = await res.json();
-        if (data.url) {
-          statusEl.textContent = 'Redirecting to Instagram...';
-          statusEl.className = 'status-msg success';
-          window.location.href = data.url;
-        } else {
-          statusEl.textContent = '✕ ' + (data.error || 'No OAuth URL — save credentials first');
-          statusEl.className = 'status-msg error';
-        }
-      } catch (e) {
-        statusEl.textContent = '✕ ' + e.message;
-        statusEl.className = 'status-msg error';
-      }
-    });
+    document.getElementById('db-ig-link-btn').addEventListener('click', () =>
+      linkSocialAccount('instagram', {
+        label: 'Instagram',
+        statusId: 'db-ig-link-status',
+        clientIdId: 'db-ig-client-id',
+        clientSecretId: 'db-ig-client-secret',
+        redirectUriId: 'db-ig-redirect-uri',
+      }));
   }
 
   // ---- OAUTH CALLBACK RESULT ----
