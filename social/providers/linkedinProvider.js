@@ -75,7 +75,24 @@ class LinkedInProvider {
 
     if (!resp.ok) {
       const err = await resp.text();
-      throw new Error(`LinkedIn token exchange failed: ${err}`);
+      // --- The message is unchanged, so the server log still carries the full
+      // provider response verbatim. What is added is STRUCTURE: the HTTP status
+      // and the raw body, as properties rather than as prose.
+      //
+      // The distinction matters. lib/oauthTokenError.js has to be able to tell a
+      // real provider verdict from a DNS failure, a proxy 502 or one of our own
+      // TypeErrors, all of which reach the same catch block. Recovering that
+      // from `err.message` would mean pattern-matching a string that contains
+      // attacker-supplied text -- a body of `{"error":"invalid_client"}` quoted
+      // inside an unrelated error would be indistinguishable from the real
+      // thing. A property only this line sets cannot be forged by the body.
+      //
+      // Deliberately NOT done in getProfile or refreshToken: only the token
+      // exchange has a consumer, and an unread marker is a claim nothing checks.
+      throw Object.assign(new Error(`LinkedIn token exchange failed: ${err}`), {
+        httpStatus: resp.status,
+        responseBody: err,
+      });
     }
 
     const data = await resp.json();

@@ -730,6 +730,7 @@ snfx-online/
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
+    oauthTokenError.js        Closed-set descriptions for token-exchange failures
     postOrder.js              Blog post read order & move-one-step arithmetic
 
   migrate/
@@ -812,6 +813,7 @@ snfx-online/
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary
     music-logged-in.js        Music panel state for a signed-in visitor
+    oauth-token-error.js      Token-exchange failures name a cause, safely
     section-heading-binding.js  Headings stay bound to their sections
     social-link-saves-first.js  Link saves credentials before redirecting
     social-oauth-callback.js  Callback state handling, scoped per provider

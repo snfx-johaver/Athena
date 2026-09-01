@@ -3318,28 +3318,51 @@
     const oauthError = params.get('oauth_error');
     if (!connected && !oauthError) return;
 
-    const STATUS_EL = { linkedin: 'db-li-link-status', instagram: 'db-ig-link-status' };
-    const LABEL = { linkedin: 'LinkedIn', instagram: 'Instagram' };
-    const REASONS = {
-      invalid_state: 'the security check failed — the link request expired, was already used, ' +
-        'or did not start from this page. Click Link again.',
-      missing_code: 'the provider returned no authorization code.',
-      linkedin_failed: 'the token exchange with LinkedIn failed — see the server log.',
-      instagram_failed: 'the token exchange with Instagram failed — see the server log.',
-    };
+    const STATUS_EL = new Map([
+      ['linkedin', 'db-li-link-status'],
+      ['instagram', 'db-ig-link-status'],
+    ]);
+    const LABEL = new Map([['linkedin', 'LinkedIn'], ['instagram', 'Instagram']]);
+    // --- Maps rather than object literals, because the REASONS lookup key comes
+    // straight from the query string. `REASONS['toString']` on a literal returns
+    // a FUNCTION, which then stringifies into the page as "function toString() {
+    // [native code] }". Cosmetic rather than dangerous -- it is written with
+    // textContent like everything else -- but it is the same own-property
+    // confusion that lib/oauthTokenError.js uses Object.hasOwn to avoid, and
+    // leaving it here while writing that module would be incoherent.
+    //
+    // STATUS_EL and LABEL are keyed on `provider` and were NOT reachable this
+    // way: an unrecognised provider resolves no status element and returns
+    // early. They are Maps for uniformity, not because they were exploitable. ---
+    const REASONS = new Map([
+      ['invalid_state', 'the security check failed — the link request expired, was already used, ' +
+        'or did not start from this page. Click Link again.'],
+      ['missing_code', 'the provider returned no authorization code.'],
+      ['linkedin_failed', 'the token exchange with LinkedIn failed.'],
+      ['instagram_failed', 'the token exchange with Instagram failed.'],
+    ]);
+    // Only offered when the server had nothing to add. A named cause REPLACES
+    // the pointer to the log rather than sitting beside it: "see the server log"
+    // next to an explanation reads as though the message is incomplete, and
+    // sends the reader to a machine to re-read what is already on screen.
+    const NO_DETAIL_HINT = new Map([
+      ['linkedin_failed', ' See the server log.'],
+      ['instagram_failed', ' See the server log.'],
+    ]);
 
     const which = connected || params.get('provider') || '';
-    const statusEl = document.getElementById(STATUS_EL[which]);
+    const statusEl = document.getElementById(STATUS_EL.get(which));
     if (!statusEl) return;
 
     if (connected) {
-      statusEl.textContent = '✓ ' + (LABEL[connected] || connected) + ' account linked';
+      statusEl.textContent = '✓ ' + (LABEL.get(connected) || connected) + ' account linked';
       statusEl.className = 'status-msg success';
     } else {
       const detail = (params.get('oauth_detail') || '').slice(0, 200);
-      const reason = REASONS[oauthError] || ('the provider reported "' + oauthError.slice(0, 64) + '".');
-      statusEl.textContent = '✕ ' + (LABEL[which] || 'Account') + ' link failed — ' + reason +
-        (detail ? ' ' + detail : '');
+      const reason = REASONS.get(oauthError) ||
+        ('the provider reported "' + oauthError.slice(0, 64) + '".');
+      const tail = detail ? ' ' + detail : (NO_DETAIL_HINT.get(oauthError) || '');
+      statusEl.textContent = '✕ ' + (LABEL.get(which) || 'Account') + ' link failed — ' + reason + tail;
       statusEl.className = 'status-msg error';
     }
 
