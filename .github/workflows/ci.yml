@@ -51,8 +51,13 @@ jobs:
       # CI, so the boundaries they guard were only checked if someone happened
       # to run npm test locally. Adding a test to test:unit is now enough.
       #
-      # test:security and test:site are deliberately excluded -- they need a
-      # running server and are covered by the "Verify server starts" step.
+      # test:security and test:site are NOT run here, and nothing else runs them
+      # either. They need a running server, and the "Verify server starts" step
+      # below is a single `curl -f localhost:3000` -- it has never invoked
+      # either suite. An earlier version of this comment claimed they were
+      # "covered by" that step; they were not, and the claim outlived the fact.
+      # They are run manually per SECURITY.md. If that is not good enough, the
+      # fix is to invoke them here, not to reword this comment.
       - name: Unit tests
         run: npm test
 

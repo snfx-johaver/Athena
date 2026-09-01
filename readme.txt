@@ -363,8 +363,10 @@ SECURITY MEASURES
 ================================================================================
 
 How to verify these claims: see SECURITY.md, or run `npm run test:security`.
-Every control below has a matching assertion in tests/security-check.js. If a
-control changes, change the code, this list and that test together.
+That suite is NOT run by CI -- no workflow invokes it -- and its authenticated
+and ingest checks skip silently unless ADMIN_USER, ADMIN_PASS and
+FROST_INGEST_TOKEN are set, so a green run can cover less than the list below.
+If a control changes, change the code, this list and that test together.
 
 NETWORK & TRANSPORT
 -------------------
@@ -759,6 +761,8 @@ snfx-online/
     static-asset-versioning.js  Changed assets bump their ?v= cache key
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
+    kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
+    suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
     fixtures/                 Byte-identical excerpts of real Kometa output
 
   wakeword/

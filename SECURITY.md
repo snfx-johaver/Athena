@@ -232,7 +232,11 @@ instead.
 
 1. Update the control in code.
 2. Update the matching line in `readme.txt` → SECURITY MEASURES.
-3. Update or add the assertion in `tests/security-check.js`.
+3. Update or add the assertion in `tests/security-check.js`. Note that **CI does
+   not run this file** -- no workflow invokes `npm run test:security`. It must be
+   run by hand, and its authenticated and ingest checks skip silently unless
+   `ADMIN_USER`/`ADMIN_PASS`/`FROST_INGEST_TOKEN` are set, so a green run against
+   production covers less than the full list.
 4. Re-run the audit against production after deploying.
 
 All four, every time. The audit is only worth having while it reflects reality.

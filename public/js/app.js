@@ -153,6 +153,13 @@
 
     let musicDefaultEnabled = true;
     let musicDefaultSong = null; // null = random, string = specific filename
+    // The logged-in music setting. Off (false) is the default and means music is
+    // suppressed once the visitor authenticates.
+    let musicLoggedInEnabled = false;
+    // True while a logged-in session is suppressing music. Kept separate from
+    // musicDefaultEnabled so logging out restores the anonymous behaviour the
+    // `music` setting describes, rather than permanently clearing it.
+    let musicAuthSuppressed = false;
 
     // Attempt music playback; if browser blocks autoplay, retry on user interaction
     let _musicUnlockRegistered = false;
@@ -160,7 +167,7 @@
       if (_musicUnlockRegistered) return;
       _musicUnlockRegistered = true;
       const unlock = () => {
-        if (userStarted || !musicDefaultEnabled) return;
+        if (userStarted || !musicDefaultEnabled || musicAuthSuppressed) return;
         bgMusic.play().then(() => {
           musicToggle.classList.add('playing');
           userStarted = true;
@@ -177,7 +184,7 @@
     }
 
     function startMusic() {
-      if (!bgMusic.paused || userStarted || !musicDefaultEnabled || !songSourceReady) return;
+      if (!bgMusic.paused || userStarted || !musicDefaultEnabled || musicAuthSuppressed || !songSourceReady) return;
       bgMusic.play().then(() => {
         musicToggle.classList.add('playing');
         userStarted = true;
@@ -195,9 +202,57 @@
 
       musicDefaultEnabled = musicSetting !== 'off';
 
+      // Separate setting, separate meaning: this one governs logged-in visitors
+      // only. Anything other than an explicit true reads as off, so a missing
+      // key gives the documented default rather than inheriting `music`.
+      musicLoggedInEnabled = featureDefaults.musicLoggedIn === true;
+
       if (musicSetting !== 'off' && musicSetting !== 'random') {
         musicDefaultSong = musicSetting; // specific song filename
       }
+    });
+
+    // What a change in login state should do to the music.
+    //
+    // showAuthState() dispatches `snfx-auth` on every auth refresh, not only at
+    // the moment of login: queueAuthRefresh() runs on initial load and again on
+    // every `snfx-content-ready`. A listener that paused whenever it saw
+    // `authenticated: true` would therefore re-pause music a logged-in user had
+    // deliberately started, every time content re-rendered, and the player would
+    // look broken. Only the TRANSITION into the authenticated state suppresses.
+    //
+    // When the logged-in setting is on this returns 'none' for every combination
+    // of inputs. That is the whole contract of the control: it is a pure
+    // suppressor, and when it is on it must leave the behaviour the existing
+    // `music` setting produces exactly as it was.
+    function musicAuthDecision(prevAuthed, nextAuthed, loggedInEnabled) {
+      if (loggedInEnabled) return 'none';
+      if (nextAuthed && !prevAuthed) return 'suppress';
+      if (prevAuthed && !nextAuthed) return 'release';
+      return 'none';
+    }
+
+    let musicPrevAuthed = false;
+    document.addEventListener('snfx-auth', (e) => {
+      const authed = !!(e && e.detail && e.detail.authenticated);
+      const prevAuthed = musicPrevAuthed;
+      // Recorded synchronously: the action below waits on defaultsReady, and a
+      // second event must compare against this event's state, not a stale one.
+      musicPrevAuthed = authed;
+      // `snfx-auth` can fire before /api/settings/public resolves, which would
+      // read musicLoggedInEnabled while it still held its pre-fetch default.
+      defaultsReady.then(() => {
+        const action = musicAuthDecision(prevAuthed, authed, musicLoggedInEnabled);
+        if (action === 'suppress') {
+          // Set before pausing: the unlock listeners retry play() on the next
+          // click/keydown/scroll and would otherwise restart what we just paused.
+          musicAuthSuppressed = true;
+          if (!bgMusic.paused) bgMusic.pause();
+          musicToggle.classList.remove('playing');
+        } else if (action === 'release') {
+          musicAuthSuppressed = false;
+        }
+      });
     });
 
     // Load song list
