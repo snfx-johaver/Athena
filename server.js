@@ -159,6 +159,21 @@ function validateLinkedInUrl(url) {
   return '';
 }
 
+// --- SECURITY: Validate a blog post picture. Only same-origin upload paths and
+// plain https URLs are allowed, so a stored value can never become a
+// javascript:/data: payload once it is interpolated into an <img src>. ---
+function validatePostImage(url) {
+  if (!url) return '';
+  const str = String(url).slice(0, 500).trim();
+  if (!str) return '';
+  if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(str)) return str;
+  try {
+    const parsed = new URL(str);
+    if (parsed.protocol === 'https:') return str;
+  } catch {}
+  return '';
+}
+
 function defaultIntegrations(settings = {}) {
   return {
     localaiUrl: process.env.LOCALAI_BASE_URL || '',
@@ -1490,11 +1505,17 @@ app.get('/api/admin/posts', requireAuth, async (req, res) => {
 });
 
 app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
+  // A post carries exactly what a LinkedIn post carries: picture, header
+  // (`title`, which becomes the first line of the LinkedIn text) and text.
+  // `excerpt` is deliberately absent — it is derived from the content by the
+  // DAL so the editor never asks for a field LinkedIn has no room for.
+  const content = formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000);
   const newPost = {
     id: crypto.randomUUID(),
     title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
-    excerpt: formatter.normalizeForLinkedIn(req.body.excerpt || '').slice(0, 500),
-    content: formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000),
+    content: content,
+    excerpt: formatter.deriveExcerpt(content),
+    image: validatePostImage(req.body.image),
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     date: new Date().toISOString().split('T')[0],
@@ -1515,10 +1536,12 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   const existing = await dal.posts.get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Not found' });
 
+  const updatedContent = formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000);
   const updated = {
     title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
-    excerpt: formatter.normalizeForLinkedIn(req.body.excerpt || '').slice(0, 500),
-    content: formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000),
+    content: updatedContent,
+    excerpt: formatter.deriveExcerpt(updatedContent),
+    image: validatePostImage(req.body.image),
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     published: !!req.body.published,

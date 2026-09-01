@@ -552,13 +552,24 @@ router.post('/api/posts', async (req, res) => {
     // Cross-post to blog (PostgreSQL)
     if (shouldBlog) {
       try {
-        const title = normalized.text.split('\n')[0].substring(0, 80) || 'Social Post';
-        const excerpt = normalized.text.substring(0, 150);
+        // A LinkedIn post has no title field — its header is simply the first
+        // line of the text. Split on that boundary so the blog reader shows the
+        // header once as the title instead of repeating it as the body's
+        // opening line, which is what happened when the whole text was stored
+        // as the content.
+        const parts = formatter.splitLinkedInPost(normalized.text);
+        const title = parts.title.substring(0, 80) || 'Social Post';
+        const content = parts.content;
+        const excerpt = formatter.deriveExcerpt(content);
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
+        // The picture is the same one the social post carries, so the blog and
+        // LinkedIn versions stay structurally identical.
+        const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
         await db.query(
-          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())`,
-          [user.id, title, slug, excerpt, normalized.text, !scheduledAt, scheduledAt ? null : new Date()]
+          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, metadata, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW(), NOW())`,
+          [user.id, title, slug, excerpt, content, !scheduledAt, scheduledAt ? null : new Date(),
+            JSON.stringify(image ? { image } : {})]
         );
       } catch (blogErr) {
         console.error('[Social] Blog cross-post error:', blogErr.message);

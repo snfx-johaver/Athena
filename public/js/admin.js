@@ -2002,10 +2002,52 @@
     return postEditor.root ? (postEditor.root.textContent || '').trim() : '';
   }
 
+  // The post's picture. Stored as the uploaded URL in a hidden input so the
+  // save payload stays a plain JSON field.
+  function setPostImage(url) {
+    var input = document.getElementById('pe-image');
+    var preview = document.getElementById('pe-image-preview');
+    var img = document.getElementById('pe-image-preview-img');
+    if (!input) return;
+    input.value = url || '';
+    if (!preview || !img) return;
+    if (url) {
+      img.src = url;
+      preview.classList.remove('hidden');
+    } else {
+      img.removeAttribute('src');
+      preview.classList.add('hidden');
+    }
+  }
+
+  var peImageFile = document.getElementById('pe-image-file');
+  if (peImageFile) {
+    peImageFile.addEventListener('change', async () => {
+      const file = peImageFile.files && peImageFile.files[0];
+      if (!file) return;
+      const statusEl = document.getElementById('post-status');
+      try {
+        const uploadedUrl = await uploadFile(file);
+        if (uploadedUrl) setPostImage(uploadedUrl);
+      } catch (e) {
+        if (statusEl) {
+          statusEl.textContent = '✕ Picture upload failed';
+          statusEl.className = 'status-msg error';
+        }
+      }
+      peImageFile.value = '';
+    });
+  }
+
+  var peImageRemove = document.getElementById('pe-image-remove');
+  if (peImageRemove) {
+    peImageRemove.addEventListener('click', () => setPostImage(''));
+  }
+
   document.getElementById('new-post-btn').addEventListener('click', () => {
     document.getElementById('pe-id').value = '';
     document.getElementById('pe-title').value = '';
-    document.getElementById('pe-excerpt').value = '';
+    setPostImage('');
     document.getElementById('pe-linkedin').value = '';
     document.getElementById('pe-published').checked = false;
     document.getElementById('post-editor-title').textContent = 'New Post';
@@ -2023,7 +2065,7 @@
 
     document.getElementById('pe-id').value = post.id;
     document.getElementById('pe-title').value = post.title;
-    document.getElementById('pe-excerpt').value = post.excerpt;
+    setPostImage(post.image || '');
     document.getElementById('pe-linkedin').value = post.linkedInUrl || '';
     document.getElementById('pe-published').checked = post.published;
     document.getElementById('post-editor-title').textContent = 'Edit Post';
@@ -2064,7 +2106,7 @@
     const id = document.getElementById('pe-id').value;
     const data = {
       title: document.getElementById('pe-title').value,
-      excerpt: document.getElementById('pe-excerpt').value,
+      image: document.getElementById('pe-image').value,
       linkedInUrl: document.getElementById('pe-linkedin').value,
       content: getPostEditorText(),
       published: document.getElementById('pe-published').checked,
@@ -2087,14 +2129,20 @@
       if (shareLinkedIn) platforms.push('linkedin');
       if (shareInstagram) platforms.push('instagram');
       if (platforms.length > 0) {
+        // LinkedIn has no title field: the header is the first line of the
+        // text, so the blog title is composed into exactly that position.
         const socialText = window.linkedinFormatter
-          ? window.linkedinFormatter.normalizeForLinkedIn(data.title + (data.excerpt ? '\n\n' + data.excerpt : '') + (data.content ? '\n\n' + data.content : ''))
-          : data.title + (data.excerpt ? '\n\n' + data.excerpt : '');
+          ? window.linkedinFormatter.composeLinkedInPost({ title: data.title, content: data.content })
+          : (data.title + (data.content ? '\n\n' + data.content : '')).trim();
         try {
           const socialRes = await fetch('/social/api/posts', {
             method: 'POST',
             headers: headers(),
-            body: JSON.stringify({ content: socialText, platforms }),
+            body: JSON.stringify({
+              content: socialText,
+              platforms,
+              mediaUrls: data.image ? [data.image] : [],
+            }),
           });
           const socialPost = await socialRes.json();
           if (socialPost.id) {

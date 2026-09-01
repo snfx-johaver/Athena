@@ -174,16 +174,33 @@ const users = {
 };
 
 // ---- BLOG POSTS ----
+// A blog post is deliberately shaped exactly like a LinkedIn post: a picture,
+// a header and the body text. LinkedIn has no title field — its "header" is
+// just the first line of the post text — so `title` here is what becomes that
+// first line when the post is published to LinkedIn (see
+// formatter.composeLinkedInPost). `excerpt` is never authored; it is derived
+// from the content so the editor has no field LinkedIn lacks.
 function mapPostRow(row) {
+  const metadata = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const content = formatter.normalizeForLinkedIn(row.content || '');
   return {
     id: row.id,
     title: formatter.normalizeForLinkedIn(row.title || ''),
-    excerpt: formatter.normalizeForLinkedIn(row.excerpt || ''),
-    content: formatter.normalizeForLinkedIn(row.content || ''),
+    excerpt: formatter.normalizeForLinkedIn(row.excerpt || '') || formatter.deriveExcerpt(content),
+    content: content,
+    image: metadata.image || '',
     linkedInUrl: row.linkedin_url || '',
     date: row.published_at ? row.published_at.toISOString().split('T')[0] : row.created_at.toISOString().split('T')[0],
     published: row.published,
   };
+}
+
+// The picture lives in the existing `metadata` JSONB column rather than a new
+// column so no schema migration is needed on the deployed database.
+function postMetadataPatch(post) {
+  return Object.prototype.hasOwnProperty.call(post, 'image')
+    ? JSON.stringify({ image: String(post.image || '') })
+    : null;
 }
 
 const posts = {
@@ -208,27 +225,30 @@ const posts = {
   async create(post) {
     const id = post.id || require('crypto').randomUUID();
     const title = formatter.normalizeForLinkedIn(post.title || '');
+    const content = formatter.normalizeForLinkedIn(post.content || '');
     const { rows } = await getPool().query(`
-      INSERT INTO blog_posts (id, title, slug, excerpt, content, linkedin_url, published, published_at, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+      INSERT INTO blog_posts (id, title, slug, excerpt, content, linkedin_url, published, published_at, metadata, created_at, updated_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::jsonb, '{}'::jsonb), NOW(), NOW())
       RETURNING id
     `, [
       id,
       title,
       slugify(title),
-      formatter.normalizeForLinkedIn(post.excerpt || ''),
-      formatter.normalizeForLinkedIn(post.content || ''),
+      formatter.deriveExcerpt(content),
+      content,
       post.linkedInUrl || '',
       !!post.published,
       post.date || new Date().toISOString().split('T')[0],
+      postMetadataPatch(post),
     ]);
     return { id: rows[0].id, ...post };
   },
 
   async update(id, data) {
     const title = Object.prototype.hasOwnProperty.call(data, 'title') ? formatter.normalizeForLinkedIn(data.title || '') : null;
-    const excerpt = Object.prototype.hasOwnProperty.call(data, 'excerpt') ? formatter.normalizeForLinkedIn(data.excerpt || '') : null;
     const content = Object.prototype.hasOwnProperty.call(data, 'content') ? formatter.normalizeForLinkedIn(data.content || '') : null;
+    // Derived, so it can never drift from the content it summarises.
+    const excerpt = content === null ? null : formatter.deriveExcerpt(content);
     await getPool().query(`
       UPDATE blog_posts SET
         title = COALESCE($2, title),
@@ -236,6 +256,7 @@ const posts = {
         content = COALESCE($4, content),
         linkedin_url = COALESCE($5, linkedin_url),
         published = COALESCE($6, published),
+        metadata = COALESCE(metadata, '{}'::jsonb) || COALESCE($7::jsonb, '{}'::jsonb),
         updated_at = NOW()
       WHERE id = $1
     `, [
@@ -245,6 +266,7 @@ const posts = {
       content,
       data.linkedInUrl,
       data.published,
+      postMetadataPatch(data),
     ]);
   },
 
