@@ -214,28 +214,51 @@ async function testSecurityHeaders() {
 async function testContentValidation() {
   console.log('\n✅ Content Validation');
 
-  // XSS attempt in section id
-  const xssPayload = {
-    hero: { mainTitle: '', title: '', subtitle: '' },
-    sections: [
-      { id: '<script>alert(1)</script>', label: 'XSS', visible: true, authOnly: false, sortOrder: 0, template: 'text', title: '', body: '' },
-    ],
-  };
-  const xss = await json('PUT', '/api/admin/content', xssPayload);
-  log(xss.status === 200, 'XSS payload accepted (sanitized server-side)');
-  const verify = await json('GET', '/api/content');
-  const xssSection = verify.data?.sections?.find(s => s.id.includes('script'));
-  log(!xssSection, 'Script tags stripped from section id');
+  // These probes PUT to /api/admin/content, which REPLACES the whole document.
+  // Without a restore they leave the site holding 30 placeholder sections and
+  // an empty hero — harmless against a throwaway CI database, destructive
+  // against any server wired to a real one, and enough to make this suite
+  // non-idempotent (a second run no longer sees the content the earlier
+  // assertions expect). Snapshot first and put it back in a finally.
+  const snapshot = await json('GET', '/api/content');
+  const original = snapshot.status === 200 && snapshot.data ? snapshot.data : null;
+  if (!original) log(false, 'content snapshot taken before destructive probes');
 
-  // Oversized payload
-  const bigPayload = {
-    hero: { mainTitle: 'x'.repeat(1000), title: '', subtitle: '' },
-    sections: Array.from({ length: 50 }, (_, i) => ({ id: 'p' + i, label: 'P' + i, visible: true, authOnly: false, sortOrder: i, template: 'text', title: '', body: '' })),
-  };
-  const big = await json('PUT', '/api/admin/content', bigPayload);
-  log(big.status === 200, 'Large payload handled');
-  const bigVerify = await json('GET', '/api/content');
-  log(bigVerify.data?.sections?.length <= 30, `Section cap enforced: ${bigVerify.data?.sections?.length} <= 30`);
+  try {
+    // XSS attempt in section id
+    const xssPayload = {
+      hero: { mainTitle: '', title: '', subtitle: '' },
+      sections: [
+        { id: '<script>alert(1)</script>', label: 'XSS', visible: true, authOnly: false, sortOrder: 0, template: 'text', title: '', body: '' },
+      ],
+    };
+    const xss = await json('PUT', '/api/admin/content', xssPayload);
+    log(xss.status === 200, 'XSS payload accepted (sanitized server-side)');
+    const verify = await json('GET', '/api/content');
+    // server.js reduces a section id to [a-z0-9_-], so `<script>alert(1)</script>`
+    // is stored as `scriptalert1script`: no angle brackets, no parens, inert. The
+    // previous assertion looked for the substring 'script', which SURVIVES that
+    // correct sanitisation — it reported a pass only while the payload happened
+    // not to contain the word, and failed on output that was already safe.
+    // Assert the actual contract instead: nothing outside the allowed charset.
+    const unsafeId = verify.data?.sections?.find(s => /[^a-z0-9_-]/i.test(String(s.id ?? '')));
+    log(!unsafeId, `Section ids reduced to a safe charset${unsafeId ? ` (got: ${unsafeId.id})` : ''}`);
+
+    // Oversized payload
+    const bigPayload = {
+      hero: { mainTitle: 'x'.repeat(1000), title: '', subtitle: '' },
+      sections: Array.from({ length: 50 }, (_, i) => ({ id: 'p' + i, label: 'P' + i, visible: true, authOnly: false, sortOrder: i, template: 'text', title: '', body: '' })),
+    };
+    const big = await json('PUT', '/api/admin/content', bigPayload);
+    log(big.status === 200, 'Large payload handled');
+    const bigVerify = await json('GET', '/api/content');
+    log(bigVerify.data?.sections?.length <= 30, `Section cap enforced: ${bigVerify.data?.sections?.length} <= 30`);
+  } finally {
+    if (original) {
+      const restored = await json('PUT', '/api/admin/content', original);
+      log(restored.status === 200, 'original content restored after destructive probes');
+    }
+  }
 }
 
 async function testLogout() {
@@ -308,6 +331,15 @@ async function testDeliveredAssets() {
 }
 
 // ---- MAIN ----
+// A run that silently drops most of itself must not exit 0. Without ADMIN_PASS
+// the seven authenticated sections below never execute, yet the suite still
+// printed "30 passed, 0 failed" and exited 0 — a green light certifying about a
+// third of the site. Track the omission and surface it in both the summary and
+// the exit code; ALLOW_PARTIAL=1 is the deliberate opt-out for a quick
+// unauthenticated smoke run.
+const AUTHENTICATED_SECTIONS = 7;
+let skippedSections = 0;
+
 async function run() {
   console.log('═══════════════════════════════════════');
   console.log(' SNFX Online — Site Test Suite');
@@ -325,6 +357,8 @@ async function run() {
       await testAdminDashboard();
       await testContentValidation();
       await testLogout();
+    } else {
+      skippedSections = AUTHENTICATED_SECTIONS;
     }
   } catch (e) {
     console.error('\n💥 Test error:', e.message);
@@ -332,8 +366,16 @@ async function run() {
   }
 
   console.log('\n═══════════════════════════════════════');
-  console.log(` Results: ${passed} passed, ${failed} failed`);
+  console.log(` Results: ${passed} passed, ${failed} failed`
+    + (skippedSections ? `, ${skippedSections} SECTIONS SKIPPED` : ''));
   console.log('═══════════════════════════════════════');
+
+  if (skippedSections && !process.env.ALLOW_PARTIAL) {
+    console.error(`\n  ✗ ${skippedSections} sections never ran (no ADMIN_PASS), so this result`);
+    console.error('    covers only the unauthenticated surface. Set ADMIN_PASS to test the');
+    console.error('    whole site, or ALLOW_PARTIAL=1 to accept a partial run deliberately.');
+    process.exit(1);
+  }
   process.exit(failed > 0 ? 1 : 0);
 }
 

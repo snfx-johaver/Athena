@@ -127,8 +127,21 @@ async function sessionFixation() {
   const authOnly = await raw('GET', '/api/content', { cookie: postCookie });
   const content = await authOnly.json().catch(() => ({}));
   const privateCount = (content.sections || []).filter((s) => s && s.authOnly === true).length;
-  ok(privateCount > 0, `an authenticated session does receive authOnly sections (${privateCount})`,
-    'authOnly stripping must not break the logged-in view');
+  // This is the positive control for the anonymous-stripping assertion further
+  // down: if the store holds no private sections at all, "no authOnly sections
+  // leaked anonymously" passes vacuously and proves nothing. But asserting
+  // privateCount > 0 makes the suite depend on the site's CONTENT, so it fails
+  // on any fresh database (the seed in data/content.json has none) — which is a
+  // false alarm, not a finding, and is what kept this suite out of CI.
+  // Report the honest thing: assert when there is something to assert, and skip
+  // with a reason when there genuinely is not.
+  if (privateCount > 0) {
+    ok(true, `an authenticated session does receive authOnly sections (${privateCount})`,
+      'authOnly stripping must not break the logged-in view');
+  } else {
+    skip('authenticated view retains authOnly sections',
+      'this site has no authOnly sections, so the anonymous-stripping check below is vacuous here');
+  }
 
   return { cookie: postCookie, csrf: freshCsrf };
 }
@@ -294,7 +307,15 @@ async function ingestHardening(admin) {
       const html = probe.body_html || '';
       ok(!/<script/i.test(html), 'ingest strips <script> tags', 'Sanitise Markdown->HTML server-side');
       ok(!/javascript:/i.test(html), 'ingest strips javascript: URLs', 'Sanitise Markdown->HTML server-side');
-      ok(!/onerror\s*=/i.test(html), 'ingest strips inline event handlers', 'Sanitise Markdown->HTML server-side');
+      // The handler must be dead, which is not the same as the WORD being
+      // absent. lib/frostMarkdown.js escapes the source before it renders, so
+      // `<img src=x onerror=alert(3)>` comes back as the inert text
+      // `&lt;img src=x onerror=alert(3)&gt;` inside a <p> — safe, but it still
+      // contains the substring `onerror=`. A bare substring test therefore
+      // fails on correctly sanitised output, which is a false alarm in the one
+      // suite that must never cry wolf. Anchor to a LIVE handler instead: an
+      // on*= attribute inside a tag the renderer actually emitted.
+      ok(!/<[^>]*\son[a-z]+\s*=/i.test(html), 'ingest strips inline event handlers', 'Sanitise Markdown->HTML server-side');
       ok(/<img[^>]+frost-logo\.png/i.test(html), 'a same-origin image still renders', 'Image support');
     }
   }

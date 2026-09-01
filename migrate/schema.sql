@@ -7,6 +7,45 @@
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- ============================================================================
+-- BASE TABLES the ALTERs below depend on.
+--
+-- This file used to open straight into the ALTER blocks, on the assumption
+-- (line 4) that the social module had already created these tables. That holds
+-- for an established database and fails silently on a new one: the ALTER blocks
+-- raise `relation "blog_posts" does not exist`, psql without ON_ERROR_STOP exits
+-- 0, and the migration reports success having applied nothing. The server then
+-- boots and social/db.js creates blog_posts from ITS definition, which has no
+-- linkedin_url, author_id or metadata column -- so a fresh deployment ends up
+-- with a blog_posts that is permanently missing the columns added below.
+-- metadata is where the post position and cover image live, so both features
+-- would be dead on a new install while working fine on an existing one.
+--
+-- These definitions are copied from social/db.js so the two cannot disagree.
+-- Whichever runs first wins and the other no-ops, which is what IF NOT EXISTS
+-- is for; on an established database both are no-ops and nothing changes.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS social_users (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  session_username VARCHAR(255) UNIQUE NOT NULL,
+  display_name VARCHAR(255),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID REFERENCES social_users(id) ON DELETE SET NULL,
+  title VARCHAR(500) NOT NULL,
+  slug VARCHAR(500) UNIQUE,
+  excerpt TEXT,
+  content TEXT,
+  published BOOLEAN DEFAULT false,
+  published_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ============================================================================
 -- ALTER blog_posts: Add columns needed by SNFX that social module didn't create
 -- ============================================================================
 DO $$ BEGIN
