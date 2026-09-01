@@ -259,6 +259,180 @@ if (fs.existsSync(PKG_PATH)) {
     'the test enrolment guard is itself wired into test:unit');
 }
 
+// ---------------------------------------------------------------------------
+// THIRD-RECURRENCE GUARD: archives and ad-hoc backup files in the context.
+//
+// A 413.6 MB backup-public-20260828-151525.tar.gz sat in the repo root on the
+// NAS and went to the daemon on every `docker compose build`, alongside a
+// Dockerfile.bak and seven docker-compose.yml.bak-* files. It could never reach
+// the image -- the Dockerfile has no `COPY . .`, only targeted COPYs -- so this
+// is build cost and hygiene, not a shipped artifact.
+//
+// What makes it worth a test rather than a one-line fix is that .dockerignore
+// had already recorded this exact lesson TWICE, for data/ and for Deployment/,
+// and it recurred anyway because each rule named the single offender someone had
+// just tripped over. Enumerating offenders cannot cover the next offender. So
+// these assertions are about the ruleset's DECISIONS on whole classes of path --
+// they run the matcher, they do not grep .dockerignore for pattern text, because
+// a text search would pass on a rule that is present but overridden.
+//
+// This block is deliberately self-contained: it re-reads and re-parses rather
+// than reusing state scoped to the section above, so it can be appended without
+// touching a single existing line.
+// ---------------------------------------------------------------------------
+
+if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
+  const guardRules = parseDockerignore(fs.readFileSync(DOCKERIGNORE_PATH, 'utf8'));
+  const guardCopies = parseCopyInstructions(fs.readFileSync(DOCKERFILE_PATH, 'utf8'))
+    .filter((c) => !c.fromStage);
+
+  // Anti-vacuous: everything below is worthless if nothing parsed. The floor is
+  // set high enough that losing the archive block entirely drops beneath it,
+  // so this cannot stay green on a ruleset that silently failed to parse.
+  eq(guardRules.length >= 34, true, 'the archive/backup rules are parsed');
+  eq(guardCopies.length >= 5, true, 'context COPY instructions are parsed for the walk');
+
+  // -- The classes that were actually found in the context ------------------
+  eq(isExcluded('backup-public-20260828-151525.tar.gz', guardRules), true,
+    'a root .tar.gz backup is excluded from the build context');
+  eq(isExcluded('Dockerfile.bak', guardRules), true,
+    'a root .bak file is excluded from the build context');
+  eq(isExcluded('docker-compose.yml.bak-20260827-232213', guardRules), true,
+    'a timestamped .bak-* file is excluded from the build context');
+  eq(isExcluded('docker-compose.yml.bak-sync-20260901-100043', guardRules), true,
+    'a labelled .bak-* file is excluded from the build context');
+
+  // -- The rest of the class, so the rule is general and not a filename list --
+  eq(isExcluded('snapshot.zip', guardRules), true, 'a root .zip is excluded');
+  eq(isExcluded('dump.tar', guardRules), true, 'a root .tar is excluded');
+  eq(isExcluded('bundle.tgz', guardRules), true, 'a root .tgz is excluded');
+  eq(isExcluded('image.iso', guardRules), true, 'a root .iso is excluded');
+  eq(isExcluded('archive.7z', guardRules), true, 'a root .7z is excluded');
+
+  // Backups are recursive for the same reason archives are, plus a stronger one:
+  // there is no legitimate .bak anywhere in a build context, so unlike archives
+  // there is not even a hypothetical case to protect.
+  eq(isExcluded('apps/notes.bak', guardRules), true, 'a nested .bak is excluded');
+  eq(isExcluded('lib/merge.orig', guardRules), true, 'a nested .orig is excluded');
+  eq(isExcluded('social/patch.rej', guardRules), true, 'a nested .rej is excluded');
+  eq(isExcluded('public/js/.app.js.swp', guardRules), true, 'a nested editor swapfile is excluded');
+  eq(isExcluded('migrate/schema.sql.bak-20260901-120000', guardRules), true,
+    'a nested .bak-* is excluded');
+
+  // -- Negative controls. A rule set that excluded everything would satisfy
+  // every assertion above, so these have to hold at the same time. ----------
+  eq(isExcluded('server.js', guardRules), false, 'server.js is still in the context');
+  eq(isExcluded('package-lock.json', guardRules), false, 'package-lock.json is still in the context');
+  eq(isExcluded('public/js/app.js', guardRules), false, 'a public/ asset is still in the context');
+  eq(isExcluded('THIRD_PARTY_NOTICES.md', guardRules), false,
+    'THIRD_PARTY_NOTICES.md survives the archive and backup rules too');
+
+  // -- The recursive decision, pinned ---------------------------------------
+  //
+  // Archives match at the root AND underneath it. A root offender could only
+  // ever cost build time, because the Dockerfile has no `COPY . .`. But
+  // `COPY public/ ./public/` is wholesale, so an archive one directory down
+  // SHIPS INSIDE THE IMAGE -- the more expensive failure by far. Anchoring the
+  // rule to the context root would have left it narrowest exactly where the
+  // consequence is worst.
+  //
+  // These are pure path decisions: the files need not exist. That is the point.
+  // The guard holds while the repo happens to carry no archives at all, which
+  // is precisely when the mistake would otherwise be invisible.
+  eq(isExcluded('public/models/backup.tar.gz', guardRules), true,
+    'a nested archive under a wholesale-COPYd directory is excluded (unlike the '
+    + 'root offenders, this one would SHIP INSIDE THE IMAGE, not just cost '
+    + 'build time)');
+  eq(isExcluded('public/assets/app.js.gz', guardRules), true,
+    'a nested .gz under public/ is excluded');
+  eq(isExcluded('lib/fixtures/sample.tar', guardRules), true,
+    'a nested .tar inside a COPYd directory is excluded');
+  eq(isExcluded('apps/bundle.zip', guardRules), true,
+    'a nested .zip inside a COPYd directory is excluded');
+  eq(isExcluded('social/a/b/c/dump.tgz', guardRules), true,
+    'a deeply nested archive is excluded at any depth');
+
+  // Scope boundary, held deliberately. `.br` was never an observed offender and
+  // is only ever a build artifact; every pattern added is another chance to
+  // strip something the image needs, so this rule set stops at archive formats
+  // rather than covering every compressed encoding.
+  eq(isExcluded('public/vendor/lib.min.js.br', guardRules), false,
+    'a brotli asset is NOT excluded -- the archive rules are bounded to archive '
+    + 'formats, not to everything that happens to be compressed');
+
+  // -- Ordering. The trap this file already documents. ----------------------
+  //
+  // .dockerignore is last-match-wins, so a rule added BELOW the negation
+  // silently re-excludes the attribution file and the build dies with
+  // '"/THIRD_PARTY_NOTICES.md": not found'. Asserting only that it survives
+  // (above) says nothing about WHY; this resolves the ruleset and reports which
+  // rule actually won, so the failure names the culprit instead of the symptom.
+  function lastRuleMatching(rawPath, rules) {
+    const normalised = rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    const parts = normalised.split('/');
+    const selfAndAncestors = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+    let last = null;
+    for (const rule of rules) {
+      if (selfAndAncestors.some((candidate) => rule.regex.test(candidate))) last = rule;
+    }
+    return last;
+  }
+
+  const noticesWinner = lastRuleMatching('THIRD_PARTY_NOTICES.md', guardRules);
+  eq(noticesWinner ? noticesWinner.raw : '(no rule matched)', '!THIRD_PARTY_NOTICES.md',
+    'the LAST .dockerignore rule matching THIRD_PARTY_NOTICES.md is its negation '
+    + '(last-match-wins: any rule placed below it silently breaks the build)');
+
+  // Anti-vacuous companion: if the broad rule the negation exists to escape
+  // were deleted, the negation would be inert and the assertion above would
+  // still pass. This proves the negation is doing real work.
+  eq(guardRules.some((r) => !r.negated && r.regex.test('THIRD_PARTY_NOTICES.md')), true,
+    'the negation is load-bearing: a non-negated rule does match THIRD_PARTY_NOTICES.md');
+
+  // -- Every file inside every COPYd directory ------------------------------
+  //
+  // This closes a real gap. The "COPY source survives .dockerignore" assertion
+  // above tests the source TOKEN -- `public/`, `lib/` -- not the files beneath
+  // it. A rule like `**/*.gz` or `public/**` leaves the `public/` token itself
+  // unexcluded while stripping the tree underneath, so that assertion stays
+  // green while the image ships empty directories. Walking the real files is
+  // the only way to catch it.
+  function walkFiles(absDir, relDir, acc) {
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      const abs = path.join(absDir, entry.name);
+      const rel = relDir + '/' + entry.name;
+      if (entry.isDirectory()) walkFiles(abs, rel, acc);
+      else acc.push(rel);
+    }
+    return acc;
+  }
+
+  const stripped = [];
+  let walked = 0;
+  for (const copy of guardCopies) {
+    for (const source of copy.sources) {
+      if (/[*?[\]]/.test(source)) continue;
+      const rel = source.replace(/\/+$/, '');
+      const abs = path.join(ROOT, rel);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) continue;
+      for (const file of walkFiles(abs, rel, [])) {
+        walked++;
+        if (isExcluded(file, guardRules)) stripped.push(file);
+      }
+    }
+  }
+
+  eq(walked >= 200, true,
+    'the COPY directory walk visited a realistic number of files (anti-vacuous: '
+    + 'a walk that found nothing would report no stripped files either)');
+
+  const strippedReport = stripped.length === 0
+    ? 'none'
+    : stripped.length + ' stripped, e.g. ' + stripped.slice(0, 5).join(', ');
+  eq(strippedReport, 'none',
+    'no file inside a COPYd directory is excluded by .dockerignore');
+}
+
 console.log('\u2500'.repeat(52));
 console.log(`passed ${pass}   failed ${fail}\n`);
 process.exit(fail ? 1 : 0);
