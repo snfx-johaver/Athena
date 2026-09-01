@@ -14,6 +14,83 @@ data/
 # There is no such directory on the NAS, so this line is inert in production and
 # purely a local safeguard.
 Deployment/
+# Archives and ad-hoc backup files. THIRD time this file has had to learn the
+# same lesson: a 413.6 MB backup-public-20260828-151525.tar.gz sat in the repo
+# root on the NAS and was uploaded to the daemon on every `docker compose build`,
+# alongside a Dockerfile.bak and seven docker-compose.yml.bak-* files.
+#
+# The two rules above already record the same battle. data/ was added because it
+# "was uploaded to the daemon on every build"; Deployment/ because a checkout
+# carrying it "would upload all of it to the daemon on every build. Nothing COPYs
+# from it." Both were written per-offender -- a rule naming the one directory
+# someone had just tripped over -- which is exactly why there was a third time.
+# These rules are therefore deliberately by PATTERN, not by filename.
+#
+# The offenders listed above sat at the context ROOT, and a root file cannot
+# reach the image: the Dockerfile has no `COPY . .`, only targeted COPYs. For
+# those, this is build cost and hygiene, not a shipped artifact.
+#
+# That is NOT true one directory down, which is why these rules are recursive.
+# The Dockerfile carries `COPY public/ ./public/` -- wholesale -- so an archive
+# at public/models/backup.tar.gz is not a build-cost problem at all: it SHIPS
+# INSIDE THE IMAGE. A root-anchored `*.gz` cannot cross a `/` and would miss it,
+# leaving the rule narrowest exactly where the consequence is worst.
+#
+# Note what .dockerignore can and cannot do here. It filters the upload of the
+# host build context; it cannot filter anything a build stage generates inside
+# the image. This Dockerfile has no build stage -- stage 1 is `npm ci --omit=dev`
+# and nothing runs a bundler -- so public/ ships exactly as committed, and a
+# compressed asset could only ever arrive here by being committed too.
+#
+# If a COPYd tree ever legitimately needs to carry a compressed file, this rule
+# will strip it -- but not silently. The directory walk in
+# tests/docker-build-context.js re-checks every file under every COPYd directory
+# and fails loudly, naming the file. The fix is then an explicit negation placed
+# below this block: a decision someone makes on purpose, rather than a surprise
+# discovered in production.
+#
+# Written in both forms for the same matcher reason as the backup rules below.
+*.zip
+*.tar
+*.tgz
+*.gz
+*.bz2
+*.xz
+*.7z
+*.rar
+*.iso
+**/*.zip
+**/*.tar
+**/*.tgz
+**/*.gz
+**/*.bz2
+**/*.xz
+**/*.7z
+**/*.rar
+**/*.iso
+# Backup and editor droppings are matched RECURSIVELY for the same reason as the
+# archives above, plus a stronger one: there is no legitimate .bak anywhere in a
+# build context, so unlike an archive there is not even a hypothetical asset to
+# protect and no negation should ever be needed.
+#
+# Each is written twice, root and nested, on purpose. Docker reads a leading
+# `**/` as ZERO or more directories, so `**/*.bak` alone would cover both; the
+# repo's own .dockerignore matcher in tests/docker-build-context.js compiles `**`
+# to `.*` and joins segments with `/`, so its `**/*.bak` requires a slash and
+# misses a root-level Dockerfile.bak. Writing both forms makes this ruleset mean
+# the same thing under either reading rather than depending on whose matcher runs.
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.swp
+*~
+**/*.bak
+**/*.bak-*
+**/*.orig
+**/*.rej
+**/*.swp
+**/*~
 *.md
 # The Dockerfile COPYs this legal attribution file into the image, so it must
 # survive the *.md exclusion above. Order matters: .dockerignore resolves
