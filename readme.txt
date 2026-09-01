@@ -727,6 +727,7 @@ snfx-online/
     site-test.js              End-to-end site checks
     docker-build-context.js   COPY sources survive .dockerignore
     redis-defaults.js         Redis defaults & compose topology
+    compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:
     readme-layout.js          This structure tree matches the repo
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
