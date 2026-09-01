@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.21.4](https://github.com/snfx-johaver/snfx-online/compare/v4.21.3...v4.21.4) (2026-09-01)
+
+
+### Maintenance
+
+* **public:** delete unused SNFXUtils and generalise the loaded-but-unused guard ([#55](https://github.com/snfx-johaver/snfx-online/issues/55)) ([6063627](https://github.com/snfx-johaver/snfx-online/commit/6063627e69553946906a19cdc57795c6229c3661))
+
 ## [4.21.3](https://github.com/snfx-johaver/snfx-online/compare/v4.21.2...v4.21.3) (2026-09-01)
 
 
