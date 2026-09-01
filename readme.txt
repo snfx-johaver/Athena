@@ -729,6 +729,8 @@ snfx-online/
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
+    oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
+    postOrder.js              Blog post read order & move-one-step arithmetic
 
   migrate/
     schema.sql                Idempotent PostgreSQL DDL

@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=14" />
+  <link rel="stylesheet" href="/css/admin.css?v=15" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -501,7 +501,7 @@
         </div>
 
         <div class="logs-table-wrap">
-          <table class="logs-table" id="command-table">
+          <table class="logs-table logs-table--compact" id="command-table">
             <thead>
               <tr>
                 <th>Board</th>
@@ -520,7 +520,7 @@
           <h3>Ingest Log</h3>
           <p class="block-desc">Every push from Frost is recorded here.</p>
           <div class="logs-table-wrap">
-            <table class="logs-table" id="command-log-table">
+            <table class="logs-table logs-table--compact" id="command-log-table">
               <thead>
                 <tr>
                   <th>Time</th>
@@ -626,8 +626,9 @@
               <div class="form-group">
                 <label for="int-localai-vad-model">VAD Model (Voice Activity Detection)</label>
                 <select id="int-localai-vad-model" class="input" title="Model for voice activity detection">
-                  <option value="">(connect to load models)</option>
+                  <option value="">(default: silero-vad-ggml)</option>
                 </select>
+                <small class="form-hint">Detects when speech starts and stops in the audio stream, so the voice pipeline knows an utterance has ended. Leave unset to use <code>silero-vad-ggml</code>.</small>
               </div>
               <div class="form-group">
                 <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / LocalAI — leave empty to use Coqui)</small></label>
@@ -840,6 +841,7 @@
           <div class="content-block">
             <h3>💼 LinkedIn OAuth</h3>
             <p class="block-desc">OAuth2 credentials for LinkedIn posting.</p>
+            <div class="integration-status" id="db-li-status"></div>
             <div class="form-group">
               <label for="db-li-client-id">Client ID</label>
               <input type="text" id="db-li-client-id" class="input" placeholder="" />
@@ -1261,7 +1263,7 @@
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
-  <script src="/js/admin.js?v=32"></script>
+  <script src="/js/admin.js?v=33"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
