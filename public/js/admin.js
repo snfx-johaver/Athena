@@ -3028,6 +3028,52 @@
     });
   }
 
+  // ---- OAUTH CALLBACK RESULT ----
+  // social/router.js redirects back here after an OAuth callback and puts the
+  // outcome in the query string.
+  //
+  // --- SECURITY: `oauth_detail` and `oauth_error` are text the OAuth PROVIDER
+  // supplied (LinkedIn / Facebook). They are attacker-influenceable and are
+  // written with textContent ONLY. Never innerHTML, and deliberately not via
+  // escapeHtml into a template either -- textContent is a guarantee the DOM
+  // enforces, whereas an escaping convention is something a later edit can
+  // forget. The server already bounds both values; they are re-bounded here so
+  // this holds regardless of what reaches the page. ---
+  (function showOAuthResult() {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('connected');
+    const oauthError = params.get('oauth_error');
+    if (!connected && !oauthError) return;
+
+    const STATUS_EL = { linkedin: 'db-li-link-status', instagram: 'db-ig-link-status' };
+    const LABEL = { linkedin: 'LinkedIn', instagram: 'Instagram' };
+    const REASONS = {
+      invalid_state: 'the security check failed — the link request expired, was already used, ' +
+        'or did not start from this page. Click Link again.',
+      missing_code: 'the provider returned no authorization code.',
+      linkedin_failed: 'the token exchange with LinkedIn failed — see the server log.',
+      instagram_failed: 'the token exchange with Instagram failed — see the server log.',
+    };
+
+    const which = connected || params.get('provider') || '';
+    const statusEl = document.getElementById(STATUS_EL[which]);
+    if (!statusEl) return;
+
+    if (connected) {
+      statusEl.textContent = '✓ ' + (LABEL[connected] || connected) + ' account linked';
+      statusEl.className = 'status-msg success';
+    } else {
+      const detail = (params.get('oauth_detail') || '').slice(0, 200);
+      const reason = REASONS[oauthError] || ('the provider reported "' + oauthError.slice(0, 64) + '".');
+      statusEl.textContent = '✕ ' + (LABEL[which] || 'Account') + ' link failed — ' + reason +
+        (detail ? ' ' + detail : '');
+      statusEl.className = 'status-msg error';
+    }
+
+    // Drop the parameters so a refresh does not re-show a stale outcome.
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+  })();
+
   // ---- HELPERS ----
   function escapeHtml(str) {
     if (!str) return '';

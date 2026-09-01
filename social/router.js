@@ -202,8 +202,159 @@ router.get('/', (req, res) => res.redirect('/#social'));
 router.get('/dashboard', (req, res) => res.redirect('/#social'));
 router.get('/composer', (req, res) => res.redirect('/#social'));
 router.get('/calendar', (req, res) => res.redirect('/#social'));
-router.get('/accounts', (req, res) => res.redirect('/admin#database'));
-router.get('/admin', (req, res) => res.redirect('/admin#database'));
+// --- These hops used to drop the query string: '/social/accounts?connected=linkedin'
+// arrived at '/admin#database' with the parameter gone, so the success message
+// the OAuth callback thought it was sending has never once reached the page.
+// The OAuth callbacks now redirect to /admin directly and do not depend on this
+// hop, but anything else that links here deserves the parameter too. ---
+function forwardQuery(req, target) {
+  const qs = req.originalUrl.indexOf('?');
+  const query = qs === -1 ? '' : req.originalUrl.slice(qs).split('#')[0];
+  return `${target}${query}#database`;
+}
+
+router.get('/accounts', (req, res) => res.redirect(forwardQuery(req, '/admin')));
+router.get('/admin', (req, res) => res.redirect(forwardQuery(req, '/admin')));
+
+// ============================================================
+// OAUTH CALLBACK GUARD
+// ============================================================
+//
+// --- SECURITY: the previous guard was `if (!code || state !== req.session.oauthState)`.
+// It had two independent faults.
+//
+//   1. It was BYPASSABLE. When the session held no oauthState — a session that
+//      never started a flow, or one whose state had already been consumed —
+//      req.session.oauthState is undefined. A request that simply omits the
+//      state parameter makes req.query.state undefined too, and
+//      `undefined !== undefined` is false, so the guard PASSED on any request
+//      carrying a code. That is login-CSRF: a victim admin could be induced to
+//      bind an attacker-controlled provider account to their own session,
+//      after which the attacker's account is what this site publishes to.
+//      Both sides must therefore be proven to be non-empty strings BEFORE they
+//      are compared, and the state is consumed on every exit path so a value
+//      cannot be replayed against a later attempt.
+//
+//   2. It DISCARDED the provider's own explanation. Providers signal failure by
+//      redirecting back with ?error=&error_description= and NO code, which fell
+//      into the `!code` branch and was reported as "Invalid OAuth state" — a
+//      message that is wrong for that case and sends the reader after a
+//      non-existent state bug. It also conflated a missing code with a state
+//      mismatch, two genuinely different failures.
+//
+// express can hand back an array or an object for a repeated or bracketed query
+// parameter, so the `typeof === 'string'` checks are load-bearing rather than
+// decorative: without them a repeated ?state=a&state=b would reach the
+// comparison as an array.
+// ---
+
+// Bound on the provider description echoed back through the URL.
+const OAUTH_DETAIL_MAX = 200;
+
+// A query parameter is only usable if express produced a single string for it.
+// Arrays (repeated params) and objects (bracketed params) are treated as absent.
+function firstString(value) {
+  return typeof value === 'string' ? value : null;
+}
+
+// Strip control characters so nothing can inject line breaks into the server
+// log. Not truncated: the full provider text is what makes the log useful.
+function forLog(value) {
+  const raw = firstString(value);
+  if (!raw) return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').trim();
+}
+
+// --- SECURITY: `error` and `error_description` are attacker-influenceable text
+// from a third party and are NEVER interpolated into HTML. They are bounded
+// here, URI-encoded into a query parameter by URLSearchParams (so a '#', a CRLF
+// or a quote cannot escape into the fragment, the header or the markup), and
+// the admin page renders them with textContent. ---
+function sanitizeOAuthCode(value) {
+  const raw = firstString(value);
+  if (!raw) return '';
+  return raw.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
+}
+
+function sanitizeOAuthDetail(value) {
+  const raw = firstString(value);
+  if (!raw) return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, OAUTH_DETAIL_MAX);
+}
+
+/**
+ * Pure verdict for an OAuth callback. Mirrors the shape of
+ * lib/sessionGuard.evaluateSession: no I/O, so both providers share one
+ * definition of "valid callback" and it can be exercised directly.
+ *
+ * @param {object} query        req.query
+ * @param {*}      sessionState req.session.oauthState as it was BEFORE consumption
+ */
+function evaluateOAuthCallback(query, sessionState) {
+  const q = query || {};
+
+  // The provider's own failure comes first: when it redirects with an error
+  // there is no code to validate, and its message is the only thing that
+  // explains what happened. This path performs no privileged action — it only
+  // reports — so surfacing it without a state match is safe.
+  const rawError = firstString(q.error);
+  if (rawError && rawError.trim()) {
+    return {
+      ok: false,
+      reason: 'provider_error',
+      code: sanitizeOAuthCode(rawError) || 'provider_error',
+      detail: sanitizeOAuthDetail(q.error_description),
+      logCode: forLog(rawError),
+      logDetail: forLog(q.error_description) || 'provider supplied no error_description',
+    };
+  }
+
+  const expected = firstString(sessionState);
+  const received = firstString(q.state);
+  if (!expected || !received || expected !== received) {
+    return {
+      ok: false,
+      reason: 'invalid_state',
+      code: 'invalid_state',
+      detail: '',
+      logCode: 'invalid_state',
+      logDetail: !expected
+        ? 'no OAuth state on the session (never started, or already consumed)'
+        : !received
+          ? 'callback carried no usable state parameter'
+          : 'state did not match the session',
+    };
+  }
+
+  const code = firstString(q.code);
+  if (!code) {
+    return {
+      ok: false,
+      reason: 'missing_code',
+      code: 'missing_code',
+      detail: '',
+      logCode: 'missing_code',
+      logDetail: 'provider returned neither an authorization code nor an error',
+    };
+  }
+
+  return { ok: true, code };
+}
+
+// --- Failure must look like success: both are top-level browser navigations,
+// so a `res.status(400).json(...)` dumped bare JSON into the address bar. Both
+// now redirect to the admin page. Note the target is /admin directly rather
+// than /social/accounts: that route redirects to '/admin#database' and DROPS
+// the query string, so ?connected=linkedin never reached the page. ---
+function oauthRedirect(params) {
+  return `/admin?${new URLSearchParams(params).toString()}#database`;
+}
+
+function oauthFailureRedirect(provider, verdict) {
+  const params = { oauth_error: verdict.code || 'oauth_failed', provider };
+  if (verdict.detail) params.oauth_detail = verdict.detail;
+  return oauthRedirect(params);
+}
 
 // ============================================================
 // OAUTH ROUTES
@@ -220,15 +371,23 @@ router.get('/api/oauth/linkedin', (req, res) => {
 
 // LinkedIn OAuth callback
 router.get('/api/oauth/linkedin/callback', async (req, res) => {
-  try {
-    const { code, state } = req.query;
-    if (!code || state !== req.session.oauthState) {
-      return res.status(400).json({ error: 'Invalid OAuth state' });
-    }
-    delete req.session.oauthState;
+  // --- SECURITY: consume the state BEFORE any exit path. A state is single-use;
+  // leaving it on the session after a failed attempt lets the same value be
+  // replayed against a later callback. A legitimate user who hits an error just
+  // clicks Link again, which mints a fresh one. ---
+  const expectedState = req.session.oauthState;
+  delete req.session.oauthState;
 
+  const verdict = evaluateOAuthCallback(req.query, expectedState);
+  if (!verdict.ok) {
+    console.error('[Social] LinkedIn OAuth callback rejected:', verdict.reason,
+      '-', verdict.logCode, verdict.logDetail ? `- ${verdict.logDetail}` : '');
+    return res.redirect(oauthFailureRedirect('linkedin', verdict));
+  }
+
+  try {
     const providers = getProviders();
-    const tokens = await providers.linkedin.exchangeCode(code);
+    const tokens = await providers.linkedin.exchangeCode(verdict.code);
     const profile = await providers.linkedin.getProfile(tokens.accessToken);
     const user = await getOrCreateUser(req.session);
     const db = getPool();
@@ -242,10 +401,10 @@ router.get('/api/oauth/linkedin/callback', async (req, res) => {
       [user.id, profile.id, profile.name, tokens.accessToken, tokens.refreshToken, tokens.expiresIn, tokens.scope || '']
     );
 
-    res.redirect('/social/accounts?connected=linkedin');
+    res.redirect(oauthRedirect({ connected: 'linkedin' }));
   } catch (err) {
     console.error('[Social] LinkedIn OAuth error:', err.message);
-    res.redirect('/social/accounts?error=linkedin_failed');
+    res.redirect(oauthFailureRedirect('linkedin', { code: 'linkedin_failed', detail: '' }));
   }
 });
 
@@ -260,15 +419,21 @@ router.get('/api/oauth/instagram', (req, res) => {
 
 // Instagram OAuth callback
 router.get('/api/oauth/instagram/callback', async (req, res) => {
-  try {
-    const { code, state } = req.query;
-    if (!code || state !== req.session.oauthState) {
-      return res.status(400).json({ error: 'Invalid OAuth state' });
-    }
-    delete req.session.oauthState;
+  // --- SECURITY: identical treatment to LinkedIn. Fixing one provider and
+  // leaving the other is the same hole with a different name. ---
+  const expectedState = req.session.oauthState;
+  delete req.session.oauthState;
 
+  const verdict = evaluateOAuthCallback(req.query, expectedState);
+  if (!verdict.ok) {
+    console.error('[Social] Instagram OAuth callback rejected:', verdict.reason,
+      '-', verdict.logCode, verdict.logDetail ? `- ${verdict.logDetail}` : '');
+    return res.redirect(oauthFailureRedirect('instagram', verdict));
+  }
+
+  try {
     const providers = getProviders();
-    const tokens = await providers.instagram.exchangeCode(code);
+    const tokens = await providers.instagram.exchangeCode(verdict.code);
     const igAccount = await providers.instagram.getInstagramAccountId(tokens.accessToken);
     const user = await getOrCreateUser(req.session);
     const db = getPool();
@@ -282,10 +447,10 @@ router.get('/api/oauth/instagram/callback', async (req, res) => {
        JSON.stringify({ pageId: igAccount.pageId, pageName: igAccount.pageName, picture: igAccount.picture })]
     );
 
-    res.redirect('/social/accounts?connected=instagram');
+    res.redirect(oauthRedirect({ connected: 'instagram' }));
   } catch (err) {
     console.error('[Social] Instagram OAuth error:', err.message);
-    res.redirect('/social/accounts?error=instagram_failed');
+    res.redirect(oauthFailureRedirect('instagram', { code: 'instagram_failed', detail: '' }));
   }
 });
 
@@ -913,4 +1078,15 @@ router.get('/api/admin/queue-stats', async (req, res) => {
 // EXPORTS
 // ============================================================
 
-module.exports = { router, getProviders, loadSocialSettings, saveSocialSettings, htmlToLinkedInText };
+module.exports = {
+  router,
+  getProviders,
+  loadSocialSettings,
+  saveSocialSettings,
+  htmlToLinkedInText,
+  // Exported so tests/social-oauth-callback.js can assert the verdict directly
+  // as well as through real HTTP, the way social-auth-boundary.js does with
+  // sessionGuard.evaluateSession.
+  evaluateOAuthCallback,
+  OAUTH_DETAIL_MAX,
+};
