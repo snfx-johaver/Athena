@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.11.0](https://github.com/snfx-johaver/snfx-online/compare/v4.10.1...v4.11.0) (2026-09-01)
+
+
+### Added
+
+* **kometa:** add per-list alphabetical sort to the people editor ([#27](https://github.com/snfx-johaver/snfx-online/issues/27)) ([4408093](https://github.com/snfx-johaver/snfx-online/commit/4408093acabc6ca322820e86813f5697f487fc49))
+
 ## [4.10.1](https://github.com/snfx-johaver/snfx-online/compare/v4.10.0...v4.10.1) (2026-08-31)
 
 
