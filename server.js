@@ -2653,6 +2653,16 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
 });
 
+// Unmatched API routes must 404 as JSON. Without this they fall through to the
+// SPA fallback below and return 200 + index.html, so a typo'd or removed
+// endpoint looks like a success to any client checking res.ok. Mounted as a
+// prefix rather than a '/api/*' pattern because Express 5 rejects a bare
+// trailing wildcard, and this is placed after every real /api route so it only
+// ever sees requests nothing else claimed.
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
 // SPA fallback — only for routes without file extensions (not static assets)
 app.use((req, res, next) => {
   if (path.extname(req.path)) {
