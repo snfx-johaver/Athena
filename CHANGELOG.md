@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.21.2](https://github.com/snfx-johaver/snfx-online/compare/v4.21.1...v4.21.2) (2026-09-01)
+
+
+### Fixed
+
+* **docker:** copy the prepare script into the deps stage ([#53](https://github.com/snfx-johaver/snfx-online/issues/53)) ([5b14271](https://github.com/snfx-johaver/snfx-online/commit/5b14271efb6bc8a465ff7a8c41322102a5c8c5fc))
+
 ## [4.21.1](https://github.com/snfx-johaver/snfx-online/compare/v4.21.0...v4.21.1) (2026-09-01)
 
 
