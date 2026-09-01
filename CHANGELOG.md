@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.18.4](https://github.com/snfx-johaver/snfx-online/compare/v4.18.3...v4.18.4) (2026-09-01)
+
+
+### Fixed
+
+* **social:** scope the OAuth state to the provider that minted it ([#45](https://github.com/snfx-johaver/snfx-online/issues/45)) ([dc00a32](https://github.com/snfx-johaver/snfx-online/commit/dc00a322503b01e5257903e4ceb7552fad6ab2b2))
+
 ## [4.18.3](https://github.com/snfx-johaver/snfx-online/compare/v4.18.2...v4.18.3) (2026-09-01)
 
 
