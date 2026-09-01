@@ -79,9 +79,20 @@ async function testPublicEndpoints() {
   log(posts.status === 200, `GET /api/posts → ${posts.status}`);
   log(Array.isArray(posts.data), 'Posts is an array');
 
-  // GET /api/settings (public subset)
-  const settings = await json('GET', '/api/settings');
-  log(settings.status === 200, `GET /api/settings → ${settings.status}`);
+  // GET /api/settings/public (public subset)
+  //
+  // This probed `/api/settings` until the /api 404 guard was added. No such
+  // route has ever existed -- only `/api/settings/public`, which is what every
+  // real caller (app.js, admin.js, scene.js, index.html) fetches. The request
+  // fell through to the SPA fallback, came back as 200 text/html, and this
+  // assertion passed on the index.html shell for as long as it has existed.
+  // The content-type and shape checks below exist so it cannot do that again.
+  const settings = await json('GET', '/api/settings/public');
+  log(settings.status === 200, `GET /api/settings/public → ${settings.status}`);
+  log(
+    settings.data && typeof settings.data === 'object' && !Array.isArray(settings.data),
+    'Public settings is a JSON object, not the SPA shell'
+  );
 
   // Static files
   const index = await request('GET', '/');

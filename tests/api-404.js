@@ -60,24 +60,20 @@ function eq(actual, expected, name) {
 const ROOT = path.join(__dirname, '..');
 const SERVER_PATH = path.join(ROOT, 'server.js');
 
-// Strip *line* comments only, and only where the line is entirely a comment.
+// Strip comments with a string-aware scanner (tests/helpers/stripComments.js).
 //
-// An earlier version of this probe also stripped block comments with
-// /\/\*[\s\S]*?\*\//g. That regex has no idea what a string literal is: it
-// false-matched on `/*` inside quoted paths and ran non-greedily to the next
-// `*/` anywhere in the file, deleting everything between. It removed 68% of
-// server.js (124,606 chars -> 39,565) and left only 3 of the 53 /api route
+// The first draft of this probe used /\/\*[\s\S]*?\*\//g instead. That regex
+// has no idea what a string literal is: it false-matched on `/*` inside quoted
+// paths and ran non-greedily to the next `*/`, deleting 68% of server.js
+// (124,606 chars -> 39,565) and leaving only 3 of the 53 /api route
 // registrations standing. Every source-order assertion below was then computed
 // over a mangled file and passed vacuously -- the probe reported all green with
-// the guard commented out. Hence assertInstrumentIsSane() below: a probe that
-// silently destroys its own input is the same class of bug as the one this
-// file exists to catch.
-function stripLineComments(src) {
-  return src
-    .split('\n')
-    .map((line) => (/^\s*\/\//.test(line) ? '' : line))
-    .join('\n');
-}
+// the guard commented out. tests/canonical-host.js had already hit the same
+// trap and already carried the fix; the scanner is now shared so the next probe
+// does not have to learn it a third time. assertInstrumentIsSane() below is the
+// belt to that braces: a probe that silently destroys its own input is the same
+// class of bug as the one this file exists to catch.
+const { stripComments } = require('./helpers/stripComments');
 
 const ROUTE_RE = /app\.(get|post|put|delete|patch|all)\(\s*['"]\/api\//g;
 
@@ -121,7 +117,7 @@ async function request(app, method, urlPath) {
 
 async function main() {
   const raw = fs.readFileSync(SERVER_PATH, 'utf8');
-  const src = stripLineComments(raw);
+  const src = stripComments(raw);
 
   console.log('\ninstrument: the probe has not mangled its own input');
   assertInstrumentIsSane(raw, src);
