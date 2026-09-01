@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.14.0](https://github.com/snfx-johaver/snfx-online/compare/v4.13.0...v4.14.0) (2026-09-01)
+
+
+### Added
+
+* **content:** drive builtin section headings from content.json ([#36](https://github.com/snfx-johaver/snfx-online/issues/36)) ([36a2bdc](https://github.com/snfx-johaver/snfx-online/commit/36a2bdc8c56cd727b47e428ebed106a27015ed04))
+
 ## [4.13.0](https://github.com/snfx-johaver/snfx-online/compare/v4.12.2...v4.13.0) (2026-09-01)
 
 
