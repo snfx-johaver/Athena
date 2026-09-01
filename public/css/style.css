@@ -5556,6 +5556,7 @@ body.blog-reader-open .blog-card {
   border-radius: var(--radius);
 }
 .kmt-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kmt-list-tools { display: inline-flex; align-items: center; gap: 6px; }
 .kmt-list-title {
   margin: 0;
   font-family: var(--font);
@@ -5619,6 +5620,16 @@ body.blog-reader-open .blog-card {
 .kmt-icon--danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
 .kmt-icon:disabled { opacity: 0.25; cursor: default; }
 .kmt-icon:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 1px; }
+/* The sort control is a kmt-icon with a word in it, so it needs to grow past
+   the fixed 24px square the arrow/remove buttons sit in. */
+.kmt-sort {
+  width: auto;
+  padding: 0 8px;
+  font-family: var(--font);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
 
 /* ---- Controls ---- */
 .kmt-add { display: flex; gap: 6px; }
