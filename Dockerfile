@@ -8,6 +8,13 @@ FROM node:24-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./
+# The `prepare` lifecycle script runs during `npm ci`, even with --omit=dev, so
+# scripts/install-git-hooks.js must exist in this stage or the build dies with
+# MODULE_NOT_FOUND. It is copied before the install for exactly that reason.
+# The script then takes its intended silent-skip path here: husky is a
+# devDependency and .git is not in the build context, so there is nothing to
+# install and it exits 0. See tests/dockerfile-prepare-script.js.
+COPY scripts/ ./scripts/
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 
 # Stage 2: Production image
