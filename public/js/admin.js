@@ -1840,6 +1840,10 @@
   });
 
   // ---- BLOG POSTS ----
+  // The list is rendered in the order the server sends, which is the order the
+  // public site uses. Never re-sort it here: the arrows below are the only
+  // thing that decides order, and a client-side sort would silently disagree
+  // with what a reader sees.
   async function loadPosts() {
     const posts = await (await fetch('/api/admin/posts', { headers: headers() })).json();
     const container = document.getElementById('posts-list');
@@ -1847,8 +1851,16 @@
       container.innerHTML = '<p style="color: var(--muted)">No posts yet. Create your first one!</p>';
       return;
     }
-    container.innerHTML = posts.map(post => `
+    container.innerHTML = posts.map((post, i) => `
       <div class="post-item" data-id="${post.id}">
+        <div class="post-item-order">
+          <button class="btn btn-secondary btn-move" onclick="movePost('${post.id}', 'up')"
+                  title="Move up" aria-label="Move &quot;${escapeHtml(post.title)}&quot; up"
+                  ${i === 0 ? 'disabled' : ''}>▲</button>
+          <button class="btn btn-secondary btn-move" onclick="movePost('${post.id}', 'down')"
+                  title="Move down" aria-label="Move &quot;${escapeHtml(post.title)}&quot; down"
+                  ${i === posts.length - 1 ? 'disabled' : ''}>▼</button>
+        </div>
         <div class="post-item-info">
           <h4>${escapeHtml(post.title)}</h4>
           <span>${post.date}</span>
@@ -1864,6 +1876,23 @@
       </div>
     `).join('');
   }
+
+  // Reordering is a server-side move of one place, then a re-read. The list is
+  // never reordered locally first: an optimistic swap that the server rejected
+  // would leave the editor showing an order the site does not have.
+  window.movePost = async function(id, direction) {
+    const container = document.getElementById('posts-list');
+    container.querySelectorAll('.btn-move').forEach(b => { b.disabled = true; });
+    try {
+      await fetch(`/api/admin/posts/${id}/move`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ direction }),
+      });
+    } finally {
+      await loadPosts();
+    }
+  };
 
   // ---- BLOG POST QUILL TOOLBAR (full WYSIWYG) ----
   const postToolbar = {
@@ -2662,40 +2691,50 @@
     }
   }
 
+  // The model dropdowns, defined once and used by both the "connected" and
+  // "not connected" paths so the two cannot drift.
+  //
+  // defaultModel is the value the SERVER falls back to when the field is left
+  // blank (server.js /api/ai/config). Empty used to render as "(none)", which
+  // told the user nothing: VAD is not off when unset, it is silero-vad-ggml.
+  // Naming the fallback in the empty option is the only thing that makes the
+  // blank state readable. tests/vad-default.js pins these two strings to the
+  // server's, because they are the same decision written in three files.
+  const VAD_DEFAULT_MODEL = 'silero-vad-ggml';
+  const MODEL_FIELDS = [
+    { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
+    { id: 'int-localai-chat-model', key: 'localaiChatModel' },
+    { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
+    { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
+    { id: 'int-localai-vad-model', key: 'localaiVadModel', defaultModel: VAD_DEFAULT_MODEL },
+  ];
+
+  function modelEmptyOption(field) {
+    const label = field.defaultModel ? `(default: ${field.defaultModel})` : '(none)';
+    return `<option value="">${escapeHtml(label)}</option>`;
+  }
+
   function populateModelDropdowns(models, savedData) {
-    const fields = [
-      { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
-      { id: 'int-localai-chat-model', key: 'localaiChatModel' },
-      { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
-      { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
-      { id: 'int-localai-vad-model', key: 'localaiVadModel' },
-    ];
-    for (const { id, key } of fields) {
-      const select = document.getElementById(id);
+    for (const field of MODEL_FIELDS) {
+      const select = document.getElementById(field.id);
       if (!select) continue;
-      const currentVal = savedData ? (savedData[key] || '') : '';
-      select.innerHTML = '<option value="">(none)</option>' +
+      const currentVal = savedData ? (savedData[field.key] || '') : '';
+      select.innerHTML = modelEmptyOption(field) +
         models.map(m => `<option value="${escapeHtml(m)}" ${m === currentVal ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
     }
   }
 
   function setModelDropdownValues(savedData) {
     if (!savedData) return;
-    const fields = [
-      { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
-      { id: 'int-localai-chat-model', key: 'localaiChatModel' },
-      { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
-      { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
-      { id: 'int-localai-vad-model', key: 'localaiVadModel' },
-    ];
-    for (const { id, key } of fields) {
-      const select = document.getElementById(id);
+    for (const field of MODEL_FIELDS) {
+      const select = document.getElementById(field.id);
       if (!select) continue;
-      const val = savedData[key] || '';
+      const val = savedData[field.key] || '';
       if (val) {
         // If option exists, select it; otherwise add it
         if (!select.querySelector(`option[value="${CSS.escape(val)}"]`)) {
-          select.innerHTML = `<option value="">(none)</option><option value="${escapeHtml(val)}" selected>${escapeHtml(val)}</option>`;
+          select.innerHTML = modelEmptyOption(field) +
+            `<option value="${escapeHtml(val)}" selected>${escapeHtml(val)}</option>`;
         } else {
           select.value = val;
         }
@@ -2948,9 +2987,47 @@
     checkDbStatus();
   }
 
+  // The badge for a token, not for a config block. `status.linkedin` is
+  // computed server-side by lib/oauthAccountStatus.js from the stored token's
+  // expiry — client id being filled in means nothing here, because a token
+  // expires while the credentials that fetched it sit there looking healthy.
+  // Colours are borrowed from the PostgreSQL/Redis badges above deliberately:
+  // green live, yellow needs attention but still works, red broken.
+  function renderLinkedInStatus(el, li) {
+    if (!el) return;
+    const info = li || { state: 'not_linked' };
+    const who = info.accountName ? ` as ${escapeHtml(info.accountName)}` : '';
+    const expiry = info.expiresAt ? formatTokenExpiry(info.expiresAt) : '';
+
+    if (info.state === 'connected') {
+      el.innerHTML = `<span class="status-dot green"></span> Connected${who}${expiry ? ` — token valid until ${escapeHtml(expiry)}` : ''}`;
+      el.className = 'integration-status connected';
+    } else if (info.state === 'expiring') {
+      const days = info.expiresInDays === 1 ? '1 day' : `${info.expiresInDays} days`;
+      el.innerHTML = `<span class="status-dot yellow"></span> Connected${who} — token expires in ${escapeHtml(days)} (${escapeHtml(expiry)}), reconnect soon`;
+      el.className = 'integration-status warning';
+    } else if (info.state === 'unknown_expiry') {
+      el.innerHTML = `<span class="status-dot yellow"></span> Connected${who} — no expiry recorded`;
+      el.className = 'integration-status warning';
+    } else if (info.state === 'expired') {
+      el.innerHTML = `<span class="status-dot red"></span> Token expired${expiry ? ` on ${escapeHtml(expiry)}` : ''} — reconnect to resume posting`;
+      el.className = 'integration-status error';
+    } else {
+      el.innerHTML = '<span class="status-dot yellow"></span> Not connected — authorise LinkedIn to enable posting';
+      el.className = 'integration-status warning';
+    }
+  }
+
+  function formatTokenExpiry(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
   async function checkDbStatus() {
     const pgStatus = document.getElementById('db-pg-status');
     const redisStatus = document.getElementById('db-redis-status');
+    const liStatus = document.getElementById('db-li-status');
     try {
       const res = await fetch('/social/api/status', { headers: headers() });
       if (!res.ok) throw new Error('Status check failed');
@@ -2979,9 +3056,15 @@
         connected: !!status.redis,
         error: status.redisError || '',
       });
+
+      renderLinkedInStatus(liStatus, status.linkedin);
     } catch {
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
       pgStatus.className = 'integration-status error';
+      if (liStatus) {
+        liStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
+        liStatus.className = 'integration-status error';
+      }
     }
   }
 

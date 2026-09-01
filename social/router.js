@@ -22,6 +22,8 @@ const {
   resolveRedisPort,
 } = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
+const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
+const postOrder = require('../lib/postOrder');
 const { encrypt, decrypt } = require('./crypto');
 const LinkedInProvider = require('./providers/linkedinProvider');
 const InstagramProvider = require('./providers/instagramProvider');
@@ -567,7 +569,8 @@ router.post('/api/posts', async (req, res) => {
         const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
         await db.query(
           `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, metadata, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW(), NOW())`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7,
+                   jsonb_set($8::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())`,
           [user.id, title, slug, excerpt, content, !scheduledAt, scheduledAt ? null : new Date(),
             JSON.stringify(image ? { image } : {})]
         );
@@ -843,8 +846,8 @@ router.get('/api/blog', async (req, res) => {
   try {
     const db = getPool();
     const result = await db.query(
-      `SELECT id, title, slug, excerpt, content, published, published_at, created_at, updated_at
-       FROM blog_posts ORDER BY created_at DESC LIMIT 100`
+      `SELECT id, title, slug, excerpt, content, published, published_at, created_at, updated_at, metadata
+       FROM blog_posts ${postOrder.ORDER_BY_SQL} LIMIT 100`
     );
     res.json(result.rows.map(mapBlogPostRow));
   } catch (err) {
@@ -866,8 +869,9 @@ router.post('/api/blog', async (req, res) => {
     const autoSlug = slug || safeTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
     const result = await db.query(
-      `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7,
+               jsonb_build_object('position', ${postOrder.MIN_POSITION_SQL})) RETURNING *`,
       [user.id, safeTitle, autoSlug, safeExcerpt, safeContent, !!published, published ? new Date() : null]
     );
 
@@ -974,7 +978,11 @@ router.post('/api/search', async (req, res) => {
 // STATUS ENDPOINT — live pool health check
 // ============================================================
 router.get('/api/status', async (req, res) => {
-  const status = { postgres: false, redis: false, redisError: '', redisConfig: null, tables: false, counts: {} };
+  const status = {
+    postgres: false, redis: false, redisError: '', redisConfig: null,
+    tables: false, counts: {},
+    linkedin: summariseOAuthAccount(null),
+  };
   try {
     const db = getPool();
     const client = await db.connect();
@@ -995,6 +1003,31 @@ router.get('/api/status', async (req, res) => {
           posts: parseInt(posts.rows[0].count, 10),
           accounts: parseInt(accounts.rows[0].count, 10),
         };
+      } catch {}
+
+      // LinkedIn OAuth, for the badge in the admin Database panel.
+      //
+      // --- SECURITY: account_name and token_expires_at ONLY. access_token and
+      // refresh_token live in this table and must never leave the server; the
+      // column list here is the first of the two guards, summariseOAuthAccount
+      // building its result field by field is the second. ---
+      //
+      // Scoped to the signed-in admin through social_users rather than "any
+      // LinkedIn row anywhere", so the badge describes THIS account. Read-only
+      // on purpose: a status check must not create a social_users row as a
+      // side effect the way getOrCreateUser would.
+      try {
+        const linkedin = await db.query(
+          `SELECT a.account_name, a.token_expires_at
+             FROM social_accounts a
+             JOIN social_users u ON u.id = a.user_id
+            WHERE u.session_username = $1
+              AND a.provider = 'linkedin'
+            ORDER BY a.token_expires_at DESC NULLS LAST
+            LIMIT 1`,
+          [req.session && req.session.username]
+        );
+        status.linkedin = summariseOAuthAccount(linkedin.rows[0] || null);
       } catch {}
     }
   } catch {}

@@ -21,6 +21,7 @@ const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
+const postOrder = require('./lib/postOrder');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const {
@@ -1125,6 +1126,8 @@ app.get('/robots.txt', (req, res) => {
 
 app.get('/api/posts', async (req, res) => {
   try {
+    // Order is the DAL's (lib/postOrder.js ORDER_BY_SQL) and is deliberately
+    // NOT re-sorted here — this is the list the admin arranges by hand.
     const posts = await dal.posts.list();
     const published = posts.filter(p => p.published);
     res.json(published);
@@ -1648,6 +1651,34 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   fs.writeFileSync(filePath, buffer);
   console.log(`[ADMIN] File uploaded: ${uniqueName} by ${req.session.username}`);
   res.json({ url: '/uploads/' + uniqueName });
+});
+
+// Reorder a post one place up or down.
+// --- SECURITY: same gate as every other admin mutation — session + CSRF. The
+// direction is matched against a fixed allowlist rather than interpolated, and
+// the id is only ever used as a bound parameter. ---
+app.post('/api/admin/posts/:id/move', requireAuth, verifyCsrf, async (req, res) => {
+  const direction = String(req.body && req.body.direction || '');
+  if (!postOrder.isDirection(direction)) {
+    return res.status(400).json({ error: 'Direction must be up or down' });
+  }
+  try {
+    const result = await dal.posts.move(req.params.id, direction);
+    if (!result.moved && result.reason === 'not_found') {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    // "Already at the edge" is a normal click on the first or last row, not an
+    // error: answer 200 with moved:false so the admin UI just re-renders.
+    if (result.moved) {
+      dal.audit.log(req.session.username, 'post_reordered',
+        { postId: req.params.id, direction, from: result.from, to: result.to }, req.ip);
+      console.log(`[ADMIN] Post reordered: ${req.params.id} ${direction} by ${req.session.username}`);
+    }
+    res.json({ moved: result.moved, reason: result.reason });
+  } catch (err) {
+    console.error('[API] post move error:', err.message);
+    res.status(500).json({ error: 'Failed to reorder post' });
+  }
 });
 
 app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {

@@ -22,6 +22,7 @@
 const { Pool } = require('pg');
 const bcrypt = require('bcrypt');
 const formatter = require('../lib/linkedinFormatter');
+const postOrder = require('../lib/postOrder');
 
 let pool = null;
 let pgAvailable = false;
@@ -192,6 +193,10 @@ function mapPostRow(row) {
     linkedInUrl: row.linkedin_url || '',
     date: row.published_at ? row.published_at.toISOString().split('T')[0] : row.created_at.toISOString().split('T')[0],
     published: row.published,
+    // Explicit list position, stored in metadata rather than a column of its
+    // own -- see lib/postOrder.js for why. Null on a post that has never been
+    // reordered; the ordering treats that as "last".
+    position: postOrder.positionFrom(row.metadata),
   };
 }
 
@@ -209,7 +214,7 @@ const posts = {
       SELECT id, title, slug, excerpt, content, linkedin_url, published,
              published_at, created_at, updated_at, metadata
       FROM blog_posts
-      ORDER BY created_at DESC
+      ${postOrder.ORDER_BY_SQL}
     `);
     return rows.map(mapPostRow);
   },
@@ -226,9 +231,17 @@ const posts = {
     const id = post.id || require('crypto').randomUUID();
     const title = formatter.normalizeForLinkedIn(post.title || '');
     const content = formatter.normalizeForLinkedIn(post.content || '');
+    // A new post lands at the TOP, which is what "newest first" used to do for
+    // free. MIN - 1 keeps that without renumbering the table.
+    //
+    // jsonb_set MERGES into the caller's metadata rather than replacing it, so
+    // the picture and anything else postMetadataPatch() supplies survives and
+    // the post simply gains a position alongside it.
     const { rows } = await getPool().query(`
       INSERT INTO blog_posts (id, title, slug, excerpt, content, linkedin_url, published, published_at, metadata, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::jsonb, '{}'::jsonb), NOW(), NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+              jsonb_set(COALESCE($9::jsonb, '{}'::jsonb), '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true),
+              NOW(), NOW())
       RETURNING id
     `, [
       id,
@@ -268,6 +281,53 @@ const posts = {
       data.published,
       postMetadataPatch(data),
     ]);
+  },
+
+  /**
+   * Move a post one place up or down the list.
+   *
+   * The whole read-decide-write cycle runs inside one transaction: two admins
+   * clicking at the same time would otherwise both compute their new order
+   * from the same starting list and the second write would quietly undo the
+   * first. The SELECT takes FOR UPDATE so the second caller waits for the
+   * first to commit and then re-reads the order it is actually moving within.
+   *
+   * Positions are rewritten densely (1..N) rather than swapped — see
+   * lib/postOrder.js for why.
+   */
+  async move(id, direction) {
+    if (!postOrder.isDirection(direction)) {
+      return { moved: false, reason: 'bad_direction' };
+    }
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(`
+        SELECT id FROM blog_posts
+        ${postOrder.ORDER_BY_SQL}
+        FOR UPDATE
+      `);
+      const verdict = postOrder.reorderIds(rows.map(r => r.id), id, direction);
+      if (!verdict.moved) {
+        await client.query('ROLLBACK');
+        return { moved: false, reason: verdict.reason };
+      }
+      await client.query(`
+        UPDATE blog_posts
+           SET metadata = jsonb_set(COALESCE(blog_posts.metadata, '{}'::jsonb), '{position}', to_jsonb(seq.pos), true),
+               updated_at = NOW()
+          FROM (SELECT * FROM unnest($1::uuid[], $2::int[]) AS t(id, pos)) AS seq
+         WHERE blog_posts.id = seq.id
+           AND COALESCE(blog_posts.metadata, '{}'::jsonb)->'position' IS DISTINCT FROM to_jsonb(seq.pos)
+      `, [verdict.ids, postOrder.positionsFor(verdict.ids)]);
+      await client.query('COMMIT');
+      return { moved: true, reason: 'ok', from: verdict.from, to: verdict.to, order: verdict.ids };
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw err;
+    } finally {
+      client.release();
+    }
   },
 
   async delete(id) {
