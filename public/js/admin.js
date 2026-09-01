@@ -2062,6 +2062,11 @@
       songGroup.style.display = musicSelect.value === 'specific' ? 'block' : 'none';
     });
 
+    // Logged-in music toggle. Absent or false reads as 'off', which is the
+    // documented default.
+    document.getElementById('set-default-music-loggedin').value =
+      defaults.musicLoggedIn === true ? 'on' : 'off';
+
     // Load available models for dropdowns
     try {
       const models = await (await fetch('/api/models', { headers: headers() })).json();
@@ -2388,6 +2393,7 @@
         snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
         theme: document.getElementById('set-default-theme').value,
         music: musicValue,
+        musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
       },
     };
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });

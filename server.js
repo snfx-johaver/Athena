@@ -1061,7 +1061,7 @@ app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
 // Public settings (non-sensitive, for frontend)
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
-  const defaults = settings.defaults || { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: true };
+  const defaults = settings.defaults || { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: true, musicLoggedIn: false };
   res.json({
     gaId: publicGaId(settings),
     ...getPublicMicrosoftAuthSettings(settings),
@@ -1414,6 +1414,11 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
       snowflakes: !!req.body.defaults.snowflakes,
       theme: ['light', 'dark', 'auto'].includes(req.body.defaults.theme) ? req.body.defaults.theme : 'dark',
       music: musicVal,
+      // Whether background music plays for logged-in users. Defaults to off, so
+      // an absent key must read as false rather than inheriting the previous
+      // value. This object REPLACES settings.defaults wholesale -- a key that is
+      // not named here is dropped silently on every save.
+      musicLoggedIn: !!req.body.defaults.musicLoggedIn,
     };
   }
   // Sanitize modelTexture — must be a filename only
