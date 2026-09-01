@@ -693,11 +693,15 @@
         const liBadge = post.linkedInUrl ? '<span class="blog-card-linkedin" title="Also on LinkedIn">' +
           '<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
           '</span>' : '';
+        const cardImage = post.image
+          ? '<img class="blog-card-image" src="' + escapeHtml(post.image) + '" alt="" loading="lazy" />'
+          : '';
         return '<article class="blog-card" data-id="' + post.id + '">' +
+          cardImage +
           '<div class="blog-card-body">' +
           '<div class="blog-card-date">' + new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) + liBadge + '</div>' +
           '<h3>' + escapeHtml(post.title) + '</h3>' +
-          '<p>' + escapeHtml(post.excerpt) + '</p>' +
+          '<p>' + escapeHtml(post.excerpt || '') + '</p>' +
           '</div>' +
           '<div class="blog-card-content blog-post-content">' + escapeHtml(post.content || '') + '</div>' +
           '</article>';
@@ -1667,6 +1671,50 @@
     });
   }
 
+  // LinkedIn serves its public post URLs (/posts/..., /feed/update/...) with
+  // `X-Frame-Options: DENY`, so iframing one renders the browser's "refused to
+  // connect" page. The only frameable form is /embed/feed/update/<urn>, which
+  // means the activity id has to be parsed out of whatever shape the URL was
+  // stored in. Returns '' when no id can be found, so the caller can omit the
+  // iframe entirely rather than ship a guaranteed-broken one.
+  function linkedInEmbedUrl(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return '';
+    // Defence in depth. The server already restricts stored values to
+    // linkedin.com, but an id parsed out of some other host must never be
+    // laundered into a linkedin.com embed src by this function alone. Bare
+    // `urn:li:...` values have no host and are allowed through.
+    // Matched with a pattern rather than `new URL` so the check has no global
+    // dependency. The trailing character class is what stops
+    // `linkedin.com.evil.test` and `www.linkedin.com@evil.test` from passing.
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) &&
+        !/^https?:\/\/(www\.)?linkedin\.com([/?#]|$)/i.test(url)) {
+      return '';
+    }
+    // The canonical casing matters: LinkedIn does not resolve urn:li:ugcpost.
+    const CANONICAL_URN_TYPES = { activity: 'activity', share: 'share', ugcpost: 'ugcPost' };
+    let type = '';
+    let id = '';
+    // Present verbatim in /feed/update/ URLs and in anything already stored as
+    // a URN.
+    const urn = /urn:li:(activity|share|ugcPost):(\d+)/i.exec(url);
+    if (urn) {
+      type = CANONICAL_URN_TYPES[urn[1].toLowerCase()];
+      id = urn[2];
+    } else {
+      // /posts/<slug>-activity-<id>-<hash>?utm_source=...
+      // The id stops at the next non-digit, so neither the trailing hash nor
+      // the query string can be swallowed into it.
+      const slug = /-activity-(\d+)/.exec(url);
+      if (slug) {
+        type = 'activity';
+        id = slug[1];
+      }
+    }
+    if (!type || !id) return '';
+    return 'https://www.linkedin.com/embed/feed/update/urn:li:' + type + ':' + id;
+  }
+
   function escapeHtml(str) {
     const div = document.createElement('div');
     div.textContent = str;
@@ -1680,6 +1728,7 @@
     const panel = document.getElementById('blogReaderPanel');
     const backBtn = document.getElementById('blogReaderBack');
     const readerDate = document.getElementById('blogReaderDate');
+    const readerImage = document.getElementById('blogReaderImage');
     const readerTitle = document.getElementById('blogReaderTitle');
     const readerBody = document.getElementById('blogReaderBody');
     const prevBtn = document.getElementById('blogReaderPrev');
@@ -1704,6 +1753,19 @@
       readerDate.textContent = new Date(post.date).toLocaleDateString('en-US', {
         year: 'numeric', month: 'long', day: 'numeric'
       });
+      // A blog post carries the same three things a LinkedIn post does:
+      // picture, header (the title, which is line one of the LinkedIn text) and
+      // the body text.
+      if (readerImage) {
+        if (post.image) {
+          readerImage.src = post.image;
+          readerImage.alt = post.title || '';
+          readerImage.classList.remove('hidden');
+        } else {
+          readerImage.removeAttribute('src');
+          readerImage.classList.add('hidden');
+        }
+      }
       readerTitle.textContent = post.title;
       readerBody.classList.add('blog-post-content');
       readerBody.textContent = post.content || post.excerpt || '';
@@ -1714,15 +1776,16 @@
       if (post.linkedInUrl) {
         const liSection = document.createElement('div');
         liSection.className = 'blog-reader-linkedin';
-        // Extract embed URL from LinkedIn post URL
-        const embedUrl = post.linkedInUrl.replace(/\/$/, '');
+        const embedUrl = linkedInEmbedUrl(post.linkedInUrl);
         liSection.innerHTML =
           '<div class="blog-reader-linkedin-divider"></div>' +
           '<div class="blog-reader-linkedin-header">' +
             '<svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
             '<span>Also on LinkedIn</span>' +
           '</div>' +
-          '<iframe src="' + embedUrl + '&compact=1" height="400" width="100%" frameborder="0" allowfullscreen loading="lazy" style="border:none;border-radius:12px;max-width:100%;"></iframe>' +
+          (embedUrl
+            ? '<iframe src="' + escapeHtml(embedUrl) + '" title="Embedded LinkedIn post" height="400" width="100%" frameborder="0" allowfullscreen loading="lazy" style="border:none;border-radius:12px;max-width:100%;"></iframe>'
+            : '') +
           '<a href="' + escapeHtml(post.linkedInUrl) + '" target="_blank" rel="noopener noreferrer" class="blog-reader-linkedin-link">' +
             'Join the discussion on LinkedIn \u2192' +
           '</a>';
@@ -3469,6 +3532,46 @@
       if (hidden) hidden.value = getEditorText();
     }
 
+    // Runs the shared formatter's review over whatever is currently in the
+    // composer and applies the safe fixes, then reports every edit it made.
+    // Deliberately not silent: the author has to be able to see that (say)
+    // their Markdown bullets became "•" before they publish.
+    function runLinkedInReadinessCheck() {
+      var box = document.getElementById('socialLinkedInReadiness');
+      if (!box) return null;
+      if (!window.linkedinFormatter || typeof window.linkedinFormatter.reviewForLinkedIn !== 'function') {
+        box.className = 'linkedin-readiness linkedin-readiness-warn';
+        box.textContent = 'The LinkedIn formatter is unavailable, so the post could not be checked.';
+        return null;
+      }
+      var review = window.linkedinFormatter.reviewForLinkedIn(getEditorText());
+      if (review.changed) setEditorHtml(review.text);
+
+      var lines = [];
+      if (review.changes.length) {
+        lines.push('<div class="linkedin-readiness-heading">Corrected ' + review.changes.length + ' issue' + (review.changes.length === 1 ? '' : 's') + ':</div>');
+        lines.push('<ul class="linkedin-readiness-list">' + review.changes.map(function (change) {
+          return '<li>' + escapeHtml(change.message) + '</li>';
+        }).join('') + '</ul>');
+      }
+      if (review.warnings.length) {
+        lines.push('<div class="linkedin-readiness-heading">Needs your attention:</div>');
+        lines.push('<ul class="linkedin-readiness-list">' + review.warnings.map(function (warning) {
+          return '<li>' + escapeHtml(warning.message) + '</li>';
+        }).join('') + '</ul>');
+      }
+      if (!lines.length) {
+        lines.push('<div class="linkedin-readiness-heading">Ready for LinkedIn \u2014 nothing to correct.</div>');
+      }
+      lines.push('<div class="linkedin-readiness-count">' + review.summary.count + ' / ' + review.summary.limit + ' characters</div>');
+
+      box.className = 'linkedin-readiness ' + (review.warnings.length
+        ? 'linkedin-readiness-warn'
+        : review.changes.length ? 'linkedin-readiness-fixed' : 'linkedin-readiness-ok');
+      box.innerHTML = lines.join('');
+      return review;
+    }
+
     function showComposerMeta(text) {
       var meta = document.getElementById('socialComposerMeta');
       if (!meta) return;
@@ -3681,6 +3784,13 @@
       }
 
       grid.innerHTML = html;
+    }
+
+    var checkLinkedInBtn = document.getElementById('socialCheckLinkedInBtn');
+    if (checkLinkedInBtn) {
+      checkLinkedInBtn.addEventListener('click', function() {
+        runLinkedInReadinessCheck();
+      });
     }
 
     // Calendar navigation

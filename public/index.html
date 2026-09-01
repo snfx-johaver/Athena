@@ -46,7 +46,7 @@
   <link rel="stylesheet" href="/ui/styles/components.css" />
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=18" />
+  <link rel="stylesheet" href="/css/style.css?v=19" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -304,8 +304,10 @@
               <textarea class="social-composer-text hidden" id="socialPostText" placeholder="What's on your mind?" rows="4"></textarea>
               <div class="linkedin-formatter-meta social-formatter-meta">
                 <span id="socialLinkedInCount" class="linkedin-formatter-count">0 / 3000</span>
+                <button type="button" class="social-btn-secondary social-check-linkedin" id="socialCheckLinkedInBtn">Check LinkedIn-ready</button>
                 <button type="button" class="social-btn-secondary social-copy-linkedin" id="socialCopyLinkedInBtn">Copy LinkedIn text</button>
               </div>
+              <div class="linkedin-readiness hidden" id="socialLinkedInReadiness" role="status" aria-live="polite"></div>
               <div class="linkedin-formatter-preview social-formatter-preview" id="socialLinkedInPreview" aria-live="polite"></div>
               
               <div class="social-composer-options">
@@ -596,6 +598,7 @@
           </button>
           <div class="blog-reader-date" id="blogReaderDate"></div>
         </div>
+        <img class="blog-reader-image hidden" id="blogReaderImage" alt="" />
         <h2 class="blog-reader-title" id="blogReaderTitle"></h2>
         <div class="blog-reader-nav blog-reader-nav-top">
           <button class="blog-reader-nav-btn" id="blogReaderTopPrev">
@@ -646,8 +649,8 @@
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Site application -->
-  <script src="/utils/linkedinFormatter.js?v=1"></script>
-  <script src="/js/app.js?v=23"></script>
+  <script src="/utils/linkedinFormatter.js?v=2"></script>
+  <script src="/js/app.js?v=24"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
   <script type="module" src="/js/frost/Frost.js?v=3"></script>
 </body>

@@ -1753,6 +1753,24 @@ input:checked + .toggle-slider--auth {
   white-space: pre-wrap;
 }
 
+/* Blog post picture preview in the post editor. */
+.pe-image-preview {
+  margin-top: 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pe-image-preview.hidden { display: none !important; }
+
+.pe-image-preview img {
+  width: 180px;
+  height: 110px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
 [data-theme="light"] .linkedin-formatter,
 [data-theme="light"] .linkedin-formatter-preview {
   background: rgba(255,255,255,0.88);

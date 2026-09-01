@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=13" />
+  <link rel="stylesheet" href="/css/admin.css?v=14" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -410,12 +410,17 @@
           <h3 id="post-editor-title">New Post</h3>
           <input type="hidden" id="pe-id" />
           <div class="form-group">
-            <label>Title</label>
+            <label>Title <span class="label-hint">(this becomes the first line of the LinkedIn post)</span></label>
             <input type="text" id="pe-title" class="input" placeholder="Post title..." aria-label="Post title" />
           </div>
           <div class="form-group">
-            <label>Excerpt (shown on card)</label>
-            <textarea id="pe-excerpt" class="input" rows="2" placeholder="Brief summary..." aria-label="Post excerpt"></textarea>
+            <label for="pe-image-file">Picture <span class="label-hint">(optional — the post's image, same one LinkedIn shows)</span></label>
+            <input type="file" id="pe-image-file" class="input" accept="image/*" />
+            <input type="hidden" id="pe-image" />
+            <div class="pe-image-preview hidden" id="pe-image-preview">
+              <img id="pe-image-preview-img" alt="Post picture preview" />
+              <button type="button" class="btn btn-secondary btn-sm" id="pe-image-remove">Remove picture</button>
+            </div>
           </div>
           <div class="form-group">
             <label for="pe-linkedin">LinkedIn Post URL <span class="label-hint">(optional — shows embed + discussion link)</span></label>
@@ -1255,8 +1260,8 @@
   <script src="/ui/audio.js"></script>
   <script src="/ui/utils.js"></script>
   <!-- Admin application -->
-  <script src="/utils/linkedinFormatter.js?v=1"></script>
-  <script src="/js/admin.js?v=31"></script>
+  <script src="/utils/linkedinFormatter.js?v=2"></script>
+  <script src="/js/admin.js?v=32"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

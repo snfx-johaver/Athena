@@ -17,6 +17,7 @@
 
   var LINKEDIN_POST_CHARACTER_LIMIT = 3000;
   var LINKEDIN_POST_WARNING_THRESHOLD = 2800;
+  var DEFAULT_EXCERPT_LENGTH = 200;
   var HORIZONTAL_RULE_TEXT = '────────';
   var INDENT_TEXT = '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0';
   var LINKEDIN_TOKEN_PATTERN = /(https?:\/\/[^\s]+|[#@][A-Za-z0-9_][A-Za-z0-9_.-]*)/gu;
@@ -29,19 +30,34 @@
     monospace: { upper: 0x1d670, lower: 0x1d68a, digit: 0x1d7f6 },
   };
 
-  function styleText(text, options) {
-    if (!text) return '';
-    options = options || {};
+  // URLs and #/@ tokens are deliberately left alone: LinkedIn only linkifies
+  // them while they are literal ASCII, so styling them would silently turn a
+  // working link or hashtag into inert decoration. Every transform that rewrites
+  // post text runs through here so that exemption cannot be forgotten by one of
+  // them.
+  function mapOutsideTokens(text, transform) {
+    var source = String(text || '');
     var result = '';
     var lastIndex = 0;
-    for (var match of text.matchAll(LINKEDIN_TOKEN_PATTERN)) {
+    for (var match of source.matchAll(LINKEDIN_TOKEN_PATTERN)) {
       var index = match.index || 0;
-      result += styleSegment(text.slice(lastIndex, index), options);
+      result += transform(source.slice(lastIndex, index));
       result += match[0];
       lastIndex = index + match[0].length;
     }
-    result += styleSegment(text.slice(lastIndex), options);
-    return result;
+    return result + transform(source.slice(lastIndex));
+  }
+
+  function countLinkedInTokens(text) {
+    return (String(text || '').match(LINKEDIN_TOKEN_PATTERN) || []).length;
+  }
+
+  function styleText(text, options) {
+    if (!text) return '';
+    var styleOptions = options || {};
+    return mapOutsideTokens(text, function (segment) {
+      return styleSegment(segment, styleOptions);
+    });
   }
 
   function styleSegment(text, options) {
@@ -548,6 +564,170 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Blog <-> LinkedIn structural mapping
+  //
+  // A LinkedIn post HAS NO TITLE FIELD. What reads as the header is simply the
+  // first line of the post text. So a blog post that is meant to be publishable
+  // to LinkedIn verbatim cannot carry a title that lives outside the body: the
+  // title IS line one, and everything after the first blank line is the body.
+  //
+  // compose and split are inverses for any post that has a title, which is what
+  // makes "picture + header + text" a single shape rather than two shapes that
+  // happen to look alike. A post with no title cannot round-trip -- there is
+  // nowhere for an empty header to go -- so splitting promotes its first line,
+  // which is the same rule LinkedIn itself applies.
+  // ---------------------------------------------------------------------------
+  function composeLinkedInPost(post) {
+    var source = post || {};
+    var title = normalizeForLinkedIn(source.title || '').split('\n')[0].trim();
+    var body = normalizeForLinkedIn(source.content || '');
+    if (!title) return body;
+    return body ? title + '\n\n' + body : title;
+  }
+
+  function splitLinkedInPost(text) {
+    var normalized = normalizeForLinkedIn(text);
+    if (!normalized) return { title: '', content: '' };
+    var newline = normalized.indexOf('\n');
+    if (newline === -1) return { title: normalized.trim(), content: '' };
+    return {
+      title: normalized.slice(0, newline).trim(),
+      content: normalizeForLinkedIn(normalized.slice(newline + 1)),
+    };
+  }
+
+  // The blog card needs a short summary, but asking the author for one would be
+  // a field LinkedIn has no equivalent of -- which is exactly what breaks
+  // "publishable with no extra fields". It is derived from the body instead.
+  function deriveExcerpt(content, maxLength) {
+    var limit = typeof maxLength === 'number' && maxLength > 0 ? maxLength : DEFAULT_EXCERPT_LENGTH;
+    var text = normalizeForLinkedIn(content).split(/\n{2,}/)[0].replace(/\s+/g, ' ').trim();
+    var characters = Array.from(text);
+    if (characters.length <= limit) return text;
+    var clipped = characters.slice(0, limit).join('');
+    var lastSpace = clipped.lastIndexOf(' ');
+    if (lastSpace > limit / 2) clipped = clipped.slice(0, lastSpace);
+    return clipped.replace(/[\s.,;:!?\u2013\u2014-]+$/, '') + '\u2026';
+  }
+
+  // ---------------------------------------------------------------------------
+  // The readiness review
+  //
+  // Returns the corrected text ALONGSIDE a list of what it corrected, so the
+  // caller can show the author what happened instead of quietly rewriting their
+  // post. `changes` are things that were fixed; `warnings` are things that
+  // cannot be fixed without destroying content (the 3000-character ceiling) and
+  // must be resolved by a human.
+  // ---------------------------------------------------------------------------
+  function reviewForLinkedIn(input) {
+    var original = String(input == null ? '' : input);
+    var changes = [];
+    var warnings = [];
+
+    var hadMarkup = /<[^>]+>|&(?:[a-z]+|#[0-9]+|#x[0-9a-f]+);/i.test(original);
+    var text = normalizeForLinkedIn(original);
+    if (hadMarkup) {
+      changes.push({
+        id: 'markup',
+        message: 'Converted HTML markup to plain text — LinkedIn stores posts as plain text.',
+      });
+    }
+
+    var tokensBefore = countLinkedInTokens(text);
+
+    var headings = 0;
+    text = text.replace(/^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, function (match, hashes, body) {
+      headings += 1;
+      return styleText(body, { bold: true });
+    });
+    if (headings) {
+      changes.push({
+        id: 'headings',
+        message: 'Converted ' + headings + ' Markdown heading' + (headings === 1 ? '' : 's') +
+          ' to bold Unicode text — LinkedIn has no headings.',
+      });
+    }
+
+    var bullets = 0;
+    text = text.replace(/^([ \t]*)[-*+][ \t]+/gm, function (match, indent) {
+      bullets += 1;
+      return indent + '\u2022 ';
+    });
+    if (bullets) {
+      changes.push({
+        id: 'lists',
+        message: 'Converted ' + bullets + ' list item' + (bullets === 1 ? '' : 's') +
+          ' to \u2022 bullets — LinkedIn has no list markup.',
+      });
+    }
+
+    var emphasis = 0;
+    text = mapOutsideTokens(text, function (segment) {
+      return segment
+        .replace(/\*\*([^*\n]+)\*\*/g, function (match, body) { emphasis += 1; return styleText(body, { bold: true }); })
+        .replace(/__([^_\n]+)__/g, function (match, body) { emphasis += 1; return styleText(body, { bold: true }); })
+        .replace(/~~([^~\n]+)~~/g, function (match, body) { emphasis += 1; return styleText(body, { strike: true }); })
+        .replace(/`([^`\n]+)`/g, function (match, body) { emphasis += 1; return styleText(body, { code: true }); })
+        .replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, function (match, lead, body) { emphasis += 1; return lead + styleText(body, { italic: true }); })
+        .replace(/(^|[^_\w])_([^_\n]+)_(?![_\w])/g, function (match, lead, body) { emphasis += 1; return lead + styleText(body, { italic: true }); });
+    });
+    if (emphasis) {
+      changes.push({
+        id: 'emphasis',
+        message: 'Converted ' + emphasis + ' Markdown emphasis span' + (emphasis === 1 ? '' : 's') +
+          ' to LinkedIn\u2019s Unicode styling.',
+      });
+    }
+
+    var beforeBlanks = text;
+    text = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (text !== beforeBlanks) {
+      changes.push({
+        id: 'blank-lines',
+        message: 'Collapsed excessive blank lines and trailing spaces.',
+      });
+    }
+
+    // Every transform above routes through mapOutsideTokens, so this must hold.
+    // It is asserted rather than assumed because a future transform that forgets
+    // to would eat a link or a hashtag with no other visible symptom.
+    var tokensAfter = countLinkedInTokens(text);
+    if (tokensAfter !== tokensBefore) {
+      warnings.push({
+        id: 'tokens',
+        message: 'Link/hashtag count changed (' + tokensBefore + ' \u2192 ' + tokensAfter +
+          '). Check your links and hashtags before publishing.',
+      });
+    }
+
+    var summary = getLinkedInCharacterSummary(text);
+    if (summary.status === 'over') {
+      warnings.push({
+        id: 'limit',
+        message: summary.count + ' characters — ' + (summary.count - summary.limit) +
+          ' over LinkedIn\u2019s ' + summary.limit + '-character limit. Trim it before publishing.',
+      });
+    } else if (summary.status === 'warning') {
+      warnings.push({
+        id: 'limit-near',
+        message: summary.count + ' characters — within ' + summary.remaining + ' of the ' +
+          summary.limit + '-character limit.',
+      });
+    }
+
+    return {
+      ok: changes.length === 0 && warnings.length === 0,
+      text: text,
+      changed: text !== original,
+      changes: changes,
+      warnings: warnings,
+      summary: summary,
+      tokens: { before: tokensBefore, after: tokensAfter },
+    };
+  }
+
+
   function plainTextToHtml(text) {
     var normalized = String(text || '').replace(/\r\n?/g, '\n');
     if (!normalized) return '';
@@ -626,7 +806,14 @@
     normalizeForLinkedIn: normalizeForLinkedIn,
     countLinkedInCharacters: countLinkedInCharacters,
     getLinkedInCharacterSummary: getLinkedInCharacterSummary,
+    composeLinkedInPost: composeLinkedInPost,
+    splitLinkedInPost: splitLinkedInPost,
+    deriveExcerpt: deriveExcerpt,
+    reviewForLinkedIn: reviewForLinkedIn,
     styleText: styleText,
     copyPlainText: copyPlainText,
+    LINKEDIN_POST_CHARACTER_LIMIT: LINKEDIN_POST_CHARACTER_LIMIT,
+    LINKEDIN_POST_WARNING_THRESHOLD: LINKEDIN_POST_WARNING_THRESHOLD,
+    DEFAULT_EXCERPT_LENGTH: DEFAULT_EXCERPT_LENGTH,
   };
 });

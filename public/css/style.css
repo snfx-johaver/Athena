@@ -1093,6 +1093,18 @@ body.cursor-hover .cursor-ring {
   will-change: transform;
 }
 
+/* The card's picture, matching the LinkedIn post structure. */
+.blog-card-image {
+  display: block;
+  width: 100%;
+  height: 180px;
+  object-fit: cover;
+  border-radius: 14px;
+  margin-bottom: 20px;
+  position: relative;
+  z-index: 2;
+}
+
 /* Glass shimmer highlight layer */
 .blog-card::before {
   content: '';
@@ -3663,12 +3675,24 @@ body.cursor-hover .cursor-ring {
 }
 
 /* Reader post content */
+/* A LinkedIn-shaped post: picture, then header, then text. */
+.blog-reader-image {
+  display: block;
+  width: 100%;
+  max-height: 380px;
+  object-fit: cover;
+  border-radius: 16px;
+  margin-bottom: 24px;
+  position: relative;
+  z-index: 2;
+}
+
 .blog-reader-title {
   font-family: var(--font);
-  font-size: 32px;
+  font-size: 24px;
   font-weight: 700;
-  line-height: 1.25;
-  margin-bottom: 32px;
+  line-height: 1.3;
+  margin-bottom: 24px;
   position: relative;
   z-index: 2;
 }
@@ -3676,8 +3700,8 @@ body.cursor-hover .cursor-ring {
 .blog-reader-body {
   position: relative;
   z-index: 2;
-  font-size: 16px;
-  line-height: 1.8;
+  font-size: 15px;
+  line-height: 1.7;
   color: var(--text);
   opacity: 0.85;
 }
@@ -3688,14 +3712,14 @@ body.cursor-hover .cursor-ring {
 }
 
 .blog-reader-body p {
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 
 .blog-reader-body h1,
 .blog-reader-body h2,
 .blog-reader-body h3 {
   font-family: var(--font);
-  margin: 32px 0 16px;
+  margin: 28px 0 14px;
 }
 
 .blog-reader-body img {
@@ -3886,8 +3910,18 @@ body.blog-reader-open .blog-card {
     padding: 32px 24px;
     border-radius: 20px;
   }
+  /* Must stay strictly below the desktop size, otherwise this override is a
+     silent no-op and the reader has no mobile type scale at all. */
   .blog-reader-title {
-    font-size: 24px;
+    font-size: 20px;
+  }
+  .blog-reader-body {
+    font-size: 14px;
+  }
+  .blog-reader-image {
+    max-height: 220px;
+    border-radius: 12px;
+    margin-bottom: 18px;
   }
   .blog-reader-nav-btn {
     padding: 12px 16px;
@@ -4087,6 +4121,54 @@ body.blog-reader-open .blog-card {
 }
 
 .linkedin-formatter-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Report from the Social Scheduler's "Check LinkedIn-ready" button. */
+.linkedin-readiness {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.linkedin-readiness.hidden { display: none !important; }
+
+.linkedin-readiness-ok {
+  border-color: rgba(80, 200, 140, 0.45);
+  background: rgba(80, 200, 140, 0.1);
+}
+
+.linkedin-readiness-fixed {
+  border-color: rgba(90, 160, 255, 0.45);
+  background: rgba(90, 160, 255, 0.1);
+}
+
+.linkedin-readiness-warn {
+  border-color: rgba(255, 180, 70, 0.5);
+  background: rgba(255, 180, 70, 0.12);
+}
+
+.linkedin-readiness-heading {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.linkedin-readiness-heading + .linkedin-readiness-heading {
+  margin-top: 10px;
+}
+
+.linkedin-readiness-list {
+  margin: 0 0 4px;
+  padding-left: 20px;
+}
+
+.linkedin-readiness-count {
+  margin-top: 8px;
   color: var(--muted);
   font-size: 12px;
 }
