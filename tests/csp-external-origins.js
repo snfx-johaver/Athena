@@ -449,6 +449,49 @@ serialiseCsp((header) => {
   ok(!/img-src 'self' data: blob: media\.licdn\.com i\.ytimg\.com \*\.ytimg\.com https:\/\/www\.google-analytics\.com https:\/\/\*\.google-analytics\.com;/.test(header),
     'img-src is no longer the exact policy that blocked the gtag diagnostic pings in production');
 
+  // -------------------------------------------------------------------------
+  // Google Signals: the extra origins travel together
+  // -------------------------------------------------------------------------
+  // Signals is switched on in the GA console, not in this repo, so no test can
+  // detect that it has been enabled. What a test *can* stop is the half-fix.
+  //
+  // With Signals on, gtag pings advertising hosts as images in addition to the
+  // analytics ones. Someone who enables it will see a console violation naming
+  // whichever host happened to fire first, add that one origin, watch the error
+  // go away for that request, and ship -- leaving the others still blocked and
+  // failing intermittently, which is exactly how the f2f2444 gap survived
+  // review the first time.
+  //
+  // So the rule is all-or-none rather than a list of required tokens: the
+  // policy must not permit a proper subset of the Signals origins. Today none
+  // are present and that is deliberate -- Signals is off, and pre-emptively
+  // widening img-src for a feature nobody uses would weaken the policy for no
+  // benefit. This assertion costs nothing while that stays true and turns a
+  // partial future addition red.
+  //
+  // Deliberately NOT asserted: `td.doubleclick.net`. I could not substantiate
+  // it, and a required-token assertion built on a guess is worse than none --
+  // it would force a future maintainer to add an origin that may do nothing.
+  const SIGNALS_ORIGINS = [
+    'https://stats.g.doubleclick.net',
+    'https://*.g.doubleclick.net',
+    'https://www.google.com',
+  ];
+
+  // Anti-vacuous: a typo'd or emptied list would make the subset check below
+  // trivially true, and an unparsed header would make it true for every policy.
+  ok(SIGNALS_ORIGINS.length >= 3 && imgTokens.length > 0,
+    'the Signals origin set and the parsed img-src are both non-empty',
+    `origins: ${SIGNALS_ORIGINS.length}, img-src tokens: ${imgTokens.length}`);
+
+  const signalsPresent = SIGNALS_ORIGINS.filter(o => imgTokens.includes(o));
+  ok(signalsPresent.length === 0 || signalsPresent.length === SIGNALS_ORIGINS.length,
+    'img-src permits either all of the Google Signals origins or none of them',
+    `img-src carries ${signalsPresent.length} of ${SIGNALS_ORIGINS.length}: ` +
+    `${signalsPresent.join(' ') || '(none)'}\n      ` +
+    `missing: ${SIGNALS_ORIGINS.filter(o => !imgTokens.includes(o)).join(' ') || '(none)'}\n      ` +
+    'enabling Google Signals requires all of them; a subset fails intermittently');
+
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
 });
