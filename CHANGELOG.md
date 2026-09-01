@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.21.5](https://github.com/snfx-johaver/snfx-online/compare/v4.21.4...v4.21.5) (2026-09-01)
+
+
+### Fixed
+
+* **settings:** stop silently discarding feature default keys ([#56](https://github.com/snfx-johaver/snfx-online/issues/56)) ([2c3c30f](https://github.com/snfx-johaver/snfx-online/commit/2c3c30fadf29edd2e1c4ed5fd8f21b60e8984f04))
+
 ## [4.21.4](https://github.com/snfx-johaver/snfx-online/compare/v4.21.3...v4.21.4) (2026-09-01)
 
 
