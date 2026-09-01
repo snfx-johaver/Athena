@@ -23,6 +23,7 @@ const {
 } = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
 const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
+const { describeTokenError } = require('../lib/oauthTokenError');
 const postOrder = require('../lib/postOrder');
 const { encrypt, decrypt } = require('./crypto');
 const LinkedInProvider = require('./providers/linkedinProvider');
@@ -454,7 +455,14 @@ router.get('/api/oauth/linkedin/callback', async (req, res) => {
     res.redirect(oauthRedirect({ connected: 'linkedin' }));
   } catch (err) {
     console.error('[Social] LinkedIn OAuth error:', err.message);
-    res.redirect(oauthFailureRedirect('linkedin', { code: 'linkedin_failed', detail: '' }));
+    // The log is unchanged and still authoritative. What the page gets is a
+    // string WE authored, chosen by a closed-set lookup on the provider's error
+    // code -- or '' when nothing matched, in which case oauthFailureRedirect
+    // omits oauth_detail entirely and the outcome is byte-identical to before.
+    res.redirect(oauthFailureRedirect('linkedin', {
+      code: 'linkedin_failed',
+      detail: describeTokenError(err),
+    }));
   }
 });
 
