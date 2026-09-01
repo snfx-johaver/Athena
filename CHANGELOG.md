@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.21.0](https://github.com/snfx-johaver/snfx-online/compare/v4.20.0...v4.21.0) (2026-09-01)
+
+
+### Added
+
+* **admin:** say what an empty section title means ([#51](https://github.com/snfx-johaver/snfx-online/issues/51)) ([99f8ca5](https://github.com/snfx-johaver/snfx-online/commit/99f8ca57931f068700940965d641dc23f0f029ed))
+
 ## [4.20.0](https://github.com/snfx-johaver/snfx-online/compare/v4.19.0...v4.20.0) (2026-09-01)
 
 
