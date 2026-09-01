@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.11.2](https://github.com/snfx-johaver/snfx-online/compare/v4.11.1...v4.11.2) (2026-09-01)
+
+
+### Fixed
+
+* **compose:** take the database endpoint from .env instead of hardcoding it ([1a26eb2](https://github.com/snfx-johaver/snfx-online/commit/1a26eb288c32d3cf2ec9099cd841bee4d9499c67)), closes [#29](https://github.com/snfx-johaver/snfx-online/issues/29)
+
 ## [4.11.1](https://github.com/snfx-johaver/snfx-online/compare/v4.11.0...v4.11.1) (2026-09-01)
 
 
