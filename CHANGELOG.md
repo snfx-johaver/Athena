@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.13.0](https://github.com/snfx-johaver/snfx-online/compare/v4.12.2...v4.13.0) (2026-09-01)
+
+
+### Added
+
+* **about:** show CTO, DAD and NERD role tags in about section ([#35](https://github.com/snfx-johaver/snfx-online/issues/35)) ([e23f1d9](https://github.com/snfx-johaver/snfx-online/commit/e23f1d9930a3804b87784c3ecd7274a451959eeb))
+
 ## [4.12.2](https://github.com/snfx-johaver/snfx-online/compare/v4.12.1...v4.12.2) (2026-09-01)
 
 
