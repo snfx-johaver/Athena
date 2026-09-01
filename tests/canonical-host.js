@@ -194,41 +194,10 @@ const libSrc = fs.readFileSync(LIB_PATH, 'utf8');
 // in between. The ordering assertions below then failed against a source file
 // that was entirely correct. Any string containing `/*` or `//` detonates a
 // regex-only stripper; only a scanner that knows where strings begin and end
-// is safe here. ---
-function stripComments(src) {
-  let out = '';
-  for (let i = 0; i < src.length;) {
-    const c = src[i], next = src[i + 1];
-
-    // String and template literals pass through untouched.
-    if (c === '"' || c === "'" || c === '`') {
-      out += c;
-      for (i++; i < src.length;) {
-        if (src[i] === '\\') { out += src[i] + (src[i + 1] || ''); i += 2; continue; }
-        out += src[i];
-        if (src[i] === c) { i++; break; }
-        i++;
-      }
-      continue;
-    }
-
-    if (c === '/' && next === '*') {
-      for (i += 2; i < src.length && !(src[i] === '*' && src[i + 1] === '/'); i++);
-      i += 2;
-      out += ' ';
-      continue;
-    }
-
-    if (c === '/' && next === '/') {
-      for (i += 2; i < src.length && src[i] !== '\n' && src[i] !== '\r'; i++);
-      continue;
-    }
-
-    out += c;
-    i++;
-  }
-  return out;
-}
+// The scanner now lives in tests/helpers/stripComments.js, shared with
+// tests/api-404.js, which walked into the identical trap from the other
+// direction. See that file for both case histories. ---
+const { stripComments } = require('./helpers/stripComments');
 
 const serverCode = stripComments(serverSrc);
 const libCode = stripComments(libSrc);
