@@ -362,28 +362,76 @@ function oauthFailureRedirect(provider, verdict) {
 // OAUTH ROUTES
 // ============================================================
 
+/**
+ * Consume the single-use OAuth state, requiring it to have been minted for THIS
+ * provider.
+ *
+ * --- SECURITY: the state used to be a bare string on one shared session key, so
+ * a state minted by clicking "Link LinkedIn" was equally acceptable to the
+ * Instagram callback and vice versa. Only one flow can be in flight per session,
+ * so this is cross-flow confusion rather than a bypass -- an attacker still needs
+ * the victim's own in-flight state value, which only exists in their URL bar --
+ * but a state is a promise about WHICH flow it belongs to, and the guard was not
+ * checking that half. Binding the provider costs nothing and removes the class. ---
+ *
+ * Deliberately kept OUT of evaluateOAuthCallback so that function's contract
+ * (query, stateValue) is unchanged and its existing verdict tests still exercise
+ * the real thing.
+ *
+ * Returns the usable state value, plus a `problem` string when the stored state
+ * existed but was not usable. The caller logs `problem` so a refusal still names
+ * the right cause -- a provider mismatch is not the same event as "no state on
+ * the session", and reporting it as one is how a real defect gets investigated
+ * as a phantom.
+ *
+ * @param {object} session  req.session
+ * @param {string} provider the provider whose callback is running
+ */
+function consumeOAuthState(session, provider) {
+  const stored = session ? session.oauthState : undefined;
+  // Consume BEFORE any exit path. A state is single-use; leaving it on the
+  // session after a failed attempt lets the same value be replayed later.
+  if (session) delete session.oauthState;
+
+  if (stored === undefined || stored === null) return { value: null, problem: null };
+
+  // A bare string is the pre-scoping shape. Sessions are in-memory and a deploy
+  // restarts the process, so this should only ever be a flow in flight across
+  // the upgrade. Refusing is correct and costs the user one click of "Link".
+  if (typeof stored !== 'object' || Array.isArray(stored)) {
+    return { value: null, problem: 'stored state was not provider-scoped (pre-upgrade shape)' };
+  }
+
+  const storedProvider = firstString(stored.provider);
+  const value = firstString(stored.value);
+  if (!value) return { value: null, problem: 'stored state carried no usable value' };
+  if (storedProvider !== provider) {
+    return {
+      value: null,
+      problem: `state was minted for ${storedProvider || 'an unnamed provider'}, not ${provider}`,
+    };
+  }
+  return { value, problem: null };
+}
+
 // LinkedIn OAuth start
 router.get('/api/oauth/linkedin', (req, res) => {
   const providers = getProviders();
   const state = crypto.randomBytes(16).toString('hex');
-  req.session.oauthState = state;
+  req.session.oauthState = { provider: 'linkedin', value: state };
   const url = providers.linkedin.getAuthUrl(state);
   res.json({ url });
 });
 
 // LinkedIn OAuth callback
 router.get('/api/oauth/linkedin/callback', async (req, res) => {
-  // --- SECURITY: consume the state BEFORE any exit path. A state is single-use;
-  // leaving it on the session after a failed attempt lets the same value be
-  // replayed against a later callback. A legitimate user who hits an error just
-  // clicks Link again, which mints a fresh one. ---
-  const expectedState = req.session.oauthState;
-  delete req.session.oauthState;
+  const { value: expectedState, problem: stateProblem } = consumeOAuthState(req.session, 'linkedin');
 
   const verdict = evaluateOAuthCallback(req.query, expectedState);
   if (!verdict.ok) {
     console.error('[Social] LinkedIn OAuth callback rejected:', verdict.reason,
-      '-', verdict.logCode, verdict.logDetail ? `- ${verdict.logDetail}` : '');
+      '-', verdict.logCode, verdict.logDetail ? `- ${verdict.logDetail}` : '',
+      stateProblem ? `- ${stateProblem}` : '');
     return res.redirect(oauthFailureRedirect('linkedin', verdict));
   }
 
@@ -414,7 +462,7 @@ router.get('/api/oauth/linkedin/callback', async (req, res) => {
 router.get('/api/oauth/instagram', (req, res) => {
   const providers = getProviders();
   const state = crypto.randomBytes(16).toString('hex');
-  req.session.oauthState = state;
+  req.session.oauthState = { provider: 'instagram', value: state };
   const url = providers.instagram.getAuthUrl(state);
   res.json({ url });
 });
@@ -423,13 +471,13 @@ router.get('/api/oauth/instagram', (req, res) => {
 router.get('/api/oauth/instagram/callback', async (req, res) => {
   // --- SECURITY: identical treatment to LinkedIn. Fixing one provider and
   // leaving the other is the same hole with a different name. ---
-  const expectedState = req.session.oauthState;
-  delete req.session.oauthState;
+  const { value: expectedState, problem: stateProblem } = consumeOAuthState(req.session, 'instagram');
 
   const verdict = evaluateOAuthCallback(req.query, expectedState);
   if (!verdict.ok) {
     console.error('[Social] Instagram OAuth callback rejected:', verdict.reason,
-      '-', verdict.logCode, verdict.logDetail ? `- ${verdict.logDetail}` : '');
+      '-', verdict.logCode, verdict.logDetail ? `- ${verdict.logDetail}` : '',
+      stateProblem ? `- ${stateProblem}` : '');
     return res.redirect(oauthFailureRedirect('instagram', verdict));
   }
 
@@ -1132,5 +1180,8 @@ module.exports = {
   // as well as through real HTTP, the way social-auth-boundary.js does with
   // sessionGuard.evaluateSession.
   evaluateOAuthCallback,
+  // Exported for the same reason: provider scoping is a security property, so it
+  // is asserted directly rather than only inferred from HTTP behaviour.
+  consumeOAuthState,
   OAUTH_DETAIL_MAX,
 };
