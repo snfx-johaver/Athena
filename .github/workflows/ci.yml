@@ -51,13 +51,17 @@ jobs:
       # CI, so the boundaries they guard were only checked if someone happened
       # to run npm test locally. Adding a test to test:unit is now enough.
       #
-      # test:security and test:site are NOT run here, and nothing else runs them
-      # either. They need a running server, and the "Verify server starts" step
-      # below is a single `curl -f localhost:3000` -- it has never invoked
-      # either suite. An earlier version of this comment claimed they were
-      # "covered by" that step; they were not, and the claim outlived the fact.
-      # They are run manually per SECURITY.md. If that is not good enough, the
-      # fix is to invoke them here, not to reword this comment.
+      # test:security and test:site ARE now run, in the "Integration suites"
+      # step below, against the server this job boots. They need three things
+      # the old single-curl step did not provide, which is why enrolling them
+      # took more than moving a line:
+      #   - ADMIN_USER/ADMIN_PASS, or test:site skips 7 of its 10 sections and
+      #     test:security skips its authenticated half;
+      #   - FROST_INGEST_TOKEN of at least 32 characters, or the ingest route is
+      #     disabled and answers 503 rather than 401 (server.js);
+      #   - test:site BEFORE test:security, because test:security asserts that
+      #     repeated failed logins are rate limited, which leaves the limiter
+      #     tripped for anything that tries to log in afterwards.
       - name: Unit tests
         run: npm test
 
@@ -72,10 +76,10 @@ jobs:
           PG_USER: testuser
           PG_PASSWORD: testpass
         run: |
-          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -f migrate/schema.sql
-          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -f migrate/002_auth_audit.sql
+          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -v ON_ERROR_STOP=1 -f migrate/schema.sql
+          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -v ON_ERROR_STOP=1 -f migrate/002_auth_audit.sql
 
-      - name: Verify server starts
+      - name: Integration suites (site + security)
         env:
           PG_HOST: localhost
           PG_PORT: 5432
@@ -85,8 +89,24 @@ jobs:
           SESSION_SECRET: ci-test-secret-not-real
           INITIAL_ADMIN_PASSWORD: CiTest!2024
           NODE_ENV: test
+          ADMIN_USER: homeadmin
+          ADMIN_PASS: CiTest!2024
+          BASE_URL: http://localhost:3000
+          # Must be >= 32 characters. Below that server.js disables ingest
+          # altogether and the Frost assertions get 503 where they expect 401.
+          FROST_INGEST_TOKEN: ci-ingest-token-not-real-000000000000
         run: |
-          timeout 10 node server.js &
-          sleep 5
-          curl -f http://localhost:3000 || exit 1
-          kill %1 2>/dev/null || true
+          node server.js &
+          SERVER_PID=$!
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:3000 >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -f http://localhost:3000 >/dev/null || { kill $SERVER_PID 2>/dev/null || true; exit 1; }
+          set +e
+          npm run test:site;     SITE=$?
+          npm run test:security; SEC=$?
+          set -e
+          kill $SERVER_PID 2>/dev/null || true
+          echo "test:site exit=$SITE  test:security exit=$SEC"
+          [ "$SITE" -eq 0 ] && [ "$SEC" -eq 0 ]
