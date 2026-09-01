@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.18.5](https://github.com/snfx-johaver/snfx-online/compare/v4.18.4...v4.18.5) (2026-09-01)
+
+
+### Fixed
+
+* **blog:** stop silently discarding a post cover image ([#46](https://github.com/snfx-johaver/snfx-online/issues/46)) ([0f6704d](https://github.com/snfx-johaver/snfx-online/commit/0f6704db2450e408c75d7f99e494316dd3d2c7b1))
+
 ## [4.18.4](https://github.com/snfx-johaver/snfx-online/compare/v4.18.3...v4.18.4) (2026-09-01)
 
 
