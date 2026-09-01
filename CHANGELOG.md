@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.15.0](https://github.com/snfx-johaver/snfx-online/compare/v4.14.1...v4.15.0) (2026-09-01)
+
+
+### Added
+
+* **tts:** health-first Frost provider selection behind FROST_ENABLED ([#38](https://github.com/snfx-johaver/snfx-online/issues/38)) ([03e4261](https://github.com/snfx-johaver/snfx-online/commit/03e426153bb057077c3256026eca0484e17549fa))
+
 ## [4.14.1](https://github.com/snfx-johaver/snfx-online/compare/v4.14.0...v4.14.1) (2026-09-01)
 
 
