@@ -24,6 +24,15 @@ const sessionGuard = require('./lib/sessionGuard');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const {
+  DEFAULT_MS_CLIENT_ID,
+  DEFAULT_MS_ALLOWED_EMAIL,
+  getMicrosoftAuthConfig,
+  getPublicMicrosoftAuthSettings,
+  isMicrosoftEmailAllowed,
+  sanitizeMicrosoftAuth,
+  validateMsIdTokenClaims,
+} = require('./lib/microsoftAuth');
+const {
   resolveAllowedOrigins,
   isOriginAllowed,
   isOriginConfigMissing,
@@ -161,8 +170,8 @@ function defaultIntegrations(settings = {}) {
     openaiModel: 'gpt-4o',
     anthropicModel: 'claude-sonnet-4-20250514',
     openaiTtsVoice: 'nova',
-    msClientId: '',
-    msAllowedEmail: '',
+    msClientId: DEFAULT_MS_CLIENT_ID,
+    msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
   };
 }
@@ -1055,6 +1064,7 @@ app.get('/api/settings/public', (req, res) => {
   const defaults = settings.defaults || { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: true };
   res.json({
     gaId: publicGaId(settings),
+    ...getPublicMicrosoftAuthSettings(settings),
     siteName: settings.siteName,
     siteTagline: settings.siteTagline,
     accentColor: settings.accentColor,
@@ -1206,7 +1216,6 @@ app.get('/api/auth/check', (req, res) => {
 });
 
 // --- Microsoft Live ID login ---
-const ALLOWED_MS_EMAIL = 'joris.haverkort@live.com';
 // --- SECURITY: Microsoft OIDC public key cache for JWT signature verification ---
 let msOidcKeys = null;
 let msOidcKeysExpiry = 0;
@@ -1232,7 +1241,7 @@ function base64urlDecode(str) {
   return Buffer.from(padded, 'base64');
 }
 
-async function verifyMsIdToken(idToken) {
+async function verifyMsIdToken(idToken, expectedAudience) {
   const parts = idToken.split('.');
   if (parts.length !== 3) throw new Error('Invalid token format');
 
@@ -1256,15 +1265,7 @@ async function verifyMsIdToken(idToken) {
   );
   if (!signatureValid) throw new Error('Invalid signature');
 
-  // --- SECURITY: Verify token claims ---
-  if (payload.exp && payload.exp * 1000 < Date.now()) throw new Error('Token expired');
-  if (payload.iat && payload.iat * 1000 > Date.now() + 300000) throw new Error('Token issued in future');
-  // Verify issuer matches Microsoft consumer accounts
-  const validIssuers = [
-    'https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0',
-    'https://login.microsoftonline.com/consumers/v2.0',
-  ];
-  if (!validIssuers.includes(payload.iss)) throw new Error('Invalid issuer: ' + payload.iss);
+  validateMsIdTokenClaims(payload, expectedAudience);
 
   return payload;
 }
@@ -1276,19 +1277,20 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
   }
 
   try {
+    const microsoftAuth = getMicrosoftAuthConfig(readJSON('settings.json'));
+    if (!microsoftAuth.clientId) {
+      return res.status(503).json({ error: 'Microsoft authentication is not configured' });
+    }
     // --- SECURITY: Verify JWT signature against Microsoft's public keys ---
-    const payload = await verifyMsIdToken(idToken);
+    const payload = await verifyMsIdToken(idToken, microsoftAuth.clientId);
 
     // Get email from verified token claims
     const email = (payload.email || payload.preferred_username || '').toLowerCase();
-    if (email !== ALLOWED_MS_EMAIL) {
-      // Check additional allowed users from PostgreSQL
-      const allowedEmails = (await dal.users.getAllAllowedEmails()).map(u => u.email);
-      if (!allowedEmails.includes(email)) {
-        logger.security('warn', 'MS login rejected: unauthorized email', { email, ip: req.ip }, req.ip);
-        dal.audit.log(email, 'login_failed', { reason: 'unauthorized_ms_email' }, req.ip);
-        return res.status(403).json({ error: 'This Microsoft account is not authorized' });
-      }
+    const additionalEmails = (await dal.users.getAllAllowedEmails()).map(u => u.email);
+    if (!isMicrosoftEmailAllowed(email, microsoftAuth.allowedEmail, additionalEmails)) {
+      logger.security('warn', 'MS login rejected: unauthorized email', { email, ip: req.ip }, req.ip);
+      dal.audit.log(email, 'login_failed', { reason: 'unauthorized_ms_email' }, req.ip);
+      return res.status(403).json({ error: 'This Microsoft account is not authorized' });
     }
 
     // Create session
@@ -1849,9 +1851,12 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   if (normalizedResult.changed) writeJSON('settings.json', normalizedResult.settings);
   const settings = normalizedResult.settings;
   const integrations = settings.integrations || {};
+  const microsoftAuth = getMicrosoftAuthConfig(settings);
   const redisConfig = getSavedRedisConfig();
   // Mask API keys — only show last 4 chars
   const masked = { ...integrations };
+  masked.msClientId = microsoftAuth.clientId;
+  masked.msAllowedEmail = microsoftAuth.allowedEmail;
   if (masked.localaiKey) {
     masked.localaiKey = masked.localaiKey.length > 4
       ? '••••••••' + masked.localaiKey.slice(-4)
@@ -1952,13 +1957,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   }
 
   // Microsoft Auth
-  if ('msClientId' in body) {
-    const id = String(body.msClientId || '').slice(0, 100).trim();
-    updated.msClientId = /^[0-9a-f-]{36}$/i.test(id) ? id : (id || current.msClientId || '');
-  }
-  if ('msAllowedEmail' in body) {
-    updated.msAllowedEmail = String(body.msAllowedEmail || '').slice(0, 200).trim().toLowerCase();
-  }
+  Object.assign(updated, sanitizeMicrosoftAuth(updated, body));
 
   // Google Analytics
   if ('gaId' in body) {

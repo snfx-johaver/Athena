@@ -11,6 +11,13 @@
   let heroSubtitleEditor = null;
   let aboutTitleEditor = null;
   const customEditors = {};  // { pageId: { title: QuillInstance, body: QuillInstance } }
+  let msClientId = '';
+  const publicSettingsReady = fetch('/api/settings/public', { cache: 'no-store' })
+    .then(res => res.json())
+    .then(settings => {
+      msClientId = settings.msClientId || '';
+    })
+    .catch(() => {});
 
   // ---- CSRF ----
   async function fetchCsrf() {
@@ -94,7 +101,6 @@
   // ---- MICROSOFT LOGIN (OAuth2 PKCE) ----
   const msBtn = document.getElementById('login-ms-btn');
   if (msBtn) {
-    const MS_CLIENT_ID = 'b2174432-31b8-4677-af39-6a13015a612a';
     const MS_REDIRECT_URI = window.location.origin + '/auth-redirect.html';
     const MS_AUTH_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize';
 
@@ -116,6 +122,11 @@
       const errorEl = document.getElementById('login-error');
       errorEl.textContent = '';
       try {
+        await publicSettingsReady;
+        if (!msClientId) {
+          errorEl.textContent = 'Microsoft login is not configured';
+          return;
+        }
         const { verifier, challenge } = await generatePKCE();
         const state = generateRandomString(32);
 
@@ -123,7 +134,7 @@
         sessionStorage.setItem('ms_pkce_state', state);
 
         const params = new URLSearchParams({
-          client_id: MS_CLIENT_ID,
+          client_id: msClientId,
           response_type: 'code',
           redirect_uri: MS_REDIRECT_URI,
           response_mode: 'fragment',
@@ -161,7 +172,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: new URLSearchParams({
-              client_id: MS_CLIENT_ID,
+              client_id: msClientId,
               grant_type: 'authorization_code',
               code,
               redirect_uri: MS_REDIRECT_URI,
@@ -2459,7 +2470,8 @@
 
       // Status badges
       updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
-      updateIntegrationStatus('int-ms-status', data.msClientId ? 'configured' : 'not-configured', data.msClientId ? 'App registered' : 'Not configured');
+      const microsoftConfigured = data.msClientId && data.msAllowedEmail;
+      updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
       updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
       updateRedisIntegrationStatus(data.redis);
 
@@ -2611,7 +2623,8 @@
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
         updateIntegrationStatus('int-searxng-status', refreshed.searxngUrl ? 'configured' : 'not-configured', refreshed.searxngUrl ? 'Endpoint configured' : 'Using .env default');
-        updateIntegrationStatus('int-ms-status', refreshed.msClientId ? 'configured' : 'not-configured', refreshed.msClientId ? 'App registered' : 'Not configured');
+        const microsoftConfigured = refreshed.msClientId && refreshed.msAllowedEmail;
+        updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
         updateRedisIntegrationStatus(refreshed.redis);
       } else {
