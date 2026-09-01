@@ -184,17 +184,27 @@ function findDivergent(index) {
 }
 
 // The stricter variant: an asset referenced with no version at all can never be
-// invalidated, because there is no parameter to change. It is DISABLED by
-// default -- it starts red on a known file, and the point of this work is a
-// guard, not a red build. See ALLOWLIST below.
-const UNVERSIONED_ALLOWLIST = [
-  // Loaded by WakeWordDetector.js:140 via audioWorklet.addModule() with no
-  // version parameter. It is a live instance of exactly the bug above: if it
-  // ever changes, it is stuck in `immutable` cache with no way to displace it.
-  // Tracked separately and deliberately out of scope here, so the strict check
-  // does not fail the build on a pre-existing condition.
-  'public/js/frost/wake-word-processor.js',
-];
+// invalidated, because there is no parameter to change. It remains OPT-IN via
+// ASSET_VERSION_GUARD_STRICT=1 (see below) -- it is not on by default.
+//
+// This allowlist is now EMPTY. It previously held
+// public/js/frost/wake-word-processor.js, which was a real instance of the bug:
+// loaded via audioWorklet.addModule() with no version, while production serves
+// static files `immutable, max-age=604800` (verified against the live site), so
+// a change to it could not reach a returning browser for seven days and no
+// revalidation would even be attempted. That was fixed by versioning the
+// addModule() call, which let the entry come off this list rather than be
+// documented forever.
+//
+// Emptying the list did NOT make strict mode pass. Strict currently reports 15
+// other unversioned assets (public/ui/**, public/ui/animations/**,
+// public/js/theme.js, public/js/FoxHead.js, public/apps/tubeqr/tubeqr.css).
+// Those are pre-existing and out of scope here; the earlier note claiming this
+// check "starts red on a known file" understated it by fifteen. Versioning them
+// is what stands between this and strict-by-default.
+//
+// Keep this list empty. Adding an entry re-opens a permanent staleness hole.
+const UNVERSIONED_ALLOWLIST = [];
 
 function findUnversionedAssets(assets, index, allowlist) {
   const allowed = new Set(allowlist);
@@ -353,13 +363,41 @@ const CASCADE_BASE = fixture([
 }
 
 {
+  // Uses a SYNTHETIC allowlist, not UNVERSIONED_ALLOWLIST. The mechanism and the
+  // policy are separate things: this proves allowlisting works even though the
+  // real list is (deliberately) empty, so emptying it cannot silently delete
+  // coverage of the feature.
   const index = fixture([['public/js/app.js', 'public/index.html', 18]]);
   const found = findUnversionedAssets(
-    ['public/js/app.js', 'public/js/orphan.js', 'public/js/frost/wake-word-processor.js'],
-    index, UNVERSIONED_ALLOWLIST);
+    ['public/js/app.js', 'public/js/orphan.js', 'public/js/excused.js'],
+    index, ['public/js/excused.js']);
   ok(found.length === 1 && found[0] === 'public/js/orphan.js',
     'the strict variant finds unversioned assets and honours the allowlist',
-    'wake-word-processor.js is allowlisted, so only the genuine orphan is reported');
+    'excused.js is allowlisted, so only the genuine orphan is reported');
+}
+
+{
+  // Targeted regression guard for the AudioWorklet. Strict mode is opt-in, so
+  // without this assertion the worklet could quietly lose its version again and
+  // nothing in the default run would notice -- which is how it went unversioned
+  // in the first place. addModule() takes a URL, so it is subject to exactly the
+  // same immutable-cache trap as a <script src>, but it does not look like one.
+  const src = fs.readFileSync(
+    path.join(ROOT, 'public/js/frost/WakeWordDetector.js'), 'utf8');
+  const call = /addModule\(\s*(['"])([^'"]+)\1\s*\)/.exec(src);
+  ok(call !== null, 'WakeWordDetector still loads the worklet via addModule()',
+    'if this moved, the assertion below is measuring nothing');
+  ok(call !== null && /\?v=\d+/.test(call[2]),
+    'the AudioWorklet module URL carries a ?v= cache-busting parameter',
+    call ? `addModule('${call[2]}')` : 'no addModule() call found');
+}
+
+{
+  // The real allowlist should stay empty. If someone re-adds an entry, this says
+  // so out loud rather than letting a permanent staleness hole back in quietly.
+  ok(UNVERSIONED_ALLOWLIST.length === 0,
+    'the unversioned allowlist is empty, so no asset is individually excused',
+    `allowlisted: ${UNVERSIONED_ALLOWLIST.join(', ') || '(none)'}`);
 }
 
 // ---- resolve the revisions to compare ----

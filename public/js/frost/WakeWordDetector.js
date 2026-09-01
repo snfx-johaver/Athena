@@ -137,7 +137,10 @@ export class WakeWordDetector {
       source.connect(this.analyser);
       return;
     }
-    await this.audioContext.audioWorklet.addModule('/js/frost/wake-word-processor.js');
+    // Versioned like every other shipped asset: static files are served
+    // `immutable, max-age=7d` in production, so an unversioned worklet cannot be
+    // displaced for a week -- the browser will not even revalidate it.
+    await this.audioContext.audioWorklet.addModule('/js/frost/wake-word-processor.js?v=1');
     this.workletNode = new AudioWorkletNode(this.audioContext, 'frost-wake-word-processor');
 
     // Handle audio chunks from the worklet
