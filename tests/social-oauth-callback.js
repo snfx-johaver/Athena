@@ -86,15 +86,24 @@ global.fetch = async (url) => {
 // Session fixture. One mutable object per scope so state consumption is
 // observable, and so a second request can be made against the SAME session --
 // which is what replay means.
+//
+// `oauthState` is given as a bare string for readability, but the session stores
+// it in the PROVIDER-SCOPED shape the start routes now mint, so these fixtures
+// stay faithful to production. The provider is passed explicitly rather than
+// defaulted, because "which provider minted this" is the property under test in
+// section 9b -- a default would let a scoping bug pass unnoticed here.
 // ---------------------------------------------------------------------------
-function newSession(oauthState) {
+function newSession(oauthState, provider) {
   const s = {
     authenticated: true,
     username: 'joris',
     createdAt: Date.now() - HOUR,
     destroy(cb) { this.destroyed = true; cb && cb(); },
   };
-  if (oauthState !== undefined) s.oauthState = oauthState;
+  if (oauthState !== undefined) {
+    if (!provider) throw new Error('newSession: a state fixture must name its provider');
+    s.oauthState = { provider, value: oauthState };
+  }
   return s;
 }
 
@@ -173,7 +182,7 @@ function assertRejected(res, provider, label) {
     'the provider-description bound is exported and positive');
 
   for (const provider of PROVIDERS) {
-    currentSession = newSession('valid-state-for-positive-control');
+    currentSession = newSession('valid-state-for-positive-control', provider);
     const res = await callback(provider, '?code=live-code&state=valid-state-for-positive-control');
     ok(res.reachedExchange === true,
       `positive control: a matching ${provider} state reaches the token exchange`,
@@ -186,7 +195,7 @@ function assertRejected(res, provider, label) {
   // The real LinkedIn response that started this.
   // -------------------------------------------------------------------------
   for (const provider of PROVIDERS) {
-    currentSession = newSession('unused-state');
+    currentSession = newSession('unused-state', provider);
     const res = await callback(provider,
       '?error=unauthorized_scope_error' +
       '&error_description=Scope+%22w_member_social%22+is+not+authorized+for+your+application' +
@@ -242,7 +251,7 @@ function assertRejected(res, provider, label) {
   // accepts it. Both sides must be proven non-empty first.
   // -------------------------------------------------------------------------
   for (const provider of PROVIDERS) {
-    currentSession = newSession('');
+    currentSession = newSession('', provider);
     const res = await callback(provider, '?code=abc&state=');
     assertRejected(res, provider, `${provider} empty-string state`);
     eq(res.param('oauth_error'), 'invalid_state',
@@ -254,7 +263,7 @@ function assertRejected(res, provider, label) {
   // is load-bearing: without it the comparison runs against a non-string.
   // -------------------------------------------------------------------------
   for (const provider of PROVIDERS) {
-    currentSession = newSession('dup-state');
+    currentSession = newSession('dup-state', provider);
     const res = await callback(provider, '?code=abc&state=dup-state&state=dup-state');
     assertRejected(res, provider, `${provider} repeated state parameter`);
     eq(res.param('oauth_error'), 'invalid_state',
@@ -263,7 +272,7 @@ function assertRejected(res, provider, label) {
 
   // A repeated CODE is the same class of problem on the other parameter.
   for (const provider of PROVIDERS) {
-    currentSession = newSession('code-dup-state');
+    currentSession = newSession('code-dup-state', provider);
     const res = await callback(provider, '?code=a&code=b&state=code-dup-state');
     eq(res.status, 302, `${provider} repeated code parameter: is a redirect`);
     eq(res.param('oauth_error'), 'missing_code',
@@ -276,7 +285,7 @@ function assertRejected(res, provider, label) {
   // 5. An ordinary mismatch.
   // -------------------------------------------------------------------------
   for (const provider of PROVIDERS) {
-    currentSession = newSession('the-real-state');
+    currentSession = newSession('the-real-state', provider);
     const res = await callback(provider, '?code=abc&state=not-the-real-state');
     assertRejected(res, provider, `${provider} mismatched state`);
     eq(res.param('oauth_error'), 'invalid_state',
@@ -287,7 +296,7 @@ function assertRejected(res, provider, label) {
   // 6. The happy path still works, and consumes the state.
   // -------------------------------------------------------------------------
   for (const provider of PROVIDERS) {
-    currentSession = newSession('good-state-123');
+    currentSession = newSession('good-state-123', provider);
     const res = await callback(provider, '?code=the-code&state=good-state-123');
     ok(res.reachedExchange === true,
       `${provider} matching state: proceeds past the guard to the token exchange`);
@@ -303,7 +312,7 @@ function assertRejected(res, provider, label) {
   // so a state survived every failed attempt and could be replayed.
   // -------------------------------------------------------------------------
   for (const provider of PROVIDERS) {
-    currentSession = newSession('single-use-state');
+    currentSession = newSession('single-use-state', provider);
 
     const first = await callback(provider, '?code=abc&state=wrong-state');
     assertRejected(first, provider, `${provider} replay: the first attempt fails`);
@@ -318,7 +327,7 @@ function assertRejected(res, provider, label) {
 
   // A provider error also consumes the state.
   for (const provider of PROVIDERS) {
-    currentSession = newSession('consumed-by-error');
+    currentSession = newSession('consumed-by-error', provider);
     await callback(provider, '?error=access_denied&state=consumed-by-error');
     ok(currentSession.oauthState === undefined,
       `${provider} replay: a provider error also consumes the state`);
@@ -390,7 +399,7 @@ function assertRejected(res, provider, label) {
   // to point at /social/accounts, which redirects to '/admin#database' and
   // DROPS the query string -- so ?connected=linkedin has never arrived.
   {
-    currentSession = newSession('deliverable-state');
+    currentSession = newSession('deliverable-state', 'linkedin');
     const res = await callback('linkedin', '?code=abc&state=deliverable-state');
     ok(res.reachedExchange === true, 'the success path is exercised');
   }
@@ -442,19 +451,110 @@ function assertRejected(res, provider, label) {
   }
 
   // The start route must mint a real state, or every check above guards nothing
-  // in production.
+  // in production. The state is provider-SCOPED: a bare string would be accepted
+  // by the other provider's callback.
   for (const provider of PROVIDERS) {
     currentSession = newSession();
     const res = await request(`/social/api/oauth/${provider}`);
     eq(res.status, 200, `GET /social/api/oauth/${provider} answers`);
-    ok(typeof currentSession.oauthState === 'string' && currentSession.oauthState.length >= 16,
+    const minted = currentSession.oauthState;
+    ok(minted && typeof minted === 'object' && !Array.isArray(minted),
+      `the ${provider} start route stores a provider-scoped state object`,
+      `oauthState was ${JSON.stringify(minted)}`);
+    eq(minted && minted.provider, provider,
+      `the ${provider} start route records which provider the state belongs to`);
+    ok(minted && typeof minted.value === 'string' && minted.value.length >= 16,
       `the ${provider} start route mints a non-trivial state onto the session`,
-      `oauthState was ${JSON.stringify(currentSession.oauthState)}`);
+      `state value was ${JSON.stringify(minted && minted.value)}`);
     let body = null;
     try { body = JSON.parse(res.raw); } catch { body = null; }
-    ok(body && typeof body.url === 'string' && body.url.includes(encodeURIComponent(currentSession.oauthState)) ||
-       (body && typeof body.url === 'string' && body.url.includes(currentSession.oauthState)),
+    const mintedValue = (minted && minted.value) || '\u0000never';
+    ok(body && typeof body.url === 'string' &&
+       (body.url.includes(encodeURIComponent(mintedValue)) || body.url.includes(mintedValue)),
       `the ${provider} authorization URL carries the minted state`);
+  }
+
+  // -------------------------------------------------------------------------
+  // 9b. Provider scoping of the state.
+  //
+  // Before this, a single `req.session.oauthState` string was minted by either
+  // start route and accepted by either callback, so a state minted by clicking
+  // "Link LinkedIn" satisfied the Instagram callback. Only one flow can be in
+  // flight per session, so this was cross-flow confusion rather than a bypass --
+  // but the state is a promise about WHICH flow it belongs to, and half of that
+  // promise was unchecked.
+  // -------------------------------------------------------------------------
+  {
+    const consume = socialRouter.consumeOAuthState;
+
+    {
+      const s = { oauthState: { provider: 'linkedin', value: 'abc' } };
+      const got = consume(s, 'linkedin');
+      eq(got.value, 'abc', 'scoping: a state minted for this provider is returned');
+      eq(got.problem, null, 'scoping: a matching provider reports no problem');
+      eq(s.oauthState, undefined, 'scoping: the state is consumed even on success');
+    }
+
+    {
+      // The actual defect.
+      const s = { oauthState: { provider: 'linkedin', value: 'abc' } };
+      const got = consume(s, 'instagram');
+      eq(got.value, null, 'scoping: a LinkedIn state is REFUSED by the Instagram callback');
+      ok((got.problem || '').includes('minted for linkedin'),
+        'scoping: and the refusal names the provider mismatch rather than reporting "no state"',
+        `problem was ${JSON.stringify(got.problem)}`);
+      eq(s.oauthState, undefined, 'scoping: a mismatched state is still consumed, not left to be replayed');
+    }
+
+    {
+      const s = { oauthState: { provider: 'instagram', value: 'abc' } };
+      eq(consume(s, 'linkedin').value, null,
+        'scoping: the mirror case is refused too -- fixing one provider only is the same hole renamed');
+    }
+
+    {
+      // Pre-upgrade shape: a bare string. Sessions are in-memory and a deploy
+      // restarts the process, so this is only a flow in flight across the
+      // upgrade. Refusing costs one click of "Link".
+      const s = { oauthState: 'legacy-string' };
+      const got = consume(s, 'linkedin');
+      eq(got.value, null, 'scoping: a pre-upgrade bare-string state is refused');
+      ok((got.problem || '').includes('pre-upgrade'),
+        'scoping: and it is diagnosed as the old shape, not as a mismatch',
+        `problem was ${JSON.stringify(got.problem)}`);
+    }
+
+    eq(consume({ oauthState: ['linkedin', 'abc'] }, 'linkedin').value, null,
+      'scoping: an array state is refused');
+    eq(consume({ oauthState: { provider: 'linkedin' } }, 'linkedin').value, null,
+      'scoping: a scoped state with no value is refused');
+    eq(consume({ oauthState: { value: 'abc' } }, 'linkedin').value, null,
+      'scoping: a state with no provider is refused');
+    eq(consume({ oauthState: { provider: ['linkedin'], value: 'abc' } }, 'linkedin').value, null,
+      'scoping: a non-string provider is refused rather than coerced');
+
+    {
+      const s = {};
+      const got = consume(s, 'linkedin');
+      eq(got.value, null, 'scoping: an absent state yields no value');
+      eq(got.problem, null,
+        'scoping: an absent state is NOT reported as a problem -- that is the ordinary "never started" case');
+    }
+
+    eq(consume(undefined, 'linkedin').value, null,
+      'scoping: a missing session is refused, not thrown on');
+
+    // Round-trip against the verdict function, which is what the routes actually
+    // compose. A refused scope must land on invalid_state, not slip through.
+    {
+      const s = { oauthState: { provider: 'linkedin', value: 'abc' } };
+      const { value } = consume(s, 'instagram');
+      const verdict = socialRouter.evaluateOAuthCallback({ code: 'c', state: 'abc' }, value);
+      eq(verdict.ok, false,
+        'scoping: a cross-provider callback carrying the CORRECT state value is still refused');
+      eq(verdict.reason, 'invalid_state',
+        'scoping: and it is refused as a state failure');
+    }
   }
 
   // -------------------------------------------------------------------------
