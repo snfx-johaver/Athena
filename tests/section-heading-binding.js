@@ -171,6 +171,11 @@ if (BIND_SRC && HAS_RICH_TEXT_SRC) {
     'the same holds for social, the other section shipping an empty title');
 
   // A real value must actually win, or the fallback above is just "never paint".
+  // These starting values are deliberately NOT the current index.html markup --
+  // they stand for "whatever the DOM happened to hold". Keeping them different
+  // from the stored values below is what makes both assertions discriminating:
+  // if the fixture started at the stored value, "it was painted" and "it was
+  // already there" would be indistinguishable.
   const infra = makeSection('infra', { label: 'Infrastructure', title: 'Systems' });
   bind([{ id: 'infra', label: 'Systems', title: STORED_TITLES.infra }], { infra });
   ok(infra.titleNode.innerHTML === STORED_TITLES.infra,
@@ -472,12 +477,18 @@ ok(/id="ce-about-label"/.test(ADMIN_HTML),
   'the about Section Label field exists in the admin markup',
   'about was the only section whose label could not be edited from the editor');
 
-// The hardcoded headings are the fallback path. Deleting them would mean an
-// empty stored title, or a failed /api/content, renders a blank heading.
-ok(/<h2 class="section-title">Thoughts & Insights<\/h2>/.test(INDEX_HTML),
-  'blog\'s hardcoded heading is still in index.html as the fallback');
-ok(/<h2 class="section-title">Social Scheduler<\/h2>/.test(INDEX_HTML),
-  'social\'s hardcoded heading is still in index.html as the fallback');
+// The hardcoded headings are the fallback path. Deleting them, or blanking one,
+// would mean an empty stored title or a failed /api/content renders a blank
+// heading. Assert STRUCTURE and non-emptiness, not wording: pinning the exact
+// text turns this into a tripwire that goes red whenever someone legitimately
+// retitles a section, which is the very thing the content editor exists to do.
+const hardcodedTitles = INDEX_HTML.match(/<h2 class="section-title">([^<]*)<\/h2>/g) || [];
+ok(hardcodedTitles.length === 3,
+  'index.html still has exactly three .section-title headings (blog, infra, social)',
+  `found ${hardcodedTitles.length} -- the binding pass keys off this element, so adding or removing one changes which sections bind`);
+ok(hardcodedTitles.every(t => /<h2 class="section-title">\s*\S[^<]*<\/h2>/.test(t)),
+  'every hardcoded heading has non-empty text as the fallback',
+  'an empty stored title leaves the markup untouched -- if the markup is blank too, the heading disappears');
 
 // Rich text painted into an <h2> nests a <p>, whose default margins would break
 // the heading. Same idiom as #contact-title-content.
