@@ -850,6 +850,17 @@ body.cursor-hover .cursor-ring {
   transform: translateY(30px);
 }
 
+/* Titles are stored as rich text, so painting one into the <h2> nests a <p>
+   inside it. Only the margin needs resetting -- font-size and weight are
+   inherited from .section-title above. Colour is deliberately NOT reset: an
+   inline colour in the stored title is the author's choice. Same idiom as
+   #contact-title-content and .hero-main-title-content. */
+.section-title h1,
+.section-title h2,
+.section-title p {
+  margin: 0;
+}
+
 /* ---- HERO ---- */
 .section-hero {
   min-height: 100vh;

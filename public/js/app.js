@@ -419,6 +419,19 @@
   // over the rendered UI. See the "Fill custom page content" pass below.
   const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa']);
 
+  // Does a stored WYSIWYG value carry anything a reader would see?
+  //
+  // Quill writes an empty field as `<p><br></p>`, and blog, social and tubeqr
+  // all store exactly that today. Those strings are truthy, so a plain
+  // `section.title || ''` test would paint them over the headings hardcoded in
+  // index.html and "Thoughts & Insights" / "Social Scheduler" would simply
+  // vanish from the live site. Empty therefore has to mean "leave the markup
+  // alone", not "blank it".
+  function hasRichText(html) {
+    if (typeof html !== 'string') return false;
+    return html.replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').trim() !== '';
+  }
+
   const socialIcons = {
     linkedin: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>',
     github: '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>',
@@ -538,6 +551,47 @@
       const selfRendering = SELF_RENDERING_TEMPLATES.has(section.template);
       if (titleEl) titleEl.innerHTML = selfRendering ? '' : (section.title || '');
       if (bodyEl && !selfRendering) bodyEl.innerHTML = section.body || '';
+    });
+
+    // Bind the on-page headings to content.json for EVERY section, builtin or not.
+    //
+    // Custom sections already did this, but only in the markup they are built
+    // from (see the "Create custom page sections" pass above), which is skipped
+    // once the element exists. The builtin sections never did it at all: their
+    // kicker and heading are literal text in index.html. That is why editing a
+    // section label in the admin moved the nav link -- built from `label` below
+    // -- while the heading on the page stayed put. One pass now covers both.
+    //
+    // The hardcoded strings stay in index.html deliberately. They are the
+    // fallback for an empty stored value (see hasRichText) and for /api/content
+    // failing outright, in which case this function never runs at all.
+    sections.forEach(section => {
+      const sectionEl = document.getElementById(section.id);
+      if (!sectionEl) return;
+      const el = sectionEl.closest('.section') || sectionEl;
+
+      // textContent, not innerHTML: the label is a plain <input> string, and the
+      // nav links built below use textContent too. Keep the two identical.
+      // `.section-label` draws its trailing rule with ::after, which is CSS
+      // generated content and so survives replacing the text.
+      const labelEl = el.querySelector('.section-label');
+      if (labelEl && typeof section.label === 'string' && section.label.trim()) {
+        labelEl.textContent = section.label;
+      }
+
+      // innerHTML, because stored titles are rich text (`<p>Who I Am</p>`, and
+      // infra keeps an inline colour). `.section-title p` margins are reset in
+      // style.css so the nested <p> does not break the heading.
+      //
+      // Only blog, infra and social have a `.section-title` element. shop and
+      // contact paint their own title nodes further down, and about and tubeqr
+      // have no heading at all, so querySelector returns null for those four and
+      // this skips them. Which sections own a heading is expressed once, in the
+      // markup, rather than duplicated as a list here that could drift from it.
+      const titleEl = el.querySelector('.section-title');
+      if (titleEl && hasRichText(section.title)) {
+        titleEl.innerHTML = section.title;
+      }
     });
 
     // Gallery lightbox
