@@ -1,5 +1,41 @@
-# Block commits of .env files
-if git diff --cached --name-only | grep -qE '\.env$|\.env\.' | grep -v '.env.example'; then
-  echo "ERROR: Attempting to commit .env file!"
+# Block commits that stage an environment file.
+#
+# The previous version of this hook could never fire:
+#
+#   if git diff --cached --name-only | grep -qE '...' | grep -v '.env.example'
+#
+# `grep -q` writes NOTHING to stdout, so the second grep always read empty input
+# and always exited 1 -- and a pipeline's status is its LAST command's. The `if`
+# was therefore false even with a real .env staged. Verified by replaying that
+# exact pipeline against a staged list containing "x.env": it exits 1, i.e.
+# allow. The guard has never blocked anything.
+#
+# Two further faults in the original pattern, fixed here:
+#   - `\.env$` alone misses `config/.env.local` and `.env.production`, so the
+#     first alternative below anchors to a path-segment boundary. It mirrors the
+#     `.env` / `.env.*` rules in .gitignore, which are the repo's actual policy.
+#   - `.env.example` was excluded via an unanchored, unescaped `.env.example`,
+#     in which every `.` is a wildcard -- so `aXenvYexample` would have been
+#     excluded too, had the guard ever run. It is now anchored and escaped.
+#
+# The second alternative `\.env$` is deliberately kept from the original so a
+# conventionally named file such as `production.env` stays blocked. Narrowing a
+# security guard while claiming to repair it is how guards quietly stop working.
+# husky runs hooks with `sh -e`. Under errexit a command substitution that ends
+# in a non-matching grep exits 1 and aborts the whole script -- so WITHOUT the
+# `|| true` below this guard rejects every CLEAN commit, which is worse than the
+# bug it replaced. Found by actually committing after installing the hook; an
+# earlier version of the test suite ran the hook without -e and passed happily,
+# which is why the suite now invokes it exactly as husky does.
+staged=$(git diff --cached --name-only)
+offenders=$(printf '%s\n' "$staged" \
+  | grep -E '(^|/)\.env($|\.)|\.env$' \
+  | grep -Ev '(^|/)\.env\.example$' || true)
+
+if [ -n "$offenders" ]; then
+  echo "ERROR: refusing to commit environment file(s):"
+  printf '  %s\n' $offenders
+  echo "These are ignored by .gitignore; staging one needs 'git add -f'."
+  echo "Unstage them, or use .env.example for a template."
   exit 1
 fi

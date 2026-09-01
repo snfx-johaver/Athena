@@ -772,6 +772,9 @@ snfx-online/
         frost.onnx            Wake word classifier
     uploads/                  User-uploaded files
 
+  scripts/
+    install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
+
   social/
     index.js                  Social module init
     router.js                 Social API routes (auth-gated)
@@ -817,6 +820,7 @@ snfx-online/
     oauth-token-error.js      Token-exchange failures name a cause, safely
     section-heading-binding.js  Headings stay bound to their sections
     section-title-fallback.js  An empty title reads as deliberate, not as a failed save
+    git-hooks-install.js      Hooks really install, and pre-commit really blocks .env
     social-link-saves-first.js  Link saves credentials before redirecting
     social-oauth-callback.js  Callback state handling, scoped per provider
     vad-default.js            Voice-activity model has a stated default
