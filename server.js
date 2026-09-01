@@ -175,6 +175,36 @@ function validatePostImage(url) {
   return '';
 }
 
+// A post's cover has THREE distinct intents that the old code collapsed into one:
+//
+//   absent  - the client did not mention `image` at all. Must leave the stored
+//             cover alone. The DAL patches metadata by key, so writing `image`
+//             unconditionally turned every omission into a deliberate blank and
+//             silently destroyed the cover.
+//   cleared - the client sent an empty value. Means "remove the cover".
+//   invalid - the client sent something that fails validation. Previously this
+//             was coerced to '' and saved, so the save reported success while
+//             discarding the author's picture; they only found out by reloading
+//             the public site. Now it is refused, so the failure is visible.
+//
+// Same class as the other silent no-ops in this codebase: a mechanism that
+// reports success while doing nothing (or the opposite of what was asked).
+function resolvePostImage(body) {
+  if (!body || !Object.prototype.hasOwnProperty.call(body, 'image')) {
+    return { absent: true };
+  }
+  const raw = body.image;
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    return { absent: false, value: '' };
+  }
+  const validated = validatePostImage(raw);
+  if (!validated) return { absent: false, invalid: true };
+  return { absent: false, value: validated };
+}
+
+const POST_IMAGE_REJECTED =
+  'Invalid image URL. Use an uploaded image, or an https:// address.';
+
 function defaultIntegrations(settings = {}) {
   return {
     localaiUrl: process.env.LOCALAI_BASE_URL || '',
@@ -1516,12 +1546,15 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
   // `excerpt` is deliberately absent — it is derived from the content by the
   // DAL so the editor never asks for a field LinkedIn has no room for.
   const content = formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000);
+  const cover = resolvePostImage(req.body);
+  if (cover.invalid) return res.status(400).json({ error: POST_IMAGE_REJECTED });
   const newPost = {
     id: crypto.randomUUID(),
     title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
     content: content,
     excerpt: formatter.deriveExcerpt(content),
-    image: validatePostImage(req.body.image),
+    // A brand-new post has no stored cover to preserve, so absent means none.
+    image: cover.absent ? '' : cover.value,
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     date: new Date().toISOString().split('T')[0],
@@ -1543,15 +1576,21 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Not found' });
 
   const updatedContent = formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000);
+  const cover = resolvePostImage(req.body);
+  if (cover.invalid) return res.status(400).json({ error: POST_IMAGE_REJECTED });
   const updated = {
     title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
     content: updatedContent,
     excerpt: formatter.deriveExcerpt(updatedContent),
-    image: validatePostImage(req.body.image),
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     published: !!req.body.published,
   };
+  // Only touch the cover when the client actually mentioned it. dal.posts.update
+  // patches metadata by KEY (postMetadataPatch uses hasOwnProperty), so adding
+  // `image` here unconditionally defeats that design and blanks the picture for
+  // any caller that omits it.
+  if (!cover.absent) updated.image = cover.value;
   try {
     await dal.posts.update(req.params.id, updated);
     dal.audit.log(req.session.username, 'post_updated', { postId: req.params.id, title: updated.title }, req.ip);

@@ -285,12 +285,78 @@ ok(/excerpt: formatter\.deriveExcerpt\(/.test(SERVER_JS),
 ok(/function validatePostImage\(/.test(SERVER_JS),
   'server.js validates the picture URL',
   'an unvalidated value reaches an <img src> in the reader');
-ok(/image: validatePostImage\(req\.body\.image\)/.test(SERVER_JS),
-  'the POST/PUT handlers run the picture through that validator');
+ok(/function resolvePostImage\(/.test(SERVER_JS) &&
+   /validatePostImage\(raw\)/.test(SERVER_JS),
+  'the POST/PUT handlers run the picture through that validator',
+  'resolvePostImage() is the single place the body picture is validated');
 ok(ADMIN_HTML.includes('pe-image'),
   'the admin editor has a picture field');
 ok(/image:\s*metadata\.image/.test(DAL_JS) || /metadata\.image/.test(DAL_JS),
   'the DAL exposes the picture from the post metadata');
+
+// --- The cover has three distinct intents, and collapsing them loses pictures.
+// dal.posts.update() patches metadata by KEY, so an unconditional `image` in the
+// update object turns "client omitted it" into "author cleared it". Both admin
+// clients happen to send it today, which is exactly why this needs a test: the
+// defect is invisible until some other caller omits the field.
+{
+  // Lift the two real functions out of server.js and run them, rather than
+  // asserting on their source text. A regex over source proves the code is
+  // shaped a certain way; running it proves it BEHAVES that way. Both matter
+  // here, so this block does both.
+  const vm = require('vm');
+  function liftFn(name) {
+    const re = new RegExp('function ' + name + '\\([\\s\\S]*?\\n\\}');
+    const hit = re.exec(SERVER_JS);
+    ok(hit !== null, `${name}() was lifted out of server.js`,
+      'renamed or reindented -- the assertions below would be vacuous');
+    return hit ? hit[0] : '';
+  }
+  const sandbox = { URL, Object, String };
+  vm.createContext(sandbox);
+  vm.runInContext(liftFn('validatePostImage') + '\n' + liftFn('resolvePostImage') +
+    '\nthis.resolve = resolvePostImage;', sandbox);
+  const resolve = sandbox.resolve;
+
+  function eqv(actual, expected, name) {
+    ok(actual === expected, name, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+
+  eqv(resolve({}).absent, true,
+    'cover: a body with no image key is ABSENT, not blank');
+  eqv(resolve({ title: 'x' }).absent, true,
+    'cover: absence is decided by the key, not by truthiness');
+  eqv(resolve({ image: '' }).value, '',
+    'cover: an empty image is a deliberate CLEAR');
+  eqv(resolve({ image: '' }).absent, false,
+    'cover: a clear is distinguishable from an omission');
+  eqv(resolve({ image: '/uploads/a-b_1.png' }).value, '/uploads/a-b_1.png',
+    'cover: an uploaded picture survives');
+  eqv(resolve({ image: 'https://example.test/a.png' }).value, 'https://example.test/a.png',
+    'cover: an https picture survives');
+  eqv(resolve({ image: 'http://example.test/a.png' }).invalid, true,
+    'cover: an http picture is REFUSED, not silently blanked');
+  eqv(resolve({ image: 'javascript:alert(1)' }).invalid, true,
+    'cover: a javascript: URL is refused');
+  eqv(resolve({ image: '/uploads/../../etc/passwd' }).invalid, true,
+    'cover: a traversal attempt is refused');
+  eqv(resolve({ image: '   ' }).value, '',
+    'cover: whitespace only is a clear, not an invalid value');
+  eqv(resolve({ image: null }).value, '',
+    'cover: an explicit null is a clear');
+
+  // The route must act on those three answers differently.
+  ok(/if \(cover\.invalid\) return res\.status\(400\)/.test(SERVER_JS),
+    'cover: an invalid picture is answered with 400 rather than saved as blank',
+    'silently coercing to "" reports success while discarding the author\'s picture');
+  ok(/if \(!cover\.absent\) updated\.image = cover\.value;/.test(SERVER_JS),
+    'cover: the PUT only writes image when the client mentioned it',
+    'this is the assertion that stops the cover being wiped by a partial update');
+  ok(!/image: validatePostImage\(req\.body\.image\)/.test(SERVER_JS),
+    'cover: neither handler still assigns the picture unconditionally');
+  ok(/image: cover\.absent \? '' : cover\.value/.test(SERVER_JS),
+    'cover: a NEW post treats absence as "no cover", since there is none to keep');
+}
 
 // The social cross-post must split rather than duplicate.
 ok(/formatter\.splitLinkedInPost\(normalized\.text\)/.test(ROUTER_JS),
