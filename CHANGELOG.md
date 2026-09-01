@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.17.0](https://github.com/snfx-johaver/snfx-online/compare/v4.16.0...v4.17.0) (2026-09-01)
+
+
+### Added
+
+* align blog posts with LinkedIn structure and fix the embed ([#40](https://github.com/snfx-johaver/snfx-online/issues/40)) ([5a3887a](https://github.com/snfx-johaver/snfx-online/commit/5a3887a5d4afb80fa4641452fcc5a8dea902fbdf))
+
 ## [4.16.0](https://github.com/snfx-johaver/snfx-online/compare/v4.15.0...v4.16.0) (2026-09-01)
 
 
