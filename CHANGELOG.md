@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.12.0](https://github.com/snfx-johaver/snfx-online/compare/v4.11.4...v4.12.0) (2026-09-01)
+
+
+### Added
+
+* **music:** logged-in music setting, plus a repo-wide test enrolment guard ([#32](https://github.com/snfx-johaver/snfx-online/issues/32)) ([16a9fff](https://github.com/snfx-johaver/snfx-online/commit/16a9fff2effdecbb572537e69705dfb7b7f1a6bd))
+
 ## [4.11.4](https://github.com/snfx-johaver/snfx-online/compare/v4.11.3...v4.11.4) (2026-09-01)
 
 
