@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.11.1](https://github.com/snfx-johaver/snfx-online/compare/v4.11.0...v4.11.1) (2026-09-01)
+
+
+### Fixed
+
+* **frost:** seed KEEPER WORK and KEEPER LIFE to match the live council ([0eb88e5](https://github.com/snfx-johaver/snfx-online/commit/0eb88e505ed2a6c068a87af3b0bd70b36b128995)), closes [#28](https://github.com/snfx-johaver/snfx-online/issues/28)
+
 ## [4.11.0](https://github.com/snfx-johaver/snfx-online/compare/v4.10.1...v4.11.0) (2026-09-01)
 
 
