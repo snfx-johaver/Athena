@@ -9,7 +9,6 @@
   let heroMainTitleEditor = null;
   let heroTitleEditor = null;
   let heroSubtitleEditor = null;
-  let aboutTitleEditor = null;
   const customEditors = {};  // { pageId: { title: QuillInstance, body: QuillInstance } }
   let msClientId = '';
   const publicSettingsReady = fetch('/api/settings/public', { cache: 'no-store' })
@@ -843,23 +842,44 @@
       heroTitleEditor = heroEditors[1];
       heroSubtitleEditor = heroEditors[2];
 
+      // The about section has no heading element on the page (index.html paints
+      // the photo, role tags and bio only), so there is no Title editor here --
+      // see SECTION_FIELDS. Its stored title is preserved on save.
       const aboutEditors = createSectionEditors('#ce-about-toolbar', [
-        { selector: '#ce-about-title', content: aboutSection.title || '' },
         { selector: '#ce-about-editor', content: aboutSection.body || '' },
       ]);
-      aboutTitleEditor = aboutEditors[0];
-      aboutEditor = aboutEditors[1];
+      aboutEditor = aboutEditors[0];
     } else {
       heroMainTitleEditor.root.innerHTML = hero.mainTitle || '';
       heroTitleEditor.root.innerHTML = hero.title || '';
       heroSubtitleEditor.root.innerHTML = hero.subtitle || '';
-      aboutTitleEditor.root.innerHTML = aboutSection.title || '';
       aboutEditor.root.innerHTML = aboutSection.body || '';
+    }
+
+    // About is the one section with a hand-written editor block rather than a
+    // generated one, so it never got the Section Label input the others have --
+    // its label could only be changed by editing content.json by hand.
+    const aboutLabelInput = document.getElementById('ce-about-label');
+    if (aboutLabelInput) {
+      aboutLabelInput.value = aboutSection.label || 'About';
+      if (!aboutLabelInput.dataset.wired) {
+        aboutLabelInput.dataset.wired = '1';
+        aboutLabelInput.addEventListener('input', (e) => {
+          const pages = getPageData();
+          const page = pages.find(p => p.id === 'about');
+          if (page) {
+            page.label = e.target.value.trim() || 'About';
+            renderPageManager(pages);
+          }
+        });
+      }
     }
 
     // Build customPages map from sections (non-builtin)
     currentCustomPages = {};
+    storedSections = {};
     sections.forEach(s => {
+      storedSections[s.id] = { title: s.title || '', body: s.body || '' };
       if (builtinPages.has(s.id)) return;
       currentCustomPages[s.id] = {
         title: s.title || '',
@@ -889,6 +909,44 @@
   // ---- PAGE MANAGER ----
   const builtinPages = new Set(['about']);  // Only 'about' is truly undeletable (hero+about are core)
   const pageIcons = { about: '👤', blog: '📰', shop: '🛒', tubeqr: '▶️', contact: '📬', infra: '🖥️', social: '📱' };
+
+  // Which editor fields the public site actually renders for a section.
+  //
+  // KEYED BY SECTION ID, NOT BY TEMPLATE. blog, infra, social and tubeqr all
+  // store template:"builtin", so the template cannot tell them apart -- they all
+  // fall through createCustomPageEditor's generic branch, which is exactly why
+  // they each grew a Content box that nothing on the site ever paints.
+  //
+  // Sections absent from this map (custom pages: text, highlight, cards,
+  // gallery, timeline, split) render both fields, so they are unaffected.
+  //
+  // Deliberately NOT wired to `builtinPages`. That set is only about which page
+  // may be deleted, and the `builtinPages.has(page.id)` branch in the save
+  // handler is dead code that writes empty strings; adding ids to the set would
+  // bring it to life and blank those sections on the next save.
+  //
+  // A `false` here hides the input only. The stored value is carried through on
+  // save -- see the preserve step in the save handler.
+  const SECTION_FIELDS = {
+    about:   { title: false, body: true  },  // no heading in the markup; body is the bio
+    blog:    { title: true,  body: false },  // posts come from /api/posts
+    shop:    { title: true,  body: true  },  // both painted, #shop-*-content
+    infra:   { title: true,  body: false },  // cards come from /api/infra
+    social:  { title: true,  body: false },  // scheduler renders itself
+    tubeqr:  { title: false, body: false },  // has its own .tubeqr-logo
+    contact: { title: true,  body: false },  // only title, email and socials render
+  };
+
+  // command and kometa render themselves from their own APIs, so neither heading
+  // is painted (app.js: SELF_RENDERING_TEMPLATES). They cannot be listed above:
+  // their template cards carry no data-builtin-id, so they are created with a
+  // generated `page-<timestamp>` id and template is the only way to spot them.
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa']);
+
+  function sectionFields(id, template) {
+    if (SELF_RENDERING_TEMPLATES.has(template)) return { title: false, body: false };
+    return SECTION_FIELDS[id] || { title: true, body: true };
+  }
 
   const templateDefaults = {
     text: {
@@ -952,6 +1010,13 @@
   };
 
   let currentCustomPages = {};  // content.customPages
+
+  // Last-loaded title/body for EVERY section, including the builtins that
+  // currentCustomPages skips. The save handler builds its payload from the DOM
+  // and PUT /api/admin/content replaces the whole document, so a field with no
+  // input on screen would be written back as '' and deleted from disk. This is
+  // what those hidden fields are restored from.
+  let storedSections = {};
 
   function renderPageManager(pages) {
     const container = document.getElementById('page-manager');
@@ -1465,6 +1530,7 @@
     const isSplit = template === 'split';
     const isShop = template === 'shop';
     const isContact = template === 'contact';
+    const fields = sectionFields(id, template);
     const timelineContainerId = 'ce-timeline-items-' + id;
     const galleryContainerId = 'ce-gallery-items-' + id;
 
@@ -1512,7 +1578,7 @@
         <div id="ce-contact-socials-${id}"></div>
         <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="addContactSocial('${id}')">+ Add Social Link</button>
       </div>`;
-    } else {
+    } else if (fields.body) {
       bodyHTML = `
       <div class="form-group">
         <label>Content</label>
@@ -1533,19 +1599,25 @@
       </div>
       <div id="ce-custom-toolbar-${id}" class="section-toolbar"></div>
       <div class="form-group">
-        <label>Section Label <small>(shown as nav label)</small></label>
+        <label>Section Label <small>(shown as nav label and as the kicker above the section)</small></label>
         <input type="text" class="input custom-page-label" value="${escapeHtml(label)}" data-page-id="${escapeHtml(id)}" />
       </div>
+      ${fields.title ? `
       <div class="form-group">
         <label>Title</label>
         <div id="ce-custom-title-${id}" class="editor-title"></div>
-      </div>
+      </div>` : ''}
       ${bodyHTML}
     `;
     container.appendChild(block);
 
     // Create Quill editors with shared section toolbar
-    const editorConfigs = [{ selector: '#ce-custom-title-' + id, content: data.title || '' }];
+    const editorConfigs = [];
+    let titleIdx = -1;
+    if (fields.title) {
+      titleIdx = editorConfigs.length;
+      editorConfigs.push({ selector: '#ce-custom-title-' + id, content: data.title || '' });
+    }
     let bodyIdx = -1;
     let splitLeftIdx = -1, splitRightIdx = -1;
 
@@ -1563,13 +1635,18 @@
         bodyIdx = editorConfigs.length;
         editorConfigs.push({ selector: '#ce-custom-body-' + id, content: data.body || '' });
       }
-    } else {
+    } else if (fields.body) {
       bodyIdx = editorConfigs.length;
       editorConfigs.push({ selector: '#ce-custom-body-' + id, content: data.body || '' });
     }
 
-    const sectionEditors = createSectionEditors('#ce-custom-toolbar-' + id, editorConfigs);
-    const titleEditor = sectionEditors[0];
+    // tubeqr, command and kometa show neither field, so there is nothing to
+    // build a toolbar around. createSectionEditors reads editorConfigs[0]
+    // unconditionally and would throw on the empty array, taking the rest of
+    // the content panel's render down with it.
+    const sectionEditors = editorConfigs.length ? createSectionEditors('#ce-custom-toolbar-' + id, editorConfigs) : [];
+    const titleEditor = titleIdx >= 0 ? sectionEditors[titleIdx] : null;
+    const bodyEditor = bodyIdx >= 0 ? sectionEditors[bodyIdx] : null;
 
     if (isTimeline) {
       const items = parseTimelineItems(data.body);
@@ -1583,13 +1660,13 @@
     } else if (isSplit) {
       customEditors[id] = { title: titleEditor, body: null, _splitLeft: sectionEditors[splitLeftIdx], _splitRight: sectionEditors[splitRightIdx], split: true };
     } else if (isShop) {
-      customEditors[id] = { title: titleEditor, body: sectionEditors[bodyIdx], templateType: 'shop' };
+      customEditors[id] = { title: titleEditor, body: bodyEditor, templateType: 'shop' };
     } else if (isContact) {
       const socials = data.socials || [];
       renderContactSocials(id, socials);
       customEditors[id] = { title: titleEditor, body: null, templateType: 'contact' };
     } else {
-      customEditors[id] = { title: titleEditor, body: sectionEditors[bodyIdx] };
+      customEditors[id] = { title: titleEditor, body: bodyEditor };
     }
 
     // Sync label changes back to page manager
@@ -1674,7 +1751,6 @@
       };
 
       if (page.id === 'about') {
-        section.title = aboutTitleEditor.root.innerHTML;
         section.body = aboutEditor.root.innerHTML;
       } else if (builtinPages.has(page.id)) {
         // blog, tubeqr — no editable content here
@@ -1682,7 +1758,12 @@
         // Custom pages
         const editors = customEditors[page.id];
         if (editors) {
-          section.title = editors.title.root.innerHTML;
+          // Guarded exactly like `editors.body` below. Sections whose Title
+          // field is hidden (tubeqr, command, kometa) have no title editor, and
+          // reading `.root` off undefined throws inside this sections.map() --
+          // which does not lose one section, it aborts the whole map and takes
+          // "Save All Content" down for every section at once.
+          if (editors.title) section.title = editors.title.root.innerHTML;
           if (editors.timeline) {
             section.body = getTimelineBodyHTML(editors.timeline);
           } else if (editors.gallery) {
@@ -1703,6 +1784,17 @@
           if (currentCustomPages[page.id].email !== undefined) section.email = currentCustomPages[page.id].email;
           if (currentCustomPages[page.id].socials) section.socials = currentCustomPages[page.id].socials;
         }
+      }
+
+      // Carry through every field the editor does not show. `title` and `body`
+      // default to '' above and this payload is a whole-document replace, so
+      // without this a hidden field is not merely left alone -- it is written
+      // back empty and the stored value is gone from disk.
+      const fields = sectionFields(page.id, section.template);
+      const stored = storedSections[page.id];
+      if (stored) {
+        if (!fields.title) section.title = stored.title || '';
+        if (!fields.body) section.body = stored.body || '';
       }
 
       return section;
