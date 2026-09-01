@@ -386,6 +386,49 @@ serialiseCsp((header) => {
       `permitted by: ${imgTokens.filter(t => sourcePermits(t, denied)).join(' ') || '(none)'}`);
   }
 
+  // The same one-sidedness, for the two directives where it matters more.
+  //
+  // img-src got denial assertions in PR #24; script-src and connect-src did
+  // not, so appending "*" to either would still have satisfied every positive
+  // assertion in this file. A widened script-src is a far worse outcome than a
+  // widened img-src: it turns any stored string into a script source.
+  //
+  // THE TRAP THAT MAKES THIS KIND OF ASSERTION LIE. If script-src ever gains
+  // 'strict-dynamic', supporting browsers IGNORE the host allowlist entirely
+  // and defer to nonces/hashes. A host-based denial assertion would then be a
+  // TRUE statement about a policy the browser does not honour -- green while
+  // asserting nothing about real behaviour. Same for a nonce- source, which
+  // implies the same posture. Both are absent today, and the assertion below
+  // keeps them absent rather than leaving that fact in a comment that rots.
+  // If this site ever moves to a nonce-based CSP, these denial assertions must
+  // be revisited BEFORE the nonce lands, not after.
+  for (const forbidden of ['strict-dynamic', 'nonce-']) {
+    ok(!scriptTokens.some(t => t.includes(forbidden)),
+      `script-src carries no ${forbidden} source, so host-based denial still describes the browser`,
+      `script-src was: ${scriptTokens.join(' ') || '(absent)'}\n      ` +
+      'with this token present the host allowlist is ignored and the denial assertions below ' +
+      'would pass while proving nothing -- rewrite them for the new posture');
+  }
+
+  // Quoted tokens like 'self' and 'unsafe-inline' make sourcePermits return
+  // false, which is exactly what a denial assertion wants: a quoted token
+  // contributes nothing to permitting a host, so the denial holds. It can
+  // cause neither a false red nor a false green. img-src already contains
+  // 'self' plus the scheme sources data: and blob:, so this path is already
+  // exercised rather than newly trusted.
+  //
+  // These cannot pass vacuously through a sourcePermits that always returns
+  // false: the tag-host assertion above and the wildcard assertion below would
+  // both go red first.
+  for (const [label, tokens] of [['script-src', scriptTokens], ['connect-src', connectTokens]]) {
+    for (const denied of ['evil.example.com', 'evil-google-analytics.com']) {
+      ok(!tokens.some(t => sourcePermits(t, denied)),
+        `${label} still refuses ${denied} on the wire`,
+        `${label} was: ${tokens.join(' ') || '(absent)'}\n      ` +
+        `permitted by: ${tokens.filter(t => sourcePermits(t, denied)).join(' ') || '(none)'}`);
+    }
+  }
+
   // The wildcard is the point. EU traffic lands on regionN.google-analytics.com,
   // and this site is served from the Netherlands, so an exact-host-only policy
   // would load the tag and then silently drop every beacon.

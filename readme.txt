@@ -801,7 +801,24 @@ snfx-online/
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
     suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
+    api-404.js                Unknown /api/* paths 404 as JSON, never the SPA
+    blog-post-order.js        Blog ordering lives in metadata, not a migration
+    blog-reader-typography.js Reader title/body sizes, desktop and mobile
+    canonical-host.js         Apex redirects to the canonical www host
+    command-table-fit.js      Command Center tables fit; CSS reader is sound
+    compose-icon-label.js     Compose carries the icon and label metadata
+    linkedin-embed-url.js     Only real LinkedIn ids become embed iframes
+    linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
+    linkedin-status.js        OAuth badge reflects the stored token, not config
+    microsoft-auth.js         Microsoft sign-in boundary
+    music-logged-in.js        Music panel state for a signed-in visitor
+    section-heading-binding.js  Headings stay bound to their sections
+    social-link-saves-first.js  Link saves credentials before redirecting
+    social-oauth-callback.js  Callback state handling, scoped per provider
+    vad-default.js            Voice-activity model has a stated default
     fixtures/                 Byte-identical excerpts of real Kometa output
+    helpers/                  Shared parsing scaffolding (string-aware CSS
+                              comment stripper)
 
   wakeword/
     frost-collect.js          Data collection script

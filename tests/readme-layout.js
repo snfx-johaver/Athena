@@ -133,5 +133,37 @@ for (const f of libFiles) {
     `lib/${f} exists but is not listed under lib/ in the tree`);
 }
 
+// The same rule for tests/, which this guard did NOT enforce until now.
+//
+// That asymmetry was not deliberate, and it cost something measurable: the very
+// next PR after this guard was built (#18) added tests/canonical-host.js with no
+// readme entry, and the guard stayed green. By the time anyone looked, 15 of 36
+// suites were undocumented while the tree still listed 21 -- so the section read
+// as complete and was not. A partial list is worse than no list, because it
+// invites the reader to trust it.
+//
+// Enumerated at the top level only, matching how tests/suite-enrolment.js
+// enumerates: subdirectories (fixtures/, helpers/) are documented as directories
+// rather than file by file, since they hold shared scaffolding rather than
+// suites that can silently fail to run.
+const testFiles = fs.readdirSync(path.join(ROOT, 'tests'), { withFileTypes: true })
+  .filter(e => e.isFile() && e.name.endsWith('.js'))
+  .map(e => e.name)
+  .sort();
+
+// Anti-vacuous: an enumeration that returned nothing would make the loop below
+// assert nothing at all, which is precisely the silent gap being closed.
+ok(testFiles.length >= 30,
+  `tests/ enumeration found a meaningful number of suites (${testFiles.length})`,
+  'too few files matched -- the loop below would pass vacuously');
+
+const undocumented = testFiles.filter(f => !entries.some(e => e.path === `tests/${f}`));
+ok(undocumented.length === 0,
+  `all ${testFiles.length} test suites are documented in the tree`,
+  undocumented.length
+    ? `missing from the tree: ${undocumented.join(', ')}\n      ` +
+      'add a line under tests/ in readme.txt describing what each one guards'
+    : undefined);
+
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);
