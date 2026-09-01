@@ -23,6 +23,7 @@ const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
 const postOrder = require('./lib/postOrder');
 const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
+const contentSections = require('./lib/contentSections');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
@@ -252,6 +253,108 @@ function publicGaId(settings) {
   return settings?.integrations?.gaId || '';
 }
 
+// ---- INFRA LINKS: STORAGE MOVE (settings.json -> content.json) ----
+//
+// The Systems links used to live in settings.infraLinks, edited from their own
+// admin panel, while every other piece of page content lived in the content
+// document and was edited in the content editor. Moving the EDITOR without
+// moving the DATA would have left two stores for one list, so the data moves
+// too: the `infra` section of content.json grows a `links` array.
+//
+// The dangerous part is that the live settings.json is a bind mount on the NAS.
+// It is not in git, it is not in Postgres, and nobody writing this code can see
+// what is in it. So the migration is written for a file it cannot inspect:
+//
+//   - It is IDEMPOTENT. The only trigger is "content has no links and settings
+//     does", so a second run finds links present and does nothing. Running it
+//     twice cannot duplicate a link or blank one.
+//   - It never assumes settings.infraLinks is empty. The repo's seed is not the
+//     live file, and treating the seed as representative is how a migration
+//     silently drops six real links.
+//   - It does NOT delete settings.infraLinks. The old key stays for one release
+//     as a fallback read, so a migration that goes wrong is recoverable by
+//     rolling the image back rather than by restoring a NAS backup. Removing it
+//     is a later chore, once the new location has been seen to work.
+//   - It SAYS what it did. A migration whose failure mode is "nothing happened,
+//     quietly" is the one shape that must not ship, so every path -- ran,
+//     skipped, and why -- writes a line.
+//
+// Icons ride along. infraLinks has always been {name, url, icon}; losing the
+// icon column in the move would be a data loss the author only notices by
+// looking at the page.
+const INFRA_SECTION_ID = 'infra';
+let infraMigrationLogged = false;
+
+function infraMigrationLog(message) {
+  // The read path calls this on every request. Only the first outcome per
+  // process is worth a line; after that it is noise that trains people to
+  // ignore the log.
+  if (infraMigrationLogged) return;
+  infraMigrationLogged = true;
+  console.log(`[MIGRATE] infraLinks: ${message}`);
+}
+
+function migrateInfraLinksIntoContent() {
+  const content = readJSON('content.json');
+  if (!content || !Array.isArray(content.sections)) {
+    infraMigrationLog('skipped — content.json has no sections array to migrate into');
+    return { migrated: false, reason: 'no-content' };
+  }
+  const index = content.sections.findIndex(s => s && s.id === INFRA_SECTION_ID);
+  if (index === -1) {
+    // Deliberately not created here. A section is a nav entry on the public
+    // site, and inventing one during a data migration would change what
+    // visitors see. If the section is gone the author removed it, and the
+    // fallback read below still serves the links.
+    infraMigrationLog(`skipped — no "${INFRA_SECTION_ID}" section in content.json`);
+    return { migrated: false, reason: 'no-section' };
+  }
+  if (Array.isArray(content.sections[index].links)) {
+    infraMigrationLog('skipped — already migrated (content.json carries the links)');
+    return { migrated: false, reason: 'already-migrated' };
+  }
+  const settings = readJSON('settings.json') || {};
+  const source = contentSections.sanitizeInfraLinks(settings.infraLinks);
+  if (source.length === 0) {
+    infraMigrationLog('skipped — settings.json has no infraLinks to copy');
+    return { migrated: false, reason: 'empty-source' };
+  }
+  const sections = content.sections.slice();
+  sections[index] = { ...sections[index], links: source };
+  writeJSON('content.json', { ...content, sections });
+  const named = source.filter(l => l.name && l.url).length;
+  infraMigrationLog(
+    `moved ${source.length} link(s) (${named} configured) from settings.json into the ` +
+    `"${INFRA_SECTION_ID}" section of content.json. settings.infraLinks is kept as a ` +
+    'fallback read for one release and is NOT deleted.'
+  );
+  return { migrated: true, count: source.length };
+}
+
+/**
+ * The Systems links, from their new home, falling back to their old one.
+ *
+ * The fallback is what makes the release reversible: if the migration did not
+ * run -- unwritable content.json, section deleted, anything -- the panel and
+ * the public carousel keep showing the links they showed yesterday instead of
+ * going blank and looking like the data was destroyed.
+ */
+function readInfraLinks() {
+  migrateInfraLinksIntoContent();
+  const content = readJSON('content.json');
+  const section = content && Array.isArray(content.sections)
+    ? content.sections.find(s => s && s.id === INFRA_SECTION_ID)
+    : null;
+  if (section && Array.isArray(section.links)) {
+    return { links: contentSections.sanitizeInfraLinks(section.links), source: 'content' };
+  }
+  const settings = readJSON('settings.json') || {};
+  return {
+    links: contentSections.sanitizeInfraLinks(settings.infraLinks),
+    source: 'settings',
+  };
+}
+
 function getSavedRedisConfig() {
   try {
     const settings = loadSocialSettings();
@@ -370,6 +473,11 @@ async function initData() {
     }
     if (changed) writeJSON('settings.json', s);
   }
+
+  // Both stores exist by now, which is what this needs: it reads one and
+  // writes the other. Idempotent, so running on every boot is the point --
+  // a deploy that rolls back and forward again lands in the same place.
+  migrateInfraLinksIntoContent();
 }
 
 // ---- MIDDLEWARE ----
@@ -665,15 +773,34 @@ function verifyCsrf(req, res, next) {
 // carry) before the document reaches an unauthenticated caller. The `authOnly`
 // flag used to be enforced in the browser only, which meant anyone could read
 // private section bodies straight off /api/content. ---
+//
+// `links` is stripped SEPARATELY, from every surviving section, and that
+// belt-and-braces is deliberate. The Systems links moved into this document,
+// and they point at LAN admin interfaces; the only thing keeping them off the
+// public payload would otherwise be a checkbox in the editor that an author can
+// untick. Being visible in the nav and being readable are different decisions,
+// so unticking "Admin" now publishes the section's heading and not its
+// inventory of private hosts. --- SECURITY ---
 function publicContentView(content) {
   const view = { ...content };
   if (Array.isArray(view.sections)) {
-    view.sections = view.sections.filter(s => !(s && s.authOnly));
+    view.sections = view.sections
+      .filter(s => !(s && s.authOnly))
+      .map(s => {
+        if (!s || !Object.prototype.hasOwnProperty.call(s, 'links')) return s;
+        const { links, ...rest } = s;
+        return rest;
+      });
   }
   return view;
 }
 
 app.get('/api/content', (req, res) => {
+  // The infra links live in this document now. Reading it is therefore also
+  // the moment to notice they have not been moved yet -- migrating on read as
+  // well as on startup means a container whose content.json only became
+  // writable after boot still ends up migrated.
+  if (req.session && req.session.authenticated) migrateInfraLinksIntoContent();
   const content = readJSON('content.json') || {};
   const authed = !!(req.session && req.session.authenticated);
   // Never let a shared cache hand an authenticated document to an anonymous visitor.
@@ -681,15 +808,23 @@ app.get('/api/content', (req, res) => {
   res.set('Vary', 'Cookie');
   // titleFallbacks tells the editor which headings survive an empty stored
   // title, so it can say so instead of leaving the author to guess whether the
-  // save worked. Kept as a TOP-LEVEL key, deliberately not merged into each
-  // section: the admin PUTs the document back, and a field sitting inside a
-  // section object is a field that can be written to content.json. Up here the
-  // sanitiser rebuilds `sections` without it and it cannot round-trip.
+  // save worked. sectionVersions is the token each per-section save sends back
+  // so a stale write can be refused rather than silently winning.
   //
-  // Authenticated only -- not secret (it is literally in the served HTML), but
-  // the anonymous payload has one job, and growing it for a field only the
-  // editor reads is how public response shapes drift.
-  const extra = authed ? { titleFallbacks: getSectionTitleFallbacks() } : {};
+  // Both are TOP-LEVEL keys, deliberately not merged into each section: the
+  // admin PUTs the document back, and a field sitting inside a section object
+  // is a field that can be written to content.json. Up here the sanitiser
+  // rebuilds `sections` without them and they cannot round-trip.
+  //
+  // Authenticated only -- not secret (the fallback is literally in the served
+  // HTML), but the anonymous payload has one job, and growing it for fields
+  // only the editor reads is how public response shapes drift.
+  const extra = authed
+    ? {
+      titleFallbacks: getSectionTitleFallbacks(),
+      sectionVersions: contentSections.sectionVersions(content),
+    }
+    : {};
   res.json({ ...(authed ? content : publicContentView(content)), ...extra, authenticated: authed });
 });
 
@@ -1184,9 +1319,16 @@ app.get('/api/posts', async (req, res) => {
 });
 
 // Infra links (requires authentication)
+//
+// STILL auth-gated after the storage move, deliberately. Where the list is
+// stored says nothing about who may read it: these are LAN admin interfaces
+// (NAS, Unraid, Plex, *arr), the public site only paints the Systems carousel
+// for a signed-in visitor, and a move that quietly turned that into a public
+// directory of someone's home network would be a security regression dressed
+// up as a refactor. /api/content strips `links` for anonymous callers for the
+// same reason.
 app.get('/api/infra', requireAuth, (req, res) => {
-  const settings = readJSON('settings.json');
-  const links = (settings.infraLinks || []).filter(l => l.name && l.url);
+  const links = readInfraLinks().links.filter(l => l.name && l.url);
   res.json(links);
 });
 
@@ -1397,7 +1539,10 @@ app.get('/api/admin/dashboard', requireAuth, async (req, res) => {
   const content = readJSON('content.json');
   const sections = content.sections || [];
   const uptimeSec = process.uptime();
-  const infraConfigured = (settings.infraLinks || []).filter(l => l.name && l.url).length;
+  // Reads through the same accessor as /api/infra, so the dashboard count and
+  // the panel can never disagree about which store is authoritative.
+  const infraLinks = readInfraLinks().links;
+  const infraConfigured = infraLinks.filter(l => l.name && l.url).length;
   const memUsage = process.memoryUsage();
   res.json({
     posts: {
@@ -1409,7 +1554,7 @@ app.get('/api/admin/dashboard', requireAuth, async (req, res) => {
       })),
     },
     pages: { total: sections.length, visible: sections.filter(p => p.visible).length, hidden: sections.filter(p => !p.visible).length },
-    infra: { configured: infraConfigured, total: Math.max((settings.infraLinks || []).length, 1) },
+    infra: { configured: infraConfigured, total: Math.max(infraLinks.length, 1) },
     server: {
       uptime: uptimeSec,
       nodeVersion: process.version,
@@ -1455,18 +1600,13 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
     const color = String(req.body.accentColor || '').slice(0, 20);
     updated.accentColor = /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : current.accentColor;
   }
-  // Sanitize infra links
+  // Sanitize infra links — via lib/contentSections, the same function the
+  // content document's `links` field uses. The rules used to be written out
+  // here; once the links moved into content.json, keeping a second copy would
+  // have meant a link could be legal in one store and not the other while both
+  // were live at once.
   if (updated.infraLinks) {
-    updated.infraLinks = updated.infraLinks.slice(0, 50).map(link => {
-      // --- SECURITY: Validate infra link URLs —  allow only http(s) ---
-      let url = String(link.url || '').slice(0, 200);
-      if (url && !/^https?:\/\//i.test(url)) url = '';
-      return {
-        name: String(link.name || '').slice(0, 50),
-        url,
-        icon: String(link.icon || '\u2795').slice(0, 4),
-      };
-    });
+    updated.infraLinks = contentSections.sanitizeInfraLinks(updated.infraLinks);
   }
   // Sanitize model selections — must be filenames only (no path traversal)
   if ('mainModel' in req.body) {
@@ -1502,48 +1642,107 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   res.json({ success: true, ignored: ignoredKeys });
 });
 
-app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
-  // --- SECURITY: Only allow known content fields (mass assignment prevention) ---
-  const content = {
-    hero: {
-      mainTitle: String(req.body.hero?.mainTitle || ''),
-      title: String(req.body.hero?.title || ''),
-      subtitle: String(req.body.hero?.subtitle || ''),
-    },
-    sections: [],
+// --- SECURITY: Only allow known content fields (mass assignment prevention).
+// The rules live in lib/contentSections so the per-section route below applies
+// exactly the same ones -- see that file for why a second copy is not allowed
+// to exist. ---
+//
+// A rejected icon fails the WHOLE save rather than being dropped from one row.
+// That is the point of the change: the old sanitiser discarded the field
+// silently, and an author who picked an icon, saw "Saved" and found it gone on
+// reload had no way to tell a bug from a mistake. Loud beats tidy here.
+function contentSanitiseError(errors) {
+  const bad = errors[0];
+  return {
+    error: `Rejected ${bad.field}: "${bad.value}" is not a known icon. ` +
+      `Allowed: ${bad.allowed.join(', ')}.`,
+    field: bad.field,
+    allowed: bad.allowed,
   };
+}
 
-  // --- Validate sections array ---
-  if (Array.isArray(req.body.sections)) {
-    content.sections = req.body.sections.slice(0, 30).map((s, i) => {
-      const section = {
-        id: String(s.id || '').slice(0, 50).replace(/[^a-z0-9_-]/gi, ''),
-        label: String(s.label || '').slice(0, 50),
-        visible: !!s.visible,
-        authOnly: !!s.authOnly,
-        sortOrder: typeof s.sortOrder === 'number' ? s.sortOrder : i,
-        template: String(s.template || 'text').slice(0, 20),
-        title: String(s.title || '').slice(0, 500),
-        body: String(s.body || '').slice(0, 50000),
-      };
-      // Template-specific fields
-      if (s.email !== undefined) {
-        section.email = String(s.email || '').slice(0, 100);
-      }
-      if (Array.isArray(s.socials)) {
-        section.socials = s.socials.slice(0, 10).map(soc => ({
-          name: String(soc.name || '').slice(0, 50),
-          url: String(soc.url || '').slice(0, 200),
-        }));
-      }
-      return section;
-    });
-  }
+app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
+  const { content, errors } = contentSections.sanitizeContent(req.body);
+  if (errors.length) return res.status(400).json(contentSanitiseError(errors));
 
   dal.audit.log(req.session.username, 'content_updated', null, req.ip);
   console.log(`[ADMIN] Content updated by ${req.session.username}`);
   writeJSON('content.json', content);
-  res.json({ success: true });
+  res.json({ success: true, sectionVersions: contentSections.sectionVersions(content) });
+});
+
+// Update exactly ONE section, leaving every other one on disk untouched.
+//
+// WHY THIS IS NOT JUST A BUTTON
+//
+// PUT /api/admin/content replaces the whole document. Wiring a per-section
+// Save straight to it would have re-saved every OTHER section as a side
+// effect, from whatever the browser happened to be holding -- so a second tab,
+// or a second admin, or simply a page that had been open since before the last
+// save, would have its edits overwritten by a stale copy. Silently: the author
+// clicking Save on the About section has no reason to suspect they just
+// reverted Contact.
+//
+// So this route reads the document, replaces one entry, and writes it back.
+// Siblings are copied through untouched by construction, not by care.
+//
+// CONCURRENCY
+//
+// Not clobbering siblings is necessary and not sufficient -- two people can
+// still edit the SAME section. Every read of /api/content hands the editor a
+// `sectionVersions` map; a save must present the version it started from.
+//
+//   - version missing  -> 428, because a client that forgets to send one would
+//                         otherwise silently opt out of the entire check. A
+//                         guard that can be skipped by omission is not a guard.
+//   - version stale    -> 409, and nothing is written. The loser is told; the
+//                         two edits are never merged behind anyone's back.
+app.put('/api/admin/content/section/:id', requireAuth, verifyCsrf, (req, res) => {
+  const content = readJSON('content.json') || {};
+  const sections = Array.isArray(content.sections) ? content.sections : [];
+
+  // Matched against the RAW parameter. Stored ids have already been through the
+  // id sanitiser, so a parameter carrying characters that sanitiser strips
+  // cannot match anything -- which is what stops `/section/ab!c` from being
+  // normalised into a write against the unrelated section `abc`.
+  const index = sections.findIndex(s => s && s.id === req.params.id);
+  if (index === -1) {
+    return res.status(404).json({ error: 'Unknown section' });
+  }
+
+  const baseVersion = req.body && req.body.baseVersion;
+  if (typeof baseVersion !== 'string' || !baseVersion) {
+    return res.status(428).json({
+      error: 'Missing baseVersion — reload the editor and try again',
+    });
+  }
+  const currentVersion = contentSections.sectionVersion(sections[index], index);
+  if (baseVersion !== currentVersion) {
+    return res.status(409).json({
+      error: 'This section changed since you loaded it. Reload before saving, ' +
+        'or your edit would overwrite someone else\'s.',
+      currentVersion,
+    });
+  }
+
+  // Merge first, then sanitise: a field the editor does not show is absent from
+  // the body and must keep its stored value, where the whole-document sanitiser
+  // would read absent as empty. Both then go through the same sanitiser.
+  const merged = contentSections.mergeSectionPatch(sections[index], req.body);
+  const { section, errors } = contentSections.sanitizeSection(merged, index);
+  if (errors.length) return res.status(400).json(contentSanitiseError(errors));
+
+  const updatedSections = sections.slice();
+  updatedSections[index] = section;
+  writeJSON('content.json', { ...content, sections: updatedSections });
+
+  dal.audit.log(req.session.username, 'content_section_updated', { sectionId: section.id }, req.ip);
+  console.log(`[ADMIN] Content section "${section.id}" updated by ${req.session.username}`);
+  res.json({
+    success: true,
+    section,
+    version: contentSections.sectionVersion(section, index),
+  });
 });
 
 app.get('/api/admin/posts', requireAuth, async (req, res) => {

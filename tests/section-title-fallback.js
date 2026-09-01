@@ -273,7 +273,14 @@ function get(port, cb) {
   ok(routeMatch !== null, 'the /api/content handler was located in server.js',
     'renamed or reshaped -- the assertions below would be vacuous');
   const ROUTE = routeMatch ? routeMatch[0] : '';
-  ok(/authed \? \{ titleFallbacks: getSectionTitleFallbacks\(\) \} : \{\}/.test(ROUTE),
+  // Matched structurally rather than as one literal line: the authed-only
+  // payload has grown a second field (sectionVersions, for the per-section
+  // save), and an assertion pinned to the exact old text would have failed for
+  // a reason that has nothing to do with what it guards.
+  const extraMatch = ROUTE.match(/const extra = authed\s*\?\s*\{([\s\S]*?)\}\s*:\s*\{\};/);
+  ok(extraMatch !== null, 'the authed-only `extra` object was located in the real route',
+    'reshaped -- the gating assertion below would be vacuous');
+  ok(extraMatch !== null && /titleFallbacks: getSectionTitleFallbacks\(\)/.test(extraMatch[1]),
     'the real route gates titleFallbacks on `authed`');
   ok(!/titleFallback/.test(SERVER_SRC.replace(ROUTE, '')),
     'titleFallbacks appears nowhere else in server.js',

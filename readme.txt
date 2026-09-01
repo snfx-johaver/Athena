@@ -734,6 +734,9 @@ snfx-online/
     postOrder.js              Blog post read order & move-one-step arithmetic
     featureDefaults.js        Public feature defaults: one source for read & write
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
+    contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
+    socialIcons.js            Re-export of public/utils/socialIcons.js for the server
+    linkUrl.js                Re-export of public/utils/linkUrl.js for the server
 
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
@@ -771,6 +774,10 @@ snfx-online/
         embedding_model.onnx  Feature extractor
         frost.onnx            Wake word classifier
     uploads/                  User-uploaded files
+    utils/
+      linkedinFormatter.js    LinkedIn post formatting (shared with lib/)
+      socialIcons.js          Contact icon SVGs, choices & derivation (shared with lib/)
+      linkUrl.js              Link-scheme allow-list for stored & rendered hrefs
 
   scripts/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
@@ -826,6 +833,10 @@ snfx-online/
     settings-defaults-drop.js Settings keys are never discarded silently
     social-link-saves-first.js  Link saves credentials before redirecting
     social-oauth-callback.js  Callback state handling, scoped per provider
+    link-url-safety.js        Link schemes are allow-listed, bypasses included
+    social-icon-choice.js     Contact icons come from one closed, shared set
+    content-section-save.js   One section saves without clobbering its siblings
+    infra-link-migration.js   Systems links move stores without losing data
     vad-default.js            Voice-activity model has a stated default
     fixtures/                 Byte-identical excerpts of real Kometa output
     helpers/                  Shared parsing scaffolding (string-aware CSS
