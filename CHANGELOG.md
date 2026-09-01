@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.18.3](https://github.com/snfx-johaver/snfx-online/compare/v4.18.2...v4.18.3) (2026-09-01)
+
+
+### Fixed
+
+* **frost:** version the AudioWorklet URL so it can be cache-busted ([#44](https://github.com/snfx-johaver/snfx-online/issues/44)) ([3fd58d4](https://github.com/snfx-johaver/snfx-online/commit/3fd58d460164ce9525b47e43bf0aa4844ade9d28))
+
 ## [4.18.2](https://github.com/snfx-johaver/snfx-online/compare/v4.18.1...v4.18.2) (2026-09-01)
 
 
