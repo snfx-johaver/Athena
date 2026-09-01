@@ -229,5 +229,62 @@ const adminJs = read('public/js/admin.js');
 ok('admin.js calls SNFXEffects.init', /SNFXEffects\s*\.\s*init\s*\(/.test(adminJs));
 
 // ---------------------------------------------------------------------------
+section('5. every public/ui module a page loads must actually be used there');
+
+// Section 3 encodes this rule for animations.js by name. That only catches the
+// one instance somebody already found. This derives the rule instead: each
+// public/ui/*.js registers exactly one global via `window.X = ...`, so for any
+// page that loads the module, some OTHER script on that page must mention X.
+// Written by hand this would have caught public/ui/utils.js -- 2,009 bytes
+// exposing SNFXUtils, loaded by both pages, referenced by nothing, while its
+// four helpers sat duplicated inline in app.js and admin.js. It was deleted.
+const uiDir = path.join(ROOT, 'public/ui');
+const uiModules = fs
+  .readdirSync(uiDir)
+  .filter((f) => f.endsWith('.js'))
+  .map((f) => {
+    const rel = `public/ui/${f}`;
+    const m = read(rel).match(/window\.(\w+)\s*=/);
+    return { rel, web: `/ui/${f}`, global: m ? m[1] : null };
+  });
+
+ok(
+  'the ui/ module scan found modules to check',
+  uiModules.length >= 3,
+  `found ${uiModules.length} -- a scan that matched nothing would pass every assertion below`
+);
+
+for (const mod of uiModules) {
+  ok(
+    `${mod.rel} registers a global`,
+    mod.global !== null,
+    'a ui module with no window.X is not addressable and cannot be shown to be used'
+  );
+  if (!mod.global) continue;
+
+  for (const page of PAGES) {
+    const scripts = localScripts(pageHtml[page]);
+    if (!scripts.some((s) => s.split('?')[0] === mod.web)) continue;
+    const usedBy = scripts
+      .filter((s) => s.split('?')[0] !== mod.web)
+      .filter((s) => {
+        const rel = `public${s.split('?')[0]}`;
+        return exists(rel) && new RegExp(`\\b${mod.global}\\b`).test(read(rel));
+      });
+    ok(
+      `${page} loads ${mod.web} and uses ${mod.global}`,
+      usedBy.length > 0,
+      `nothing on this page references ${mod.global} -- the file ships and does nothing`
+    );
+  }
+}
+
+ok(
+  'public/ui/utils.js is gone',
+  !exists('public/ui/utils.js'),
+  'it registered SNFXUtils, which no file in the repo ever referenced'
+);
+
+// ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exitCode = failed === 0 ? 0 : 1;
