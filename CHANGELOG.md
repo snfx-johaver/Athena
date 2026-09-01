@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.18.2](https://github.com/snfx-johaver/snfx-online/compare/v4.18.1...v4.18.2) (2026-09-01)
+
+
+### Fixed
+
+* **api:** 404 unmatched /api routes instead of serving the SPA shell ([#43](https://github.com/snfx-johaver/snfx-online/issues/43)) ([306b4ca](https://github.com/snfx-johaver/snfx-online/commit/306b4cae4d56e9a69306d6991e0104bdfb051592))
+
 ## [4.18.1](https://github.com/snfx-johaver/snfx-online/compare/v4.18.0...v4.18.1) (2026-09-01)
 
 
