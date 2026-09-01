@@ -42,8 +42,9 @@
 // Environment overrides (used by the mutation matrix, not by CI):
 //   ASSET_VERSION_GUARD_BASE   revision to diff from (default: merge base)
 //   ASSET_VERSION_GUARD_HEAD   revision to diff to   (default: HEAD)
-//   ASSET_VERSION_GUARD_STRICT set to 1 to also require that every shipped
-//                              asset carries a version at all (see below)
+//   ASSET_VERSION_GUARD_STRICT set to 0 to disable the requirement that every
+//                              REACHABLE asset carries a version at all. This
+//                              is ON by default (see the reachability note).
 
 const fs = require('fs');
 const path = require('path');
@@ -196,12 +197,18 @@ function findDivergent(index) {
 // addModule() call, which let the entry come off this list rather than be
 // documented forever.
 //
-// Emptying the list did NOT make strict mode pass. Strict currently reports 15
-// other unversioned assets (public/ui/**, public/ui/animations/**,
-// public/js/theme.js, public/js/FoxHead.js, public/apps/tubeqr/tubeqr.css).
-// Those are pre-existing and out of scope here; the earlier note claiming this
-// check "starts red on a known file" understated it by fifteen. Versioning them
-// is what stands between this and strict-by-default.
+// Emptying the list did NOT immediately make strict mode pass: it then reported
+// fifteen more unversioned assets, and the earlier note claiming this check
+// "starts red on a known file" understated it by fifteen. Seven of those were
+// genuinely served pages assets (public/ui/{theme,audio,utils}.js,
+// public/ui/styles/{tokens,base,components}.css, public/apps/tubeqr/tubeqr.css)
+// and now carry ?v=1. The other eight were never reachable from any page at
+// all -- public/js/FoxHead.js (removed from scene.js), public/js/theme.js (a
+// shim that nothing loads) and the six public/ui/animations/*.js ES modules,
+// which are a parallel implementation of the shipped public/ui/animations.js
+// IIFE and are imported by nothing. Those are excluded by REACHABILITY rather
+// than by an allowlist entry, so no policy exception was needed and this list
+// stayed empty.
 //
 // Keep this list empty. Adding an entry re-opens a permanent staleness hole.
 const UNVERSIONED_ALLOWLIST = [];
@@ -209,6 +216,92 @@ const UNVERSIONED_ALLOWLIST = [];
 function findUnversionedAssets(assets, index, allowlist) {
   const allowed = new Set(allowlist);
   return assets.filter(a => !allowed.has(a) && !index.has(a));
+}
+
+// ---- reachability ----
+//
+// "Shipped asset" cannot mean "file on disk under public/". A file that no page
+// loads is not shipped to anybody, and requiring a ?v= on it would be pure
+// ceremony: the guard would go green having asserted nothing about any real
+// request. That is the same vacuity this file exists to prevent, so the strict
+// set is the set of assets a browser can actually REACH.
+//
+// Reachability starts at the HTML pages and follows references transitively,
+// because an ES module graph has depth: public/ui/animations/bubbles.js is
+// imported by animationManager.js, which nothing imports, so bubbles.js is
+// reachable only from an unreachable root and no browser ever requests it.
+// "Is it mentioned somewhere" would get that wrong.
+//
+// The JS extractor is deliberately GENEROUS -- any quoted string that looks
+// like an asset path counts, which also catches loads that are not imports at
+// all, such as audioWorklet.addModule('...'). The bias matters: a false
+// "reachable" merely demands a version parameter, which is harmless, whereas a
+// false "unreachable" would silently excuse an asset that really is served.
+// When in doubt this errs toward demanding the version.
+const ASSET_IN_STRING = /['"`]([A-Za-z0-9_./-]+\.(?:js|css))(\?[^'"`]*)?['"`]/g;
+const HTML_ATTR_REF = /(?:src|href)\s*=\s*["']([^"'>]+\.(?:js|css))(\?[^"'>]*)?["']/gi;
+const CSS_REF = /(?:@import\s+|url\(\s*)["']?([A-Za-z0-9_./-]+\.css)(\?[^"')]*)?["']?/gi;
+
+function refsWithin(file, body) {
+  const out = new Map();
+  const patterns = /\.html?$/i.test(file) ? [HTML_ATTR_REF, ASSET_IN_STRING]
+    : /\.css$/i.test(file) ? [CSS_REF]
+      : [ASSET_IN_STRING];
+  // Line-wise, so a reference sitting in a comment can be skipped. These files
+  // document their own usage -- public/ui/theme.js's docblock contains
+  // `<script src="/ui/theme.js"></script>` -- and counting that as a real
+  // reference reports a phantom unversioned load against a file that is
+  // correctly versioned everywhere it is actually loaded. Same phantom-prose
+  // hazard the pathspec note above describes, one scope in.
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('*') || line.startsWith('//') || line.startsWith('<!--')) continue;
+    for (const pattern of patterns) {
+      pattern.lastIndex = 0;
+      let m;
+      while ((m = pattern.exec(line)) !== null) {
+        const spec = m[1];
+        if (/^(?:https?:)?\/\//.test(spec)) continue; // external origin, not ours
+        const target = resolveRef(file, spec);
+        if (target === file) continue; // a file does not load itself
+        const versioned = /[?&]v=\d+/.test(m[2] || '');
+        // A target seen twice counts as versioned only if EVERY sighting was:
+        // one bare reference is enough to serve a cacheable URL.
+        out.set(target, (out.get(target) !== false) && versioned);
+      }
+    }
+  }
+  return [...out].map(([target, versioned]) => ({ target, versioned }));
+}
+
+// Returns { reachable, unversionedSites, ok, entries }. ok is false if a file
+// could not be read, because a partial walk under-reports reachability and
+// would excuse real assets -- the caller must not treat that as "nothing to
+// report".
+function computeReachable(rev, trackedSet) {
+  const entries = [...trackedSet].filter(p => p.startsWith('public/') && /\.html?$/i.test(p));
+  const reachable = new Set();
+  const unversionedSites = new Map();
+  const queue = [...entries];
+  const seen = new Set(entries);
+  let ok = true;
+  while (queue.length) {
+    const file = queue.shift();
+    const show = git(['show', `${rev}:${file}`]);
+    if (!show.ok) { ok = false; continue; }
+    for (const { target, versioned } of refsWithin(file, show.stdout)) {
+      if (!trackedSet.has(target)) continue;
+      if (/\.(js|css)$/.test(target)) {
+        reachable.add(target);
+        if (!versioned) {
+          if (!unversionedSites.has(target)) unversionedSites.set(target, []);
+          unversionedSites.get(target).push(file);
+        }
+      }
+      if (!seen.has(target)) { seen.add(target); queue.push(target); }
+    }
+  }
+  return { reachable, unversionedSites, ok, entries };
 }
 
 // ---- self tests: prove the engine distinguishes the cases ----
@@ -452,11 +545,12 @@ const headIndex = headRefs.ok ? indexRefs(headRefs.refs) : new Map();
 // while they assert that property directly. That is precisely why the message
 // must name both causes: a count cannot know WHY it dropped.
 //
-// Headroom is small. The real total is 20 (index.html 8, admin/index.html 6,
-// apps/tubeqr/index.html 2, Frost.js 2, VoiceController.js 2), so deleting or
-// reworking public/admin/index.html alone lands on 14 and trips this. That is
-// an ordinary change, not a pathological one -- and re-baselining the floor is
-// safe, because the sentinels keep the vacuity guarantee either way.
+// Headroom is comfortable now but was not always. The real total is 35, up
+// from 20 once public/ui/**, tubeqr.css and the design-system scripts were
+// versioned. Deleting or reworking public/index.html alone still removes
+// roughly a third of them, so re-baselining this floor remains an ordinary
+// thing to do -- and it is safe, because the sentinels keep the vacuity
+// guarantee either way.
 ok(headRefs.ok && headRefs.refs.length >= 15,
   `the scan found a meaningful number of versioned references (${headRefs.ok ? headRefs.refs.length : 0})`,
   'either the scan broke (pattern or pathspec wrong, or git returned nothing), or versioned\n      ' +
@@ -520,12 +614,69 @@ if (resolved.ok && headRefs.ok) {
           + 'bump it, or the deploy will not reach anyone holding a cached copy'
         : `${v.file}: ${v.detail}`).join('\n      '));
 
-    if (process.env.ASSET_VERSION_GUARD_STRICT === '1') {
+    // Strict mode is now ON BY DEFAULT; set ASSET_VERSION_GUARD_STRICT=0 to
+    // disable it. It became defensible to default on once "shipped asset"
+    // meant "reachable from a page" rather than "present under public/".
+    if (process.env.ASSET_VERSION_GUARD_STRICT !== '0') {
+      const walk = computeReachable(HEAD_REV, trackedSet);
+
+      // A walk that failed to read a file under-reports reachability, which
+      // would EXCUSE assets rather than flag them. Fail instead of proceeding.
+      ok(walk.ok, 'the reachability walk read every file it followed',
+        'at least one tracked file could not be read at ' + HEAD_REV + ', so the reachable\n      '
+        + 'set is incomplete and would wrongly excuse assets it failed to reach');
+
+      // Anti-vacuous, and pointed at the specific way this can rot: if the
+      // extractor stops matching, the reachable set collapses toward empty and
+      // every assertion below passes while checking nothing.
+      ok(walk.entries.length >= 3,
+        `the walk started from a meaningful number of HTML entry points (${walk.entries.length})`,
+        'no HTML pages were found under public/, so nothing was walked at all');
+      for (const sentinel of ['public/js/app.js', 'public/css/style.css', 'public/js/frost/Frost.js']) {
+        ok(walk.reachable.has(sentinel), `the walk reaches ${sentinel}`,
+          'this asset is loaded by the live site, so failing to reach it means the\n      '
+          + 'extractor is broken and the reachable set cannot be trusted');
+      }
+
+      // The strongest self-check available: anything already carrying a ?v=
+      // was version-controlled by a human who believed it ships, so the walk
+      // must agree. A disagreement means the walk is under-reporting -- which
+      // is the direction that silently excuses assets.
+      const versionedButUnreachable = [...headIndex.keys()]
+        .filter(t => /\.(js|css)$/.test(t) && trackedSet.has(t) && !walk.reachable.has(t));
+      ok(versionedButUnreachable.length === 0,
+        'every asset that already carries a version is reachable by the walk',
+        versionedButUnreachable.join('\n      ') + '\n      '
+        + 'these are referenced with ?v= yet the walk could not reach them, so the walk\n      '
+        + 'is missing a reference form (a dynamic load, or a syntax the extractor skips).\n      '
+        + 'Fix the extractor -- do NOT relax the check, because the same blind spot is\n      '
+        + 'what would let a genuinely served asset escape the strict rule below.');
+
       const assets = [...trackedSet].filter(p => p.startsWith('public/')
         && /\.(js|css)$/.test(p) && !p.includes('/wakeword/'));
-      const orphans = findUnversionedAssets(assets, headIndex, UNVERSIONED_ALLOWLIST);
-      ok(orphans.length === 0, 'every shipped asset carries a version parameter (strict)',
+      const unreachable = assets.filter(a => !walk.reachable.has(a));
+      for (const u of unreachable) {
+        console.log(`  note: ${u} is not reachable from any page -- not required to carry a version`);
+      }
+
+      const orphans = findUnversionedAssets(
+        assets.filter(a => walk.reachable.has(a)), headIndex, UNVERSIONED_ALLOWLIST);
+      ok(orphans.length === 0, 'every reachable asset carries a version parameter (strict)',
         orphans.join('\n      '));
+
+      // PARTIAL versioning is its own bug, and the check above cannot see it.
+      // findUnversionedAssets asks whether an asset is versioned ANYWHERE, so
+      // an asset referenced as `?v=1` on one page and bare on another looks
+      // fine while every visitor who lands on the second page caches the bare
+      // URL `immutable` for seven days. Found by mutation: dropping the version
+      // from one of /ui/theme.js's two reference sites left the suite green.
+      const partial = [...walk.unversionedSites]
+        .filter(([target]) => walk.reachable.has(target))
+        .map(([target, from]) => `${target} is referenced without ?v= by: ${from.join(', ')}`);
+      ok(partial.length === 0, 'every reference to a reachable asset carries a version',
+        partial.join('\n      ') + '\n      '
+        + 'one bare reference is enough to serve an unversionable URL, so this must hold at\n      '
+        + 'EVERY reference site, not just one of them');
     }
   }
 }
