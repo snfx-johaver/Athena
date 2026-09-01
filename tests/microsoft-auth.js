@@ -65,6 +65,11 @@ throws(
   'Microsoft authentication is not configured',
   'validation fails closed without a configured client ID'
 );
+throws(
+  () => validateMsIdTokenClaims({ ...validClaims, aud: '' }, '', now),
+  'Microsoft authentication is not configured',
+  'an empty configured audience rejects even a token with an empty audience'
+);
 
 const saved = JSON.parse(JSON.stringify({
   integrations: sanitizeMicrosoftAuth(
