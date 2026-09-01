@@ -152,6 +152,60 @@ services:
         max-size: "10m"
         max-file: "3"
 
+    # The icon Unraid's Docker page shows for this container. Without it the page
+    # renders a generic placeholder, because Unraid 7.3.2's
+    # DockerClient::getIcon() has nothing else to resolve for these containers.
+    # Every clause of the value below is load-bearing; the reasoning is recorded
+    # here rather than in a commit message because each alternative fails
+    # SILENTLY, and a silent failure is not something the next reader can infer
+    # from the line itself.
+    #
+    # WHY A LABEL AND NOT AN UNRAID TEMPLATE. To be accurate about the order:
+    # getIcon() reads the template's <Icon> value FIRST and only falls back to
+    # this label. There is no template to read -- these containers are
+    # compose-managed and /boot/config/plugins/dockerMan/templates-user/ carries
+    # none for them, which was checked -- so the label is the sole source. It is
+    # also the right source even if a template were added later: a template lives
+    # outside this repo, in Unraid's own XML, where it is not reviewed, not
+    # tested, and lost or ignored the moment the container is recreated. A label
+    # is part of the container spec declared HERE, so it survives
+    # `up -d --force-recreate` for exactly the same reason every other line in
+    # this file does.
+    #
+    # WHY file:// AND NOT AN https URL. getIcon() fetches through
+    # download_url(), which is PHP curl. This repository is PRIVATE, so
+    # raw.githubusercontent.com is not reachable anonymously and an https URL
+    # pointing at it would fail -- into the trap described below. file:// was
+    # tested on the host: PHP curl reports the file protocol as supported and
+    # fetched the real 42301-byte PNG with the correct 89504E470D0A1A0A magic
+    # bytes. It needs no network, no DNS and no auth, and it cannot be broken by
+    # the site being down or by a reverse proxy answering the fetch with a login
+    # page. The master lives on the Unraid FLASH, which persists across reboots
+    # and across docker.img being recreated.
+    #
+    # WHY .png AND NOT THE SITE'S .svg. getIcon() caches to
+    # sprintf('%s/%s-%s.png', dir, containerName, 'icon') -- the extension is
+    # HARDCODED regardless of what was actually downloaded. Pointing this at
+    # https://www.snfx.nl/images/favicon.svg would write SVG bytes into a file
+    # named .png and serve it as PNG, which renders broken while looking, in this
+    # file, like a perfectly reasonable URL. The artwork is therefore rasterised
+    # to a real 256x256 RGBA PNG and that PNG is what this path names.
+    #
+    # THE TRAP THAT MAKES ALL OF THE ABOVE LOAD-BEARING. download_url() ends with
+    # file_put_contents($path, $out) where $out is FALSE on failure -- so a
+    # FAILED download writes a ZERO-BYTE file. getIcon() then only downloads when
+    # the cache file does not exist (`if (!is_file($icon))`), so that zero-byte
+    # icon is cached permanently and never retried. One transient fetch failure
+    # means a broken icon until someone deletes the cache file by hand. That is
+    # the strongest argument against anything network-bound, and the reason this
+    # is a local path rather than a URL that is merely usually reachable.
+    #
+    # tests/compose-icon-label.js fails the build if either service loses this
+    # label, or if the value goes empty -- getIcon() returns '' and falls back to
+    # the placeholder without complaint -- or stops ending in .png.
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
+
   # Intentionally NOT host-published. Redis runs with no password, so any
   # ports: mapping here exposes the entire keyspace to the LAN unauthenticated
   # -- DBSIZE and the full keyspace were readable from the LAN interface while
@@ -181,6 +235,16 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+
+    # Same icon, same reasoning -- see the long note on the snfx-online service
+    # above for why this is a label rather than an Unraid template, why the value
+    # is a file:// path on the FLASH rather than an https URL, and why the file
+    # must genuinely be a .png. The two containers carry it independently because
+    # Unraid resolves an icon per container: dropping it here would leave
+    # snfx-redis on the placeholder while snfx-online looked correct, which is
+    # the kind of half-applied change that reads as "done" at a glance.
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
 
 volumes:
   redis-data:
