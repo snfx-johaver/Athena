@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.18.0](https://github.com/snfx-johaver/snfx-online/compare/v4.17.0...v4.18.0) (2026-09-01)
+
+
+### Added
+
+* **admin:** blog post ordering, VAD default, table fit and LinkedIn status ([#41](https://github.com/snfx-johaver/snfx-online/issues/41)) ([fd2aca7](https://github.com/snfx-johaver/snfx-online/commit/fd2aca7ec2271619d36f34f5daaeb1112eb58587))
+
 ## [4.17.0](https://github.com/snfx-johaver/snfx-online/compare/v4.16.0...v4.17.0) (2026-09-01)
 
 
