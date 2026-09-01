@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.11.3](https://github.com/snfx-johaver/snfx-online/compare/v4.11.2...v4.11.3) (2026-09-01)
+
+
+### Fixed
+
+* **auth:** bind Microsoft ID tokens to configured audience ([#30](https://github.com/snfx-johaver/snfx-online/issues/30)) ([4d9b89f](https://github.com/snfx-johaver/snfx-online/commit/4d9b89f0ccead9dd0dbf4233fbf2add9a0fbdbcd))
+
 ## [4.11.2](https://github.com/snfx-johaver/snfx-online/compare/v4.11.1...v4.11.2) (2026-09-01)
 
 
