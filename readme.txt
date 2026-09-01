@@ -350,6 +350,13 @@ All optional — when the files are absent the API reports configured:false and 
 page renders a calm "not configured on this host" state, so a fresh clone, local
 `npm start` and CI are unaffected.
 
+Under Docker Compose the HOST side of the two mounts comes from .env as well
+(KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR), and those two ARE required — see the
+docker-compose.yml header for why no default is safe for a bind mount. Note that
+KOMETA_LOGS_DIR carries both meanings: the host directory in .env, and the
+container path server.js reads. docker-compose.yml pins the container-side value
+to the mount target so the host path cannot leak in through env_file.
+
 
 ================================================================================
 SECURITY MEASURES
@@ -453,9 +460,17 @@ DOCKER COMPOSE (docker-compose.yml)
 Services:
   snfx-online (Node.js app)
     - Build: Multi-stage Dockerfile (deps at build time, non-root user)
-    - Port: 9900:3000
+    - Port: ${BIND_ADDR:-127.0.0.1}:9900 -> 3000. The host interface comes from
+      .env; the default is loopback so that a checkout which never set
+      BIND_ADDR fails closed instead of binding 0.0.0.0. Production sets the
+      LAN address. tests/compose-bind-address.js fails the build on a bare
+      "9900:3000".
     - Healthcheck: wget /api/health every 30s (3 retries, 30s grace)
-    - Volumes: data/ (read-write), .env (read-only)
+    - Volumes: data/ (read-write), .env (read-only), plus two Kometa mounts
+      whose HOST paths come from .env (KOMETA_WORKIT_FILE read-write, a single
+      file; KOMETA_LOGS_DIR read-only). Both are REQUIRED with no default --
+      Docker creates a missing host path rather than refusing, and for a file
+      mount that yields a directory where the app expects YAML.
     - Memory: 1GB limit, 256MB reservation
     - Logging: 10MB x 3 files max
     - Security: no-new-privileges, runs as 'snfx' user
@@ -731,6 +746,7 @@ snfx-online/
     docker-build-context.js   COPY sources survive .dockerignore
     redis-defaults.js         Redis defaults & compose topology
     compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:
+    compose-bind-address.js   Bind address & Kometa host paths come from .env
     readme-layout.js          This structure tree matches the repo
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
