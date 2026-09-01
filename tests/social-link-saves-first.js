@@ -19,6 +19,12 @@
 // the body omits, so sending the whole form would persist half-edited Postgres
 // and Redis fields as a side effect of clicking "Link" -- silent damage of
 // exactly the kind this fix is meant to remove.
+//
+// Section 7 covers the RETURN leg of the same round trip: showOAuthResult
+// renders what the provider sent back. Both oauth_detail and oauth_error are
+// provider-supplied and therefore attacker-influenceable, and until this suite
+// existed no test referenced that function at all -- its textContent guarantee
+// was held up by a comment and by review alone.
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
@@ -38,7 +44,7 @@ function eq(actual, expected, name) {
     `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 }
 
-console.log('\nsocial Link button saves before redirecting\n' + '\u2500'.repeat(52));
+console.log('\nsocial Link flow: saving, redirecting and rendering the result\n' + '\u2500'.repeat(52));
 
 function lift(src, re, label) {
   const hit = re.exec(src);
@@ -211,6 +217,114 @@ const READY = LINK_SRC && HEADERS_SRC;
       'fixing one provider and leaving the other is the same trap with a different name');
     ok(!/const res = await fetch\('\/social\/api\/oauth\/linkedin', \{ headers: headers\(\) \}\);\s*\n\s*const data/.test(ADMIN_JS),
       'the old redirect-without-saving handler is gone, not merely bypassed');
+
+    // -----------------------------------------------------------------------
+    // 7. The other half of the same round trip: rendering what the provider
+    // sent back.
+    //
+    // showOAuthResult writes `oauth_detail` and `oauth_error` into the page.
+    // Both are text the OAuth PROVIDER supplied, so both are
+    // attacker-influenceable. Until now NO test referenced this function at
+    // all -- the textContent guarantee was held up by a comment and by review.
+    // A later edit to bold a provider name with innerHTML would have gone
+    // green.
+    //
+    // Defence in depth does hold: the server sanitises too, and that is pinned
+    // by mutations elsewhere. So this is regression prevention, not an open
+    // hole -- but it is the most security-relevant line on the client.
+    // -----------------------------------------------------------------------
+    const SHOW_SRC = lift(ADMIN_JS,
+      /^  \(function showOAuthResult\(\)[^]*?^  \}\)\(\);$/m, 'showOAuthResult');
+
+    // Source level: textContent is a guarantee the DOM enforces; escaping via
+    // a template is a convention someone can forget. Assert the guarantee.
+    ok(SHOW_SRC && !/\.innerHTML\s*=/.test(SHOW_SRC),
+      'showOAuthResult never assigns innerHTML',
+      'provider-supplied text must reach the DOM as text, not as markup');
+    ok(SHOW_SRC && /statusEl\.textContent\s*=/.test(SHOW_SRC),
+      'showOAuthResult writes the outcome with textContent');
+
+    // Behavioural: run it with a hostile payload and see where the payload
+    // lands. A source assertion alone would not notice a helper that built
+    // markup somewhere else.
+    const render = (search) => {
+      let htmlAssigned = false;
+      const el = { className: '', _text: '', _html: '' };
+      Object.defineProperty(el, 'textContent', {
+        get() { return el._text; }, set(v) { el._text = String(v); },
+      });
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return el._html; }, set(v) { htmlAssigned = true; el._html = String(v); },
+      });
+      let replaced = null;
+      const sandbox = {
+        console, URLSearchParams,
+        document: {
+          getElementById: (id) =>
+            (id === 'db-li-link-status' || id === 'db-ig-link-status') ? el : null,
+        },
+      };
+      sandbox.window = {
+        location: { search, pathname: '/admin/', hash: '' },
+        history: { replaceState: (...a) => { replaced = a; } },
+      };
+      vm.createContext(sandbox);
+      vm.runInContext(SHOW_SRC, sandbox);
+      return { el, htmlAssigned: () => htmlAssigned, replaced: () => replaced };
+    };
+
+    const XSS = '<img src=x onerror=alert(1)>';
+    {
+      const r = render('?oauth_error=linkedin_failed&provider=linkedin&oauth_detail=' +
+        encodeURIComponent(XSS));
+      ok(!r.htmlAssigned(),
+        'a hostile oauth_detail never reaches innerHTML',
+        'the payload was written as markup rather than text');
+      ok(r.el.textContent.includes(XSS),
+        'the hostile oauth_detail is present verbatim as TEXT',
+        `textContent was ${JSON.stringify(r.el.textContent)} -- if the payload is absent ` +
+        'entirely this assertion is not proving textContent, it is proving nothing');
+      ok(r.el.className === 'status-msg error', 'and the element is marked as an error');
+    }
+
+    // A provider-supplied error CODE is also interpolated, on the unknown
+    // branch. Same source, same rule.
+    {
+      const r = render('?oauth_error=' + encodeURIComponent(XSS) + '&provider=linkedin');
+      ok(!r.htmlAssigned(), 'an unknown oauth_error code never reaches innerHTML');
+      ok(r.el.textContent.includes(XSS.slice(0, 64)),
+        'the unknown error code is rendered as text');
+    }
+
+    // The bounds are re-applied client-side so they hold whatever reaches the
+    // page. Long input, so truncation is observable.
+    {
+      const r = render('?oauth_error=missing_code&provider=linkedin&oauth_detail=' + 'A'.repeat(500));
+      ok(!r.el.textContent.includes('A'.repeat(201)),
+        'oauth_detail is bounded at 200 characters on the client too',
+        `rendered ${r.el.textContent.length} characters`);
+    }
+
+    // The success branch, and the query-string cleanup that stops a refresh
+    // re-showing a stale outcome.
+    {
+      const r = render('?connected=linkedin');
+      ok(!r.htmlAssigned(), 'the success branch does not use innerHTML either');
+      ok(/LinkedIn/.test(r.el.textContent) && r.el.className === 'status-msg success',
+        'a successful link is reported as success');
+      ok(r.replaced() !== null,
+        'the OAuth parameters are stripped from the URL afterwards',
+        'without this, a refresh re-shows a stale outcome');
+    }
+
+    // Anti-vacuous: with no OAuth parameters it must do nothing at all, so the
+    // assertions above are reacting to the input rather than to a function
+    // that always writes something.
+    {
+      const r = render('');
+      ok(r.el.textContent === '' && !r.htmlAssigned() && r.replaced() === null,
+        'with no OAuth parameters nothing is rendered (negative control)');
+    }
   }
 
   console.log(`\npassed ${passed}   failed ${failed}`);

@@ -445,9 +445,23 @@ const headIndex = headRefs.ok ? indexRefs(headRefs.refs) : new Map();
 
 // Anti-vacuous: an empty scan would make every assertion below trivially true,
 // which is the failure mode this whole file exists to prevent.
+//
+// The floor is a COARSE BACKSTOP, not the load-bearing check. The sentinel
+// assertions below pin specific reference relationships and also fail when a
+// scan collapses, so this count is a cheap proxy for "the scan is working"
+// while they assert that property directly. That is precisely why the message
+// must name both causes: a count cannot know WHY it dropped.
+//
+// Headroom is small. The real total is 20 (index.html 8, admin/index.html 6,
+// apps/tubeqr/index.html 2, Frost.js 2, VoiceController.js 2), so deleting or
+// reworking public/admin/index.html alone lands on 14 and trips this. That is
+// an ordinary change, not a pathological one -- and re-baselining the floor is
+// safe, because the sentinels keep the vacuity guarantee either way.
 ok(headRefs.ok && headRefs.refs.length >= 15,
   `the scan found a meaningful number of versioned references (${headRefs.ok ? headRefs.refs.length : 0})`,
-  'too few matched -- the pattern or the pathspec is probably wrong');
+  'either the scan broke (pattern or pathspec wrong, or git returned nothing), or versioned\n      ' +
+  'references were legitimately removed -- e.g. a page was deleted. Check which: if the scan is\n      ' +
+  'fine and the drop is real, re-baseline this floor deliberately in the same commit.');
 
 // Sentinels across both reference styles, so a resolver that handles only one
 // form cannot pass. The first is absolute from the web root, the second is

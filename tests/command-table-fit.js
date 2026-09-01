@@ -33,6 +33,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { stripCssComments } = require('./helpers/stripCssComments');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -51,7 +52,7 @@ const HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8')
 // `selector { body }` pairs. Good enough for a flat stylesheet, and the
 // self-tests below prove it works before anything relies on it.
 function rules(css) {
-  const clean = css.replace(/\/\*[^]*?\*\//g, '');
+  const clean = stripCssComments(css);
   const out = [];
   const re = /([^{}]+)\{([^{}]*)\}/g;
   let m;
@@ -77,6 +78,65 @@ function decl(rule, prop) {
     `parsed ${fixture.length} rules`);
 }
 
+// ---- the instrument itself ----
+//
+// These three readers all begin by stripping comments, and every assertion in
+// this file is a search for a counter-example in what survives. So a stripper
+// that deletes too much cannot fail loudly -- it produces a green run over a
+// stylesheet that is mostly gone. That is not hypothetical: the naive regex
+// these once used, /\/\*[^]*?\*\//g, deleted 68% of server.js in
+// tests/api-404.js by treating a `/*` inside a string literal as a comment.
+//
+// admin.css carries 26 `content:` declarations for the stacked-card ::before
+// labels. None contains `/*` today, so this is a latent hazard rather than a
+// live bug -- but a single label like content: "n/*" would have silently
+// hollowed out this suite.
+{
+  const NAIVE = (css) => css.replace(/\/\*[^]*?\*\//g, '');
+  // The trigger needs BOTH halves: a comment marker inside a string, and a real
+  // comment later in the file supplying the `*/` that closes the phantom
+  // comment. Everything between them is deleted. My first fixture omitted the
+  // second half, and the control assertion below caught it -- which is the
+  // whole reason a demonstration of the bug is asserted rather than assumed.
+  const poisoned = '.keep { color: red; }\n' +
+    '.label::before { content: "/*"; }\n' +
+    '.middle { color: teal; }\n' +
+    '/* an ordinary comment */\n' +
+    '.after { color: blue; }\n';
+
+  ok(NAIVE(poisoned).indexOf('.middle') === -1,
+    'the naive stripper really does delete CSS between a marker in a string and the next comment close',
+    'if this passes trivially the comparison below proves nothing');
+
+  const cleaned = stripCssComments(poisoned);
+  ok(/\.middle\s*\{\s*color:\s*teal/.test(cleaned),
+    'the shared stripper keeps rules that follow a comment marker inside a string',
+    `got: ${JSON.stringify(cleaned)}`);
+  ok(/content:\s*"\/\*"/.test(cleaned),
+    'and leaves the string literal itself intact');
+  ok(cleaned.indexOf('an ordinary comment') === -1,
+    'while still removing the ordinary comment that follows it');
+
+  // The other direction: it must still remove real comments, or the readers
+  // would parse commented-out rules as live ones.
+  const commented = '.a { color: red; } /* .b { color: blue; } */ .c { color: green; }';
+  const strippedRules = rules(commented);
+  ok(strippedRules.length === 2 && !strippedRules.some(r => r.selector === '.b'),
+    'real comments are still removed, so commented-out rules are not parsed as live',
+    `parsed selectors: ${strippedRules.map(r => r.selector).join(', ')}`);
+
+  // A quote inside a comment must not open a phantom string.
+  ok(/\.z\s*\{/.test(stripCssComments("/* it's fine */ .z { color: red; }")),
+    'an apostrophe inside a comment does not swallow the rest of the sheet');
+
+  // And the real stylesheet must survive: if stripping ate admin.css, every
+  // assertion in this file would pass by finding nothing.
+  const kept = stripCssComments(CSS).length / CSS.length;
+  ok(kept > 0.5,
+    `stripping admin.css retains most of it (${(kept * 100).toFixed(0)}%)`,
+    'the stripper removed more than half the stylesheet -- assertions below would be vacuous');
+}
+
 const ALL = rules(CSS);
 ok(ALL.length > 100, 'admin.css was parsed (positive control)', `only ${ALL.length} rules found`);
 
@@ -86,7 +146,7 @@ ok(ALL.length > 100, 'admin.css was parsed (positive control)', `only ${ALL.leng
 // matched by brace depth and the one holding the logs-table rules is selected
 // rather than the first one that matches the header.
 function mediaBlocks(css, header) {
-  const clean = css.replace(/\/\*[^]*?\*\//g, '');
+  const clean = stripCssComments(css);
   const out = [];
   let from = 0;
   for (;;) {
@@ -114,7 +174,7 @@ ok(typeof MOBILE_BLOCK === 'string' && /logs-table/.test(MOBILE_BLOCK),
 // rather than splitting on the first one, keeps the base rules that live after
 // them further down the file.
 function stripMedia(css) {
-  const clean = css.replace(/\/\*[^]*?\*\//g, '');
+  const clean = stripCssComments(css);
   let out = '';
   for (let i = 0; i < clean.length;) {
     if (clean.startsWith('@media', i)) {
