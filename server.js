@@ -24,6 +24,12 @@ const sessionGuard = require('./lib/sessionGuard');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const {
+  resolveFrostEnabled,
+  shouldProbeXtts,
+  selectTtsProvider,
+  createXttsHealthChecker,
+} = require('./lib/ttsProvider');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -2068,6 +2074,37 @@ function getCoquiTtsUrl() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.coquiTtsUrl) || 'http://192.168.1.5:10024';
 }
+// Kokoro is the health-first fallback for the Frost voices. It is a separate
+// service from LocalAI (:10000) and from the legacy ":5001" Kokoro the branch
+// below still understands, so it needs its own endpoint rather than borrowing
+// one of theirs.
+function getKokoroTtsUrl() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.kokoroTtsUrl) || process.env.KOKORO_TTS_URL || 'http://192.168.1.5:10021';
+}
+// The voice Kokoro is asked for when it stands in for XTTS. "frost" is an XTTS
+// speaker_wav and means nothing to Kokoro, so passing it straight through would
+// turn the fallback into a second failure. Overridable without a code change
+// because the correct value depends on which voices the Kokoro image ships.
+function getTtsFallbackVoice() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.ttsFallbackVoice) || process.env.TTS_FALLBACK_VOICE || 'af_heart';
+}
+// FROST_ENABLED. Defaults to ON, so merging this changes nothing unless someone
+// opts out. Note the deliberate departure from the `a || b || default` shape
+// used by the getters above: that idiom cannot express a stored `false`, which
+// would make the admin toggle silently inert. See lib/ttsProvider.js.
+function getFrostEnabled() {
+  const settings = readJSON('settings.json');
+  const configured = settings.integrations ? settings.integrations.frostEnabled : undefined;
+  return resolveFrostEnabled(configured, process.env.FROST_ENABLED);
+}
+// One process-wide checker so the 5s cache is actually shared between requests.
+const checkXttsHealth = createXttsHealthChecker({
+  onResult: ({ url, healthy, detail }) => {
+    console.log(`[TTS] XTTS liveness ${healthy ? 'OK' : 'DOWN'} via ${url} (${detail})`);
+  },
+});
 function getCloudProvider() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.cloudProvider) || 'local';
@@ -2396,6 +2433,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         const err = await resp.text().catch(() => 'unknown');
         return res.status(502).json({ error: 'OpenAI TTS failed: ' + err.slice(0, 200) });
       }
+      res.setHeader('X-TTS-Provider', 'openai');
       res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-cache');
       const reader = resp.body.getReader();
@@ -2417,9 +2455,28 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     const LOCALAI_API_KEY = getLocalAIKey();
 
     const voiceName = String(voice || 'frost').slice(0, 50);
-    const isCoquiFrost = voiceName === 'frost' || voiceName === 'frost_clean';
 
-    if (isCoquiFrost) {
+    // ---- Health-first provider selection --------------------------------
+    // The Frost voices only exist on XTTS. Rather than posting to XTTS blind
+    // and returning 502 when it is down, probe it first and degrade to Kokoro.
+    // The probe is skipped entirely when FROST_ENABLED is off, so a disabled
+    // flag means XTTS is never contacted at all.
+    const frostEnabled = getFrostEnabled();
+    let xttsHealthy = null;
+    if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
+      xttsHealthy = await checkXttsHealth(getCoquiTtsUrl());
+    }
+    const selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy });
+    const useXtts = selection.provider === 'xtts';
+    // A degradation must be VISIBLE. Hearing the wrong voice is the whole
+    // failure mode this guards against, and it is not something a caller can
+    // detect from a 200 alone.
+    if (selection.fellBack) {
+      res.setHeader('X-TTS-Fallback', selection.reason);
+      console.warn(`[TTS] Falling back to Kokoro for voice "${voiceName}": ${selection.reason}`);
+    }
+
+    if (useXtts) {
       // Route to Coqui XTTS for Frost custom voice
       const coquiUrl = getCoquiTtsUrl();
       const endpoint = coquiUrl + '/tts_to_audio/';
@@ -2438,6 +2495,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         const err = await resp.text().catch(() => 'unknown');
         return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
       }
+      res.setHeader('X-TTS-Provider', 'xtts');
       res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
       res.setHeader('Cache-Control', 'no-cache');
       const reader = resp.body.getReader();
@@ -2452,19 +2510,27 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       req.on('close', function() { reader.cancel(); });
     } else {
       // Fallback: Kokoro or LocalAI TTS
-      const targetUrl = ttsUrl || (LOCALAI_BASE + '/v1/audio/speech');
       const isKokoro = ttsUrl && ttsUrl.includes(':5001');
+      // A Frost request that got here was degraded away from XTTS, so it goes
+      // to Kokoro explicitly rather than to LocalAI. A request that was never
+      // a Frost request keeps exactly the routing it had before.
+      const targetUrl = ttsUrl
+        || (selection.fellBack
+          ? getKokoroTtsUrl().replace(/\/$/, '') + '/v1/audio/speech'
+          : LOCALAI_BASE + '/v1/audio/speech');
+      // "frost" is an XTTS speaker name; Kokoro would reject it.
+      const outboundVoice = selection.fellBack ? getTtsFallbackVoice() : voiceName;
 
       const requestBody = isKokoro
         ? {
             text: String(input).slice(0, 5000),
-            voice_id: voiceName,
+            voice_id: outboundVoice,
             speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
           }
         : {
             model: String(model || 'kokoro').slice(0, 200),
             input: String(input).slice(0, 5000),
-            voice: voiceName,
+            voice: outboundVoice,
             speed: Math.max(0.25, Math.min(4, Number(speed) || 0.95)),
           };
 
@@ -2483,7 +2549,11 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         const err = await resp.text().catch(() => 'unknown');
         return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
       }
-      res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
+      res.setHeader('X-TTS-Provider', (selection.fellBack || isKokoro) ? 'kokoro' : 'localai');
+      // Kokoro answers with MP3, XTTS with WAV. Defaulting this branch to
+      // audio/wav would mislabel a Kokoro stream and can break playback, so the
+      // default here is audio/mpeg -- the upstream header still wins.
+      res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-cache');
       const reader = resp.body.getReader();
       function pump() {

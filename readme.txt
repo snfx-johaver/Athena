@@ -40,7 +40,8 @@ AI / MACHINE LEARNING
 - Wake Word:        ONNX Runtime Web (browser-side inference)
 - Speech-to-Text:   Whisper (via LocalAI backend)
 - Chat LLM:         Phi-3-mini / Dolphin-2.6-Mistral (via LocalAI)
-- Text-to-Speech:   Kokoro TTS (via LocalAI)
+- Text-to-Speech:   Coqui XTTS custom "frost" voice, health-first with Kokoro
+                    fallback (see FROST VOICE TTS below)
 - Training:         Python 3.9+, librosa, scikit-learn, openWakeWord
 
 DATA / STORAGE
@@ -261,6 +262,39 @@ Wake Word Pipeline:
 Voice Modes:
   - Real-time (WebSocket): stream audio -> Whisper -> LLM -> TTS
   - HTTP fallback: POST /api/ai/transcribe, /chat, /tts
+
+FROST VOICE TTS — health-first provider selection
+  The voices "frost" and "frost_clean" are custom XTTS speakers and exist only
+  on Coqui XTTS (:10024). /api/ai/tts used to POST to it unconditionally: if
+  XTTS was down or unloaded the request returned 502 and the user got silence,
+  while Kokoro (:10021) sat healthy alongside it.
+
+  It now probes XTTS first and degrades instead of failing:
+
+    frost / frost_clean  ->  probe XTTS  ->  healthy   -> XTTS   (WAV)
+                                         ->  unhealthy -> Kokoro (MP3)
+    any other voice      ->  unchanged, existing LocalAI routing
+
+  The probe is GET <coquiTtsUrl>/speakers, NOT /health. xtts-api-server has no
+  /health route and answers 404 there; that 404 is normal, not a fault. Probing
+  it would mark XTTS dead on every request and route every Frost utterance to
+  Kokoro permanently — while still returning 200. That is a degradation that
+  looks exactly like success, so tests/tts-provider-health.js pins the probe
+  path both mechanically and against a fake XTTS that reproduces the 404.
+
+  The result is cached for 5s (so one probe covers a conversational turn rather
+  than one per utterance) with a 1.5s timeout (/speakers answers from memory;
+  only synthesis is slow to cold-start).
+
+  Every response says which provider spoke, so a substitution never has to be
+  diagnosed by ear:
+    X-TTS-Provider: xtts | kokoro | localai | openai
+    X-TTS-Fallback: <reason>     (present only when degraded)
+
+  Config: FROST_ENABLED (default ON — set false to take XTTS out of the path
+  entirely, probe included), KOKORO_TTS_URL, TTS_FALLBACK_VOICE. See
+  .env.example. FROST_ENABLED is unrelated to FROST_INGEST_TOKEN, which guards
+  the Command Center board ingest API and has nothing to do with speech.
 
 C. TUBEQR — YouTube Downloader (apps/tubeqr/)
 ----------------------------------------------
@@ -691,6 +725,7 @@ snfx-online/
     logger.js                 Structured logging
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
+    ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
@@ -756,6 +791,7 @@ snfx-online/
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
+    tts-provider-health.js    XTTS liveness probe, Kokoro fallback, FROST_ENABLED
     trusted-ip.js             Proxy / trusted-IP handling
     client-js-parse.js        Browser JS under public/ actually parses
     static-asset-versioning.js  Changed assets bump their ?v= cache key
