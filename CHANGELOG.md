@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.20.0](https://github.com/snfx-johaver/snfx-online/compare/v4.19.0...v4.20.0) (2026-09-01)
+
+
+### Added
+
+* **social:** name the cause when a LinkedIn token exchange fails ([#50](https://github.com/snfx-johaver/snfx-online/issues/50)) ([fb4f273](https://github.com/snfx-johaver/snfx-online/commit/fb4f273c3ecdfde884704927a0a8ca4e24bf3feb))
+
 ## [4.19.0](https://github.com/snfx-johaver/snfx-online/compare/v4.18.7...v4.19.0) (2026-09-01)
 
 
