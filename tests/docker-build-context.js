@@ -235,6 +235,30 @@ if (fs.existsSync(COMPOSE_PATH)) {
   eq(/RESIDUAL CAVEAT/.test(compose), true, 'the compose file still documents what is not deployment-neutral');
 }
 
+// tests/suite-enrolment.js checks that every test file is wired into the
+// test:unit chain -- but it cannot check itself. A test that is not in the chain
+// does not run, so if the guard is ever dropped from that line it goes quiet
+// instead of red, and every enrolment check disappears at once with a green
+// build. That is a real risk rather than a theoretical one: three separate pull
+// requests have now appended to that single `&&` chain, and a conflict resolved
+// by taking one side wholesale drops whichever entry the other side added.
+//
+// This assertion lives HERE, in a file that is already in the chain and that
+// neither of those pull requests touched, precisely so it cannot be lost in the
+// same conflict as the guard. It deliberately checks one narrow fact and does
+// not reimplement any of the guard's logic.
+const PKG_PATH = path.join(ROOT, 'package.json');
+eq(fs.existsSync(PKG_PATH), true, 'package.json is readable');
+if (fs.existsSync(PKG_PATH)) {
+  const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
+  const unit = (pkg.scripts && pkg.scripts['test:unit']) || '';
+  // Anti-vacuous: an empty or renamed script would make the check below pass
+  // for the wrong reason on a chain that runs nothing.
+  eq(unit.length > 0, true, 'a test:unit script exists to be checked');
+  eq(/node\s+tests\/suite-enrolment\.js/.test(unit), true,
+    'the test enrolment guard is itself wired into test:unit');
+}
+
 console.log('\u2500'.repeat(52));
 console.log(`passed ${pass}   failed ${fail}\n`);
 process.exit(fail ? 1 : 0);
