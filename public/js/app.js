@@ -8,10 +8,12 @@
 
   // ---- LOAD FEATURE DEFAULTS FROM SERVER ----
   let featureDefaults = { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: 'random' };
+  let msClientId = '';
   const defaultsReady = fetch('/api/settings/public')
     .then(r => r.json())
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
+      msClientId = settings.msClientId || '';
     })
     .catch(() => {});
 
@@ -2763,7 +2765,6 @@
 
     // Microsoft login (manual OAuth2 PKCE)
     if (msLoginBtn) {
-      const MS_CLIENT_ID = 'b2174432-31b8-4677-af39-6a13015a612a';
       const MS_REDIRECT_URI = window.location.origin + '/auth-redirect.html';
       const MS_AUTH_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize';
 
@@ -2784,6 +2785,11 @@
       msLoginBtn.addEventListener('click', async () => {
         errorEl.textContent = '';
         try {
+          await defaultsReady;
+          if (!msClientId) {
+            errorEl.textContent = 'Microsoft login is not configured';
+            return;
+          }
           const { verifier, challenge } = await generatePKCE();
           const state = generateRandomString(32);
 
@@ -2791,7 +2797,7 @@
           sessionStorage.setItem('ms_pkce_state', state);
 
           const params = new URLSearchParams({
-            client_id: MS_CLIENT_ID,
+            client_id: msClientId,
             response_type: 'code',
             redirect_uri: MS_REDIRECT_URI,
             response_mode: 'fragment',
@@ -2832,7 +2838,7 @@
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
               body: new URLSearchParams({
-                client_id: MS_CLIENT_ID,
+                client_id: msClientId,
                 grant_type: 'authorization_code',
                 code,
                 redirect_uri: MS_REDIRECT_URI,

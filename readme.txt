@@ -386,7 +386,9 @@ AUTHENTICATION & SESSIONS
                      exclusively there refreshed its rolling window forever and
                      never reached the cap)
 - Cookie name:      __snfx_sid (avoid fingerprinting)
-- OIDC JWT:         RS256 signature verification with cached Microsoft keys
+- OIDC JWT:         RS256 signature verification with cached Microsoft keys,
+                    issuer validation, and exact audience binding to the saved
+                    Microsoft client ID
 
 INPUT VALIDATION
 -----------------
@@ -666,6 +668,7 @@ snfx-online/
   lib/                        Shared modules (COPYed into the image)
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
+    microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
