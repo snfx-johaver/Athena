@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.21.1](https://github.com/snfx-johaver/snfx-online/compare/v4.21.0...v4.21.1) (2026-09-01)
+
+
+### Fixed
+
+* **hooks:** make git hooks install, and make pre-commit able to refuse ([#52](https://github.com/snfx-johaver/snfx-online/issues/52)) ([6df349b](https://github.com/snfx-johaver/snfx-online/commit/6df349b3a80f3e597255b131c53c3283e757433b))
+
 ## [4.21.0](https://github.com/snfx-johaver/snfx-online/compare/v4.20.0...v4.21.0) (2026-09-01)
 
 
