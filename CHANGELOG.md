@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.24.1](https://github.com/snfx-johaver/snfx-online/compare/v4.24.0...v4.24.1) (2026-09-02)
+
+
+### Documentation
+
+* **deploy:** record the uploads mount's host-ownership requirement ([#65](https://github.com/snfx-johaver/snfx-online/issues/65)) ([59e5c56](https://github.com/snfx-johaver/snfx-online/commit/59e5c5652c5712a401302d89f7c106e0b7fcacde))
+
 ## [4.24.0](https://github.com/snfx-johaver/snfx-online/compare/v4.23.0...v4.24.0) (2026-09-02)
 
 
