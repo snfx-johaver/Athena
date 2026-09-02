@@ -160,6 +160,66 @@ const DEL = '\u007f';
     'all but the literal "#" case pass through unchanged',
     `${survivors}/${ALLOWED.length} survived`);
 
+  // 3b. THE SHAPES THAT ARE ACTUALLY IN PRODUCTION.
+  //
+  // The corpus above is invented, and an invented corpus can agree with an
+  // invented implementation while breaking the live site. These four are the
+  // real stored values, read off the running instance: three contact socials
+  // and one representative infra link.
+  //
+  // The infra one is the dangerous case for a scheme allow-list. It is plain
+  // `http:`, on a bare LAN IP, on a non-standard port -- so an allow-list that
+  // required https, or insisted on a resolvable hostname, or assumed the
+  // default port, would blank Joris's infrastructure panel while every test on
+  // the shipped seed carried on passing. There is no `#` placeholder anywhere
+  // in the live data, so nothing else would have caught it either.
+  console.log('\n3b. the values actually stored in production survive');
+
+  const LIVE = [
+    ['https://www.linkedin.com/in/jorishaverkort/', 'contact social: LinkedIn'],
+    ['https://github.com/snfx-johaver', 'contact social: GitHub'],
+    ['http://192.168.1.2:8002', 'infra link: plain http on a LAN IP with a port'],
+  ];
+
+  LIVE.forEach(([input, why]) => {
+    ok(linkUrl.safeLinkUrl(input) === input, `live value untouched -- ${why}`,
+      `safeLinkUrl(${JSON.stringify(input)}) returned `
+      + `${JSON.stringify(linkUrl.safeLinkUrl(input))}`);
+  });
+
+  // The infra links take a second, stricter route on the way to disk. Prove the
+  // live shape survives THAT too, since it is the one the migration rewrites.
+  const liveInfra = contentSections.sanitizeInfraLinks(
+    [{ name: 'Docs', url: 'http://192.168.1.2:8002', icon: '\u{1F4BE}' }]);
+  ok(liveInfra[0].url === 'http://192.168.1.2:8002',
+    'and the infra sanitiser keeps it as well',
+    `stored ${JSON.stringify(liveInfra[0].url)} -- a blank here empties the Systems panel`);
+
+  // 3c. THE CARVE-OUTS ARE WRITTEN DOWN, EVEN THOUGH THEY ARE REDUNDANT.
+  //
+  // '#', '#anchor' and '/about' are permitted twice over: once by the explicit
+  // fast path, and again by the rule that a value naming no scheme cannot name
+  // a dangerous one. Deleting the fast path therefore changes no behaviour, so
+  // no behavioural assertion can defend it -- I mutated it away and every test
+  // still passed.
+  //
+  // It is kept anyway, and pinned HERE rather than by behaviour, because it is
+  // the stated intent of the guard. Without it the placeholder case rests
+  // entirely on resolveScheme continuing to return '' for a leading '#' or '/',
+  // which is a property of a regex somebody could reasonably tighten later
+  // while believing the carve-out still had their back.
+  //
+  // Named for what it proves: the source says it, not that removing it breaks.
+  const GUARD_SRC = fs.readFileSync(
+    path.join(__dirname, '..', 'public', 'utils', 'linkUrl.js'), 'utf8');
+  ok(/raw\.charAt\(0\) === '#' \|\| raw\.charAt\(0\) === '\/'/.test(GUARD_SRC),
+    'the placeholder and relative carve-outs are still spelled out in the source',
+    'redundant with the schemeless rule today -- but it is the stated intent, and '
+    + 'removing it leaves the seed placeholders resting on SCHEME_RE never being tightened');
+  ok(/if \(scheme === ''\) return true;/.test(GUARD_SRC),
+    'and so is the schemeless rule that currently backs them up',
+    'if BOTH go, "#" and "/about" start resolving to the reject branch');
+
   // 4. NON-STRINGS DO NOT THROW.
   //
   // The sanitiser is fed whatever JSON.parse produced. A throw here is a 500

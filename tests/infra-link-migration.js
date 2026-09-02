@@ -237,6 +237,48 @@ function contentWithInfraSection() {
                              && l.url === sourceLinks[i].url),
     'along with names and URLs');
 
+  // 5b. THE EXACT ICONS THAT ARE IN PRODUCTION, AND THE ONE THAT USED TO BREAK.
+  //
+  // Read off the running instance. The icon clamp used to count UTF-16 units,
+  // and all seven of these happen to fit -- so the live set alone would not
+  // have caught the bug. The ZWJ sequence at the end is the case that did: it
+  // is five UTF-16 units, so a four-unit clamp returned a LONE SURROGATE, which
+  // is not valid UTF-8 and paints as a replacement character. Nothing in the
+  // live data triggers it today; the admin typing one emoji would.
+  console.log('\n5b. the icons actually stored in production, and a ZWJ sequence');
+
+  const LIVE_ICONS = ['\u{1F4BE}', '\u{1F5A5}\uFE0F', '\u{1F3AC}', '\u{1F37F}',
+                      '\u2795', '\u2795', '\u{1F916}'];
+  const liveIconLinks = LIVE_ICONS.map((icon, i) => ({
+    name: `Box ${i}`, url: `http://192.168.1.2:${8000 + i}`, icon,
+  }));
+  const liveIconOut = contentSections.sanitizeInfraLinks(liveIconLinks);
+  LIVE_ICONS.forEach((icon, i) => {
+    ok(liveIconOut[i].icon === icon,
+      `live icon ${i} survives byte-for-byte: ${JSON.stringify(icon)}`,
+      `stored ${JSON.stringify(liveIconOut[i].icon)}`);
+  });
+
+  const ZWJ = '\u{1F468}\u200D\u{1F4BB}';
+  const zwjOut = contentSections.sanitizeInfraLinks(
+    [{ name: 'Dev', url: 'http://192.168.1.2:9000', icon: ZWJ }]);
+  ok(zwjOut[0].icon === ZWJ,
+    'a ZWJ emoji is stored whole rather than cut into a lone surrogate',
+    `stored ${JSON.stringify(zwjOut[0].icon)} -- a 4-unit clamp yields `
+    + `${JSON.stringify(ZWJ.slice(0, 4))}`);
+  ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(zwjOut[0].icon),
+    'and the stored value contains no unpaired surrogate',
+    'an unpaired surrogate is not representable in UTF-8 -- it reaches disk and renders as U+FFFD');
+
+  // Anti-vacuous: the clamp must still clamp. Otherwise "return the input"
+  // passes everything above.
+  const longIcon = contentSections.sanitizeInfraLinks(
+    [{ name: 'x', url: 'http://a.example', icon: '\u2795'.repeat(40) }]);
+  ok(Array.from(longIcon[0].icon).length === contentSections.MAX_INFRA_ICON_CODE_POINTS,
+    'a runaway icon is still clamped, in code points',
+    `got ${Array.from(longIcon[0].icon).length}, `
+    + `expected ${contentSections.MAX_INFRA_ICON_CODE_POINTS}`);
+
   // 6. IT SAYS WHAT IT DID.
   console.log('\n6. every path leaves a line in the log');
   const cases = [

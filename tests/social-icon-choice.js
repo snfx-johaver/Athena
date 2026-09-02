@@ -88,9 +88,48 @@ const APP_JS = path.join(__dirname, '..', 'public', 'js', 'app.js');
     'as a plain <script> it defines snfxSocialIcons on the global');
   ok(JSON.stringify(sandbox.snfxSocialIcons.ICON_CHOICES) ===
      JSON.stringify(socialIcons.ICON_CHOICES),
-    'the list the BROWSER sees is identical to the list the SERVER validates against',
+    'the list the BROWSER sees is the same list the SERVER validates against',
     `browser ${JSON.stringify(sandbox.snfxSocialIcons.ICON_CHOICES)} vs `
     + `server ${JSON.stringify(socialIcons.ICON_CHOICES)}`);
+
+  // Deliberately NOT claimed as a drift guard. While lib/socialIcons.js is a
+  // re-export there is exactly one list, so the comparison above cannot fail --
+  // editing the set changes both sides at once. It is worth keeping because it
+  // pins the browser build's SHAPE (that a <script> tag really does yield the
+  // same object), but the thing that would actually let the two drift is
+  // somebody typing the names out a second time. That is what the next three
+  // assertions cover, and they are the ones with teeth.
+  const LIB_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'socialIcons.js'), 'utf8');
+  const libBody = LIB_SRC.split('\n').filter(l => l.trim() && !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  ok(/module\.exports\s*=\s*require\(/.test(libBody) && !/<svg/.test(LIB_SRC),
+    'lib/socialIcons.js re-exports the browser module instead of restating it',
+    'a second copy of the set here is exactly the drift lib/featureDefaults.js exists because of');
+
+  // A hand-typed list in a consumer is the real failure mode: it keeps working
+  // until somebody adds a glyph, and then the dropdown and the validator
+  // disagree and a legitimate choice starts returning 400.
+  //
+  // Matched as a RUN of three or more quoted names all drawn from the set.
+  // A single one proves nothing -- admin.js legitimately has
+  // `new Map([['linkedin', 'db-li-link-status'], ...])` for the OAuth badges,
+  // which is not an icon list and must not be flagged.
+  const CONSUMERS = ['public/js/admin.js', 'public/js/app.js', 'lib/contentSections.js'];
+  const NAME = '(?:\'|")(?:' + socialIcons.ICON_NAMES.join('|') + ')(?:\'|")';
+  const NAME_LIST_RE = new RegExp(
+    '\\[\\s*' + NAME + '\\s*,\\s*' + NAME + '\\s*,\\s*' + NAME, 'i');
+  CONSUMERS.forEach(rel => {
+    const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    ok(!NAME_LIST_RE.test(src),
+      `${rel} does not hard-code its own array of icon names`,
+      'it must read snfxSocialIcons.ICON_CHOICES / ICON_NAMES so there stays one list');
+  });
+
+  // Anti-vacuous: prove that regex actually fires on the thing it is looking
+  // for, otherwise the three assertions above pass because it matches nothing.
+  ok(NAME_LIST_RE.test(`const icons = [${socialIcons.ICON_NAMES.slice(0, 3)
+    .map(n => `'${n}'`).join(', ')}];`),
+    'and that check recognises a hand-typed list when it sees one',
+    'the pattern matches nothing, so the three assertions above are decoration');
 
   // The global is deliberately snfxSocialIcons, not socialIcons: app.js has a
   // local `const socialIcons` holding the SVG map and a collision there would
