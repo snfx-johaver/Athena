@@ -24,6 +24,28 @@
 // index.html with a `?v=`, so that must bump too. It terminates at index.html,
 // which nothing references with a version (it is served `no-store`).
 //
+// That rule is enforced twice, against two different comparisons, because they
+// catch the mistake at two different moments:
+//
+//   * BASE..HEAD  -- the committed diff. This is the CI check.
+//   * HEAD..worktree -- uncommitted edits. This is the check that fires when a
+//     developer runs `npm test` before committing, which is the moment the
+//     guard is actually consulted.
+//
+// Only the first existed at first, and the gap was not theoretical: a security
+// fix to public/js/app.js passed a full `npm test` with no version bump, and the
+// guard printed "every changed asset under public/ had its ?v= reference
+// bumped" while the unbumped file sat in the working tree. It did not fail to
+// check -- it asserted the opposite of the truth, which is the same
+// report-success-while-doing-nothing shape as the outage described above. Had
+// it been believed, returning visitors would have kept the vulnerable script for
+// seven days.
+//
+// The working-tree half carries its own vacuity probe: it plants a file under
+// public/ and requires the scan to notice it, because "no uncommitted changes"
+// and "I failed to look at the working tree" produce identical output and must
+// not be allowed to.
+//
 // The guard can itself be born vacuous, which is the trap worth naming.
 // `actions/checkout` defaults to `fetch-depth: 1`; with no history
 // `git merge-base` finds nothing, the diff is empty, and a naive
@@ -137,6 +159,73 @@ function changedUnderPublic(base, head) {
     changed.push({ status, path: file });
   }
   return { ok: true, changed };
+}
+
+// ---- uncommitted changes ----
+//
+// Everything above compares two COMMITS. That is the right check for CI, and it
+// is exactly the wrong check for the moment a developer actually consults this
+// guard: `npm test` before committing. With the change still in the working
+// tree the committed diff is empty, so the guard printed
+//
+//     verified: every changed asset under public/ had its ?v= reference bumped
+//
+// while the edited file sat right there unbumped. Not "didn't check" -- it
+// asserted the opposite of the truth, which is the same report-success-while-
+// doing-nothing shape described at the top of this file. It was found the
+// honest way: a security fix to public/js/app.js passed `npm test` with no bump,
+// and only a manual look caught it before returning visitors -- the population
+// most worth protecting -- kept the vulnerable copy for seven days.
+//
+// So the working tree is compared against HEAD using the SAME rule engine. A
+// modified asset must carry a version strictly greater than the one committed
+// at HEAD.
+
+function worktreeChangedUnderPublic(head) {
+  // --name-status against HEAD covers staged and unstaged together, which is
+  // what "what would I be shipping" means.
+  const run = git(['diff', '--name-status', head, '--', ...REF_PATHSPEC]);
+  if (!run.ok) return { ok: false, error: run.stderr.trim() || `git diff exited ${run.status}` };
+  const changed = [];
+  for (const line of run.stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.split('\t');
+    changed.push({ status: parts[0][0], path: parts[parts.length - 1] });
+  }
+  // Untracked files are additions: nobody holds a cached copy of a URL that has
+  // never been served, so they need no bump. Listed anyway so the count the
+  // guard prints matches what the developer sees in `git status`.
+  const others = git(['ls-files', '--others', '--exclude-standard', '--', ...REF_PATHSPEC]);
+  if (others.ok) {
+    for (const p of others.stdout.split(/\r?\n/)) {
+      if (p.trim()) changed.push({ status: 'A', path: p.trim() });
+    }
+  }
+  return { ok: true, changed };
+}
+
+// Same scan as collectRefs, against the working tree instead of a revision.
+// `git grep` with no rev reads the files on disk, and its output carries no
+// `rev:` prefix -- that difference is the only reason this is not one function.
+function collectWorktreeRefs() {
+  const run = git(['grep', '-I', '-n', '-o', '-E', REF_PATTERN, '--', ...REF_PATHSPEC]);
+  if (!run.ok && run.status !== 1) {
+    return { ok: false, error: run.stderr.trim() || `git grep exited ${run.status}` };
+  }
+  const refs = [];
+  for (const line of run.stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const m = /^(.+?):(\d+):(.+)$/.exec(line);
+    if (!m) continue;
+    if (!REF_EXTENSIONS.test(m[1])) continue;
+    const hit = REF_RE.exec(m[3]);
+    if (!hit) continue;
+    refs.push({
+      from: m[1], line: Number(m[2]), spec: hit[1],
+      version: Number(hit[2]), target: resolveRef(m[1], hit[1]),
+    });
+  }
+  return { ok: true, refs };
 }
 
 // ---- the rule engine (pure; unit-tested against fixtures below) ----
@@ -584,6 +673,78 @@ ok(tracked.ok && dangling.length === 0, 'every versioned reference points at a t
 const divergent = findDivergent(headIndex);
 ok(divergent.length === 0, 'no asset is referenced at two different versions',
   divergent.map(d => `${d.target} at v=${d.versions.join(' and v=')}\n      ${d.refs.join('\n      ')}`).join('\n      '));
+
+// ---- the working tree, checked against HEAD with the same engine ----
+//
+// Deliberately OUTSIDE the base-resolution block below: this check needs no
+// merge base, so it still runs on a shallow clone or a detached HEAD, exactly
+// the situations where the committed-diff check has to bail out.
+//
+// Skipped only when ASSET_VERSION_GUARD_HEAD points somewhere other than HEAD,
+// because then "the working tree vs that revision" is not a question anyone is
+// asking -- that override exists for the mutation matrix. The skip is printed,
+// never silent.
+if (HEAD_REV === 'HEAD') {
+  const wtRefs = collectWorktreeRefs();
+  ok(wtRefs.ok, 'the working-tree reference scan completed', wtRefs.ok ? '' : wtRefs.error);
+
+  // Anti-vacuous, same reasoning as the floor on the HEAD scan: a scan that
+  // silently returned nothing would make the violation check below pass by
+  // having looked at nothing at all.
+  ok(wtRefs.ok && wtRefs.refs.length >= 15,
+    `the working-tree scan found a meaningful number of versioned references (${wtRefs.ok ? wtRefs.refs.length : 0})`,
+    'the scan returned little or nothing, so the uncommitted-change check below would be vacuous');
+
+  const wtDiff = worktreeChangedUnderPublic(HEAD_REV);
+  ok(wtDiff.ok, 'the working tree was comparable against HEAD', wtDiff.ok ? '' : wtDiff.error);
+
+  // Prove the scan really reads the working tree. If worktreeChangedUnderPublic
+  // ever came back empty for the wrong reason -- a pathspec typo, a git that
+  // changed its output shape -- the violation check below would pass having
+  // inspected nothing, which is this file's founding failure mode wearing a new
+  // hat. A count cannot tell "nothing changed" from "I failed to look", so
+  // plant a file under public/ and require the scan to notice it.
+  const PROBE_REL = 'public/.asset-guard-probe.tmp';
+  const probeAbs = path.join(ROOT, PROBE_REL);
+  let probeSeen = false;
+  try {
+    fs.writeFileSync(probeAbs, 'asset guard vacuity probe\n');
+    const probed = worktreeChangedUnderPublic(HEAD_REV);
+    probeSeen = probed.ok && probed.changed.some(f => f.path === PROBE_REL);
+  } catch (e) {
+    probeSeen = false;
+  } finally {
+    try { fs.unlinkSync(probeAbs); } catch { /* already gone; nothing to undo */ }
+  }
+  ok(probeSeen, 'the working-tree scan really reads the working tree (vacuity probe)',
+    `a file planted at ${PROBE_REL} was not reported as changed, so the uncommitted-change\n      `
+    + 'check above is inspecting nothing and would pass no matter what you edited');
+
+  if (wtRefs.ok && wtDiff.ok) {
+    const wtModified = wtDiff.changed.filter(f => f.status === 'M');
+    if (wtDiff.changed.length) {
+      console.log(`\n  working tree vs HEAD: ${wtDiff.changed.length} changed under public/, `
+        + `${wtModified.length} modified`);
+    }
+
+    const wtResult = evaluate({
+      changed: wtDiff.changed,
+      baseIndex: headIndex,
+      headIndex: indexRefs(wtRefs.refs),
+    });
+
+    ok(wtResult.violations.length === 0,
+      'every UNCOMMITTED change under public/ has a bumped ?v=',
+      wtResult.violations.map(v => v.kind === 'not-bumped'
+        ? `${v.file} is modified in your working tree but its version is still v=${v.now} (HEAD has v=${v.was})\n      `
+          + `${[].concat(v.detail).join('\n      ')}\n      `
+          + 'bump it now: once this is committed and deployed, anyone holding a cached\n      '
+          + 'copy keeps the OLD file for seven days (immutable, max-age=604800)'
+        : `${v.file}: ${v.detail}`).join('\n      '));
+  }
+} else {
+  console.log(`\n  note: working-tree check skipped, ASSET_VERSION_GUARD_HEAD=${HEAD_REV} (not HEAD)`);
+}
 
 if (resolved.ok && headRefs.ok) {
   const baseRefs = collectRefs(resolved.base);
