@@ -106,6 +106,29 @@ console.log('\n  what "connected" means (lib/oauthAccountStatus.js)');
   ok(edge.state === STATES.EXPIRING,
     `the warning window is ${EXPIRING_SOON_DAYS} days wide, as declared`);
 
+  // The OUTSIDE of that boundary. Without this the inside edge above is
+  // one-sided: a window widened to infinity would satisfy it, and only the
+  // 45-day `far` case would object. Asserting both sides pins the comparison
+  // rather than merely the direction.
+  const justOutside = summariseOAuthAccount(
+    { token_expires_at: new Date(NOW + (EXPIRING_SOON_DAYS + 1) * DAY).toISOString() }, NOW);
+  ok(justOutside.state === STATES.CONNECTED,
+    'one day beyond the window does NOT warn',
+    `got state=${justOutside.state} at ${EXPIRING_SOON_DAYS + 1} days`);
+
+  // A floor on the window, not a pin of the value. The number may be tuned;
+  // it may not be tuned down to something useless. The reason is operational,
+  // not aesthetic: LinkedIn caps an access token at 60 days and refuses refresh
+  // tokens to non-MDP apps, so renewal is a manual OAuth round trip. A warning
+  // that only appears in the last few days is one a fortnight's holiday hides
+  // completely, and the token dies silently.
+  ok(EXPIRING_SOON_DAYS >= 14,
+    'the warning window is wide enough to outlast a holiday (>= 14 days)',
+    `got ${EXPIRING_SOON_DAYS}; renewal is manual, so a short window can be missed entirely`);
+  ok(EXPIRING_SOON_DAYS < 60,
+    'the warning window is shorter than the token lifetime, so it is not permanent',
+    `got ${EXPIRING_SOON_DAYS}; a badge that is always yellow is a badge nobody reads`);
+
   // A linked account with no recorded expiry: not provably fine, not provably
   // broken. It must not be silently reported as verified.
   const unknown = summariseOAuthAccount({ account_name: 'x', token_expires_at: null }, NOW);
