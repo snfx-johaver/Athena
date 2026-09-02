@@ -46,7 +46,7 @@
   <link rel="stylesheet" href="/ui/styles/components.css?v=1" />
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=20" />
+  <link rel="stylesheet" href="/css/style.css?v=21" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=1" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -256,11 +256,11 @@
       </div>
     </section>
 
-    <!-- Section: Social Scheduler (auth-gated) -->
+    <!-- Section: Blog Scheduler (auth-gated) -->
     <section class="section section-social hidden" id="social" data-section="social">
       <div class="section-content">
         <div class="section-label">Social</div>
-        <h2 class="section-title">Social Scheduler</h2>
+        <h2 class="section-title">Blog Scheduler</h2>
 
         <div class="social-layout">
           <!-- Left: Composer + Quick Stats -->
@@ -300,8 +300,17 @@
             <div class="social-composer" id="socialComposer">
               <h3 class="social-composer-title">New Post</h3>
               <div class="social-composer-meta hidden" id="socialComposerMeta"></div>
+              <!-- Same fields the admin blog creator carries, so one post can be
+                   written once and land in both places. LinkedIn itself has no
+                   title field: the title is composed into the first line of the
+                   outgoing text, which is exactly where LinkedIn shows it. -->
+              <input type="text" class="social-composer-field" id="socialPostTitle" maxlength="200"
+                     placeholder="Title" title="Post title" />
               <div class="social-composer-editor" id="socialPostEditor"></div>
               <textarea class="social-composer-text hidden" id="socialPostText" placeholder="What's on your mind?" rows="4"></textarea>
+              <input type="url" class="social-composer-field" id="socialPostLinkedInUrl" maxlength="500"
+                     placeholder="LinkedIn Post URL (filled in automatically once published)"
+                     title="LinkedIn post URL" />
               <div class="linkedin-formatter-meta social-formatter-meta">
                 <span id="socialLinkedInCount" class="linkedin-formatter-count">0 / 3000</span>
                 <button type="button" class="social-btn-secondary social-check-linkedin" id="socialCheckLinkedInBtn">Check LinkedIn-ready</button>
@@ -650,7 +659,7 @@
   <script src="/utils/linkedinFormatter.js?v=2"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/app.js?v=26"></script>
+  <script src="/js/app.js?v=27"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
   <script type="module" src="/js/frost/Frost.js?v=4"></script>
 </body>

@@ -29,6 +29,7 @@ const { encrypt, decrypt } = require('./crypto');
 const LinkedInProvider = require('./providers/linkedinProvider');
 const InstagramProvider = require('./providers/instagramProvider');
 const formatter = require('../lib/linkedinFormatter');
+const { validateLinkedInUrl } = require('../lib/linkedInUrl');
 
 const router = express.Router();
 
@@ -155,6 +156,40 @@ function normalizeBlogContent(content) {
 
 function normalizeBlogTitle(title) {
   return formatter.normalizeForLinkedIn(title || '').slice(0, 200);
+}
+
+// A blog post id arrives from the client on the admin cross-post path, and it
+// is the only thing that later tells the publish worker which row to write the
+// LinkedIn URL back to. Nothing downstream re-checks it, so its shape is
+// pinned here: a UUID or nothing.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function validateBlogPostId(id) {
+  const str = String(id || '').trim();
+  return UUID_PATTERN.test(str) ? str : '';
+}
+
+/**
+ * Decide the blog title and body for a post whose text is a LinkedIn post.
+ *
+ * LinkedIn has no title field: the header is simply the first line, which is
+ * what linkedinFormatter.composeLinkedInPost puts there. So a composed text
+ * already carries its title, and storing the whole thing as the blog body
+ * repeats the header as the body's opening line -- the bug splitLinkedInPost
+ * was added to fix.
+ *
+ * When the caller ALSO sends a title, the two agree for any client that
+ * composed its text (the scheduler and the admin editor both do). If they do
+ * not agree, the caller sent a body that was never composed, and splitting it
+ * would silently discard its first line -- so the whole text is kept as the
+ * body instead. An absent title falls back to the derivation, which is what
+ * every caller before this field existed relied on.
+ */
+function resolveBlogTitleAndContent(text, suppliedTitle) {
+  const parts = formatter.splitLinkedInPost(text);
+  const headline = formatter.normalizeForLinkedIn(suppliedTitle || '').split('\n')[0].trim();
+  if (!headline) return { title: parts.title, content: parts.content };
+  if (headline === parts.title) return { title: headline, content: parts.content };
+  return { title: headline, content: formatter.normalizeForLinkedIn(text) };
 }
 
 function mapBlogPostRow(row) {
@@ -575,7 +610,7 @@ router.post('/api/posts', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
-    const { content, htmlContent, platforms, scheduledAt, mediaUrls, postToBlog } = req.body;
+    const { content, htmlContent, platforms, scheduledAt, mediaUrls, postToBlog, title, linkedInUrl } = req.body;
     const normalized = normalizeSocialContent(content, htmlContent);
 
     // Filter out 'blog' from platforms array (handled separately)
@@ -589,49 +624,73 @@ router.post('/api/posts', async (req, res) => {
       return res.status(400).json({ error: 'At least one platform required' });
     }
 
+    // --- SECURITY: same LinkedIn URL rule the admin editor applies, from the
+    // one shared definition. Without it this path could store a value the admin
+    // path would refuse -- and then silently blank on the next save there. ---
+    const blogLinkedInUrl = validateLinkedInUrl(linkedInUrl);
+    const composedTitle = normalizeBlogTitle(title);
+
+    // The admin editor cross-posts an ALREADY-SAVED blog post and sends its id,
+    // so the publish worker can write the LinkedIn URL back to it.
+    let blogPostId = validateBlogPostId(req.body.blogPostId);
+
+    // Cross-post to blog (PostgreSQL)
+    //
+    // ORDERING. This block used to run AFTER the social insert. It runs before
+    // it now so the new blog row's id can go into social_posts.metadata in the
+    // SAME insert, rather than in a follow-up UPDATE. The follow-up was the
+    // other option and it has a real race: the statement immediately after the
+    // social insert is schedulePost(), and /publish-now enqueues straight away,
+    // so the worker can read the metadata before a follow-up UPDATE lands and
+    // publish with nothing to link back to. The cost of reordering is that a
+    // failing social insert can leave a blog post behind -- which is the same
+    // row a blog-only post produces, and the artefact the author asked for, so
+    // it is the better of the two failures.
+    if (shouldBlog) {
+      try {
+        const resolved = resolveBlogTitleAndContent(normalized.text, composedTitle);
+        const title = resolved.title.substring(0, 80) || 'Social Post';
+        const content = resolved.content;
+        const excerpt = formatter.deriveExcerpt(content);
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
+        // The picture is the same one the social post carries, so the blog and
+        // LinkedIn versions stay structurally identical.
+        const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
+        const blogResult = await db.query(
+          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, linkedin_url, metadata, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                   jsonb_set($9::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())
+           RETURNING id`,
+          [user.id, title, slug, excerpt, content, !scheduledAt, scheduledAt ? null : new Date(), blogLinkedInUrl,
+            JSON.stringify(image ? { image } : {})]
+        );
+        if (blogResult.rows.length) blogPostId = blogResult.rows[0].id;
+      } catch (blogErr) {
+        console.error('[Social] Blog cross-post error:', blogErr.message);
+      }
+    }
+
     var post = null;
     // Create social post if any social platform selected
     if (socialPlatforms.length > 0) {
       const idempotencyKey = crypto.randomUUID();
+      // title and linkedInUrl ride in metadata so the composer can repopulate
+      // them on edit; social_posts has no column for either and needs none.
+      const metadata = { htmlContent: normalized.html };
+      if (composedTitle) metadata.title = composedTitle;
+      if (blogLinkedInUrl) metadata.linkedInUrl = blogLinkedInUrl;
+      if (blogPostId) metadata.blogPostId = blogPostId;
       const result = await db.query(
         `INSERT INTO social_posts (user_id, content, media_urls, platforms, status, scheduled_at, idempotency_key, metadata)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
         [user.id, normalized.text, mediaUrls || [], socialPlatforms, scheduledAt ? 'scheduled' : 'draft', scheduledAt || null, idempotencyKey,
-          JSON.stringify({ htmlContent: normalized.html })]
+          JSON.stringify(metadata)]
       );
       post = result.rows[0];
 
       // If scheduled, add to queue
       if (scheduledAt) {
         await schedulePost(post.id, scheduledAt, user.id);
-      }
-    }
-
-    // Cross-post to blog (PostgreSQL)
-    if (shouldBlog) {
-      try {
-        // A LinkedIn post has no title field — its header is simply the first
-        // line of the text. Split on that boundary so the blog reader shows the
-        // header once as the title instead of repeating it as the body's
-        // opening line, which is what happened when the whole text was stored
-        // as the content.
-        const parts = formatter.splitLinkedInPost(normalized.text);
-        const title = parts.title.substring(0, 80) || 'Social Post';
-        const content = parts.content;
-        const excerpt = formatter.deriveExcerpt(content);
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
-        // The picture is the same one the social post carries, so the blog and
-        // LinkedIn versions stay structurally identical.
-        const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
-        await db.query(
-          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, metadata, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7,
-                   jsonb_set($8::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())`,
-          [user.id, title, slug, excerpt, content, !scheduledAt, scheduledAt ? null : new Date(),
-            JSON.stringify(image ? { image } : {})]
-        );
-      } catch (blogErr) {
-        console.error('[Social] Blog cross-post error:', blogErr.message);
       }
     }
 
@@ -645,7 +704,7 @@ router.put('/api/posts/:id', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
-    const { content, htmlContent, platforms, scheduledAt, mediaUrls } = req.body;
+    const { content, htmlContent, platforms, scheduledAt, mediaUrls, title, linkedInUrl } = req.body;
 
     const existing = await db.query(
       `SELECT * FROM social_posts WHERE id = $1 AND user_id = $2`, [req.params.id, user.id]
@@ -664,6 +723,26 @@ router.put('/api/posts/:id', async (req, res) => {
 
     const normalized = normalizeSocialContent(content || post.content, htmlContent || post.metadata?.htmlContent || '');
     const newStatus = scheduledAt ? 'scheduled' : 'draft';
+    // The metadata merge is `||`, so a key the client omits keeps its old value.
+    // Title and LinkedIn URL are therefore written on every edit rather than
+    // only when non-empty: an author who clears the field means to clear it,
+    // and leaving the old value behind would make the composer repopulate
+    // something the post no longer says.
+    //
+    // blogPostId is carried forward explicitly. This UPDATE replaces the whole
+    // metadata document, so anything not named here is dropped -- and dropping
+    // blogPostId would silently sever the link the publish worker uses to write
+    // the LinkedIn URL back, for the entirely ordinary act of editing a post
+    // before it goes out. Everything else is deliberately NOT carried forward:
+    // lastError in particular should not survive an edit of the post that
+    // caused it.
+    const metadata = {
+      htmlContent: normalized.html,
+      title: normalizeBlogTitle(title),
+      linkedInUrl: validateLinkedInUrl(linkedInUrl),
+    };
+    const existingBlogPostId = validateBlogPostId(post.metadata && post.metadata.blogPostId);
+    if (existingBlogPostId) metadata.blogPostId = existingBlogPostId;
     const result = await db.query(
       `UPDATE social_posts
        SET content = $1,
@@ -675,7 +754,7 @@ router.put('/api/posts/:id', async (req, res) => {
            updated_at = NOW()
        WHERE id = $7 RETURNING *`,
       [normalized.text, platforms || post.platforms, scheduledAt || null, mediaUrls || post.media_urls, newStatus,
-        JSON.stringify({ htmlContent: normalized.html }), post.id]
+        JSON.stringify(metadata), post.id]
     );
 
     // Re-schedule if needed
@@ -1192,4 +1271,9 @@ module.exports = {
   // is asserted directly rather than only inferred from HTTP behaviour.
   consumeOAuthState,
   OAUTH_DETAIL_MAX,
+  // Exported so tests/blog-scheduler-alignment.js can assert the title
+  // resolution directly. The rule -- supplied title wins, derived title is the
+  // fallback -- is the whole point of the shared blog fields, and asserting it
+  // through HTTP would need a live Postgres the unit suite does not have.
+  resolveBlogTitleAndContent,
 };

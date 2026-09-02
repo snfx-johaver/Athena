@@ -72,7 +72,7 @@
     },
     {
       "id": "social",
-      "label": "Social",
+      "label": "Scheduler",
       "visible": true,
       "authOnly": true,
       "sortOrder": 5,

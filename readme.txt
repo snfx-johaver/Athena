@@ -446,6 +446,16 @@ INPUT VALIDATION
                      global error handler honours 4xx statuses)
 - Path traversal:   Basename extraction + startsWith guard
 - URL validation:   Protocol + hostname whitelist (LinkedIn, YouTube)
+                    The LinkedIn rule lives in lib/linkedInUrl.js and is applied
+                    by ALL THREE writers of blog_posts.linkedin_url: the admin
+                    editor (server.js), the scheduler cross-post
+                    (social/router.js) and the publish worker's write-back
+                    (social/queue.js). It was previously enforced on the admin
+                    path only, so the scheduler could store a value the admin
+                    path would refuse. It returns '' rather than throwing, which
+                    means a near-miss is dropped in silence — so a LinkedIn URN
+                    is converted to a URL BEFORE it reaches the validator, never
+                    stored raw.
 - File uploads:     Extension whitelist, MIME match, magic byte check, 5MB max
                     (no SVG: an uploaded SVG is a document context and would
                      execute inline script in this origin. Uploads are served
@@ -733,6 +743,7 @@ snfx-online/
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
+    linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     postOrder.js              Blog post read order & move-one-step arithmetic
@@ -827,6 +838,8 @@ snfx-online/
     command-table-fit.js      Command Center tables fit; CSS reader is sound
     compose-icon-label.js     Compose carries the icon and label metadata
     linkedin-embed-url.js     Only real LinkedIn ids become embed iframes
+    linkedin-url-shared.js    One LinkedIn URL rule; URN->URL->embed round trip
+    blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

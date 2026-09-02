@@ -2332,6 +2332,19 @@
       statusEl.textContent = '✓ Post saved';
       statusEl.className = 'status-msg success';
 
+      // The saved post's id. Publishing to LinkedIn is ASYNCHRONOUS -- the
+      // route below only enqueues a job -- so the LinkedIn URL does not exist
+      // yet and cannot be written into `data.linkedInUrl` here. Handing the id
+      // to the scheduler is what lets the publish worker come back and fill it
+      // in once the post really exists. Discarding it, which is what this used
+      // to do, is why a cross-posted blog entry never linked to its LinkedIn
+      // twin.
+      let savedPostId = id;
+      try {
+        const saved = await res.json();
+        if (saved && saved.id) savedPostId = saved.id;
+      } catch {}
+
       // Cross-post to social platforms
       const platforms = [];
       if (shareLinkedIn) platforms.push('linkedin');
@@ -2350,6 +2363,9 @@
               content: socialText,
               platforms,
               mediaUrls: data.image ? [data.image] : [],
+              title: data.title,
+              linkedInUrl: data.linkedInUrl,
+              blogPostId: savedPostId,
             }),
           });
           const socialPost = await socialRes.json();

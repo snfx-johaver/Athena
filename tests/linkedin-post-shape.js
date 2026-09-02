@@ -359,9 +359,29 @@ ok(/image:\s*metadata\.image/.test(DAL_JS) || /metadata\.image/.test(DAL_JS),
 }
 
 // The social cross-post must split rather than duplicate.
-ok(/formatter\.splitLinkedInPost\(normalized\.text\)/.test(ROUTER_JS),
-  'the social->blog cross-post splits the header off the body',
-  'storing the whole text as content is what duplicated the title in the reader');
+//
+// This used to match the literal string `formatter.splitLinkedInPost(normalized.text)`
+// in the router source. That derivation now lives in the exported helper
+// resolveBlogTitleAndContent, because the scheduler gained a real Title field
+// and a supplied title has to win over a derived one. A literal-text probe
+// would simply have gone red at a refactor that preserved the behaviour, so the
+// behaviour is asserted directly and only the routing is checked structurally.
+const { resolveBlogTitleAndContent } = require('../social/router');
+ok(typeof resolveBlogTitleAndContent === 'function',
+  'the router exports its blog title/content derivation',
+  'the assertions below would be vacuous');
+{
+  const roundTrip = resolveBlogTitleAndContent(composed, '');
+  ok(roundTrip.title === formatter.splitLinkedInPost(composed).title && roundTrip.title !== '',
+    'the social->blog cross-post splits the header off the body',
+    'storing the whole text as content is what duplicated the title in the reader');
+  ok(!roundTrip.content.startsWith(roundTrip.title),
+    'the header is not left at the top of the body as well',
+    'that is the literal duplication this suite exists to prevent');
+}
+ok(/resolveBlogTitleAndContent\(normalized\.text/.test(ROUTER_JS),
+  'the cross-post handler routes the text through that derivation',
+  'the helper is correct but unused -- the duplication would be back');
 ok(!/normalized\.text, !scheduledAt/.test(ROUTER_JS),
   'the cross-post no longer stores the whole normalized text as the blog content',
   'that is the literal duplication: header kept in the body AND lifted into the title');

@@ -28,6 +28,7 @@ const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
+const { validateLinkedInUrl } = require('./lib/linkedInUrl');
 const {
   resolveFrostEnabled,
   shouldProbeXtts,
@@ -150,19 +151,11 @@ function writeJSON(file, data) {
 }
 
 // --- SECURITY: Validate LinkedIn URLs — only allow linkedin.com origins ---
-function validateLinkedInUrl(url) {
-  if (!url) return '';
-  const str = String(url).slice(0, 500).trim();
-  if (!str) return '';
-  try {
-    const parsed = new URL(str);
-    if (parsed.protocol !== 'https:') return '';
-    if (parsed.hostname === 'www.linkedin.com' || parsed.hostname === 'linkedin.com') {
-      return str;
-    }
-  } catch {}
-  return '';
-}
+// The function itself now lives in lib/linkedInUrl.js. It used to sit here, and
+// that was the whole problem: social/router.js and social/queue.js write the
+// same blog_posts.linkedin_url column and had no equivalent check, so a value
+// this path would refuse could be stored by another path and then silently
+// blanked by the next save through this one.
 
 // --- SECURITY: Validate a blog post picture. Only same-origin upload paths and
 // plain https URLs are allowed, so a stored value can never become a

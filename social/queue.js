@@ -14,6 +14,7 @@
 const { Queue, Worker, QueueEvents } = require('bullmq');
 const { getPool } = require('./db');
 const { resolveRedisHost, resolveRedisPort } = require('../lib/redisDefaults');
+const { validateLinkedInUrl, linkedInUrlFromUrn } = require('../lib/linkedInUrl');
 const fs = require('fs');
 const path = require('path');
 
@@ -43,6 +44,50 @@ function serializeError(err) {
     cause: err.cause ? String(err.cause.message || err.cause) : '',
     at: new Date().toISOString(),
   };
+}
+
+/**
+ * Write a freshly published LinkedIn post's URL back onto the blog post it was
+ * cross-posted from.
+ *
+ * WHY THIS CANNOT HAPPEN AT SAVE TIME. Publishing is asynchronous: the route
+ * that "publishes" a post only enqueues a job, so at the moment the blog row is
+ * written the LinkedIn post does not exist and its URL is necessarily empty.
+ * This is the first moment the URL is knowable, which is why the write-back
+ * lives in the worker and not in either save handler.
+ *
+ * THE GUARD IS LOAD-BEARING. `AND (linkedin_url IS NULL OR linkedin_url = '')`
+ * means a URL the author pasted by hand -- or one written by an earlier attempt
+ * of this same job -- is never overwritten. Retries are normal here (the worker
+ * retries with backoff), so an unguarded UPDATE would not be an edge case.
+ *
+ * FAILURE IS CONTAINED HERE, ON PURPOSE. The post really did publish; a failed
+ * cosmetic back-link must not fail the job and trigger a retry that posts to
+ * LinkedIn a second time. Keeping the try/catch inside this function rather
+ * than at the call site makes that guarantee something a test can exercise
+ * directly instead of a property of how one caller happens to be written.
+ *
+ * Returns the URL it wrote, or '' when it wrote nothing.
+ */
+async function recordLinkedInUrl(db, blogPostId, providerPostId) {
+  if (!db || !blogPostId) return '';
+  // A bare URN is not a URL, and server.js's validator silently discards
+  // anything that is not an https linkedin.com URL -- so storing the URN raw
+  // would survive exactly until the next admin save of that post and then
+  // vanish. Convert first, then apply the same rule every other writer applies.
+  const url = validateLinkedInUrl(linkedInUrlFromUrn(providerPostId));
+  if (!url) return '';
+  try {
+    await db.query(
+      `UPDATE blog_posts SET linkedin_url = $1, updated_at = NOW()
+       WHERE id = $2 AND (linkedin_url IS NULL OR linkedin_url = '')`,
+      [url, blogPostId]
+    );
+    return url;
+  } catch (err) {
+    console.error('[Social] LinkedIn URL write-back failed:', err.message);
+    return '';
+  }
 }
 
 function getRedisConfig() {
@@ -210,6 +255,13 @@ function startWorker(providers) {
          VALUES ($1, $2, 'published', $3, $4)`,
         [postId, platform, result.postId, job.attemptsMade + 1]
       );
+
+      // ...and link the LinkedIn post back to the blog post it came from. The
+      // id was recorded in metadata when the pair was created; see
+      // recordLinkedInUrl for why this is the earliest possible moment.
+      if (result && result.platform === 'linkedin') {
+        await recordLinkedInUrl(db, post.metadata && post.metadata.blogPostId, result.postId);
+      }
     }
 
     // Mark post as published
@@ -319,5 +371,6 @@ module.exports = {
   setWsEmitter,
   getQueueStats,
   getRedisConfig,
+  recordLinkedInUrl,
   close,
 };
