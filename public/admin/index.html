@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=17" />
+  <link rel="stylesheet" href="/css/admin.css?v=18" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -422,6 +422,11 @@
               <img id="pe-image-preview-img" alt="Post picture preview" />
               <button type="button" class="btn btn-secondary btn-sm" id="pe-image-remove">Remove picture</button>
             </div>
+          </div>
+          <div class="form-group">
+            <label for="pe-gallery-file">Inline images <span class="label-hint">(optional — shown in the site's blog reader, below the text. LinkedIn does not carry these.)</span></label>
+            <input type="file" id="pe-gallery-file" class="input" accept="image/*" multiple />
+            <div class="pe-gallery" id="pe-gallery"></div>
           </div>
           <div class="form-group">
             <label for="pe-linkedin">LinkedIn Post URL <span class="label-hint">(optional — shows embed + discussion link)</span></label>
@@ -1248,8 +1253,9 @@
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
+  <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=40"></script>
+  <script src="/js/admin.js?v=41"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

@@ -97,6 +97,30 @@ services:
     volumes:
       # Persistent JSON data (users, posts, content, settings)
       - ./data:/app/data
+      # Uploaded media. RUNTIME USER CONTENT, and the only reason it needs a
+      # line here is that the Dockerfile carries `COPY public/ ./public/`: an
+      # image uploaded through the admin UI is written inside the container, and
+      # the next `up -d --build` replaces that filesystem with a fresh copy of
+      # the build context. Verified on the NAS -- the container held
+      # 1788385914721-patterns_deepdive.png, uploaded 2 Sep, which existed
+      # nowhere on the host and would have been destroyed by the next rebuild.
+      #
+      # An upload URL is stored in a post's metadata (and now in its inline
+      # gallery), so losing the file does not lose the reference: the post keeps
+      # pointing at a 404. That is the failure this mount removes.
+      #
+      # SHADOWING. A bind mount REPLACES whatever the image has at that path, so
+      # from here on anything baked into public/uploads/ by the build is
+      # invisible and the HOST directory is the only source of truth. That is
+      # the intended behaviour, but it makes the first deploy of this line a
+      # one-way door: any file that exists only inside the container disappears
+      # from view the moment the new container starts. Compare
+      # `docker exec snfx-online ls /app/public/uploads` against the host
+      # directory and copy across anything missing BEFORE bringing it up.
+      #
+      # Nothing tracked lives here except .gitkeep (see .gitignore), so a deploy
+      # that extracts a git archive over the application root cannot clobber it.
+      - ./public/uploads:/app/public/uploads
       # Kometa: exactly one writable file -- the people YAML the Kometa page edits.
       # The rest of Kometa's config stays out of reach on purpose. Backups are
       # written to /app/data/kometa-backups (inside ./data), not beside the source,

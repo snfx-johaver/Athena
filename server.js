@@ -29,6 +29,7 @@ const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
+const postGallery = require('./lib/postGallery');
 const {
   resolveFrostEnabled,
   shouldProbeXtts,
@@ -159,17 +160,15 @@ function writeJSON(file, data) {
 
 // --- SECURITY: Validate a blog post picture. Only same-origin upload paths and
 // plain https URLs are allowed, so a stored value can never become a
-// javascript:/data: payload once it is interpolated into an <img src>. ---
+// javascript:/data: payload once it is interpolated into an <img src>.
+//
+// The rule itself now lives in public/utils/postGallery.js so the cover, every
+// inline gallery image and the browser-side re-validation in app.js all share
+// ONE definition. Two copies of an allow-list is two places for it to drift,
+// and the copy that drifts is the one nobody is looking at. This wrapper stays
+// because the name is used throughout the routes below. ---
 function validatePostImage(url) {
-  if (!url) return '';
-  const str = String(url).slice(0, 500).trim();
-  if (!str) return '';
-  if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(str)) return str;
-  try {
-    const parsed = new URL(str);
-    if (parsed.protocol === 'https:') return str;
-  } catch {}
-  return '';
+  return postGallery.normalizePostImageUrl(url);
 }
 
 // A post's cover has THREE distinct intents that the old code collapsed into one:
@@ -201,6 +200,30 @@ function resolvePostImage(body) {
 
 const POST_IMAGE_REJECTED =
   'Invalid image URL. Use an uploaded image, or an https:// address.';
+
+// The gallery's three intents are the cover's three intents, for the same
+// reasons -- see the comment above resolvePostImage(). The one thing worth
+// spelling out separately is why an invalid ENTRY refuses the whole LIST
+// rather than being filtered out of it: a post illustrated with eight
+// screenshots that silently saves five is the "reports success while
+// discarding the author's data" failure again, just wearing a plural.
+//
+// The rule lives in lib/postGallery.js, shared with the browser.
+function resolvePostGallery(body) {
+  return postGallery.resolveGallery(body);
+}
+
+function postGalleryRejection(resolved) {
+  if (resolved.reason === 'not-an-array') {
+    return 'Invalid gallery. Expected a list of images.';
+  }
+  if (resolved.reason === 'too-many') {
+    return `Too many gallery images. The limit is ${postGallery.MAX_ITEMS}.`;
+  }
+  const at = typeof resolved.index === 'number' && resolved.index >= 0
+    ? ` (image ${resolved.index + 1})` : '';
+  return `Invalid gallery image URL${at}. Use an uploaded image, or an https:// address.`;
+}
 
 function defaultIntegrations(settings = {}) {
   return {
@@ -1747,9 +1770,16 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
   // (`title`, which becomes the first line of the LinkedIn text) and text.
   // `excerpt` is deliberately absent — it is derived from the content by the
   // DAL so the editor never asks for a field LinkedIn has no room for.
+  //
+  // `gallery` is the ONE addition to that shape, and it does not disturb it:
+  // it is site-only decoration stored beside the cover in metadata, never
+  // spliced into `content`, and never read by anything that composes a
+  // LinkedIn post. The cross-post below still sends `content` alone.
   const content = formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000);
   const cover = resolvePostImage(req.body);
   if (cover.invalid) return res.status(400).json({ error: POST_IMAGE_REJECTED });
+  const gallery = resolvePostGallery(req.body);
+  if (gallery.invalid) return res.status(400).json({ error: postGalleryRejection(gallery) });
   const newPost = {
     id: crypto.randomUUID(),
     title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
@@ -1757,6 +1787,7 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
     excerpt: formatter.deriveExcerpt(content),
     // A brand-new post has no stored cover to preserve, so absent means none.
     image: cover.absent ? '' : cover.value,
+    gallery: gallery.absent ? [] : gallery.value,
     // --- SECURITY: Validate LinkedIn URL format ---
     linkedInUrl: validateLinkedInUrl(req.body.linkedInUrl),
     date: new Date().toISOString().split('T')[0],
@@ -1780,6 +1811,8 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   const updatedContent = formatter.normalizeForLinkedIn(req.body.content || '').slice(0, 100000);
   const cover = resolvePostImage(req.body);
   if (cover.invalid) return res.status(400).json({ error: POST_IMAGE_REJECTED });
+  const gallery = resolvePostGallery(req.body);
+  if (gallery.invalid) return res.status(400).json({ error: postGalleryRejection(gallery) });
   const updated = {
     title: formatter.normalizeForLinkedIn(req.body.title || '').slice(0, 200),
     content: updatedContent,
@@ -1793,6 +1826,13 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   // `image` here unconditionally defeats that design and blanks the picture for
   // any caller that omits it.
   if (!cover.absent) updated.image = cover.value;
+  // Identical reasoning for the gallery, and the stakes are higher: a post can
+  // carry two dozen images, so one unconditional line here is two dozen files
+  // orphaned per save. The round-trip callers are safe because mapPostRow now
+  // emits `gallery`, so togglePublish() sends back what it was given -- but
+  // that safety is a property of the read side, not of this route, and the
+  // guard is what makes a caller that has never heard of the field harmless.
+  if (!gallery.absent) updated.gallery = gallery.value;
   try {
     await dal.posts.update(req.params.id, updated);
     dal.audit.log(req.session.username, 'post_updated', { postId: req.params.id, title: updated.title }, req.ip);

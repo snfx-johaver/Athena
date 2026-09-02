@@ -2252,10 +2252,143 @@
     peImageRemove.addEventListener('click', () => setPostImage(''));
   }
 
+  // ---- INLINE IMAGE GALLERY ----
+  //
+  // Site-only. The gallery never touches `content`, which is still the plain
+  // text that gets composed into a LinkedIn post below, and the cross-post
+  // payload further down deliberately does not carry it. What LinkedIn gets is
+  // byte-for-byte what it got before this existed.
+  //
+  // Held as an array in memory rather than in hidden inputs the way the cover
+  // is, because reordering a list of hidden inputs is worse than reordering an
+  // array and re-rendering.
+  var postGalleryItems = [];
+
+  function setPostGallery(items) {
+    postGalleryItems = (Array.isArray(items) ? items : []).map(item => ({
+      src: (item && item.src) ? String(item.src) : '',
+      caption: (item && item.caption) ? String(item.caption) : '',
+    })).filter(item => item.src);
+    renderPostGallery();
+  }
+
+  function movePostGalleryItem(index, delta) {
+    const target = index + delta;
+    if (target < 0 || target >= postGalleryItems.length) return;
+    const moved = postGalleryItems.splice(index, 1)[0];
+    postGalleryItems.splice(target, 0, moved);
+    renderPostGallery();
+  }
+
+  // SECURITY: createElement/textContent throughout, never innerHTML. Captions
+  // are author text that also renders on the PUBLIC site, so the editor is the
+  // wrong place to teach it that it can be markup.
+  function renderPostGallery() {
+    const host = document.getElementById('pe-gallery');
+    if (!host) return;
+    host.textContent = '';
+    if (!postGalleryItems.length) {
+      host.classList.add('hidden');
+      return;
+    }
+    host.classList.remove('hidden');
+
+    postGalleryItems.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'pe-gallery-item';
+
+      const thumb = document.createElement('img');
+      thumb.className = 'pe-gallery-thumb';
+      thumb.src = item.src;
+      thumb.alt = '';
+      row.appendChild(thumb);
+
+      const caption = document.createElement('input');
+      caption.type = 'text';
+      caption.className = 'input pe-gallery-caption';
+      caption.placeholder = 'Caption (optional)';
+      caption.value = item.caption;
+      caption.setAttribute('aria-label', 'Caption for image ' + (index + 1));
+      caption.maxLength = 200;
+      caption.addEventListener('input', () => { item.caption = caption.value; });
+      row.appendChild(caption);
+
+      const actions = document.createElement('div');
+      actions.className = 'pe-gallery-actions';
+
+      const up = document.createElement('button');
+      up.type = 'button';
+      up.className = 'btn btn-secondary btn-sm';
+      up.textContent = '\u2191';
+      up.title = 'Move up';
+      up.disabled = index === 0;
+      up.addEventListener('click', () => movePostGalleryItem(index, -1));
+      actions.appendChild(up);
+
+      const down = document.createElement('button');
+      down.type = 'button';
+      down.className = 'btn btn-secondary btn-sm';
+      down.textContent = '\u2193';
+      down.title = 'Move down';
+      down.disabled = index === postGalleryItems.length - 1;
+      down.addEventListener('click', () => movePostGalleryItem(index, 1));
+      actions.appendChild(down);
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn btn-secondary btn-sm';
+      remove.textContent = 'Remove';
+      remove.addEventListener('click', () => {
+        postGalleryItems.splice(index, 1);
+        renderPostGallery();
+      });
+      actions.appendChild(remove);
+
+      row.appendChild(actions);
+      host.appendChild(row);
+    });
+  }
+
+  var peGalleryFile = document.getElementById('pe-gallery-file');
+  if (peGalleryFile) {
+    peGalleryFile.addEventListener('change', async () => {
+      const files = Array.from(peGalleryFile.files || []);
+      if (!files.length) return;
+      const statusEl = document.getElementById('post-status');
+      const limit = (window.snfxPostGallery && window.snfxPostGallery.MAX_ITEMS) || 24;
+      // Uploads are rate-limited to 20 per 15 minutes (server.js uploadLimiter),
+      // so they go one at a time rather than in a burst, and the first refusal
+      // stops the run instead of spending the rest of the budget on failures.
+      for (const file of files) {
+        if (postGalleryItems.length >= limit) {
+          if (statusEl) {
+            statusEl.textContent = '\u2715 Gallery limit reached (' + limit + ' images)';
+            statusEl.className = 'status-msg error';
+          }
+          break;
+        }
+        try {
+          const uploadedUrl = await uploadFile(file);
+          if (!uploadedUrl) break;
+          postGalleryItems.push({ src: uploadedUrl, caption: '' });
+          renderPostGallery();
+        } catch (e) {
+          if (statusEl) {
+            statusEl.textContent = '\u2715 Inline image upload failed';
+            statusEl.className = 'status-msg error';
+          }
+          break;
+        }
+      }
+      peGalleryFile.value = '';
+    });
+  }
+
   document.getElementById('new-post-btn').addEventListener('click', () => {
     document.getElementById('pe-id').value = '';
     document.getElementById('pe-title').value = '';
     setPostImage('');
+    setPostGallery([]);
     document.getElementById('pe-linkedin').value = '';
     document.getElementById('pe-published').checked = false;
     document.getElementById('post-editor-title').textContent = 'New Post';
@@ -2274,6 +2407,7 @@
     document.getElementById('pe-id').value = post.id;
     document.getElementById('pe-title').value = post.title;
     setPostImage(post.image || '');
+    setPostGallery(post.gallery || []);
     document.getElementById('pe-linkedin').value = post.linkedInUrl || '';
     document.getElementById('pe-published').checked = post.published;
     document.getElementById('post-editor-title').textContent = 'Edit Post';
@@ -2315,6 +2449,10 @@
     const data = {
       title: document.getElementById('pe-title').value,
       image: document.getElementById('pe-image').value,
+      // Sent on every save, including the empty case: an empty array is how the
+      // author says "remove the gallery", and omitting the key would mean
+      // "leave it alone" and make removal impossible from this editor.
+      gallery: postGalleryItems.map(item => ({ src: item.src, caption: item.caption })),
       linkedInUrl: document.getElementById('pe-linkedin').value,
       content: getPostEditorText(),
       published: document.getElementById('pe-published').checked,
@@ -2362,6 +2500,11 @@
             body: JSON.stringify({
               content: socialText,
               platforms,
+              // The COVER only. The inline gallery is deliberately absent: a
+              // LinkedIn post carries one picture, and the whole point of the
+              // gallery being site-only is that this payload is unchanged by
+              // it. Adding data.gallery here would break the compatibility the
+              // feature was built to preserve.
               mediaUrls: data.image ? [data.image] : [],
               title: data.title,
               linkedInUrl: data.linkedInUrl,

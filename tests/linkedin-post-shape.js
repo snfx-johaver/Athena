@@ -312,7 +312,13 @@ ok(/image:\s*metadata\.image/.test(DAL_JS) || /metadata\.image/.test(DAL_JS),
       'renamed or reindented -- the assertions below would be vacuous');
     return hit ? hit[0] : '';
   }
-  const sandbox = { URL, Object, String };
+  // The sandbox carries the module validatePostImage now delegates to. The URL
+  // allow-list moved into lib/postGallery.js when the inline gallery arrived,
+  // so that a picture and a gallery entry cannot be judged by two rules that
+  // drift apart; validatePostImage() stayed as the name the routes call. Every
+  // assertion below is unchanged and still runs the real rule -- this line only
+  // supplies a dependency the lifted source now has.
+  const sandbox = { URL, Object, String, postGallery: require('../lib/postGallery') };
   vm.createContext(sandbox);
   vm.runInContext(liftFn('validatePostImage') + '\n' + liftFn('resolvePostImage') +
     '\nthis.resolve = resolvePostImage;', sandbox);
