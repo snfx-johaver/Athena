@@ -168,34 +168,82 @@ docker compose config | grep -A3 'user:\|security_opt:'
 
 ## 6. Reverse proxy requirements
 
-**This is currently unmet in production and needs an nginx change.**
+**Status: verified met in production on 2026-09-02.** The section previously
+said the opposite. It was wrong, and the way it was wrong is worth keeping.
 
-The app sets `trust proxy = 1`, which tells Express that exactly one proxy sits
-in front of it and that `X-Forwarded-For` may be believed. The header *is* sent
-— but its value is already the LAN gateway, so the real client address was lost
-further upstream (a NAT hop, or a proxy that overwrites rather than appends).
-Confirmed by querying the audit log:
+The app sets `trust proxy = 1`, so Express walks one hop in from the right of
+`X-Forwarded-For`. The chain in production is:
 
-```sql
-select ip, count(*) from logs where created_at > now() - interval '2 hours'
-group by ip order by 2 desc;
---  192.168.1.1 | 19     <- the gateway, not the caller
---  ::1         |  1     <- the container's own health check
+```
+internet -> UniFi gateway 192.168.1.1 -> Synology DSM 192.168.1.2:443 (nginx)
+         -> UNRAID 192.168.1.5:9900 -> container:3000
 ```
 
-Two consequences, neither of which the application can fix on its own:
+Proof it works, from a phone on mobile data with Wi-Fi off, deliberately failing
+a login as `snat-test`:
 
-1. **Rate limiting is global, not per-client.** Every remote caller keys onto
-   `192.168.1.1`, so they share one bucket. One abusive client can exhaust the
-   login limiter for everybody — a denial-of-service lever — and, in the other
-   direction, an attacker's own attempts are diluted among legitimate traffic.
-2. **Audit rows cannot attribute anything.** Every failed login, ingest and
-   admin action is recorded against the gateway, so the log cannot answer
-   "where did this come from".
+```sql
+select ip, message, metadata from logs where message = 'Login failed'
+order by created_at desc limit 1;
+--  77.63.21.94 | Login failed | {"ip":"77.63.21.94","username":"snat-test"}
 
-The server logs a one-shot warning when the address it resolves to is private,
-which is the symptom of exactly this. Fix it at whichever hop first terminates
-the public connection:
+select ip, username, action from audit_log order by timestamp desc limit 1;
+--  77.63.21.94 | snat-test | login_failed
+```
+
+`77.63.21.94` is a public carrier address and is not the site's own WAN address,
+so the source survived every hop. Rate limiting **is** per-client and audit rows
+**do** attribute.
+
+### The trap, which cost two days
+
+Most rows in `logs.ip` are still `192.168.1.1`, and that is correct. A LAN client
+reaching the site by its **public hostname** is hairpinned by the router (NAT
+reflection), which must rewrite the source to the gateway or the reply could not
+be routed back. On this deployment nearly all traffic is exactly that: the Frost
+ingest automation and LAN browsers, all using the public hostname.
+
+So a query like the one this section used to recommend —
+
+```sql
+select ip, count(*) from logs group by ip order by 2 desc;
+--  192.168.1.1 | 154   <- looks broken, is not
+```
+
+— proves nothing. A healthy hairpin and a router that has destroyed the client
+address produce byte-identical rows. **You cannot tell them apart from inside the
+network, and you cannot tell them apart from any single request.**
+
+The original diagnosis was made with a fetch tool that was assumed to be
+external. It was not: its egress address was the site's own WAN IP, so every
+"external" test was itself hairpinned. **Verify the egress address of whatever
+you are testing with before believing it is outside.**
+
+### How to verify, correctly
+
+1. Phone, **Wi-Fi off**, mobile data only.
+2. Open the admin page and fail a login with a recognisable username.
+3. Read the row back from `logs` and `audit_log` as above.
+
+A public address means the chain is intact. `192.168.1.1` means it is not.
+Nothing short of a genuinely off-network client answers the question.
+
+### What the server reports
+
+`lib/proxyIdentity.js` runs a health probe. It does **not** warn on a private
+resolution, because that is not evidence. It warns only after sustained traffic
+over a meaningful uptime in which *nothing has ever* arrived through the
+forwarded chain bearing a public address — a state a broken chain can never
+leave and a healthy one leaves as soon as one real visitor appears. One public
+arrival latches it quiet for the life of the process.
+
+A genuinely LAN-only deployment will trip it eventually; the message says so.
+Set `PROXY_IDENTITY_CHECK=off` to silence it. Covered by
+`tests/proxy-identity-probe.js`, whose anti-vacuous control asserts the probe can
+still speak — most of its assertions are about silence, and a probe that never
+warned would satisfy them all.
+
+### Reference proxy configuration
 
 ```nginx
 location / {
@@ -214,12 +262,12 @@ location / {
 
 `$proxy_add_x_forwarded_for` *appends* to any inbound value rather than
 replacing it, which is the part that matters. If a router or tunnel in front of
-nginx is source-NATing the connection, no nginx setting can recover the address
-— the fix has to happen there.
+nginx were source-NATing the connection, no nginx setting could recover the
+address — the fix would have to happen there. That is not the case here.
 
-Once real client addresses arrive, raise `trust proxy` to match the number of
-hops that append to the header, or the rightmost-but-one entry will be a proxy
-again. Re-run the audit and confirm new `logs.ip` values are public addresses.
+If another appending hop is ever added in front, raise `trust proxy` to match the
+number of hops that append, or the rightmost-but-one entry will be a proxy again.
+Re-run the mobile-data check afterwards.
 
 Until `X-Forwarded-Proto` is confirmed to arrive, do **not** switch the session
 cookie to `secure: 'auto'` — `req.secure` would evaluate false on HTTPS and

@@ -9,11 +9,10 @@
 // Run: node tests/trusted-ip.js
 
 function makeResolver(trust) {
-  const isPrivateAddr = (addr) => {
-    const a = String(addr).replace(/^::ffff:/, '');
-    return /^(10\.|127\.|192\.168\.|169\.254\.|::1$|f[cd][0-9a-f]{2}:)/i.test(a)
-      || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(a);
-  };
+  // The real classifier, not a copy of it. A lifted duplicate would keep
+  // passing after the shipped one drifted, which is the failure mode this
+  // repo has hit before.
+  const { isPrivateAddr } = require('../lib/proxyIdentity');
   return function resolve(socketAddr, xff) {
     const wrap = (ip) => ({ ip, private: isPrivateAddr(ip) });
     const hops = Number.isInteger(trust) ? trust : (trust === true ? Infinity : 0);
@@ -58,11 +57,17 @@ eq(makeResolver(0)('10.0.0.1', '1.2.3.4').ip, '10.0.0.1',
 eq(makeResolver(2)('10.0.0.1', '203.0.113.9, 10.1.1.5').ip, '203.0.113.9',
   'two trusted hops reaches the real client behind two proxies');
 
-// The production symptom: the header arrives but is already a private address.
+// A resolved private address. NOTE: `private: true` here means only "this
+// address is in a private range" -- it is NOT on its own a diagnosis. The same
+// value is produced by a healthy hairpinned LAN client and by a router that has
+// destroyed the real client address. Deciding between them is the job of
+// lib/proxyIdentity.js, and tests/proxy-identity-probe.js covers it. An earlier
+// version of this comment claimed a private resolution WAS "the production
+// symptom"; that claim was wrong and cost two days.
 eq(one('172.18.0.1', '192.168.1.1').private, true,
-  'a resolved private address is flagged as degraded identification');
+  'a resolved private address is classified as private');
 eq(one('172.18.0.1', '203.0.113.9').private, false,
-  'a resolved public address is not flagged');
+  'a resolved public address is not classified as private');
 eq(one('172.18.0.1', '172.31.255.4').private, true,
   '172.16/12 range is recognised as private');
 eq(one('172.18.0.1', '172.32.0.1').private, false,
