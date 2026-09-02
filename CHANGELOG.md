@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.22.3](https://github.com/snfx-johaver/snfx-online/compare/v4.22.2...v4.22.3) (2026-09-02)
+
+
+### Fixed
+
+* **social:** widen the LinkedIn expiry warning to 21 days ([#61](https://github.com/snfx-johaver/snfx-online/issues/61)) ([e6a5e0e](https://github.com/snfx-johaver/snfx-online/commit/e6a5e0e3ce7bbb34c946bc2e78812456e47675ed))
+
 ## [4.22.2](https://github.com/snfx-johaver/snfx-online/compare/v4.22.1...v4.22.2) (2026-09-02)
 
 ## [4.22.1](https://github.com/snfx-johaver/snfx-online/compare/v4.22.0...v4.22.1) (2026-09-02)
