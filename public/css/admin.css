@@ -1816,6 +1816,60 @@ input:checked + .toggle-slider--auth {
   border: 1px solid var(--border);
 }
 
+/* Inline image gallery editor. One row per image: thumbnail, caption, actions. */
+.pe-gallery {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pe-gallery.hidden { display: none !important; }
+
+.pe-gallery-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.pe-gallery-thumb {
+  width: 96px;
+  height: 64px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.pe-gallery-caption {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pe-gallery-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.pe-gallery-actions .btn[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .pe-gallery-item {
+    flex-wrap: wrap;
+  }
+  .pe-gallery-caption {
+    flex-basis: 100%;
+  }
+}
+
 [data-theme="light"] .linkedin-formatter,
 [data-theme="light"] .linkedin-formatter-preview {
   background: rgba(255,255,255,0.88);

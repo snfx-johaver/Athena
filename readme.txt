@@ -753,6 +753,7 @@ snfx-online/
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
+    postGallery.js            Re-export of public/utils/postGallery.js for the server
 
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
@@ -794,6 +795,7 @@ snfx-online/
       linkedinFormatter.js    LinkedIn post formatting (shared with lib/)
       socialIcons.js          Contact icon SVGs, choices & derivation (shared with lib/)
       linkUrl.js              Link-scheme allow-list for stored & rendered hrefs
+      postGallery.js          Post image allow-list & inline gallery normalisation
 
   scripts/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
@@ -840,6 +842,8 @@ snfx-online/
     linkedin-embed-url.js     Only real LinkedIn ids become embed iframes
     linkedin-url-shared.js    One LinkedIn URL rule; URN->URL->embed round trip
     blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
+    blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
+    uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

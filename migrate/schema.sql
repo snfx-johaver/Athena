@@ -17,8 +17,9 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- boots and social/db.js creates blog_posts from ITS definition, which at the
 -- time had no linkedin_url, author_id or metadata column -- so a fresh
 -- deployment ended up with a blog_posts permanently missing the columns added
--- below. metadata is where the post position and cover image live, so both
--- features were dead on a new install while working fine on an existing one.
+-- below. metadata is where the post position, the cover image and the reader's
+-- inline image gallery live, so all three features were dead on a new install
+-- while working fine on an existing one.
 -- (social/db.js now carries those three columns too; see the next paragraph.)
 --
 -- These definitions are copied from social/db.js so the two cannot disagree.

@@ -1742,6 +1742,70 @@
   }
 
   // ---- BLOG READER ----
+  /*
+   * The reader's inline image gallery.
+   *
+   * SECURITY: built entirely with createElement/textContent. NOT innerHTML.
+   *
+   * Everything else in this file that renders post data into markup runs it
+   * through escapeHtml() first, and that is correct for those sinks -- but the
+   * cheapest way to keep a NEW sink safe is to give it no HTML parser to abuse
+   * at all. A caption set with .textContent cannot become an element no matter
+   * what it contains, so there is nothing here for an escaping bug to leak
+   * through later.
+   *
+   * The `src` is re-validated against the same allow-list the server applied on
+   * write, for the reason spelled out above safeLinkUrl()'s use in
+   * renderSections(): sanitising on write does nothing about a row that is
+   * already in the database, and the whole premise of a stored-XSS defence is
+   * that the dangerous value may already be stored. Defence in depth, and it
+   * costs one function call per image.
+   */
+  function buildReaderGallery(post) {
+    const items = (post && Array.isArray(post.gallery)) ? post.gallery : [];
+    if (!items.length) return null;
+
+    // Absent module means unvalidated URLs, and an unvalidated URL is exactly
+    // the thing this guard exists to stop. Render nothing rather than render
+    // unchecked -- the post's text and cover are unaffected either way.
+    const gallery = window.snfxPostGallery;
+    if (!gallery || typeof gallery.normalizePostImageUrl !== 'function') return null;
+
+    const section = document.createElement('div');
+    section.className = 'blog-reader-gallery';
+
+    let rendered = 0;
+    items.forEach(item => {
+      const src = gallery.normalizePostImageUrl(item && item.src);
+      if (!src) return;
+
+      const figure = document.createElement('figure');
+      figure.className = 'blog-reader-gallery-figure';
+
+      const img = document.createElement('img');
+      img.src = src;
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      // The caption is the accessible description when there is one. An image
+      // with no caption gets alt="" so a screen reader skips it as decoration
+      // rather than announcing a filename.
+      const caption = (item && typeof item.caption === 'string') ? item.caption : '';
+      img.alt = caption;
+      figure.appendChild(img);
+
+      if (caption) {
+        const figcaption = document.createElement('figcaption');
+        figcaption.textContent = caption;
+        figure.appendChild(figcaption);
+      }
+
+      section.appendChild(figure);
+      rendered++;
+    });
+
+    return rendered ? section : null;
+  }
+
   function initBlogReader(posts) {
     const overlay = document.getElementById('blogReaderOverlay');
     const backdrop = document.getElementById('blogReaderBackdrop');
@@ -1790,6 +1854,16 @@
       readerBody.classList.add('blog-post-content');
       readerBody.textContent = post.content || post.excerpt || '';
 
+      // Inline gallery. Site-only: `content` above is still the plain LinkedIn
+      // text and is untouched by this.
+      //
+      // Removed and rebuilt on every open for the same reason the LinkedIn
+      // block below is: the reader reuses one panel for every post, so a
+      // fragment left behind would belong to whichever post was open last.
+      const existingGallery = panel.querySelector('.blog-reader-gallery');
+      if (existingGallery) existingGallery.remove();
+      const gallerySection = buildReaderGallery(post);
+
       // LinkedIn embed section
       const existingLi = panel.querySelector('.blog-reader-linkedin');
       if (existingLi) existingLi.remove();
@@ -1811,6 +1885,14 @@
           '</a>';
         readerBody.after(liSection);
       }
+
+      // The gallery is inserted LAST, deliberately. Both it and the block above
+      // use readerBody.after(), which places a node IMMEDIATELY after the body,
+      // so whichever runs last ends up nearest the text. A post's own
+      // illustrations belong between its text and the LinkedIn block, and doing
+      // it in this order leaves that block byte-for-byte the code it was before
+      // the gallery existed -- which is the point of the whole feature.
+      if (gallerySection) readerBody.after(gallerySection);
 
       // Update nav buttons
       [prevBtn, topPrevBtn].forEach(btn => btn && btn.classList.toggle('disabled', index <= 0));

@@ -23,6 +23,7 @@ const { Pool } = require('pg');
 const bcrypt = require('bcrypt');
 const formatter = require('../lib/linkedinFormatter');
 const postOrder = require('../lib/postOrder');
+const postGallery = require('../lib/postGallery');
 
 let pool = null;
 let pgAvailable = false;
@@ -190,6 +191,11 @@ function mapPostRow(row) {
     excerpt: formatter.normalizeForLinkedIn(row.excerpt || '') || formatter.deriveExcerpt(content),
     content: content,
     image: metadata.image || '',
+    // Site-only inline images. Read through the shared validator rather than
+    // handed out raw: metadata is a jsonb document that predates every rule in
+    // postGallery.js, so an entry stored before a rule tightened must not reach
+    // an <img src> just because it is already on disk.
+    gallery: postGallery.readGallery(metadata.gallery),
     linkedInUrl: row.linkedin_url || '',
     date: row.published_at ? row.published_at.toISOString().split('T')[0] : row.created_at.toISOString().split('T')[0],
     published: row.published,
@@ -201,11 +207,26 @@ function mapPostRow(row) {
 }
 
 // The picture lives in the existing `metadata` JSONB column rather than a new
-// column so no schema migration is needed on the deployed database.
+// column so no schema migration is needed on the deployed database. The inline
+// gallery lives there for the same reason and under the same discipline.
+//
+// PATCH BY KEY. Both writers below merge this fragment into the stored
+// document (`metadata || $7::jsonb`), so a key that is absent HERE is a key the
+// write leaves alone. That is the entire mechanism protecting a caller that
+// knows nothing about a field from destroying it -- adding a key
+// unconditionally would silently convert "I did not mention it" into "delete
+// it". Every key must therefore be guarded by hasOwnProperty, and a fragment
+// with no keys at all must be null rather than '{}' so the COALESCE in the SQL
+// has something to fall through on.
 function postMetadataPatch(post) {
-  return Object.prototype.hasOwnProperty.call(post, 'image')
-    ? JSON.stringify({ image: String(post.image || '') })
-    : null;
+  const patch = {};
+  if (Object.prototype.hasOwnProperty.call(post, 'image')) {
+    patch.image = String(post.image || '');
+  }
+  if (Object.prototype.hasOwnProperty.call(post, 'gallery')) {
+    patch.gallery = postGallery.readGallery(post.gallery);
+  }
+  return Object.keys(patch).length ? JSON.stringify(patch) : null;
 }
 
 const posts = {

@@ -3730,6 +3730,48 @@ body.cursor-hover .cursor-ring {
   margin: 24px 0;
 }
 
+/* Inline image gallery in the blog reader.
+   Site-only decoration: the post text above is unchanged plain text, and a post
+   without a gallery renders no element at all, so none of this applies to it. */
+.blog-reader-gallery {
+  position: relative;
+  z-index: 2;
+  margin-top: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.blog-reader-gallery-figure {
+  margin: 0;
+}
+
+.blog-reader-gallery-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  /* Screenshots are the reason this exists, and cropping a screenshot loses the
+     detail it was posted for -- so the image is never cover-fitted the way the
+     cover picture above is. */
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.blog-reader-gallery-figure figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  opacity: 0.62;
+  text-align: center;
+}
+
+[data-theme="light"] .blog-reader-gallery-figure img {
+  background: rgba(0, 0, 0, 0.03);
+}
+
 /* Navigation between posts */
 .blog-reader-nav {
   display: flex;
@@ -3924,6 +3966,13 @@ body.blog-reader-open .blog-card {
     max-height: 220px;
     border-radius: 12px;
     margin-bottom: 18px;
+  }
+  .blog-reader-gallery {
+    margin-top: 24px;
+    gap: 20px;
+  }
+  .blog-reader-gallery-figure figcaption {
+    font-size: 12px;
   }
   .blog-reader-nav-btn {
     padding: 12px 16px;
