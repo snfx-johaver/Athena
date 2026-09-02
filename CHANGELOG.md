@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.22.0](https://github.com/snfx-johaver/snfx-online/compare/v4.21.6...v4.22.0) (2026-09-02)
+
+
+### Added
+
+* **admin:** per-section save, systems in content editor, social icon picker ([#58](https://github.com/snfx-johaver/snfx-online/issues/58)) ([dbc9010](https://github.com/snfx-johaver/snfx-online/commit/dbc901036fc6a84fbe0bed6acb3c1393da1ea14a))
+
 ## [4.21.6](https://github.com/snfx-johaver/snfx-online/compare/v4.21.5...v4.21.6) (2026-09-01)
 
 ## [4.21.5](https://github.com/snfx-johaver/snfx-online/compare/v4.21.4...v4.21.5) (2026-09-01)
