@@ -3520,11 +3520,19 @@
   })();
 
   // ---- HELPERS ----
+  /*
+   * SECURITY: escapes quotes as well, because every call site below builds a
+   * double-quoted attribute (`value="..."`, `data-page-id="..."`, `src="..."`).
+   * The text-node serialiser behind textContent -> innerHTML escapes `&`, `<`
+   * and `>` but not `"`, so without this a stored value containing a quote
+   * closes the attribute and injects its own -- the admin panel renders
+   * author-supplied gallery sources, link URLs and page ids this way.
+   */
   function escapeHtml(str) {
     if (!str) return '';
     const div = document.createElement('div');
     div.textContent = str;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   // ---- ADMIN THEME TOGGLE ----
