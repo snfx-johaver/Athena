@@ -27,6 +27,7 @@ const contentSections = require('./lib/contentSections');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
+const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
 const {
   resolveFrostEnabled,
   shouldProbeXtts,
@@ -603,29 +604,24 @@ function ensureSessionState(req) {
   }
 }
 
+// --- SECURITY: Proxy identity health. A resolved private address is NOT on its
+// own evidence of a broken chain — it is also exactly what correct hairpin /
+// NAT-reflection traffic looks like when a LAN client reaches the site by its
+// public hostname. The two are indistinguishable per request, so the probe
+// accumulates instead: it warns only after sustained traffic in which nothing
+// has ever arrived through the forwarded chain bearing a public address, and it
+// latches quiet the moment one does. See lib/proxyIdentity.js for the full
+// reasoning, including the two-day misdiagnosis that motivated it. ---
+const proxyIdentityProbe = createProxyIdentityProbe({
+  enabled: String(process.env.PROXY_IDENTITY_CHECK || '').toLowerCase() !== 'off',
+});
+
 // --- SECURITY: WebSocket upgrades arrive as raw http.IncomingMessage objects,
 // so req.ip does not exist and there is no trust-proxy handling applied. Taking
 // the first X-Forwarded-For entry is wrong: a client controls that value and can
 // mint a fresh identity per request, defeating any per-IP limit keyed on it.
 // Express with `trust proxy: N` walks N hops in from the right of
 // [socket, ...reversed XFF]; mirror that so both paths agree on identity. ---
-let warnedProxyIdentity = false;
-function warnProxyIdentity(reason, detail) {
-  if (warnedProxyIdentity) return;
-  warnedProxyIdentity = true;
-  console.warn(
-    `\u26a0\ufe0f  Client identification is degraded: ${reason} (${detail}). ` +
-    'Rate limits share one bucket across all remote callers and audit rows ' +
-    'cannot attribute an action to a caller. See SECURITY.md "Reverse proxy requirements".'
-  );
-}
-
-function isPrivateAddr(addr) {
-  const a = String(addr).replace(/^::ffff:/, '');
-  return /^(10\.|127\.|192\.168\.|169\.254\.|::1$|f[cd][0-9a-f]{2}:)/i.test(a)
-    || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(a);
-}
-
 function getTrustedClientIp(req) {
   const trust = app.get('trust proxy');
   const hops = Number.isInteger(trust) ? trust : (trust === true ? Infinity : 0);
@@ -636,7 +632,9 @@ function getTrustedClientIp(req) {
     .split(',').map(s => s.trim()).filter(Boolean);
   if (!forwarded.length) {
     if (!isPrivateAddr(socketAddr)) {
-      warnProxyIdentity(`trust proxy is ${JSON.stringify(trust)} but no X-Forwarded-For arrived`, socketAddr);
+      proxyIdentityProbe.noteDirectPublicPeer(
+        `trust proxy is ${JSON.stringify(trust)} but no X-Forwarded-For arrived from ${socketAddr}`
+      );
     }
     return socketAddr;
   }
@@ -647,25 +645,23 @@ function getTrustedClientIp(req) {
   const resolved = addrs[idx] || socketAddr;
 
   // --- SECURITY: X-Forwarded-For arriving does not mean it is useful. If the
-  // address we settle on is itself private, the real client was already lost
-  // somewhere further out (a NAT gateway, or a proxy that overwrites rather
-  // than appends) and every remote caller collapses onto one identity. That is
-  // the state this deployment is in: the header contains the LAN gateway.
-  // Loopback is excluded because that is the container's own health check. ---
-  if (isPrivateAddr(resolved) && !/^(::1|127\.)/.test(String(resolved).replace(/^::ffff:/, ''))) {
-    warnProxyIdentity(
-      `X-Forwarded-For resolves to a private address after ${hops} hop(s)`,
-      `xff="${forwarded.join(', ')}" resolved=${resolved}`
-    );
-  }
+  // address we settle on is itself private, EITHER the real client was lost
+  // further out (a NAT gateway, or a proxy that overwrites rather than appends)
+  // OR this is an ordinary hairpinned LAN client, which is correct and
+  // expected. Nothing in this request can tell those apart, so the judgement is
+  // deferred to the probe, which decides longitudinally. Loopback is ignored
+  // there because it is the container's own health check. ---
+  proxyIdentityProbe.note(resolved, `xff="${forwarded.join(', ')}" resolved=${resolved}`);
   return resolved;
 }
 
-// --- SECURITY: One-shot proxy sanity check. getTrustedClientIp only runs on
-// websocket upgrades, which are rare, so the warning would almost never
-// surface. Run the same probe on ordinary traffic instead. ---
+// --- SECURITY: Proxy sanity probe. getTrustedClientIp only runs on websocket
+// upgrades, which are rare, so the check would almost never surface. Run the
+// same probe on ordinary traffic instead. Once the probe has settled — a public
+// client arrived, or it has already warned, or it is switched off — it can
+// never say anything further, so stop calling it and pay nothing per request. ---
 app.use((req, res, next) => {
-  if (!warnedProxyIdentity) getTrustedClientIp(req);
+  if (!proxyIdentityProbe.settled()) getTrustedClientIp(req);
   next();
 });
 

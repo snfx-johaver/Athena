@@ -461,7 +461,11 @@ RATE LIMITING
 - Stale cleanup:    Rate limit entries garbage-collected every 5 minutes
 - Client identity:  Derived through the trust-proxy chain, never from the raw
                     first X-Forwarded-For entry (which a caller controls and
-                    could use to mint a fresh identity per request)
+                    could use to mint a fresh identity per request). Verified
+                    intact end-to-end from an off-network client 2026-09-02;
+                    LAN traffic still resolves to the gateway because it is
+                    hairpinned, which is correct. A health probe warns only if
+                    no public client is ever seen (PROXY_IDENTITY_CHECK=off).
 
 WEBSOCKET AUTHENTICATION
 -------------------------
@@ -732,6 +736,7 @@ snfx-online/
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     postOrder.js              Blog post read order & move-one-step arithmetic
+    proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
     featureDefaults.js        Public feature defaults: one source for read & write
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
@@ -807,6 +812,7 @@ snfx-online/
     frost-synopsis.js         Synopsis generation
     tts-provider-health.js    XTTS liveness probe, Kokoro fallback, FROST_ENABLED
     trusted-ip.js             Proxy / trusted-IP handling
+    proxy-identity-probe.js   Hairpin vs broken forwarding; the health warning
     client-js-parse.js        Browser JS under public/ actually parses
     static-asset-versioning.js  Changed assets bump their ?v= cache key
                               (committed diff AND uncommitted working tree)
