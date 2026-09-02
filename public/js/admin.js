@@ -53,7 +53,6 @@
     loadContent();
     loadPosts();
     loadSettings();
-    loadInfraPanel();
     loadIntegrations();
     loadUsers();
   }
@@ -808,9 +807,20 @@
   // today's behaviour: no hint, rather than a hint that says nothing.
   let sectionTitleFallbacks = {};
 
+  // Section id -> the version token that section had when this page loaded.
+  //
+  // A per-section save sends its token back, and the server refuses the write
+  // if the stored section has moved on since (409). Without it, "Save this
+  // section" in a tab left open since this morning would quietly overwrite an
+  // edit made from another tab an hour ago -- which is the whole reason the
+  // per-section route exists, so a client that does not send one is refused
+  // outright rather than silently skipping the check.
+  let sectionVersions = {};
+
   async function loadContent() {
     const content = await (await fetch('/api/content')).json();
     sectionTitleFallbacks = content.titleFallbacks || {};
+    sectionVersions = content.sectionVersions || {};
     const hero = content.hero || {};
     const sections = content.sections || [
       { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about', title: '', body: '' },
@@ -897,6 +907,7 @@
         template: s.template || 'text',
         ...(s.email !== undefined ? { email: s.email } : {}),
         ...(s.socials ? { socials: s.socials } : {}),
+        ...(s.links ? { links: s.links } : {}),
       };
     });
 
@@ -1562,9 +1573,13 @@
     const isSplit = template === 'split';
     const isShop = template === 'shop';
     const isContact = template === 'contact';
+    // Keyed by id, not template: infra stores template:"builtin", which it
+    // shares with blog, social and tubeqr.
+    const isInfra = id === 'infra';
     const fields = sectionFields(id, template);
     const timelineContainerId = 'ce-timeline-items-' + id;
     const galleryContainerId = 'ce-gallery-items-' + id;
+    const infraContainerId = 'ce-infra-links-' + id;
 
     let bodyHTML = '';
     if (isTimeline) {
@@ -1610,6 +1625,15 @@
         <div id="ce-contact-socials-${id}"></div>
         <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="addContactSocial('${id}')">+ Add Social Link</button>
       </div>`;
+    } else if (isInfra) {
+      // The Systems links, edited where the rest of the section is edited.
+      // They used to have their own admin panel writing to settings.json.
+      bodyHTML = `
+      <div class="form-group">
+        <label>System Links <small>(drag ⠿ to reorder, ✕ to remove — the icon is free-text emoji)</small></label>
+        <div id="${infraContainerId}"></div>
+        <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="addInfraRow('${infraContainerId}')">+ Add System</button>
+      </div>`;
     } else if (fields.body) {
       bodyHTML = `
       <div class="form-group">
@@ -1641,6 +1665,10 @@
         ${titleFallbackHint(id)}
       </div>` : ''}
       ${bodyHTML}
+      <div class="section-save-row">
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveContentSection('${escapeHtml(id)}', this)">💾 Save Section</button>
+        <small class="section-save-hint">Saves only this section. Other sections are left exactly as they are on disk.</small>
+      </div>
     `;
     container.appendChild(block);
 
@@ -1700,6 +1728,9 @@
       const socials = data.socials || [];
       renderContactSocials(id, socials);
       customEditors[id] = { title: titleEditor, body: null, templateType: 'contact' };
+    } else if (isInfra) {
+      renderInfraEditor(infraContainerId, data.links || []);
+      customEditors[id] = { title: titleEditor, body: null, infraLinks: infraContainerId };
     } else {
       customEditors[id] = { title: titleEditor, body: bodyEditor };
     }
@@ -1731,28 +1762,45 @@
   }
 
   // Contact template socials editor
-  function renderContactSocials(pageId, socials) {
-    const container = document.getElementById('ce-contact-socials-' + pageId);
-    if (!container) return;
-    container.innerHTML = socials.map((s, i) => `
+  //
+  // The icon is a DROPDOWN of the shared set, not a free-text box, because the
+  // value selects SVG markup that gets injected into the public page -- it has
+  // to be a key someone already vetted, not a string the author invented.
+  //
+  // The Systems editor's icon field, by contrast, is deliberately free text:
+  // an infra icon is an emoji that gets escaped like any other content. The two
+  // being different is the point and is not an inconsistency to tidy away.
+  function socialIconOptions(selected) {
+    const choices = window.snfxSocialIcons.ICON_CHOICES;
+    const current = choices.indexOf(selected) !== -1 ? selected : window.snfxSocialIcons.AUTO;
+    return choices.map(choice => {
+      const label = choice === window.snfxSocialIcons.AUTO ? 'Auto (from name)' : choice;
+      return `<option value="${escapeHtml(choice)}"${choice === current ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    }).join('');
+  }
+
+  function socialRowHTML(pageId, social) {
+    const s = social || {};
+    return `
       <div class="social-row" data-contact-page="${escapeHtml(pageId)}">
         <input type="text" value="${escapeHtml(s.name || '')}" placeholder="Name" data-field="name" />
         <input type="text" value="${escapeHtml(s.url || '')}" placeholder="URL" data-field="url" />
+        <select class="input social-icon-select" data-field="icon" title="Icon">${socialIconOptions(s.icon)}</select>
         <button class="btn btn-danger" onclick="this.parentElement.remove()">✕</button>
       </div>
-    `).join('');
+    `;
+  }
+
+  function renderContactSocials(pageId, socials) {
+    const container = document.getElementById('ce-contact-socials-' + pageId);
+    if (!container) return;
+    container.innerHTML = socials.map(s => socialRowHTML(pageId, s)).join('');
   }
 
   window.addContactSocial = function(pageId) {
     const container = document.getElementById('ce-contact-socials-' + pageId);
     if (!container) return;
-    container.insertAdjacentHTML('beforeend', `
-      <div class="social-row" data-contact-page="${escapeHtml(pageId)}">
-        <input type="text" value="" placeholder="Name" data-field="name" />
-        <input type="text" value="" placeholder="URL" data-field="url" />
-        <button class="btn btn-danger" onclick="this.parentElement.remove()">✕</button>
-      </div>
-    `);
+    container.insertAdjacentHTML('beforeend', socialRowHTML(pageId, {}));
   };
 
   function getContactData(pageId) {
@@ -1762,78 +1810,170 @@
     rows.forEach(row => {
       const name = row.querySelector('[data-field="name"]').value.trim();
       const url = row.querySelector('[data-field="url"]').value.trim();
-      if (name || url) socials.push({ name, url });
+      const iconEl = row.querySelector('[data-field="icon"]');
+      // Rows rendered before this field existed have no select; 'auto' is what
+      // they have always meant, so that is what they keep meaning.
+      const icon = iconEl ? iconEl.value : window.snfxSocialIcons.AUTO;
+      if (name || url) socials.push({ name, url, icon });
     });
     return { email: email ? email.value : '', socials };
   }
+
+  // Build the payload for ONE section, from the page manager row and whatever
+  // editors that section has on screen.
+  //
+  // Lifted out of the "Save All Content" handler so the per-section Save button
+  // sends exactly the same shape. Two builders would have meant a field that
+  // survives one button and not the other -- and since the whole-document save
+  // is a replace, "does not survive" means "erased".
+  function buildSectionPayload(page, i) {
+    const section = {
+      id: page.id,
+      label: page.label,
+      visible: page.visible,
+      authOnly: page.authOnly || false,
+      sortOrder: i,
+      template: page.template || (builtinPages.has(page.id) ? 'builtin' : 'text'),
+      title: '',
+      body: '',
+    };
+
+    if (page.id === 'about') {
+      section.body = aboutEditor.root.innerHTML;
+    } else if (builtinPages.has(page.id)) {
+      // blog, tubeqr — no editable content here
+    } else {
+      // Custom pages
+      const editors = customEditors[page.id];
+      if (editors) {
+        // Guarded exactly like `editors.body` below. Sections whose Title
+        // field is hidden (tubeqr, command, kometa) have no title editor, and
+        // reading `.root` off undefined throws inside this sections.map() --
+        // which does not lose one section, it aborts the whole map and takes
+        // "Save All Content" down for every section at once.
+        if (editors.title) section.title = editors.title.root.innerHTML;
+        if (editors.timeline) {
+          section.body = getTimelineBodyHTML(editors.timeline);
+        } else if (editors.gallery) {
+          section.body = getGalleryBodyHTML(editors.gallery);
+        } else if (editors.split) {
+          section.body = getSplitBodyHTML(page.id);
+        } else if (editors.templateType === 'contact') {
+          section.body = '';
+          const contactInfo = getContactData(page.id);
+          section.email = contactInfo.email;
+          section.socials = contactInfo.socials;
+        } else if (editors.body) {
+          section.body = editors.body.root.innerHTML;
+        }
+        // The Systems links, now that they live in this document rather than
+        // in settings.json. Read from the rows the infra editor renders inside
+        // this section's block.
+        if (editors.infraLinks) section.links = getInfraLinkRows(editors.infraLinks);
+      } else if (currentCustomPages[page.id]) {
+        section.title = currentCustomPages[page.id].title || '';
+        section.body = currentCustomPages[page.id].body || '';
+        if (currentCustomPages[page.id].email !== undefined) section.email = currentCustomPages[page.id].email;
+        if (currentCustomPages[page.id].socials) section.socials = currentCustomPages[page.id].socials;
+        if (currentCustomPages[page.id].links) section.links = currentCustomPages[page.id].links;
+      }
+    }
+
+    // Carry through every field the editor does not show. `title` and `body`
+    // default to '' above and this payload is a whole-document replace, so
+    // without this a hidden field is not merely left alone -- it is written
+    // back empty and the stored value is gone from disk.
+    const fields = sectionFields(page.id, section.template);
+    const stored = storedSections[page.id];
+    if (stored) {
+      if (!fields.title) section.title = stored.title || '';
+      if (!fields.body) section.body = stored.body || '';
+    }
+
+    return section;
+  }
+
+  // Save ONE section.
+  //
+  // Not a shortcut for the whole-document save with a smaller payload -- that
+  // would still be a whole-document write, and would push this tab's stale copy
+  // of every OTHER section over whatever is on disk. It targets a route that
+  // replaces exactly one entry.
+  //
+  // A 409 is reported verbatim and the button is left in an error state rather
+  // than retried: the point of the check is that somebody must look.
+  window.saveContentSection = async function(pageId, btn) {
+    const pages = getPageData();
+    const index = pages.findIndex(p => p.id === pageId);
+    if (index === -1) return;
+
+    const payload = buildSectionPayload(pages[index], index);
+    payload.baseVersion = sectionVersions[pageId] || '';
+
+    const original = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    let res;
+    let body = {};
+    try {
+      res = await fetch('/api/admin/content/section/' + encodeURIComponent(pageId), {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify(payload),
+      });
+      body = await res.json().catch(() => ({}));
+    } catch (err) {
+      if (btn) { btn.textContent = '✕ Network error'; btn.classList.add('is-conflict'); btn.disabled = false; }
+      return;
+    }
+
+    if (res.ok) {
+      // Keep the token current so a second save from this same tab is not
+      // rejected by the change this one just made.
+      if (body.version) sectionVersions[pageId] = body.version;
+      if (body.section) {
+        storedSections[pageId] = {
+          title: body.section.title || '',
+          body: body.section.body || '',
+        };
+      }
+      if (btn) {
+        btn.textContent = '✓ Saved';
+        btn.classList.add('btn-saved');
+        btn.classList.remove('is-conflict');
+        setTimeout(() => {
+          btn.textContent = original || '💾 Save Section';
+          btn.classList.remove('btn-saved');
+          btn.disabled = false;
+        }, 2500);
+      }
+      return;
+    }
+
+    // Loud, and it stays on screen: a conflict that faded after two seconds
+    // would be a conflict nobody read.
+    const message = res.status === 409
+      ? '⚠ Changed elsewhere — reload'
+      : `✕ ${(body && body.error) || 'Failed'}`;
+    if (btn) {
+      btn.textContent = message;
+      btn.classList.add('is-conflict');
+      btn.disabled = false;
+    }
+    if (res.status === 409) {
+      alert((body && body.error) ||
+        'This section changed since you loaded the page. Reload before saving.');
+    } else if (body && body.error) {
+      alert(body.error);
+    }
+  };
 
   document.getElementById('save-content-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('content-status');
 
     // Build sections array from page manager + editors
     const pages = getPageData();
-    const aboutSection = pages.find(p => p.id === 'about');
-    const sections = pages.map((page, i) => {
-      const section = {
-        id: page.id,
-        label: page.label,
-        visible: page.visible,
-        authOnly: page.authOnly || false,
-        sortOrder: i,
-        template: page.template || (builtinPages.has(page.id) ? 'builtin' : 'text'),
-        title: '',
-        body: '',
-      };
-
-      if (page.id === 'about') {
-        section.body = aboutEditor.root.innerHTML;
-      } else if (builtinPages.has(page.id)) {
-        // blog, tubeqr — no editable content here
-      } else {
-        // Custom pages
-        const editors = customEditors[page.id];
-        if (editors) {
-          // Guarded exactly like `editors.body` below. Sections whose Title
-          // field is hidden (tubeqr, command, kometa) have no title editor, and
-          // reading `.root` off undefined throws inside this sections.map() --
-          // which does not lose one section, it aborts the whole map and takes
-          // "Save All Content" down for every section at once.
-          if (editors.title) section.title = editors.title.root.innerHTML;
-          if (editors.timeline) {
-            section.body = getTimelineBodyHTML(editors.timeline);
-          } else if (editors.gallery) {
-            section.body = getGalleryBodyHTML(editors.gallery);
-          } else if (editors.split) {
-            section.body = getSplitBodyHTML(page.id);
-          } else if (editors.templateType === 'contact') {
-            section.body = '';
-            const contactInfo = getContactData(page.id);
-            section.email = contactInfo.email;
-            section.socials = contactInfo.socials;
-          } else if (editors.body) {
-            section.body = editors.body.root.innerHTML;
-          }
-        } else if (currentCustomPages[page.id]) {
-          section.title = currentCustomPages[page.id].title || '';
-          section.body = currentCustomPages[page.id].body || '';
-          if (currentCustomPages[page.id].email !== undefined) section.email = currentCustomPages[page.id].email;
-          if (currentCustomPages[page.id].socials) section.socials = currentCustomPages[page.id].socials;
-        }
-      }
-
-      // Carry through every field the editor does not show. `title` and `body`
-      // default to '' above and this payload is a whole-document replace, so
-      // without this a hidden field is not merely left alone -- it is written
-      // back empty and the stored value is gone from disk.
-      const fields = sectionFields(page.id, section.template);
-      const stored = storedSections[page.id];
-      if (stored) {
-        if (!fields.title) section.title = stored.title || '';
-        if (!fields.body) section.body = stored.body || '';
-      }
-
-      return section;
-    });
+    const sections = pages.map((page, i) => buildSectionPayload(page, i));
 
     const content = {
       hero: {
@@ -1855,6 +1995,12 @@
     });
 
     if (res.ok) {
+      // The whole document just moved, so every per-section token this page is
+      // holding is stale. Take the new ones from the response, or the next
+      // per-section Save from this same tab would be refused for a conflict
+      // this tab caused itself.
+      const body = await res.json().catch(() => ({}));
+      if (body && body.sectionVersions) sectionVersions = body.sectionVersions;
       statusEl.textContent = '✓ Saved';
       statusEl.className = 'status-msg success';
       saveBtn.textContent = '✓ Saved!';
@@ -2429,67 +2575,64 @@
     }
   }
 
-  // ---- INFRASTRUCTURE PANEL ----
+  // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----
+  //
+  // This used to be its own admin panel, saving to settings.infraLinks. The
+  // links are page content -- they are the cards the Systems section paints --
+  // so both the editor and the data moved into the content editor: the rows
+  // below now render inside the `infra` section's block and save with it.
+  //
+  // The drag-to-reorder, remove and add behaviour is unchanged; only the
+  // container is now per-section rather than the single page-wide #infra-editor.
   let infraDragSrcRow = null;
 
-  async function loadInfraPanel() {
-    const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
-    const links = settings.infraLinks || [];
-
-    // Live preview grid
-    const liveGrid = document.getElementById('infra-live-grid');
-    if (liveGrid) {
-      const configured = links.filter(l => l.name && l.url);
-      if (configured.length === 0) {
-        liveGrid.innerHTML = '<div class="dash-empty">No systems configured yet.</div>';
-      } else {
-        liveGrid.innerHTML = configured.map(link =>
-          `<a href="${escapeHtml(link.url)}" target="_blank" rel="noopener" class="infra-card">
-            <span class="infra-icon">${link.icon}</span>
-            <span class="infra-name">${escapeHtml(link.name)}</span>
-            <span class="infra-url">${escapeHtml(link.url)}</span>
-          </a>`
-        ).join('');
-      }
-    }
-
-    // Editor rows
-    renderInfraEditor(links);
-  }
-
-  function renderInfraEditor(links) {
-    const container = document.getElementById('infra-editor');
+  function renderInfraEditor(containerId, links) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
     container.innerHTML = links.map((link, i) => `
       <div class="infra-row" draggable="true" data-idx="${i}">
         <span class="infra-drag-handle" title="Drag to reorder">⠿</span>
-        <input type="text" value="${escapeHtml(link.icon)}" placeholder="🔗" data-field="icon" class="infra-input-icon" />
-        <input type="text" value="${escapeHtml(link.name)}" placeholder="Name" data-field="name" />
-        <input type="text" value="${escapeHtml(link.url)}" placeholder="https://..." data-field="url" />
+        <input type="text" value="${escapeHtml(link.icon || '')}" placeholder="🔗" data-field="icon" class="infra-input-icon" />
+        <input type="text" value="${escapeHtml(link.name || '')}" placeholder="Name" data-field="name" />
+        <input type="text" value="${escapeHtml(link.url || '')}" placeholder="https://..." data-field="url" />
         <button type="button" class="infra-remove-btn" title="Remove">✕</button>
       </div>
     `).join('');
 
-    // Drag & drop
-    container.querySelectorAll('.infra-row').forEach(row => {
-      row.addEventListener('dragstart', infraDragStart);
-      row.addEventListener('dragover', infraDragOver);
-      row.addEventListener('dragenter', infraDragEnter);
-      row.addEventListener('dragleave', infraDragLeave);
-      row.addEventListener('drop', infraDrop);
-      row.addEventListener('dragend', infraDragEnd);
-    });
+    container.querySelectorAll('.infra-row').forEach(row => wireInfraRow(row, containerId));
+  }
 
-    // Remove buttons
-    container.querySelectorAll('.infra-remove-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        btn.closest('.infra-row').remove();
-        reindexInfraRows();
-      });
+  function wireInfraRow(row, containerId) {
+    row.addEventListener('dragstart', infraDragStart);
+    row.addEventListener('dragover', infraDragOver);
+    row.addEventListener('dragenter', infraDragEnter);
+    row.addEventListener('dragleave', infraDragLeave);
+    row.addEventListener('drop', infraDrop);
+    row.addEventListener('dragend', infraDragEnd);
+    row.querySelector('.infra-remove-btn').addEventListener('click', () => {
+      row.remove();
+      reindexInfraRows(containerId);
     });
   }
 
-  function reindexInfraRows() {
-    document.querySelectorAll('#infra-editor .infra-row').forEach((row, i) => {
+  // The rows as a links array, in the order they are on screen.
+  function getInfraLinkRows(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return [];
+    const links = [];
+    container.querySelectorAll('.infra-row').forEach(row => {
+      const icon = row.querySelector('[data-field="icon"]').value;
+      const name = row.querySelector('[data-field="name"]').value;
+      const url = row.querySelector('[data-field="url"]').value;
+      if (name || url) links.push({ icon, name, url });
+    });
+    return links;
+  }
+
+  function reindexInfraRows(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.querySelectorAll('.infra-row').forEach((row, i) => {
       row.dataset.idx = i;
     });
   }
@@ -2512,7 +2655,12 @@
     const target = e.currentTarget;
     target.classList.remove('infra-row--over');
     if (infraDragSrcRow && infraDragSrcRow !== target) {
-      const container = document.getElementById('infra-editor');
+      const container = target.parentElement;
+      // A drag between two different sections' editors would reparent a row
+      // into a list it was never part of; there is only ever one infra section,
+      // but refusing costs a line and a silent cross-list move would not be
+      // obvious from the DOM afterwards.
+      if (infraDragSrcRow.parentElement !== container) return;
       const rows = [...container.querySelectorAll('.infra-row')];
       const srcIdx = rows.indexOf(infraDragSrcRow);
       const tgtIdx = rows.indexOf(target);
@@ -2521,7 +2669,7 @@
       } else {
         container.insertBefore(infraDragSrcRow, target);
       }
-      reindexInfraRows();
+      reindexInfraRows(container.id);
     }
   }
   function infraDragEnd() {
@@ -2531,13 +2679,13 @@
     infraDragSrcRow = null;
   }
 
-  function addInfraRow() {
-    const container = document.getElementById('infra-editor');
-    const idx = container.querySelectorAll('.infra-row').length;
+  window.addInfraRow = function(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
     const div = document.createElement('div');
     div.className = 'infra-row';
     div.draggable = true;
-    div.dataset.idx = idx;
+    div.dataset.idx = container.querySelectorAll('.infra-row').length;
     div.innerHTML = `
       <span class="infra-drag-handle" title="Drag to reorder">⠿</span>
       <input type="text" value="" placeholder="🔗" data-field="icon" class="infra-input-icon" />
@@ -2546,18 +2694,9 @@
       <button type="button" class="infra-remove-btn" title="Remove">✕</button>
     `;
     container.appendChild(div);
-    div.addEventListener('dragstart', infraDragStart);
-    div.addEventListener('dragover', infraDragOver);
-    div.addEventListener('dragenter', infraDragEnter);
-    div.addEventListener('dragleave', infraDragLeave);
-    div.addEventListener('drop', infraDrop);
-    div.addEventListener('dragend', infraDragEnd);
-    div.querySelector('.infra-remove-btn').addEventListener('click', () => {
-      div.remove();
-      reindexInfraRows();
-    });
+    wireInfraRow(div, containerId);
     div.querySelector('[data-field="name"]').focus();
-  }
+  };
 
   // Save 3D model + texture selection
   document.getElementById('save-models-btn').addEventListener('click', async () => {
@@ -2613,32 +2752,9 @@
     setTimeout(() => { statusEl.textContent = ''; }, 3000);
   });
 
-  document.getElementById('save-infra-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('infra-status');
-    const rows = document.querySelectorAll('#infra-editor .infra-row');
-    const infraLinks = [];
-    rows.forEach(row => {
-      const icon = row.querySelector('[data-field="icon"]').value;
-      const name = row.querySelector('[data-field="name"]').value;
-      const url = row.querySelector('[data-field="url"]').value;
-      if (name || url) {
-        infraLinks.push({ icon, name, url });
-      }
-    });
-    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify({ infraLinks }) });
-    if (res.ok) {
-      statusEl.textContent = '✓ Links saved';
-      statusEl.className = 'status-msg success';
-      loadInfraPanel();
-      loadDashboard();
-    } else {
-      statusEl.textContent = '✕ Failed';
-      statusEl.className = 'status-msg error';
-    }
-    setTimeout(() => { statusEl.textContent = ''; }, 3000);
-  });
-
-  document.getElementById('add-infra-btn').addEventListener('click', addInfraRow);
+  // The old `save-infra-btn` handler lived here and PUT settings.infraLinks.
+  // It is gone with the panel: the links are saved by the content editor now,
+  // through the infra section's own Save (or "Save All Content").
 
   // ---- INTEGRATIONS ----
   let cachedModels = null; // Keep models loaded across interactions

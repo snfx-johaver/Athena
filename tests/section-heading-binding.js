@@ -326,11 +326,36 @@ if (FIELDS_SRC) {
 // ---------------------------------------------------------------------------
 console.log('\n  saving does not delete hidden fields (admin.js)');
 
-const SAVE_MAP_SRC = (/^ {4}const sections = pages\.map\(\(page, i\) => \{[^]*?^ {4}\}\);$/m.exec(ADMIN_JS) || [null])[0];
+// The payload builder used to sit inline inside the "Save All Content" map.
+// It has been lifted into a named function so the per-section Save button can
+// send exactly the same shape -- two builders would mean a field that survives
+// one button and not the other, and since the whole-document save is a replace,
+// "does not survive" means "erased".
+//
+// So extract the function by brace-matching rather than by pinning the map's
+// literal text, and separately assert the map still delegates to it. If a later
+// change re-inlines a second copy into the map, the delegation assertion fails
+// even though the extracted function would still evaluate happily.
+function braceSliceFrom(src, needle) {
+  const start = src.indexOf(needle);
+  if (start === -1) return null;
+  let depth = 0;
+  for (let i = src.indexOf('{', start); i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') { depth--; if (depth === 0) return src.slice(start, i + 1); }
+  }
+  return null;
+}
+
+const SAVE_MAP_SRC = braceSliceFrom(ADMIN_JS, 'function buildSectionPayload(page, i) {');
 
 ok(typeof SAVE_MAP_SRC === 'string' && SAVE_MAP_SRC.includes('storedSections'),
   'the save handler\'s section builder was lifted out of admin.js',
   'assertions below would be vacuous');
+
+ok(/const sections = pages\.map\(\(page, i\) => buildSectionPayload\(page, i\)\);/.test(ADMIN_JS),
+  'the whole-document save still routes through that one builder',
+  'the map has grown its own inline copy again -- it can now drift from the per-section save');
 
 // A stand-in for a Quill instance.
 const quill = html => ({ root: { innerHTML: html } });
@@ -349,9 +374,13 @@ function buildSections(opts) {
     getGalleryBodyHTML: () => '<gallery>',
     getSplitBodyHTML: () => '<split>',
     getContactData: () => ({ email: 'a@b.c', socials: [] }),
+    getInfraLinkRows: () => [{ name: 'stub', url: 'https://stub', icon: '*' }],
   };
   vm.createContext(sandbox);
-  vm.runInContext(FIELDS_SRC + '\n' + SAVE_MAP_SRC + '\nthis.out = sections;', sandbox);
+  vm.runInContext(
+    FIELDS_SRC + '\n' + SAVE_MAP_SRC +
+    '\nthis.out = pages.map((page, i) => buildSectionPayload(page, i));',
+    sandbox);
   return sandbox.out;
 }
 

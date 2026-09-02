@@ -1,0 +1,436 @@
+'use strict';
+
+/**
+ * Per-section save: PUT /api/admin/content/section/:id
+ *
+ * WHY THE ROUTE EXISTS AT ALL
+ *
+ * PUT /api/admin/content replaces the WHOLE document. A per-section Save
+ * button wired to it would therefore re-send every other section as well --
+ * including whatever those sections looked like when the page was LOADED. Edit
+ * Contact in one tab, edit About in another, save About: Contact silently
+ * reverts. The user never sees an error, because from the server's point of
+ * view nothing went wrong. That is the lost-update this route removes.
+ *
+ * WHAT THIS FILE GUARDS, IN ORDER
+ *
+ *   2. one sanitiser, not two. The rules used to live inline inside the
+ *      whole-document PUT; a second route needed the same rules and the cheap
+ *      way to get them is to copy the literal. Two sanitisers are identical the
+ *      day they are written and quietly different a year later, so section 2
+ *      drives a fully-populated section through BOTH paths and demands the same
+ *      bytes out.
+ *   3. absent means UNCHANGED. The whole-document sanitiser reads a missing key
+ *      as empty, which is right for a full replacement and catastrophic for a
+ *      patch -- it would blank authOnly on every section whose editor block has
+ *      no Admin checkbox.
+ *   4. the version token. Deterministic over what is stored, or the first save
+ *      after a deploy 409s for no reason.
+ *   5-8. the route itself, executed. Not a replica of it: section 5 lifts the
+ *      real handler out of server.js and runs it, so a change to the shipped
+ *      code that this file does not anticipate shows up as a failure here
+ *      rather than passing against a stand-in that nobody deploys.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const contentSections = require('../lib/contentSections');
+
+let pass = 0, fail = 0;
+function ok(cond, name, detail) {
+  if (cond) { pass++; console.log(`  \u2713 ${name}`); }
+  else { fail++; console.error(`  \u2717 ${name}${detail ? `\n      ${detail}` : ''}`); }
+}
+
+const SERVER_PATH = path.join(__dirname, '..', 'server.js');
+const SERVER_SRC = fs.readFileSync(SERVER_PATH, 'utf8');
+
+// A section that exercises every key the sanitiser knows about, so "the two
+// paths agree" is a claim about all of them and not just the two that a
+// minimal fixture happens to carry.
+function fullSection() {
+  return {
+    id: 'contact',
+    label: 'Get In Touch',
+    visible: true,
+    authOnly: false,
+    sortOrder: 3,
+    template: 'contact',
+    title: '<p>Contact</p>',
+    body: '<p>Say hello.</p>',
+    email: 'joris@example.com',
+    socials: [
+      { name: 'GitHub', url: 'https://github.com/snfx', icon: 'github' },
+      { name: 'Twitter', url: '#' },
+    ],
+    links: [
+      { name: 'Jellyfin', url: 'http://192.168.1.10:8096', icon: '\ud83c\udfac' },
+    ],
+  };
+}
+
+/**
+ * Lift the shipped route handler out of server.js and make it callable.
+ *
+ * server.js listens on require and needs Postgres, so it cannot simply be
+ * imported here. Extracting the handler is the compromise: the code under test
+ * is the code that ships, and its collaborators (readJSON/writeJSON/dal) are
+ * supplied by the caller so the effects are observable.
+ */
+function extractHandler(routeLiteral, deps) {
+  const at = SERVER_SRC.indexOf(routeLiteral);
+  if (at === -1) return null;
+  const argStart = SERVER_SRC.indexOf('(req, res) =>', at);
+  if (argStart === -1) return null;
+  let i = SERVER_SRC.indexOf('{', argStart);
+  let depth = 0;
+  for (let j = i; j < SERVER_SRC.length; j++) {
+    if (SERVER_SRC[j] === '{') depth++;
+    else if (SERVER_SRC[j] === '}') {
+      depth--;
+      if (depth === 0) {
+        const src = SERVER_SRC.slice(argStart, j + 1);
+        const names = Object.keys(deps);
+        // eslint-disable-next-line no-new-func
+        const make = new Function(...names, `return ${src};`);
+        return { fn: make(...names.map(n => deps[n])), src };
+      }
+    }
+  }
+  return null;
+}
+
+function fakeRes() {
+  const res = { statusCode: 200, body: null, ended: false };
+  res.status = code => { res.statusCode = code; return res; };
+  res.json = payload => { res.body = payload; res.ended = true; return res; };
+  return res;
+}
+
+(function main() {
+  console.log('\n=== CONTENT SECTION SAVE ===\n');
+
+  // 1. THE FIXTURE IS NOT EMPTY.
+  //
+  // Anti-vacuous floor: section 2 compares two sanitiser outputs, and two
+  // empty objects compare equal.
+  console.log('1. the fixture actually carries content');
+  const probe = contentSections.sanitizeSection(fullSection(), 3);
+  ok(probe.errors.length === 0, 'the fixture sanitises cleanly',
+    JSON.stringify(probe.errors));
+  ok(Object.keys(probe.section).length >= 8,
+    'and produces a section with every key populated',
+    `got ${JSON.stringify(Object.keys(probe.section))}`);
+  ok(probe.section.socials.length === 2 && probe.section.links.length === 1,
+    'including both collections');
+
+  // 2. ONE SANITISER, PROVEN.
+  console.log('\n2. both routes sanitise identically');
+
+  // The whole-document path, exactly as PUT /api/admin/content calls it.
+  const whole = contentSections.sanitizeContent({
+    hero: {}, sections: [
+      { id: 'about', label: 'About', template: 'about', title: 'A', body: 'B' },
+      { id: 'blog', label: 'Blog', template: 'builtin' },
+      { id: 'x', label: 'X', template: 'custom' },
+      fullSection(),
+    ],
+  });
+  const viaWhole = whole.content.sections[3];
+
+  // The per-section path, exactly as the new route calls it: merge onto the
+  // stored section, then sanitise.
+  const merged = contentSections.mergeSectionPatch(fullSection(), fullSection());
+  const viaSection = contentSections.sanitizeSection(merged, 3).section;
+
+  ok(JSON.stringify(viaWhole) === JSON.stringify(viaSection),
+    'a fully-populated section comes out byte-identical from both paths',
+    `whole:   ${JSON.stringify(viaWhole)}\n      section: ${JSON.stringify(viaSection)}`);
+
+  // And that is because there is literally one function, not two that agree.
+  ok(/contentSections\.sanitizeContent\(/.test(SERVER_SRC),
+    'the whole-document route calls the shared sanitiser');
+  ok(/contentSections\.sanitizeSection\(/.test(SERVER_SRC),
+    'and so does the per-section route');
+  const inlineSanitiser = /sections:\s*\(?\s*(?:req\.body\.sections|sections)\s*\|\|\s*\[\]\s*\)?\s*\.map\(/;
+  ok(!inlineSanitiser.test(SERVER_SRC),
+    'and server.js no longer maps sections through an inline literal',
+    'an inline copy is the drift this file exists to catch');
+
+  // Nasty input must be cleaned the same way by both, not just clean input.
+  const nasty = {
+    id: 'contact', label: 'x'.repeat(500), template: 'contact',
+    socials: [{ name: 'E', url: 'javascript:alert(1)', icon: 'nope' }],
+    links: [{ name: 'L', url: 'ftp://evil.example', icon: '\u2795' }],
+  };
+  const nastyWhole = contentSections.sanitizeContent({ sections: [nasty] });
+  const nastySection = contentSections.sanitizeSection(
+    contentSections.mergeSectionPatch(nasty, nasty), 0);
+  ok(JSON.stringify(nastyWhole.content.sections[0]) === JSON.stringify(nastySection.section),
+    'and hostile input is cleaned identically by both paths',
+    `whole:   ${JSON.stringify(nastyWhole.content.sections[0])}\n`
+    + `      section: ${JSON.stringify(nastySection.section)}`);
+  ok(nastyWhole.errors.length === nastySection.errors.length
+     && nastyWhole.errors.length > 0,
+    'and both report the same number of problems -- a non-zero number',
+    `${nastyWhole.errors.length} vs ${nastySection.errors.length}`);
+
+  // 3. ABSENT MEANS UNCHANGED.
+  console.log('\n3. a patch leaves out what it does not mean to change');
+  const stored = fullSection();
+  stored.authOnly = true;
+  stored.visible = false;
+
+  const patched = contentSections.mergeSectionPatch(stored, { title: '<p>New</p>' });
+  ok(patched.title === '<p>New</p>', 'the supplied key is applied');
+  ok(patched.authOnly === true,
+    'an ABSENT authOnly keeps its stored value',
+    'the whole-document sanitiser reads absent as false, which would silently '
+    + 'publish every private section saved through this route');
+  ok(patched.visible === false, 'and so does an absent visible');
+  ok(patched.body === stored.body, 'and an absent body is not blanked');
+  ok(JSON.stringify(patched.socials) === JSON.stringify(stored.socials),
+    'and absent collections are not emptied');
+
+  // An explicitly-false value is a value, not an absence.
+  const explicitly = contentSections.mergeSectionPatch(stored, { authOnly: false });
+  ok(explicitly.authOnly === false,
+    'but an EXPLICIT false is honoured',
+    'otherwise a section could never be un-privated through this route');
+  const emptied = contentSections.mergeSectionPatch(stored, { socials: [] });
+  ok(Array.isArray(emptied.socials) && emptied.socials.length === 0,
+    'and an explicit empty array really does clear the collection');
+
+  // id and sortOrder are not patchable.
+  const hijack = contentSections.mergeSectionPatch(stored, {
+    id: 'about', sortOrder: 0, evil: 'yes',
+  });
+  ok(hijack.id === 'contact',
+    'a body cannot rename the section the URL named',
+    'otherwise "save contact" could overwrite about');
+  ok(hijack.sortOrder === stored.sortOrder,
+    'and cannot reorder the nav',
+    'sortOrder only means something relative to siblings this request cannot see');
+  ok(!('evil' in hijack), 'and an unknown key is not introduced into content.json');
+
+  // 4. THE VERSION TOKEN.
+  console.log('\n4. the version token is deterministic and sensitive');
+  const vA = contentSections.sectionVersion(fullSection(), 3);
+  const vB = contentSections.sectionVersion(fullSection(), 3);
+  ok(typeof vA === 'string' && vA.length >= 8, 'it is a non-trivial string', vA);
+  ok(vA === vB, 'the same section hashes the same twice');
+
+  const reordered = fullSection();
+  const keys = Object.keys(reordered).reverse();
+  const shuffled = {};
+  keys.forEach(k => { shuffled[k] = reordered[k]; });
+  ok(contentSections.sectionVersion(shuffled, 3) === vA,
+    'key order in the stored JSON does not change it',
+    'sanitising before hashing is what makes this true -- without it, the first '
+    + 'save after any reshuffle would 409 for no reason');
+
+  const changed = fullSection();
+  changed.title = '<p>Different</p>';
+  ok(contentSections.sectionVersion(changed, 3) !== vA, 'but a changed title does');
+  const changedIcon = fullSection();
+  changedIcon.socials[0].icon = 'youtube';
+  ok(contentSections.sectionVersion(changedIcon, 3) !== vA, 'and so does a changed icon');
+  const changedLink = fullSection();
+  changedLink.links[0].url = 'http://192.168.1.11:8096';
+  ok(contentSections.sectionVersion(changedLink, 3) !== vA, 'and a changed infra link');
+
+  const versions = contentSections.sectionVersions([
+    { id: 'a', label: 'A' }, { id: 'b', label: 'B' },
+  ]);
+  ok(versions.a && versions.b && versions.a !== versions.b,
+    'sectionVersions keys by id and distinguishes siblings',
+    JSON.stringify(versions));
+  const viaDoc = contentSections.sectionVersions({
+    sections: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+  });
+  ok(JSON.stringify(viaDoc) === JSON.stringify(versions),
+    'and accepts the document or a bare array, identically',
+    'the wrong shape used to return {} -- which reads as "no sections" and '
+    + 'would 428 every per-section save without saying why');
+  ok(Object.keys(contentSections.sectionVersions(null)).length === 0
+     && Object.keys(contentSections.sectionVersions({})).length === 0,
+    'while a genuinely empty input is still an empty map');
+
+  // 5. THE SHIPPED HANDLER, EXECUTED.
+  console.log('\n5. the real route handler runs');
+
+  let written = null;
+  const audits = [];
+  const deps = {
+    contentSections,
+    readJSON: () => JSON.parse(JSON.stringify(DISK)),
+    writeJSON: (file, data) => { written = { file, data }; },
+    dal: { audit: { log: (...a) => audits.push(a) } },
+    contentSanitiseError: errors => ({ error: 'Invalid content', details: errors }),
+    console: { log() {}, warn() {}, error() {} },
+  };
+
+  const DISK = {
+    hero: { title: 'Hero' },
+    sections: [
+      { id: 'about', label: 'About', template: 'about', title: 'About', body: 'Bio', sortOrder: 0 },
+      fullSection(),
+    ],
+  };
+
+  const extracted = extractHandler("app.put('/api/admin/content/section/:id'", deps);
+  ok(extracted !== null,
+    "the PUT /api/admin/content/section/:id handler was located in server.js",
+    'every assertion in sections 5-8 is vacuous without it');
+  if (!extracted) {
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+  }
+  const handler = extracted.fn;
+
+  ok(/requireAuth/.test(SERVER_SRC.slice(
+      SERVER_SRC.indexOf("app.put('/api/admin/content/section/:id'"),
+      SERVER_SRC.indexOf("app.put('/api/admin/content/section/:id'") + 120))
+     && /verifyCsrf/.test(SERVER_SRC.slice(
+      SERVER_SRC.indexOf("app.put('/api/admin/content/section/:id'"),
+      SERVER_SRC.indexOf("app.put('/api/admin/content/section/:id'") + 120)),
+    'and it is mounted behind requireAuth AND verifyCsrf',
+    'a write route reachable without either is the bug, not the feature');
+
+  function call(id, body) {
+    written = null;
+    const res = fakeRes();
+    handler({
+      params: { id },
+      body,
+      ip: '127.0.0.1',
+      session: { username: 'joris' },
+    }, res);
+    return res;
+  }
+
+  const goodVersion = contentSections.sectionVersion(DISK.sections[1], 1);
+
+  // 6. THE FAILURE MODES.
+  console.log('\n6. it refuses what it should refuse');
+
+  const unknown = call('does-not-exist', { baseVersion: goodVersion, title: 'x' });
+  ok(unknown.statusCode === 404, 'an unknown id is a 404', `got ${unknown.statusCode}`);
+  ok(written === null, 'and writes nothing',
+    'a 404 that still creates a section would be worse than the 500 it replaced');
+
+  // The id is matched RAW. `cont!act` must not be normalised onto `contact`.
+  const fuzzy = call('cont!act', { baseVersion: goodVersion, title: 'x' });
+  ok(fuzzy.statusCode === 404,
+    'an id that would only match after sanitising is still a 404',
+    'normalising here would let one section be written through another\'s URL');
+  ok(written === null, 'and still writes nothing');
+
+  const noVersion = call('contact', { title: 'x' });
+  ok(noVersion.statusCode === 428,
+    'a body with no baseVersion is refused',
+    `got ${noVersion.statusCode} -- a check the client can skip by omission is not a check`);
+  ok(written === null, 'and writes nothing');
+
+  const blankVersion = call('contact', { baseVersion: '', title: 'x' });
+  ok(blankVersion.statusCode === 428, 'and an empty baseVersion is refused too');
+
+  const nonString = call('contact', { baseVersion: { toString: () => goodVersion }, title: 'x' });
+  ok(nonString.statusCode === 428,
+    'and a non-string baseVersion cannot smuggle its way past the comparison');
+
+  const stale = call('contact', { baseVersion: 'deadbeefdeadbeef', title: 'x' });
+  ok(stale.statusCode === 409,
+    'a stale baseVersion is a LOUD 409',
+    `got ${stale.statusCode} -- the one outcome ruled out is the stale write silently winning`);
+  ok(written === null, 'and the stale write is not applied');
+  ok(stale.body && typeof stale.body.error === 'string' && stale.body.error.length > 20,
+    'with an error a human can act on', JSON.stringify(stale.body));
+  ok(stale.body && stale.body.currentVersion === goodVersion,
+    'and the current token, so a client could resync deliberately');
+
+  const badIcon = call('contact', {
+    baseVersion: goodVersion,
+    socials: [{ name: 'M', url: '#', icon: 'mastodon' }],
+  });
+  ok(badIcon.statusCode === 400,
+    'an icon outside the known set is a 400, not a silent coercion',
+    `got ${badIcon.statusCode}`);
+  ok(written === null, 'and nothing is written');
+
+  // 7. THE HAPPY PATH, AND THE SIBLINGS.
+  console.log('\n7. it updates one section and only one');
+
+  const okRes = call('contact', {
+    baseVersion: goodVersion,
+    title: '<p>New Title</p>',
+    socials: [{ name: 'GitHub', url: 'https://github.com/snfx', icon: 'youtube' }],
+  });
+  ok(okRes.statusCode === 200, 'a valid save succeeds', `got ${okRes.statusCode}`);
+  ok(written !== null && written.file === 'content.json', 'and writes content.json');
+
+  const out = written.data;
+  ok(out.sections.length === DISK.sections.length,
+    'the document still has the same number of sections');
+  ok(JSON.stringify(out.sections[0]) === JSON.stringify(DISK.sections[0]),
+    'the SIBLING section is byte-identical to what was on disk',
+    'this is the lost-update the whole route exists to prevent\n'
+    + `      before: ${JSON.stringify(DISK.sections[0])}\n`
+    + `      after:  ${JSON.stringify(out.sections[0])}`);
+  ok(JSON.stringify(out.hero) === JSON.stringify(DISK.hero),
+    'and so is the hero block, which this route never mentions');
+
+  const savedContact = out.sections[1];
+  ok(savedContact.title === '<p>New Title</p>', 'the targeted section took the edit');
+  ok(savedContact.socials.length === 1 && savedContact.socials[0].icon === 'youtube',
+    'including the icon choice');
+  ok(savedContact.email === 'joris@example.com',
+    'a field the patch did not mention survived',
+    'merge-then-sanitise -- the whole-document sanitiser would have blanked it');
+  ok(Array.isArray(savedContact.links) && savedContact.links.length === 1,
+    'and so did the infra links',
+    'losing these on a contact save would be the item-4 data loss, via item 1');
+  ok(savedContact.id === 'contact', 'the id is unchanged');
+
+  ok(okRes.body && okRes.body.success === true, 'the response reports success');
+  ok(okRes.body && okRes.body.version
+     && okRes.body.version === contentSections.sectionVersion(savedContact, 1),
+    'and returns the NEW token, so a second save from the same tab is not a 409',
+    'without this the button works exactly once per page load');
+  ok(okRes.body && okRes.body.version !== goodVersion,
+    'which differs from the one that was submitted');
+  ok(audits.length === 1 && audits[0][1] === 'content_section_updated',
+    'and the write is audited', JSON.stringify(audits));
+
+  // 8. THE WHOLE-DOCUMENT SAVE IS STILL THERE.
+  //
+  // The brief is explicit that the per-section button is an ADDITION.
+  console.log('\n8. the whole-document save still exists');
+  ok(/app\.put\('\/api\/admin\/content',\s*requireAuth,\s*verifyCsrf/.test(SERVER_SRC),
+    'PUT /api/admin/content is still mounted, still behind auth and CSRF');
+  const ADMIN_SRC = fs.readFileSync(
+    path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  ok(/getElementById\('save-content-btn'\)/.test(ADMIN_SRC),
+    'and the admin UI still wires "Save All Content"');
+  ok(/window\.saveContentSection\s*=/.test(ADMIN_SRC),
+    'alongside the new per-section save');
+  ok(/buildSectionPayload/.test(ADMIN_SRC),
+    'both of which build their payload from ONE function',
+    'two payload builders drift exactly like two sanitisers do');
+  const perSectionCalls = (ADMIN_SRC.match(/buildSectionPayload\(/g) || []).length;
+  ok(perSectionCalls >= 3,
+    'used by the definition and by both save paths',
+    `found ${perSectionCalls} occurrences`);
+
+  const ADMIN_HTML = fs.readFileSync(
+    path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
+  ok(/saveContentSection\('about', this\)/.test(ADMIN_HTML),
+    'the hand-written About block has a Save Section button too',
+    'it is not generated by createCustomPageEditor, so it needs its own');
+  ok(/id="save-content-btn"/.test(ADMIN_HTML),
+    'and Save All Content is still on the page');
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail === 0 ? 0 : 1);
+})();
