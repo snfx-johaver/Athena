@@ -187,6 +187,22 @@ ok(!!mountBlock,
 ok(!!mountBlock && /COPY public\//.test(mountBlock[0]),
   'the comment names the COPY that makes the mount necessary');
 
+// The mount is necessary but not sufficient, and the missing half is invisible
+// from inside the repo. A bind mount inherits the HOST directory's owner and
+// mode, and this app does not run as root, so a host directory the app cannot
+// write into turns "uploads vanish at the next rebuild" into "uploads fail at
+// once" -- louder, still broken. That was the second half of the fix on the
+// NAS and nothing in the tree can assert it, so require it to be written down.
+ok(!!mountBlock && /chown/.test(mountBlock[0]),
+  'the comment records that the host directory must be writable by the container user',
+  'a mount the app cannot write into fails every upload with EACCES, which looks nothing like the bug it was meant to fix');
+
+// The premise of that paragraph: the app runs as somebody other than root. If
+// this ever stops being true the ownership note is noise and should go.
+ok(/^\s*USER\s+(?!root\b)\S+/m.test(DOCKERFILE),
+  'the Dockerfile still drops to a non-root user (the premise of the ownership note)',
+  'running as root would make host ownership irrelevant -- and would be a much larger problem than uploads');
+
 // The endpoint that writes into this directory must actually write into it. A
 // mount at the wrong path is indistinguishable from no mount at all.
 const SERVER = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
