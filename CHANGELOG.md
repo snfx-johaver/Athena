@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.24.0](https://github.com/snfx-johaver/snfx-online/compare/v4.23.0...v4.24.0) (2026-09-02)
+
+
+### Added
+
+* **blog:** add an inline image gallery to the post reader ([#64](https://github.com/snfx-johaver/snfx-online/issues/64)) ([47b5d1a](https://github.com/snfx-johaver/snfx-online/commit/47b5d1a312b53b09685b2d78f6b3bfa6c4b119ee))
+
 ## [4.23.0](https://github.com/snfx-johaver/snfx-online/compare/v4.22.4...v4.23.0) (2026-09-02)
 
 
