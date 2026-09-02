@@ -837,6 +837,7 @@ snfx-online/
     social-icon-choice.js     Contact icons come from one closed, shared set
     content-section-save.js   One section saves without clobbering its siblings
     infra-link-migration.js   Systems links move stores without losing data
+    escape-html-attributes.js  escapeHtml escapes quotes, not just & < and >
     vad-default.js            Voice-activity model has a stated default
     fixtures/                 Byte-identical excerpts of real Kometa output
     helpers/                  Shared parsing scaffolding (string-aware CSS

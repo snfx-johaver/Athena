@@ -1714,10 +1714,31 @@
     return 'https://www.linkedin.com/embed/feed/update/urn:li:' + type + ':' + id;
   }
 
+  /*
+   * SECURITY: escapes for ATTRIBUTE position, not just text position.
+   *
+   * `textContent` -> `innerHTML` runs the HTML *text node* serialiser, which
+   * escapes `&`, `<`, `>` and U+00A0 -- and deliberately NOT quotes, because a
+   * quote is not special in text. Every call site here interpolates into a
+   * double-quoted attribute (`href="..."`, `data-x="..."`, `value="..."`), and
+   * there an unescaped `"` closes the attribute early:
+   *
+   *   url = 'https://x" onmouseover="alert(1)'
+   *   -> <a href="https://x" onmouseover="alert(1)" ...>
+   *
+   * That is a live XSS reachable with a perfectly ordinary `https:` URL, so the
+   * scheme allow-list in linkUrl.js cannot see it -- the two guards cover
+   * different halves of the same sink and both are required.
+   *
+   * The serialiser is kept for `&`/`<`/`>`/nbsp so behaviour is unchanged for
+   * those, and the quotes are escaped on top. Order is safe: the `&` of the
+   * entities added here is introduced after `&`-escaping has already run, so it
+   * cannot be double-escaped.
+   */
   function escapeHtml(str) {
     const div = document.createElement('div');
     div.textContent = str;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   // ---- BLOG READER ----
@@ -4029,11 +4050,13 @@
       });
     });
 
+    // SECURITY: quotes too -- see the escapeHtml above for why the text-node
+    // serialiser alone is not enough in attribute position.
     function escapeHtml(str) {
       if (!str) return '';
       var d = document.createElement('div');
       d.textContent = str;
-      return d.innerHTML;
+      return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     // Init
