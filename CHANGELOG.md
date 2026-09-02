@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.22.1](https://github.com/snfx-johaver/snfx-online/compare/v4.22.0...v4.22.1) (2026-09-02)
+
+
+### Fixed
+
+* **security:** escape quotes in escapeHtml so attributes cannot break out ([#59](https://github.com/snfx-johaver/snfx-online/issues/59)) ([a6fb7bb](https://github.com/snfx-johaver/snfx-online/commit/a6fb7bb802444526696c28e2e21a74227e3c055d)), closes [#58](https://github.com/snfx-johaver/snfx-online/issues/58)
+
 ## [4.22.0](https://github.com/snfx-johaver/snfx-online/compare/v4.21.6...v4.22.0) (2026-09-02)
 
 
