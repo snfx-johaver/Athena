@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.23.0](https://github.com/snfx-johaver/snfx-online/compare/v4.22.4...v4.23.0) (2026-09-02)
+
+
+### Added
+
+* **blog:** share title and LinkedIn URL between both blog write paths ([#63](https://github.com/snfx-johaver/snfx-online/issues/63)) ([56de19d](https://github.com/snfx-johaver/snfx-online/commit/56de19daf2acc91ed45f1c0fb02e7af70c11d020)), closes [#9](https://github.com/snfx-johaver/snfx-online/issues/9)
+
 ## [4.22.4](https://github.com/snfx-johaver/snfx-online/compare/v4.22.3...v4.22.4) (2026-09-02)
 
 
