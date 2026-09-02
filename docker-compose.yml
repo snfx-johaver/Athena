@@ -118,8 +118,23 @@ services:
       # `docker exec snfx-online ls /app/public/uploads` against the host
       # directory and copy across anything missing BEFORE bringing it up.
       #
+      # OWNERSHIP, which the mount alone does not give you. A bind mount takes
+      # its owner and mode from the HOST, and the Dockerfile runs the app as a
+      # non-root user (`adduser -S snfx`, so the uid is whatever Alpine assigns
+      # -- currently 100, not pinned; read it with `docker exec snfx-online id`).
+      # If the host directory is not writable by that uid every upload fails
+      # with EACCES. Observed on the NAS: the directory was root:root 0775, the
+      # first container to start with this mount could serve the existing files
+      # but could not add one, and `chown 100:101 public/uploads` fixed it.
+      # Worth noticing that this converts a silent failure into a loud one
+      # rather than into a working uploader -- check it, do not assume it.
+      #
       # Nothing tracked lives here except .gitkeep (see .gitignore), so a deploy
-      # that extracts a git archive over the application root cannot clobber it.
+      # that extracts a git archive over the application root cannot clobber the
+      # uploaded FILES. It does carry a `public/uploads/` directory entry,
+      # though, and tar restores directory metadata, so extracting as root
+      # resets the ownership above: re-apply the chown after a deploy, or keep
+      # the path out of the extraction.
       - ./public/uploads:/app/public/uploads
       # Kometa: exactly one writable file -- the people YAML the Kometa page edits.
       # The rest of Kometa's config stays out of reach on purpose. Backups are
