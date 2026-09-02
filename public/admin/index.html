@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=16" />
+  <link rel="stylesheet" href="/css/admin.css?v=17" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -81,9 +81,6 @@
         </a>
         <a href="#" class="sidebar-link" data-panel="blog">
           <span class="icon">📰</span> Blog Posts
-        </a>
-        <a href="#" class="sidebar-link" data-panel="infra">
-          <span class="icon">🖥️</span> Systems
         </a>
         <a href="#" class="sidebar-link" data-panel="command">
           <span class="icon">❄️</span> Command
@@ -384,6 +381,10 @@
               <label>Bio Content</label>
               <div id="ce-about-editor"></div>
             </div>
+            <div class="section-save-row">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveContentSection('about', this)">💾 Save Section</button>
+              <small class="section-save-hint">Saves only this section. Other sections are left exactly as they are on disk.</small>
+            </div>
           </div>
 
           <!-- Custom Page Editors (rendered dynamically — includes shop, contact, gallery, etc.) -->
@@ -454,26 +455,10 @@
         </div>
       </div>
 
-      <!-- Infrastructure Panel -->
-      <div class="panel" id="panel-infra">
-        <h2>🖥️ Infrastructure / Systems</h2>
-        <p class="panel-desc">Manage your home infrastructure links. These are shown in the Systems section on the main site when logged in.</p>
-
-        <div class="infra-live-grid" id="infra-live-grid">
-          <!-- Live preview loaded dynamically -->
-        </div>
-
-        <div class="content-block">
-          <h3>Edit Links</h3>
-          <p class="block-desc">Drag ⠿ to reorder. Click ✕ to remove.</p>
-          <div id="infra-editor"></div>
-          <div class="infra-editor-actions">
-            <button class="btn btn-secondary" id="add-infra-btn">➕ Add System</button>
-            <button class="btn btn-primary" id="save-infra-btn">💾 Save Links</button>
-            <div id="infra-status" class="status-msg"></div>
-          </div>
-        </div>
-      </div>
+      <!-- The Infrastructure / Systems panel used to live here. Its links are
+           page content, so both the editor and the data moved into the Site
+           Content Editor: they are edited in the Systems section's own block
+           and stored in content.json rather than settings.json. -->
 
       <!-- Command Center Panel -->
       <div class="panel" id="panel-command">
@@ -1262,7 +1247,9 @@
   <script src="/ui/audio.js?v=1"></script>
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
-  <script src="/js/admin.js?v=37"></script>
+  <script src="/utils/linkUrl.js?v=1"></script>
+  <script src="/utils/socialIcons.js?v=1"></script>
+  <script src="/js/admin.js?v=38"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

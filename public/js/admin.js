@@ -1665,6 +1665,10 @@
         ${titleFallbackHint(id)}
       </div>` : ''}
       ${bodyHTML}
+      <div class="section-save-row">
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveContentSection('${escapeHtml(id)}', this)">💾 Save Section</button>
+        <small class="section-save-hint">Saves only this section. Other sections are left exactly as they are on disk.</small>
+      </div>
     `;
     container.appendChild(block);
 
@@ -1724,6 +1728,9 @@
       const socials = data.socials || [];
       renderContactSocials(id, socials);
       customEditors[id] = { title: titleEditor, body: null, templateType: 'contact' };
+    } else if (isInfra) {
+      renderInfraEditor(infraContainerId, data.links || []);
+      customEditors[id] = { title: titleEditor, body: null, infraLinks: infraContainerId };
     } else {
       customEditors[id] = { title: titleEditor, body: bodyEditor };
     }
@@ -1916,7 +1923,7 @@
       });
       body = await res.json().catch(() => ({}));
     } catch (err) {
-      if (btn) { btn.textContent = '✕ Network error'; btn.disabled = false; }
+      if (btn) { btn.textContent = '✕ Network error'; btn.classList.add('is-conflict'); btn.disabled = false; }
       return;
     }
 
@@ -1933,6 +1940,7 @@
       if (btn) {
         btn.textContent = '✓ Saved';
         btn.classList.add('btn-saved');
+        btn.classList.remove('is-conflict');
         setTimeout(() => {
           btn.textContent = original || '💾 Save Section';
           btn.classList.remove('btn-saved');
@@ -1949,6 +1957,7 @@
       : `✕ ${(body && body.error) || 'Failed'}`;
     if (btn) {
       btn.textContent = message;
+      btn.classList.add('is-conflict');
       btn.disabled = false;
     }
     if (res.status === 409) {

@@ -1120,21 +1120,6 @@ body {
   transform: translateX(4px);
 }
 
-/* ---- INFRA PANEL ---- */
-.infra-live-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-  margin-bottom: 32px;
-}
-
-.infra-editor-actions {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-top: 20px;
-}
-
 /* ---- INFRA GRID (shared cards) ---- */
 .infra-grid {
   display: grid;
@@ -1245,14 +1230,41 @@ body {
 
 /* Social link rows */
 .social-row {
+  /* name | url | icon picker | remove. The icon column is a <select> of known
+     SVG names rather than a text box: its value selects markup that gets
+     injected into the public page, so it cannot be free text. */
   display: grid;
-  grid-template-columns: 1fr 2fr auto;
+  grid-template-columns: 1fr 2fr minmax(120px, 0.7fr) auto;
   gap: 8px;
   margin-bottom: 8px;
   align-items: center;
 }
 
 .social-row .btn { padding: 8px 12px; font-size: 12px; }
+
+.social-icon-select { padding: 8px 10px; font-size: 13px; }
+
+/* Per-section save. The whole-document "Save All Content" button stays; this
+   writes one section and leaves its siblings exactly as they are on disk. */
+.section-save-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.section-save-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.section-save-row .btn.is-conflict {
+  border-color: var(--danger);
+  color: var(--danger);
+}
 
 /* ---- PAGE MANAGER ---- */
 .page-manager {
@@ -2464,7 +2476,7 @@ input:checked + .toggle-slider--auth {
   .sidebar.open { transform: translateX(0); }
   .sidebar-link span:not(.icon) { display: inline; }
   .admin-main { margin-left: 0 !important; padding: 60px 16px 16px !important; }
-  .infra-grid, .infra-live-grid { grid-template-columns: repeat(2, 1fr); }
+  .infra-grid { grid-template-columns: repeat(2, 1fr); }
   .dash-stats-grid { grid-template-columns: 1fr; }
   .dash-bottom-row { grid-template-columns: 1fr; }
   .dash-charts-row { grid-template-columns: 1fr; }
@@ -2477,7 +2489,7 @@ input:checked + .toggle-slider--auth {
 @media (max-width: 480px) {
   .admin-main { padding: 56px 10px 10px !important; }
   .template-grid { grid-template-columns: 1fr; }
-  .infra-grid, .infra-live-grid { grid-template-columns: 1fr; }
+  .infra-grid { grid-template-columns: 1fr; }
   .login-container { padding: 32px 20px; margin: 0 12px; }
   .admin-nav-controls { gap: 4px; padding: 4px 8px; }
 }
