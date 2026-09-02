@@ -670,7 +670,13 @@
           // old name/URL derivation for every row that says 'auto' -- which is
           // every row stored before the picker existed.
           const icon = window.snfxSocialIcons.resolveSocialIcon(s);
-          html += `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${icon}<span>${escapeHtml(s.name)}</span></a>`;
+          // SECURITY: escapeHtml cannot make an href safe -- `javascript:...`
+          // contains no HTML-special character and survives it intact. Rows
+          // stored before the sanitiser learned about schemes are still on
+          // disk and there is no migration for them, so the scheme is checked
+          // HERE, at the point of interpolation, as well as on write.
+          const href = window.snfxLinkUrl.safeLinkUrl(s.url);
+          html += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${icon}<span>${escapeHtml(s.name)}</span></a>`;
         });
       }
       contactEl.innerHTML = html;
@@ -3129,7 +3135,7 @@
           // Tilt increases slightly as we go down the spiral
           const helixTilt = slopeTilt - (i * 1.5);
           facesHTML += '<div class="infra-card-face" style="--face-angle:' + angle + 'deg; --cylinder-radius:' + radius + 'px; --helix-y:' + helixY + 'px; --helix-tilt:' + helixTilt + 'deg;">' +
-            '<a href="' + escapeHtml(link.url) + '" target="_blank" rel="noopener noreferrer" class="infra-card-link">' +
+            '<a href="' + escapeHtml(window.snfxLinkUrl.safeLinkUrl(link.url)) + '" target="_blank" rel="noopener noreferrer" class="infra-card-link">' +
               '<div class="infra-card-glass">' +
                 // 3D depth panels — make the card a glass slab
                 '<div class="infra-card-depth-right"></div>' +
