@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.22.4](https://github.com/snfx-johaver/snfx-online/compare/v4.22.3...v4.22.4) (2026-09-02)
+
+
+### Fixed
+
+* **security:** stop reporting healthy hairpin traffic as degraded client identity ([#62](https://github.com/snfx-johaver/snfx-online/issues/62)) ([cd00afc](https://github.com/snfx-johaver/snfx-online/commit/cd00afc9c2f7765d30d3c199fee36f88c11150d3))
+
 ## [4.22.3](https://github.com/snfx-johaver/snfx-online/compare/v4.22.2...v4.22.3) (2026-09-02)
 
 
