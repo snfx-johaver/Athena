@@ -14,15 +14,22 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- for an established database and fails silently on a new one: the ALTER blocks
 -- raise `relation "blog_posts" does not exist`, psql without ON_ERROR_STOP exits
 -- 0, and the migration reports success having applied nothing. The server then
--- boots and social/db.js creates blog_posts from ITS definition, which has no
--- linkedin_url, author_id or metadata column -- so a fresh deployment ends up
--- with a blog_posts that is permanently missing the columns added below.
--- metadata is where the post position and cover image live, so both features
--- would be dead on a new install while working fine on an existing one.
+-- boots and social/db.js creates blog_posts from ITS definition, which at the
+-- time had no linkedin_url, author_id or metadata column -- so a fresh
+-- deployment ended up with a blog_posts permanently missing the columns added
+-- below. metadata is where the post position and cover image live, so both
+-- features were dead on a new install while working fine on an existing one.
+-- (social/db.js now carries those three columns too; see the next paragraph.)
 --
 -- These definitions are copied from social/db.js so the two cannot disagree.
 -- Whichever runs first wins and the other no-ops, which is what IF NOT EXISTS
 -- is for; on an established database both are no-ops and nothing changes.
+--
+-- The three columns the ALTER block below adds are now ALSO in social/db.js's
+-- CREATE, with the same ALTERs after it, so both paths reach the same end
+-- state whichever one gets there first. The base CREATE here is deliberately
+-- left minimal: the ALTER block is what a database created by the OLD db.js
+-- definition needs, and it must keep working on exactly that database.
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS social_users (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

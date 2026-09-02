@@ -1,4 +1,4 @@
-// Regression probe for the "Also on LinkedIn" embed in the blog reader.
+// Regression probe for the "Read it on LinkedIn" embed in the blog reader.
 //
 // THE BUG THIS CLOSES. openPost() used to build the iframe from the stored
 // public post URL directly:

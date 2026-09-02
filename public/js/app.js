@@ -689,7 +689,7 @@
     if (blogEl && posts.length) {
       blogEl.innerHTML = posts.map(post => {
         // LinkedIn badge if linked
-        const liBadge = post.linkedInUrl ? '<span class="blog-card-linkedin" title="Also on LinkedIn">' +
+        const liBadge = post.linkedInUrl ? '<span class="blog-card-linkedin" title="Read it on LinkedIn">' +
           '<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
           '</span>' : '';
         const cardImage = post.image
@@ -1801,7 +1801,7 @@
           '<div class="blog-reader-linkedin-divider"></div>' +
           '<div class="blog-reader-linkedin-header">' +
             '<svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>' +
-            '<span>Also on LinkedIn</span>' +
+            '<span>Read it on LinkedIn</span>' +
           '</div>' +
           (embedUrl
             ? '<iframe src="' + escapeHtml(embedUrl) + '" title="Embedded LinkedIn post" height="400" width="100%" frameborder="0" allowfullscreen loading="lazy" style="border:none;border-radius:12px;max-width:100%;"></iframe>'
@@ -3552,6 +3552,30 @@
       if (hidden) hidden.value = getEditorText();
     }
 
+    // Title and LinkedIn URL are plain inputs rather than part of the rich
+    // editor, exactly as in the admin blog creator. Read and written through
+    // accessors so a missing element is a no-op instead of a TypeError that
+    // takes the whole publish handler down.
+    function getComposerTitle() {
+      var el = document.getElementById('socialPostTitle');
+      return el ? el.value.trim() : '';
+    }
+
+    function setComposerTitle(value) {
+      var el = document.getElementById('socialPostTitle');
+      if (el) el.value = value || '';
+    }
+
+    function getComposerLinkedInUrl() {
+      var el = document.getElementById('socialPostLinkedInUrl');
+      return el ? el.value.trim() : '';
+    }
+
+    function setComposerLinkedInUrl(value) {
+      var el = document.getElementById('socialPostLinkedInUrl');
+      if (el) el.value = value || '';
+    }
+
     // Runs the shared formatter's review over whatever is currently in the
     // composer and applies the safe fixes, then reports every edit it made.
     // Deliberately not silent: the author has to be able to see that (say)
@@ -3623,6 +3647,8 @@
       editingPostId = null;
       editingPostStatus = null;
       setEditorHtml('');
+      setComposerTitle('');
+      setComposerLinkedInUrl('');
       showComposerMeta('');
       renderDiagnostics(null);
       document.querySelector('.social-composer-title').textContent = 'New Post';
@@ -3643,7 +3669,22 @@
     function setComposerFromPost(post, diagnostics) {
       editingPostId = post.id;
       editingPostStatus = post.status;
-      setEditorHtml(post.metadata && post.metadata.htmlContent ? post.metadata.htmlContent : '<p>' + escapeHtml(post.content || '').replace(/\n/g, '<br>') + '</p>');
+      var meta = post.metadata || {};
+      // The stored content is the COMPOSED LinkedIn text, so its first line is
+      // the title. Split it back apart, or the title would be shown twice: once
+      // in the Title box and again as the body's opening line. Only posts that
+      // actually carry a title were composed that way, so a post from before
+      // this field existed keeps its old, whole-text body.
+      var body = post.content || '';
+      var storedTitle = meta.title || '';
+      if (storedTitle && window.linkedinFormatter) {
+        body = window.linkedinFormatter.splitLinkedInPost(body).content;
+      }
+      setComposerTitle(storedTitle);
+      setComposerLinkedInUrl(meta.linkedInUrl || '');
+      setEditorHtml(meta.htmlContent && !storedTitle
+        ? meta.htmlContent
+        : '<p>' + escapeHtml(body).replace(/\n/g, '<br>') + '</p>');
       document.querySelector('.social-composer-title').textContent = post.status === 'failed' ? 'Edit Failed Post' : 'Edit Scheduled Post';
       showComposerMeta((post.status || 'draft') + ' post selected');
       document.getElementById('socialPublishBtn').textContent = post.scheduled_at ? 'Save Schedule' : 'Save & Publish';
@@ -3960,8 +4001,27 @@
 
       var scheduledAt = getScheduledAt();
       var mediaUrls = uploadedMediaUrl ? [uploadedMediaUrl] : [];
-      var normalizedText = window.linkedinFormatter ? window.linkedinFormatter.exportPlainText(text) : text;
-      var payload = { content: normalizedText, htmlContent: '', platforms: platforms, scheduledAt: scheduledAt, mediaUrls: mediaUrls, postToBlog: postToBlog };
+      var title = getComposerTitle();
+      var linkedInUrl = getComposerLinkedInUrl();
+      // ONE composition rule for both write paths. public/js/admin.js does
+      // exactly this before its cross-post: LinkedIn has no title field, its
+      // header is the first line, and composeLinkedInPost is what puts the
+      // title there. Deriving the outgoing text any other way here would mean
+      // the same post read differently depending on which box it was typed in.
+      var body = window.linkedinFormatter ? window.linkedinFormatter.exportPlainText(text) : text;
+      var normalizedText = window.linkedinFormatter
+        ? window.linkedinFormatter.composeLinkedInPost({ title: title, content: body })
+        : (title + (body ? '\n\n' + body : '')).trim();
+      var payload = {
+        content: normalizedText,
+        htmlContent: '',
+        platforms: platforms,
+        scheduledAt: scheduledAt,
+        mediaUrls: mediaUrls,
+        postToBlog: postToBlog,
+        title: title,
+        linkedInUrl: linkedInUrl,
+      };
 
       btn.disabled = true;
       statusEl.textContent = editingPostId ? 'Saving...' : 'Publishing...';

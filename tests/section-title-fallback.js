@@ -67,7 +67,7 @@ eq(realIds.join(','), 'blog,infra,social',
 
 eq(real.blog, 'Thoughts & Insights', 'blog fallback matches the markup, entity-decoded');
 eq(real.infra, 'Homelab Infrastructure', 'infra fallback matches the markup');
-eq(real.social, 'Social Scheduler', 'social fallback matches the markup');
+eq(real.social, 'Blog Scheduler', 'social fallback matches the markup');
 
 ok(!('shop' in real), 'shop has NO fallback');
 ok(!('contact' in real), 'contact has NO fallback');
