@@ -51,6 +51,30 @@ function check(name, fn) {
 }
 
 // ---------------------------------------------------------------------------
+// The one string three checks below locate by offset
+// ---------------------------------------------------------------------------
+//
+// Several checks work by slicing `src` at this guard and reasoning about what
+// falls either side of it. `String.indexOf` returns -1 when it misses, and
+// `src.slice(-1)` is the last character of the file rather than an error, so a
+// renamed guard would have turned those checks into assertions about a
+// one-character string that quietly pass. That is the void-run-reads-as-clean
+// family this release keeps finding, and it was sitting inside the harness
+// built to find it.
+//
+// So the literal lives here once, and the control below fails loudly if it ever
+// stops matching. The guard was `maxAmplitude > 25` until the first production
+// corpus showed 25 was above the ceiling of its own input.
+const LEVEL_GUARD = 'if (maxAmplitude > SPEECH_LEVEL_THRESHOLD)';
+
+check('CONTROL: the loudness guard is where these checks think it is', function () {
+  const hits = src.split(LEVEL_GUARD).length - 1;
+  assert.strictEqual(hits, 1,
+    'expected exactly one loudness guard, found ' + hits + '. Every offset-based '
+    + 'check below is measuring nothing until this is true again.');
+});
+
+// ---------------------------------------------------------------------------
 // 1. The measurement exists and is wired to the signal
 // ---------------------------------------------------------------------------
 
@@ -85,7 +109,9 @@ check('level is averaged over loud frames only', function () {
   // Averaging across the silence either side drags the number toward the room
   // floor, so a loud short utterance and a quiet long one converge -- which
   // destroys exactly the contrast the measurement exists to capture.
-  const block = src.slice(src.indexOf('if (maxAmplitude > 25)'));
+  const guardStart = src.indexOf(LEVEL_GUARD);
+  assert.ok(guardStart > -1, 'cannot locate the loudness guard');
+  const block = src.slice(guardStart);
   const guarded = block.slice(0, block.indexOf('}'));
   assert.ok(/acoustics\.sumLevel\s*\+=/.test(guarded) && /acoustics\.frames\s*\+=/.test(guarded),
     'the level accumulator is outside the sound guard, so silence is averaged ' +
@@ -98,10 +124,11 @@ check('peak is tracked across the whole turn, not only loud frames', function ()
   // redundant with the mean.
   const idx = src.indexOf('acoustics.peak = maxAmplitude');
   assert.ok(idx > -1, 'peak is never updated');
-  const guardIdx = src.indexOf('if (maxAmplitude > 25)');
+  const guardIdx = src.indexOf(LEVEL_GUARD);
+  assert.ok(guardIdx > -1, 'cannot locate the loudness guard');
   const closeIdx = src.indexOf('\n        }', guardIdx);
   assert.ok(idx > closeIdx,
-    'peak is updated inside the >25 guard, so it can never report a turn that ' +
+    'peak is updated inside the level guard, so it can never report a turn that ' +
     'stayed below the sound threshold -- which is precisely the far-field case');
 });
 
@@ -257,7 +284,8 @@ check('the measurement is cleared after each turn', function () {
 // ---------------------------------------------------------------------------
 // A measured zero must not be transmitted as an absence
 //
-// `peak` is accumulated OUTSIDE the `maxAmplitude > 25` guard, deliberately and
+// `peak` is accumulated OUTSIDE the `maxAmplitude > SPEECH_LEVEL_THRESHOLD`
+// guard, deliberately and
 // uniquely -- the comment at that guard explains why the sums and frame count
 // must be gated (averaging over silence drags them to the room floor) and a max
 // needs no such protection. The payload assignment then nulled the WHOLE object
@@ -351,7 +379,7 @@ check('the poll counter counts polls, not loud frames', function () {
     'the extracted poll body is not the poll; this check is measuring nothing');
 
   const incAt = body.indexOf('acoustics.polls += 1');
-  const guardAt = body.indexOf('if (maxAmplitude > 25)');
+  const guardAt = body.indexOf(LEVEL_GUARD);
   assert.ok(incAt > -1,
     'the poll counter is never incremented, so it is permanently 0 and the '
     + 'payload it gates is permanently null -- worse than the bug it replaced');

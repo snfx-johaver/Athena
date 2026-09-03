@@ -7,6 +7,9 @@ export const VOICE_CONFIG = {
   // Fallback individual endpoints (HTTP, proxied through Express)
   CHAT_ENDPOINT: '/api/ai/chat',
   WHISPER_ENDPOINT: '/api/ai/transcribe',
+  // Wake word telemetry. Not a fallback for anything -- it is the only
+  // server-side instrument the wake word has ever had. See lib/wakeWordReport.js.
+  WAKE_WORD_REPORT_ENDPOINT: '/api/ai/wake-word-report',
   TTS_ENDPOINT: '/api/ai/tts',
 
   // Model selection

@@ -1,5 +1,5 @@
-import { VOICE_CONFIG } from './config.js?v=3';
-import { WakeWordDetector } from './WakeWordDetector.js?v=10';
+import { VOICE_CONFIG } from './config.js?v=4';
+import { WakeWordDetector } from './WakeWordDetector.js?v=11';
 import { fetchWithDeadline } from './errors.js?v=1';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -84,6 +84,88 @@ const SILENCE_BEFORE_SPEECH_MS = 2500;
 const SILENCE_AFTER_SPEECH_MS = 900;
 
 /**
+ * The amplitude above which a poll counts as sound rather than room.
+ *
+ * MEASURED, FINALLY. This was `25` as a bare literal, chosen before there was
+ * any recording of the owner's actual room. The first production corpus (20
+ * turns, two sessions, normal and deliberately quiet speech) says 25 is above
+ * the ceiling of its own input:
+ *
+ *     silence / Whisper fabrications   peak  1     x17 turns
+ *     a weak single syllable ("Oh")    peak  8
+ *     quiet speech, transcribed        peak 17
+ *     normal speech, transcribed       peak 19
+ *
+ * Max peak across all 20 turns was 19. Nothing ever crossed 25 -- not noise,
+ * not a syllable, not clearly accepted speech. `loudFrames` was 0 on 20 of 20
+ * turns INCLUDING both turns that transcribed correctly and were kept.
+ *
+ * This is not the failure I expected to find. I had framed it as a noise-floor
+ * question -- "does the room floor sit just under the gate?" -- which implies
+ * the gate is roughly right and the floor is close. The measurement inverts it:
+ * the floor is 1, nowhere near, and it is the SIGNAL that sits under the gate.
+ * A gate above its own signal has no working regime at all; it is not
+ * mistuned, it is off. (The peer session made this correction; my framing would
+ * have sent me looking for a quieter room.)
+ *
+ * WHAT WAS BROKEN BY IT. Everything downstream, because three separate things
+ * hang off this one comparison:
+ *
+ *   1. `meanLevel` and `tilt` are gated on `frames > 0`, so both have been null
+ *      on every turn ever recorded. The two fields whose entire job is "how far
+ *      away was it?" have never produced a reading.
+ *
+ *   2. `heardSound` is set inside the guard, so endpointing always used the
+ *      2500ms "nothing heard yet" window instead of the 900ms post-speech one.
+ *
+ *   3. Worse, and the reason this is a correctness bug rather than a latency
+ *      one: `lastSoundTime` is ALSO only refreshed inside the guard. It never
+ *      refreshed, so the stop condition was always `now - recordingStart >
+ *      2500`. Every recording was a fixed 2.5s window from the moment the mic
+ *      opened, and any utterance longer than that was cut off mid-sentence.
+ *      The 10s `maxTimer` below could never fire. `polls` pinned at exactly
+ *      50-51 on all 20 turns (2500ms / 50ms) is the arithmetic proof.
+ *
+ * CHOOSING 10. An order of magnitude above the measured floor of 1, and ~1.7x
+ * below the quietest speech that transcribed successfully. The two failure
+ * directions are not symmetric, which is what picks the value:
+ *
+ *   too HIGH -- the defect above: no working regime, speech truncated at 2.5s.
+ *   too LOW  -- room noise refreshes `lastSoundTime` continuously, so recording
+ *               runs to the 10s ceiling and the user waits. Bad, but bounded by
+ *               maxTimer, and it degrades latency rather than destroying words.
+ *
+ * Truncating the owner mid-sentence is worse than making him wait, so the
+ * margin above the floor is the one to be generous with. 10 gives 10x over the
+ * floor and still catches the quietest speech measured.
+ *
+ * WHAT THIS IS NOT. n=20, one room, one microphone, one speaker, one night. It
+ * is the first evidence this constant has ever had, not a validated bound. The
+ * honest next step is adaptive calibration against the room floor measured in
+ * the first few hundred ms of each recording -- deliberately NOT done here,
+ * because it needs a quiet lead-in that cannot be assumed and would fail in a
+ * new way (calibrating during speech raises the gate above the speaker). One
+ * measured constant now beats an unmeasured adaptive scheme.
+ *
+ * FALSIFIABLE. With this value, a turn containing real speech must report
+ * `loudFrames > 0` and a non-null `meanLevel`. If the corpus still shows
+ * `loudFrames: 0` on turns Whisper transcribes, this number is still too high.
+ */
+const SPEECH_LEVEL_THRESHOLD = 10;
+
+/**
+ * How often a wake word measurement window is shipped to the server.
+ *
+ * Chunks arrive roughly 30 times a second, so per-chunk reporting would be a
+ * denial of service on our own log for no extra information. 15s is long enough
+ * that an idle browser costs four requests a minute and short enough that a
+ * failed wake word attempt is visible while the owner is still in front of the
+ * microphone -- which matters, because the report exists to explain an
+ * interaction he is about to describe from memory.
+ */
+const WAKE_WORD_REPORT_INTERVAL_MS = 15000;
+
+/**
  * Silence is polled on a timer rather than on animation frames. rAF is
  * throttled hard in background tabs and stops entirely in some browsers, so a
  * recording started before the user switched tabs would never end itself and
@@ -161,6 +243,9 @@ export class VoiceController {
     this.onError = callbacks.onError || (() => {});
     this.onWakeWord = callbacks.onWakeWord || (() => {});
     this.onAudioLevel = callbacks.onAudioLevel || null;
+
+    // Wake word telemetry timer. See _startWakeWordReporting().
+    this._wakeWordReportTimer = null;
 
     this.isListening = false;
     this.isRecording = false;
@@ -466,6 +551,7 @@ export class VoiceController {
       // word was dead. The same discipline is applied in resumeListening()
       // below, with a comment explaining why; it was simply missing here.
       this._setState('isListening', this.wakeWordDetector.running === true);
+      this._startWakeWordReporting();
       console.log('[Frost] Voice ready — listening for wake word');
     } catch (err) {
       console.warn('[Frost] Wake word unavailable:', err.message);
@@ -550,6 +636,47 @@ export class VoiceController {
   }
 
   // ---- Realtime WebSocket Pipeline ----
+  //
+  // DORMANT BY DECISION, NOT BY ACCIDENT. Nothing in this repo calls
+  // `startRealtimeSession`. Both ends are complete -- the client speaks the
+  // session protocol, and server.js proxies /api/ai/realtime to LocalAI with an
+  // origin allowlist and session auth -- so it reads as a finished feature
+  // waiting to be switched on. It is not. Read this before you switch it on.
+  //
+  // It looks like the obvious answer to the owner's request for a microphone
+  // that "stays open until I close it again... continuing conversation,
+  // interrupt frost", because `turn_detection: { type: 'server_vad' }` moves
+  // endpointing to the server and a duplex socket removes the request/response
+  // turn structure. That is a real advantage and it is why this note exists.
+  //
+  // Three reasons the HTTP path keeps the work for now:
+  //
+  //   1. EVERY INSTRUMENT IS ON THE OTHER PATH. The turn corpus, the acoustics
+  //      payload, `source`, and the no_speech_prob evidence gate all hang off
+  //      POST /api/ai/transcribe. Switching pipelines would take all of them
+  //      out of the loop in a single commit, and the symptom would be the logs
+  //      going quiet -- which is exactly what a peaceful night looks like. The
+  //      failure would be silent and self-congratulatory.
+  //
+  //   2. THE HALLUCINATION GATE DOES NOT COME WITH IT. Six Whisper fabrications
+  //      ("Thank you.", "Thank you for watching.") were caught in a single
+  //      production session by the server-side evidence gate, with total
+  //      separation from real speech. `server_vad` decides when a turn ENDS; it
+  //      does not decide whether the transcript is real. On the realtime path
+  //      those six become six spoken replies to nobody.
+  //
+  //   3. IT DOES NOT ACTUALLY GIVE BARGE-IN FOR FREE. Server-side VAD still
+  //      hears Frost's own TTS through the microphone unless the browser has
+  //      already removed it. The thing that makes barge-in work is acoustic
+  //      echo cancellation in getUserMedia, and that is available to BOTH
+  //      paths. Realtime buys server-side endpointing, not echo cancellation --
+  //      worth being precise about, because "it handles interruption for you"
+  //      is the sentence that would make this switch look free.
+  //
+  // What would overturn this: barge-in proving unworkable on the HTTP path
+  // after echo cancellation is actually tried, or the acoustics/gate stack
+  // being ported to the realtime path first. The order matters -- move the
+  // instruments, then the pipeline. Never the pipeline alone.
 
   async startRealtimeSession() {
     if (this.realtimeWs) return;
@@ -1107,6 +1234,17 @@ export class VoiceController {
             : null,
           loudFrames: acoustics.frames,
           polls: acoustics.polls,
+          // The censoring point, sent with every row.
+          //
+          // `meanLevel` and `loudFrames` accumulate only above this constant,
+          // so both are censored at it: `meanLevel` is a truncated mean whose
+          // minimum is bounded by the threshold rather than by the room. Rows
+          // measured at 25 and rows measured at 10 are therefore different
+          // statistics wearing one field name, and a cached browser can still
+          // be running either. Recording the constant per row is what keeps the
+          // corpus comparable across the change, and it has to be reported by
+          // the client because only the client knows which value it used.
+          threshold: SPEECH_LEVEL_THRESHOLD,
           durationMs: Date.now() - recordingStartTime,
         } : null;
 
@@ -1182,7 +1320,7 @@ export class VoiceController {
           if (amplitude > maxAmplitude) maxAmplitude = amplitude;
         }
 
-        if (maxAmplitude > 25) {
+        if (maxAmplitude > SPEECH_LEVEL_THRESHOLD) {
           lastSoundTime = Date.now();
           heardSound = true;
 
@@ -1635,21 +1773,50 @@ export class VoiceController {
     this.currentAudio = audio;
 
     let revealTimer = null;
+    // Hoisted out of the `if (syncText)` below so the `finally` can flush
+    // whatever the timer did not reach. See the two defects documented there.
+    let words = [];
+    let wordIndex = 0;
     if (syncText) {
-      const words = syncText.split(/(\s+)/);
+      // `split` with a CAPTURING group keeps the separators, so this array is
+      // interleaved: [word, sep, word, sep, ..., word] -- 2N-1 entries for N
+      // words. That is deliberate and correct; the text is reassembled exactly
+      // by joining, with no whitespace guessed at.
+      words = syncText.split(/(\s+)/);
       const totalWords = words.filter((w) => w.trim()).length;
       const estimatedDuration = handle.blob.size / 88000;
       const msPerWord = (estimatedDuration * 1000) / Math.max(totalWords, 1);
-      let wordIndex = 0;
       audio.addEventListener('play', () => {
         revealTimer = setInterval(() => {
-          if (wordIndex < words.length) {
-            wordIndex += 1;
-            this.onResponse(words[wordIndex - 1]);
-          } else {
+          if (wordIndex >= words.length) {
             clearInterval(revealTimer);
             revealTimer = null;
+            return;
           }
+          // DEFECT 1: budget and consumption used different units.
+          //
+          // `msPerWord` is a per-WORD budget -- it divides the clip duration by
+          // the count of non-whitespace entries. The tick then advanced by one
+          // ARRAY ENTRY, and there are 2N-1 of those. Measured on a real
+          // sentence: 13 entries against 7 words, so the reveal needed 1.86x
+          // the audio duration. `onended` fires at 1.0x, the `finally` below
+          // clears the timer, and roughly the back half of every chunk was
+          // silently dropped. That is the owner's "leaves out parts" report.
+          //
+          // Emitting the word AND the separator that follows it puts the two
+          // back in the same unit: one tick advances by one word, which is what
+          // `msPerWord` was always budgeting for. Advancing 2 entries per tick
+          // is preferred over recomputing the budget over `words.length`,
+          // because it keeps the per-word cadence smooth -- the alternative
+          // spends every other tick revealing whitespace, which reads as a
+          // stutter.
+          let chunk = words[wordIndex];
+          wordIndex += 1;
+          if (wordIndex < words.length && !words[wordIndex].trim()) {
+            chunk += words[wordIndex];
+            wordIndex += 1;
+          }
+          this.onResponse(chunk);
         }, msPerWord);
       }, { once: true });
     }
@@ -1661,7 +1828,28 @@ export class VoiceController {
         audio.play().catch(reject);
       });
     } finally {
-      if (revealTimer) clearInterval(revealTimer);
+      if (revealTimer) {
+        clearInterval(revealTimer);
+        revealTimer = null;
+      }
+      // DEFECT 2: the estimate was allowed to be wrong AND allowed to lose text.
+      //
+      // Fixing the units above makes the reveal finish on time when
+      // `estimatedDuration` is accurate. It is a guess -- blob bytes over a
+      // hardcoded 88000 -- so it will sometimes overestimate, and every
+      // overestimate silently truncated the transcript again by exactly the
+      // same mechanism. Two independent faults produced one symptom, and
+      // repairing only the arithmetic would leave the system one bad estimate
+      // away from the identical bug.
+      //
+      // So the estimate stays a best-effort pacing hint and the text becomes
+      // non-negotiable: on any exit -- ended, error, or interruption -- reveal
+      // whatever is left. Joined from the same array, so the flushed remainder
+      // is byte-identical to the original text with no whitespace invented.
+      if (wordIndex < words.length) {
+        this.onResponse(words.slice(wordIndex).join(''));
+        wordIndex = words.length;
+      }
       URL.revokeObjectURL(handle.url);
       if (this.currentAudio === audio) this.currentAudio = null;
     }
@@ -1850,10 +2038,65 @@ export class VoiceController {
     });
   }
 
-  // ---- Stop Everything ----
+  // ---------------------------------------------------------------------------
+  // Wake word reporting
+  //
+  // The wake word was the only voice subsystem that reported nothing to the
+  // server. Every finding this release has produced came from `docker logs`,
+  // and for this path there was nothing to read -- because `onDetected` fires
+  // only on SUCCESS, so a wake word that fails to fire generates no event at
+  // all. The absence of a detection was represented by the absence of data,
+  // which cannot distinguish "just under the gate" from "the consecutive term
+  // rejected it" from "the model genuinely cannot hear a whisper". Those need
+  // three different fixes and all three look identical today.
+  //
+  // Failures here are swallowed on purpose. This is an instrument, and an
+  // instrument that can break the thing it measures is worse than no instrument
+  // -- a failed telemetry POST must never stop the wake word from listening.
+  // The cost is that a persistently failing reporter is silent, which is
+  // mitigated by the report itself carrying `chunks`: a corpus that goes quiet
+  // while the detector is running is visible as an absence of ROWS, not as an
+  // absence of detections, and those are different absences.
+  // ---------------------------------------------------------------------------
 
+  _startWakeWordReporting() {
+    this._stopWakeWordReporting();
+    if (!this.wakeWordDetector || typeof this.wakeWordDetector.takeReport !== 'function') return;
+
+    this._wakeWordReportTimer = setInterval(() => {
+      const detector = this.wakeWordDetector;
+      if (!detector || typeof detector.takeReport !== 'function') {
+        this._stopWakeWordReporting();
+        return;
+      }
+      const report = detector.takeReport();
+      // A window in which the detector was paused rather than listening is not
+      // a finding, it is the normal idle state, and posting it every interval
+      // forever would bury the windows that mean something. `chunks: 0` while
+      // RUNNING is the interesting case and still reports, because `running`
+      // is read from the detector rather than assumed.
+      if (report.chunks === 0 && detector.running !== true) return;
+
+      fetch(this.config.WAKE_WORD_REPORT_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ report }),
+        credentials: 'same-origin',
+      }).catch(() => {});
+    }, WAKE_WORD_REPORT_INTERVAL_MS);
+  }
+
+  _stopWakeWordReporting() {
+    if (this._wakeWordReportTimer) {
+      clearInterval(this._wakeWordReportTimer);
+      this._wakeWordReportTimer = null;
+    }
+  }
+
+  // ---- Stop Everything ----
   stop() {
     this._cleanupRealtime();
+    this._stopWakeWordReporting();
 
     if (this.wakeWordDetector) {
       this.wakeWordDetector.stop();

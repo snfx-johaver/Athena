@@ -82,7 +82,7 @@ if (before && after) {
 // the rename is safe; what changed is that the name no longer over-claims.
 check('a flag records whether sound was heard', /let heardSound\s*=\s*false/.test(code));
 check('the flag is set when sound crosses the threshold',
-  /maxAmplitude > 25\)\s*\{[\s\S]{0,160}heardSound\s*=\s*true/.test(code),
+  /maxAmplitude > SPEECH_LEVEL_THRESHOLD\)\s*\{[\s\S]{0,160}heardSound\s*=\s*true/.test(code),
   'set in the same branch that refreshes lastSoundTime, or the two disagree');
 check('the flag chooses which window applies',
   /heardSound\s*\?\s*SILENCE_AFTER_SPEECH_MS\s*:\s*SILENCE_BEFORE_SPEECH_MS/.test(code));
@@ -93,6 +93,67 @@ check('the flag is not named as though it detects speech',
 check('neither constant is bypassed by a leftover literal',
   !/lastSoundTime\s*>\s*\d{3,}/.test(code),
   'a hard-coded comparison here would silently override both windows');
+
+// ---------------------------------------------------------------------------
+// the level threshold is inside the range its own input can reach
+// ---------------------------------------------------------------------------
+//
+// This is the regression guard for the worst defect of the release. The guard
+// was `maxAmplitude > 25` as a bare literal. The first production corpus -- 20
+// turns, two sessions -- measured a room floor of 1, a weak syllable at 8, and
+// clearly-transcribed speech at 17-19. Nothing ever reached 25, so:
+//
+//   * `heardSound` never became true, so endpointing always used the 2500ms
+//     pre-speech window;
+//   * `lastSoundTime` is refreshed in the SAME branch, so it never refreshed
+//     either, and the stop condition degenerated to a fixed 2.5s recording from
+//     the moment the microphone opened. Utterances longer than that were cut
+//     off mid-sentence and the 10s maxTimer could never fire;
+//   * `meanLevel` and `tilt` are gated on `frames > 0`, so the two fields that
+//     exist to answer "how far away was it?" were null on 20 of 20 turns.
+//
+// One constant, three defects, and no working regime at any point. The band
+// below is the evidence, not a preference: above the measured floor, below the
+// quietest speech that actually transcribed.
+
+const threshold = code.match(/const SPEECH_LEVEL_THRESHOLD\s*=\s*(\d+)/);
+check('the level threshold is a named constant', Boolean(threshold),
+  'a bare literal here is how it went unexamined long enough to sit above its '
+  + 'own signal');
+check('no comparison against maxAmplitude uses a bare literal',
+  !/maxAmplitude\s*>\s*\d+/.test(code),
+  'the named constant is defeated if any comparison keeps its own number');
+
+if (threshold) {
+  const t = Number(threshold[1]);
+
+  // Floor measured at 1. A threshold at or below it makes room noise refresh
+  // lastSoundTime continuously, so every recording runs to the 10s ceiling.
+  check('the level threshold is above the measured room floor', t > 1,
+    `threshold=${t} -- the measured floor was 1; at or below it, silence keeps `
+    + 'the recorder open until the 10s cap');
+
+  // Quiet-but-intelligible speech measured at 17. Anything at or above that
+  // reproduces the original defect: a gate above its own signal.
+  check('the level threshold is below the quietest measured speech', t < 17,
+    `threshold=${t} -- quiet speech peaked at 17 and normal speech at 19; a `
+    + 'threshold at or above 17 has no working regime at all');
+
+  // The two bounds above are the hard evidence. This one is judgement: the
+  // failure directions are asymmetric, so the margin above the floor should be
+  // the generous one. Too high truncates the owner mid-sentence; too low only
+  // costs him latency, bounded by maxTimer.
+  check('the level threshold keeps an order of magnitude over the floor', t >= 8,
+    `threshold=${t} -- below 8 a quiet room starts holding the recorder open`);
+}
+
+// The fixed-window defect in one assertion: if lastSoundTime is ever refreshed
+// outside the level guard the endpointing changes meaning, and if it is never
+// refreshed at all the recording length becomes a constant.
+check('lastSoundTime is refreshed inside the level guard',
+  /maxAmplitude > SPEECH_LEVEL_THRESHOLD\)\s*\{\s*lastSoundTime\s*=\s*Date\.now\(\)/.test(code),
+  'this is what makes the recording end when the SPEAKER stops rather than at a '
+  + 'fixed offset from when the microphone opened');
 
 // ---------------------------------------------------------------------------
 // the poller must survive a background tab

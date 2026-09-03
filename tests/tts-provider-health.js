@@ -34,6 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { previewText } = require('../lib/logPreview');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -394,6 +395,15 @@ function fakeXtts({ up = true } = {}) {
       checkXttsHealth: createXttsHealthChecker({ ttlMs: 0, fetchImpl: fakeXtts({ up: xtts === 'up' }) }),
       aiLimiter: null,
       requireAuth: null,
+      // The REAL previewText, not a stub.
+      //
+      // 5.4.24 added the chunk text to the TTS request log so an overlap
+      // between consecutive chunks can be told from a clean split, which a
+      // length alone cannot express. This sandbox executes the shipped handler,
+      // so it needs the shipped helper -- and supplying a stub here would let a
+      // preview that throws, or that emits a raw newline into the log, pass
+      // this suite while breaking in production.
+      previewText,
       app: { post: (_p, _a, _b, handler) => { sandbox.__handler = handler; } },
       fetch: async (url, opts) => {
         fetched.push({ url, opts });

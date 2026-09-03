@@ -831,6 +831,8 @@ snfx-online/
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
     turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
+    logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
+    wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
     postGallery.js            Re-export of public/utils/postGallery.js for the server
@@ -971,6 +973,9 @@ snfx-online/
     turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it
     turn-acoustics.mutations.js  Mutation harness for the above; 12 defects, all caught
     transcribe-source-census.js  Every caller of the transcribe route names itself in the log
+    log-preview.js            Log previews keep both chunk boundaries, escape control chars
+    tts-reveal-timer.js       Runs the real reveal against a fake clip: no text is ever lost
+    wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     state-tiers-agree.js     CSS, STATES and stateFromFlags must reconcile; unreachable states are named
     state-tiers-agree.mutations.js  Mutation harness for the above; 13 defects, all caught

@@ -84,8 +84,8 @@ check('the comment stripper is not a no-op', () => {
 
 check('a well-formed record passes through, rounded', () => {
   assert.deepStrictEqual(
-    sanitiseAcoustics({ peak: 200, meanLevel: 40.12345, tilt: 0.5, loudFrames: 12, polls: 40 }),
-    { peak: 200, meanLevel: 40.123, tilt: 0.5, loudFrames: 12, polls: 40 }
+    sanitiseAcoustics({ peak: 200, meanLevel: 40.12345, tilt: 0.5, loudFrames: 12, polls: 40, threshold: 10 }),
+    { peak: 200, meanLevel: 40.123, tilt: 0.5, loudFrames: 12, polls: 40, threshold: 10 }
   );
 });
 
@@ -96,6 +96,64 @@ check('an older client that sends no counts still produces a record', () => {
   assert.strictEqual(out.peak, 200, 'a record without counts was rejected outright');
   assert.strictEqual(out.loudFrames, null);
   assert.strictEqual(out.polls, null);
+  assert.strictEqual(out.threshold, null,
+    'a client that predates the threshold field must report null, not a server-side guess');
+});
+
+// ---------------------------------------------------------------------------
+// The censoring point
+//
+// `meanLevel` and `loudFrames` only accumulate above the client's loudness
+// threshold, so `meanLevel` is a truncated mean bounded below by that constant.
+// The constant changed this release (25 -> 10) after production measurement, so
+// the corpus now spans two different censoring points. Without the value on
+// each row, `meanLevel: 12` is unreadable: impossible under a threshold of 25,
+// ordinary under a threshold of 10.
+// ---------------------------------------------------------------------------
+
+check('the censoring point survives sanitising', () => {
+  const out = sanitiseAcoustics({ peak: 19, meanLevel: 14, tilt: 0.8, loudFrames: 6, polls: 50, threshold: 10 });
+  assert.strictEqual(out.threshold, 10,
+    'the constant the row was measured under must reach the corpus');
+});
+
+check('rows measured under different thresholds are distinguishable', () => {
+  // The whole purpose of the field: the same meanLevel means different things
+  // under different censoring points, and only the row can say which it was.
+  const oldClient = sanitiseAcoustics({ peak: 30, meanLevel: 27, tilt: null, loudFrames: 4, polls: 50, threshold: 25 });
+  const newClient = sanitiseAcoustics({ peak: 30, meanLevel: 27, tilt: null, loudFrames: 4, polls: 50, threshold: 10 });
+  assert.notStrictEqual(oldClient.threshold, newClient.threshold,
+    'two rows with identical readings under different censoring points must not look identical');
+});
+
+check('a threshold alone is not evidence of a measurement', () => {
+  // `threshold` is an annotation, not a reading. A record whose three level
+  // fields are all unusable is a broken instrument, and knowing which constant
+  // it would have used does not make it a turn.
+  const out = sanitiseAcoustics({ peak: 'x', meanLevel: null, tilt: NaN, threshold: 10 });
+  assert.strictEqual(out, null,
+    'a shell of nulls carrying only a threshold was logged as though it were a measurement');
+});
+
+check('an impossible threshold is rejected, not carried', () => {
+  const base = { peak: 19, meanLevel: 14, tilt: 0.8, loudFrames: 6, polls: 50 };
+  assert.strictEqual(sanitiseAcoustics({ ...base, threshold: 300 }).threshold, null,
+    'a threshold above the Uint8 ceiling is impossible, not extreme');
+  assert.strictEqual(sanitiseAcoustics({ ...base, threshold: -1 }).threshold, null);
+  assert.strictEqual(sanitiseAcoustics({ ...base, threshold: 'ten\nINJECTED' }).threshold, null,
+    'a string threshold must not reach the log');
+  assert.strictEqual(sanitiseAcoustics({ ...base, threshold: 300 }).peak, 19,
+    'a broken threshold must not discard the readings beside it');
+});
+
+check('the client sends the threshold it actually used, not a literal', () => {
+  // The field is worthless if it can drift from the constant that gated the
+  // accumulation. It must be the same identifier, so the two cannot disagree.
+  const idx = voiceCode.indexOf('threshold: SPEECH_LEVEL_THRESHOLD');
+  assert.notStrictEqual(idx, -1,
+    'the reported threshold must be the gating constant itself, not a copy of its value');
+  assert.strictEqual(voiceCode.indexOf('threshold: SPEECH_LEVEL_THRESHOLD', idx + 1), -1,
+    'the threshold is reported in more than one place, so the copies can diverge');
 });
 
 check('a string never reaches the log', () => {
