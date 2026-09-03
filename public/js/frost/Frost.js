@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=21';
+import { VoiceController } from './VoiceController.js?v=22';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 

@@ -116,7 +116,12 @@ const vcCode = stripComments(vc);
 const frostCode = stripComments(frost);
 const wwdCode = stripComments(wwd);
 
-const statusBody = bodyAfter(vc, '_wakeWordStatus()');
+// Anchored on the DEFINITION, brace included. The bare name also appears in
+// prose in this file, and prose sorts first: a comment reading
+// "see _wakeWordStatus()" made this extractor brace-match from the wrong
+// place and hand back a fragment of _setState. Lesson 62 applied at the
+// extraction layer -- an anchor a comment can satisfy is not an anchor.
+const statusBody = bodyAfter(vc, '_wakeWordStatus() {');
 const meterValBody = bodyAfter(frost, 'function wakeMeterValue(state)');
 const micValBody = bodyAfter(frost, 'function micMeterValue(state)');
 
@@ -541,13 +546,73 @@ check('control: the same search DOES find the assignment inside stop()',
   stopBody !== null && /this\.wakeWordDetector\s*=\s*null/.test(stopBody));
 check('control: the catch body is large enough to have contained one',
   initCatch !== null && stopBody !== null && initCatch.length > stopBody.length / 4);
-// And the reason the flag exists at all, which is what the false comment was
-// reaching for: `stop()` nulls the detector but leaves `wakeWordSetupFailed`
-// set, so the flag is the durable record AFTER a stop -- not after a throw.
+// `stop()` nulls the detector but leaves `wakeWordSetupFailed` set, so the flag1// is the durable record AFTER a stop -- not after a throw. The comment that1// used to sit here called that survival the REASON the flag exists. The peer1// then measured what it costs: on an insecure origin a stop() turned1// 'needs https' into 'unavailable' while health degraded honestly to blank.1// Right facts, inverted sign. Section 14 grades the repair; this pair still1// holds for a failure that never produced a verdict to preserve.
 check('stop() does NOT clear wakeWordSetupFailed, so the flag outlives it',
   stopBody !== null && !/wakeWordSetupFailed\s*=/.test(stopBody));
 // The behaviour that combination produces, asserted rather than reasoned about.
 check('after a stop following a setup failure, the meter still says unavailable',
   status({ muted: false, wakeWordSetupFailed: true, wakeWordDetector: null }) === 'unavailable');
+// --- 14. LIFETIME: what survives stop(), which section 13 could not see ------
+//
+// Sections 1-13 grade the function GIVEN a controller. This one grades the
+// lifetimes of the two fields it reads, because a defect can live entirely in
+// which field outlives which and be invisible to every check above.
+//
+// The peer measured it on 5.4.16 through window.Frost, both arms, same call:
+//
+//     insecure origin   'needs https' -> 'unavailable'    plausible, and wrong
+//     healthy           'paused'      -> ''               blank, and honest
+//
+// stop() nulls the detector, so `unsupported` -- the specific, actionable
+// verdict -- dies with it, while `wakeWordSetupFailed` survives and answers in
+// its place. Only the actionable state was destroyed, and it was destroyed
+// into something that still reads like a measurement. The healthy control is
+// what makes that a defect rather than a shrug.
+//
+// Repaired by copying the verdict onto the controller, giving it the same
+// lifetime as the flag that outranks it -- NOT by making stop() clear the
+// flag, which would have matched the arms by discarding the useful answer.
+console.log('  -- the actionable verdict outlives the detector that produced it --');
+const afterStopInsecure = {
+  muted: false, wakeWordSetupFailed: true,
+  wakeWordUnsupported: 'insecure-context', wakeWordDetector: null,
+};
+const afterStopHealthy = {
+  muted: false, wakeWordSetupFailed: false,
+  wakeWordUnsupported: null, wakeWordDetector: null,
+};
+check('after stop() an insecure origin still reports the actionable cause',
+  status(afterStopInsecure) === 'unsupported');
+check('...and specifically does not decay into the vaguer answer',
+  status(afterStopInsecure) !== 'unavailable');
+check('CONTROL: health after the same call is blank, not a value',
+  status(afterStopHealthy) === null);
+// This one SURVIVES the mutant that deletes the copy, and that is not a bug in
+// it -- the defect turns 'unsupported' into 'unavailable', which still differs
+// from blank. It guards a different property (the arms never collapse onto one
+// string) and is deliberately kept next to two checks that DO fail there, so
+// nobody reads the trio as three witnesses to actionability. It is one.
+check('the two post-stop arms stay distinguishable',
+  status(afterStopInsecure) !== status(afterStopHealthy));
+// Proves the copy is what carries it. Without this, the checks above pass for
+// any reason at all and none of them names the mechanism.
+check('CONTROL: remove only the copy and the measured defect returns exactly',
+  status(Object.assign({}, afterStopInsecure, { wakeWordUnsupported: null })) === 'unavailable');
+// 5.4.14 must not have been re-routed: while the detector is alive it decides.
+check('a live detector still decides while it is present',
+  status({ muted: false, wakeWordSetupFailed: false, wakeWordUnsupported: null,
+    wakeWordDetector: detector({ unsupported: 'insecure-context' }) }) === 'unsupported');
+// A cleared verdict must not outlive the attempt that produced it, or a
+// successful retry renders a stale cause forever.
+const retryInit = bodyAfter(vcCode, 'async initialize()');
+check('initialize() clears the copy so a retry is not judged by the last attempt',
+  retryInit !== null && /this\.wakeWordUnsupported\s*=\s*null/.test(retryInit));
+const retryCatch = retryInit ? bodyAfter(retryInit, '} catch (') : null;
+check('the catch copies the verdict while the detector is still there to ask',
+  retryCatch !== null && /this\.wakeWordUnsupported\s*=/.test(retryCatch));
+check('stop() does NOT clear the copy -- that is the entire point of it',
+  stopBody !== null && !/this\.wakeWordUnsupported\s*=/.test(stopBody));
+check('CONTROL: the same search over stop() DOES find the detector being nulled',
+  stopBody !== null && /this\.wakeWordDetector\s*=\s*null/.test(stopBody));
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);

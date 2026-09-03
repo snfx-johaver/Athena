@@ -193,6 +193,11 @@ export class VoiceController {
     // the object that knew is gone. Cleared at the top of initialize() so a
     // retry is not judged by the previous attempt.
     this.wakeWordSetupFailed = false;
+    // The detector's own `unsupported` verdict, copied onto the controller so
+    // it OUTLIVES the detector. stop() nulls the detector; without this copy a
+    // stop turns the specific, actionable answer into a vaguer wrong one. See
+    // _wakeWordStatus().
+    this.wakeWordUnsupported = null;
     this.muted = false; // When true, resumeListening() is suppressed
     this.mediaStream = null;
     this.mediaRecorder = null;
@@ -287,7 +292,7 @@ export class VoiceController {
     // the failure it had itself produced. Order these by which answer helps,
     // not by which flag was written last.
     const det = this.wakeWordDetector;
-    if (det && det.unsupported) return 'unsupported';
+    if ((det && det.unsupported) || this.wakeWordUnsupported) return 'unsupported';
     // WHY THIS READS THE DETECTOR AND THE NEXT LINE READS A FLAG.
     //
     // A peer caught the comment that used to sit here. It said the detector is
@@ -303,9 +308,28 @@ export class VoiceController {
     // acting on it regresses the meter with every behavioural test still green.
     // Guarded now by section 13 of tests/wake-word-visibility.js and a mutant.
     //
-    // The flag below is not redundant with the detector. `stop()` nulls the
-    // detector but does NOT clear `wakeWordSetupFailed`, so the flag is what
-    // survives a stop -- which is the case this line actually exists for.
+    // WHY THE LINE ABOVE ALSO READS A CONTROLLER FIELD.
+    //
+    // `unsupported` lives on the detector; `wakeWordSetupFailed` lives on the
+    // controller. stop() nulls the detector and does NOT clear the flag. So
+    // before 5.4.18 a stop() destroyed the SPECIFIC answer and left the vague
+    // one standing. The peer measured both arms through window.Frost:
+    //
+    //   insecure origin   'needs https' -> 'unavailable'   (plausible, wrong)
+    //   healthy           'paused'      -> ''              (blank, honest)
+    //
+    // The healthy control is what makes it a defect rather than a shrug: the
+    // same call degrades health to "not measured" and degrades the failure to
+    // a confident wrong reading. Only the actionable state was destroyed, and
+    // it was destroyed into something that still looks like a measurement.
+    //
+    // The comment that used to sit here cited that survival as the REASON this
+    // line exists. The facts were right and the sign was inverted -- it was a
+    // defect being documented as a justification, which is worse than a wrong
+    // comment because it argues against its own fix. Repaired by giving the
+    // verdict the same lifetime as the flag that outranks it, not by making
+    // stop() clear the flag: that would have matched the two arms by throwing
+    // the actionable answer away.
     if (this.wakeWordSetupFailed) return 'unavailable';
     // Checked BEFORE the detector exists, not after. Frost is muted by default,
     // so a first-time visitor has no detector at all -- ordered below the null
@@ -418,7 +442,10 @@ export class VoiceController {
   // ---- Wake Word ----
 
   async initialize() {
-    // A retry must not be judged by the previous attempt's failure.
+    // A retry must not be judged by the previous attempt's failure. Both
+    // fields are cleared: the copy below is built to outlive the detector, so
+    // it must not also outlive the attempt that produced it.
+    this.wakeWordUnsupported = null;
     this.wakeWordSetupFailed = false;
     try {
       this.wakeWordDetector = new WakeWordDetector({
@@ -492,6 +519,12 @@ export class VoiceController {
       // above so the two questions stay independent: a worklet failure marks
       // the wake word unavailable while leaving the microphone's own verdict
       // untouched, which is the whole point of 5.4.9.
+      // Copy the detector's verdict onto the controller while the detector is
+      // still here to be asked. This is the ONLY moment it is guaranteed
+      // available: the reference survives this catch, but stop() may null it
+      // later and the verdict would go with it.
+      this.wakeWordUnsupported =
+        this.wakeWordDetector ? this.wakeWordDetector.unsupported : null;
       this.wakeWordSetupFailed = true;
       this._setState('isListening', false);
     }

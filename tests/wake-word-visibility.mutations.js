@@ -18,8 +18,12 @@
  *     npm run test:wake-visibility-mutations
  *
  * Lesson 60 is enforced structurally, not remembered: patterns are written with
- * plain \n and converted to the target file's line endings once, at apply time
- * (VoiceController and WakeWordDetector are CRLF here, Frost.js is LF). A
+ * plain \n and converted to the target file's line endings once, at apply time.
+ * That conversion USED to name the files it applied to -- "VoiceController and
+ * WakeWordDetector are CRLF here" -- and the naming went stale the moment an
+ * editor rewrote one of them. .gitattributes says `* text=auto eol=lf`, so the
+ * only correct ending is LF and anything else is an accident; the guard below
+ * asserts that rather than describing it. A
  * pattern that matches nothing is reported as a SURVIVOR and never as a pass --
  * a mutation that silently fails to apply is a test that silently passes, which
  * is the same success-shaped null this release keeps finding in other costumes.
@@ -63,7 +67,7 @@ const MUTANTS = [
   {
     name: 'an insecure context is reported as merely paused',
     file: VC,
-    from: "    if (det && det.unsupported) return 'unsupported';",
+    from: "    if ((det && det.unsupported) || this.wakeWordUnsupported) return 'unsupported';",
     to: "    if (det && det.unsupported) return 'paused';",
   },
   {
@@ -90,7 +94,7 @@ const MUTANTS = [
     name: 'ORDERING: check running before unsupported, so HTTP claims to listen',
     file: VC,
     edits: [
-      { from: "    if (det && det.unsupported) return 'unsupported';\n", to: '' },
+      { from: "    if ((det && det.unsupported) || this.wakeWordUnsupported) return 'unsupported';\n", to: '' },
       { from: "    if (d.running === true) return 'listening';", to: "    if (d.running === true) return 'listening';\n    if (d.unsupported) return 'unsupported';" },
     ],
   },
@@ -102,7 +106,7 @@ const MUTANTS = [
     name: 'ORDERING: let the setup failure mask the insecure context that caused it',
     file: VC,
     edits: [
-      { from: "    if (det && det.unsupported) return 'unsupported';\n", to: '' },
+      { from: "    if ((det && det.unsupported) || this.wakeWordUnsupported) return 'unsupported';\n", to: '' },
       { from: "    if (!d) return null;\n", to: "    if (!d) return null;\n    if (d.unsupported) return 'unsupported';\n" },
     ],
   },
@@ -217,7 +221,36 @@ const MUTANTS = [
     from: "    if (s.micPermission === 'denied') return 'denied';",
     to: "    if (s.wakeWord === 'unavailable') return 'unavailable';\n    if (s.micPermission === 'denied') return 'denied';",
   },
-];
+  // --- 14. lifetime: the verdict must outlive the detector -------------------
+  //
+  // Peer-measured on 5.4.16: stop() nulls the detector, wakeWordSetupFailed
+  // survives, and an insecure origin degraded 'needs https' -> 'unavailable'
+  // while health degraded honestly to blank. Only the actionable answer was
+  // destroyed, and into something that still looks like a reading.
+  {
+    name: 'drop the controller copy, restoring the measured post-stop defect',
+    file: VC,
+    from: "    if ((det && det.unsupported) || this.wakeWordUnsupported) return 'unsupported';",
+    to: "    if (det && det.unsupported) return 'unsupported';",
+  },
+  {
+    name: 'let stop() clear the copy, so it dies with the detector after all',
+    file: VC,
+    from: '      this.wakeWordDetector = null;\n    }',
+    to: '      this.wakeWordDetector = null;\n      this.wakeWordUnsupported = null;\n    }',
+  },
+  {
+    name: 'stop copying the verdict while the detector is still there to ask',
+    file: VC,
+    from: '      this.wakeWordUnsupported =\n        this.wakeWordDetector ? this.wakeWordDetector.unsupported : null;\n',
+    to: '',
+  },
+  {
+    name: 'keep the copy across a retry, so a fixed origin still reads needs https',
+    file: VC,
+    from: '    // it must not also outlive the attempt that produced it.\n    this.wakeWordUnsupported = null;',
+    to: '    // it must not also outlive the attempt that produced it.',
+  },];
 
 function runSuite() {
   try {
@@ -249,7 +282,22 @@ for (const m of MUTANTS) {
   const target = m.file;
   if (!backups.has(target)) backups.set(target, fs.readFileSync(target, 'utf8'));
   const before = fs.readFileSync(target, 'utf8');
-  const eol = before.includes('\r\n') ? '\r\n' : '\n';
+  // A MIXED FILE MAKES EVERY MULTI-LINE ANCHOR SILENTLY UNMATCHABLE.
+  //
+  // This picked '\r\n' from a file with 36 CRLFs and 1,795 bare LFs, converted
+  // every anchor to CRLF, and matched none of them. Eight mutants reported
+  // NO-OP at once and the cause looked like eight stale anchors. Refuse the
+  // ambiguous input instead of guessing which ending the file "really" uses --
+  // .gitattributes already decided (`* text=auto eol=lf`), so mixed means an
+  // editor wrote the wrong ending, not that there is a convention to detect.
+  const nCrlf = (before.match(/\r\n/g) || []).length;
+  const nLf = (before.match(/\n/g) || []).length - nCrlf;
+  if (nCrlf > 0 && nLf > 0) {
+    console.log(`\nMIXED LINE ENDINGS in ${target} (${nCrlf} CRLF, ${nLf} LF).`);
+    console.log('Every multi-line anchor would NO-OP. Normalise the file first.\n');
+    process.exit(1);
+  }
+  const eol = nCrlf > 0 ? '\r\n' : '\n';
   const edits = m.edits || [{ from: m.from, to: m.to }];
 
   let after = before;
