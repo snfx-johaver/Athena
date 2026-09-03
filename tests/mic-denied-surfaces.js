@@ -578,5 +578,27 @@ check('CONTROL: noteMicPermission body was located',
 check('an unchanged permission does not re-broadcast',
   /this\.micPermission === value\)\s*return/.test(noteBody));
 
+// The dedupe guard above and the eager surface build are coupled, and the
+// coupling is invisible from either site.
+//
+// A derived surface only ever shows what a broadcast tells it. The denial
+// broadcast fires once, on panel open; the guard then suppresses every repeat.
+// So if the surface were built lazily -- on first open, say -- the broadcast
+// could precede its existence, and the guard would make that loss PERMANENT:
+// a blank meter under denial, which is the exact defect this section fixes,
+// reintroduced by a change that looks like an unrelated performance tweak.
+//
+// Lazy-building this surface is on my own improvement list, which is precisely
+// why this is asserted rather than trusted.
+const surfaceBuildLine = frostRaw
+  .split('\n')
+  .findIndex(l => /const surfaceEls = buildCommandCenterSurface\(\)/.test(l));
+check('CONTROL: the surface build site was located',
+  surfaceBuildLine > 0);
+
+const buildStmt = frostRaw.split('\n')[surfaceBuildLine] || '';
+check('the command-centre surface is built eagerly, not on panel open',
+  /^\s{0,4}const surfaceEls = buildCommandCenterSurface\(\);\s*$/.test(buildStmt));
+
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);

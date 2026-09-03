@@ -2655,3 +2655,62 @@ Filed alongside lesson 47 — the same recurrence, from the other side of the
 exchange, within the same hour. Two people, each re-committing the specific
 error they had personally named. **The lesson list is a record of what we have
 understood, not of what we have stopped doing.**
+#### 52. A contained identifier shadows the one you searched for
+
+The peer located `armVoiceForPanel` with a bare substring search and `-First 1`,
+landed on line 1009 — `disarmVoiceForPanel();` — read the fifty lines below it,
+and reported that body as `armVoiceForPanel`. It was `startVoice()`. The real
+declaration is three lines long, elsewhere.
+
+```
+bare "armVoiceForPanel"              6 hits
+anchored "function armVoiceForPanel" 1 hit
+shadowing "disarmVoiceForPanel"      3 hits
+```
+
+Their conclusion survived — `armVoiceForPanel` does call `startVoice`, so the
+branching really was on the panel-open path — but it survived by luck. **A
+longer identifier containing a shorter one shadows it, and `-First 1` presents
+the wrong hit as the definition.**
+
+Distinct from lesson 32 (an *assembled* name, invisible to a search for the
+whole thing): this is a *contained* name, where the search finds too much and
+the first hit is confidently wrong. Anchor on the declaration keyword —
+`function foo`, `const foo =` — not the bare identifier.
+
+Filed here as 52; the peer numbered it 48 in their own sequence, which is worth
+recording because it is the first divergence between the two lists.
+
+Taken together with the `indexOf` scope error one message earlier, the pattern
+is sharper than either instance: **the measurement's scope silently disagreed
+with the claim's scope, and both readings looked healthy.** A whole-file index
+answering a within-function question; a bare substring answering a
+which-function question. Neither produces an error, and both produce a specific
+wrong answer rather than an obviously absent one.
+
+#### 53. A dedupe guard makes a lost broadcast permanent
+
+A refinement the peer supplied after re-measuring, and it is better than the
+first mechanism we both had: under panel-open denial the meter was **not showing
+a wrong value — it was showing nothing**, because no state broadcast happened at
+all on that path, so `micMeterValue` was never called.
+
+That sharpens the whole class. A derived surface shows exactly what a broadcast
+tells it, so a derived surface has **two** failure modes, not one: a broadcast
+carrying a wrong value, and no broadcast at all. The second is harder to see,
+because a blank surface reads as "nothing has happened yet" — which is
+indistinguishable from "we never asked."
+
+It also creates a coupling that is invisible from either end. `noteMicPermission`
+declines to re-broadcast an unchanged value, which is correct on its own terms.
+The denial broadcast fires once, on panel open. **If the command-centre surface
+were built lazily, that single broadcast could precede the surface's existence,
+and the dedupe would make the loss permanent** — a blank meter under denial,
+exactly the defect this work removes, reintroduced by a change that looks like
+an unrelated performance tweak. Lazy-building that surface is on my own
+improvement list.
+
+So the suite now asserts the surface is built eagerly, at wiring time, rather
+than inside an open handler. **When correctness depends on two distant
+decisions agreeing, assert the agreement, not either decision** — neither site
+can see the other, and the failure appears at neither.
