@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.24.3](https://github.com/snfx-johaver/snfx-online/compare/v4.24.2...v4.24.3) (2026-09-03)
+
+
+### Documentation
+
+* **blog:** correct stale storage claims and record the /api/posts shape ([#67](https://github.com/snfx-johaver/snfx-online/issues/67)) ([78ed60b](https://github.com/snfx-johaver/snfx-online/commit/78ed60bff6f5dfa257dc00b42a015322190de3d5))
+
 ## [4.24.2](https://github.com/snfx-johaver/snfx-online/compare/v4.24.1...v4.24.2) (2026-09-03)
 
 
