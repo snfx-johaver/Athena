@@ -1,6 +1,25 @@
 import { VOICE_CONFIG } from './config.js?v=3';
 import { WakeWordDetector } from './WakeWordDetector.js?v=5';
 
+// Consumer names for the shared AudioHub. Each path must release under the
+// same name it acquired under, or the microphone is never handed back.
+const RECORDER_CONSUMER_ID = 'recorder';
+const REALTIME_CONSUMER_ID = 'realtime';
+
+/**
+ * The hub is loaded as a classic script before this module runs. Resolved
+ * lazily so script ordering is not load-bearing at import time.
+ */
+function getAudioHub() {
+  const hub = (typeof window !== 'undefined' && window.FrostAudioHub)
+    ? window.FrostAudioHub.sharedAudioHub
+    : null;
+  if (!hub) {
+    throw new Error('[Frost] FrostAudioHub is not loaded — check the script order in index.html');
+  }
+  return hub;
+}
+
 export class VoiceController {
   constructor(config = VOICE_CONFIG, callbacks = {}) {
     this.config = config;
@@ -182,18 +201,18 @@ export class VoiceController {
 
   async _startRealtimeMic() {
     try {
-      this.realtimeStream = await navigator.mediaDevices.getUserMedia({
-        audio: { sampleRate: 24000, channelCount: 1 },
-      });
-      try {
-        this.realtimeAudioCtx = new AudioContext({ sampleRate: 24000 });
-      } catch {
-        this.realtimeAudioCtx = new AudioContext();
-      }
-      const source = this.realtimeAudioCtx.createMediaStreamSource(this.realtimeStream);
+      // Same microphone as everything else; only the context's sample rate
+      // differs, because the realtime protocol wants 24kHz PCM.
+      const hub = getAudioHub();
+      const claim = await hub.acquire(REALTIME_CONSUMER_ID, { sampleRate: 24000 });
+      this._realtimeHub = hub;
+      this.realtimeStream = claim.stream;
+      this.realtimeAudioCtx = claim.context;
+      const source = claim.source;
 
       const processor = this.realtimeAudioCtx.createScriptProcessor(4096, 1, 1);
       this.realtimeProcessor = processor;
+      hub.trackNode(REALTIME_CONSUMER_ID, processor);
 
       processor.onaudioprocess = (e) => {
         if (!this.realtimeWs || this.realtimeWs.readyState !== WebSocket.OPEN) return;
@@ -289,11 +308,15 @@ export class VoiceController {
     this.isPlayingAudio = true;
 
     if (!this.realtimeAudioCtx || this.realtimeAudioCtx.state === 'closed') {
+      // Playback with no live mic claim -- the hub is not involved, so this
+      // context is ours to close. _cleanupRealtime checks the flag, because
+      // closing a context the hub still owns would cut off the microphone.
       try {
         this.realtimeAudioCtx = new AudioContext({ sampleRate: 24000 });
       } catch {
         this.realtimeAudioCtx = new AudioContext();
       }
+      this._ownsRealtimeCtx = true;
     }
     const ctx = this.realtimeAudioCtx;
 
@@ -353,13 +376,17 @@ export class VoiceController {
       this.realtimeProcessor.disconnect();
       this.realtimeProcessor = null;
     }
-    if (this.realtimeStream) {
-      this.realtimeStream.getTracks().forEach(t => t.stop());
-      this.realtimeStream = null;
-    }
-    if (this.realtimeAudioCtx && this.realtimeAudioCtx.state !== 'closed') {
+    // As in _cleanupRecording: release the claim, do not stop the tracks. The
+    // stream belongs to the hub and other consumers may still be using it.
+    if (this._realtimeHub) {
+      this._realtimeHub.release(REALTIME_CONSUMER_ID);
+      this._realtimeHub = null;
+    } else if (this._ownsRealtimeCtx && this.realtimeAudioCtx
+               && this.realtimeAudioCtx.state !== 'closed') {
       this.realtimeAudioCtx.close().catch(() => {});
     }
+    this._ownsRealtimeCtx = false;
+    this.realtimeStream = null;
     this.realtimeAudioCtx = null;
     if (this.realtimeWs) {
       this.realtimeWs.close();
@@ -388,12 +415,22 @@ export class VoiceController {
       this._setState('isListening', false);
       this._setState('isRecording', true);
 
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      this.audioContext = new AudioContext();
-      const source = this.audioContext.createMediaStreamSource(this.mediaStream);
+      // The wake word detector already holds the microphone. Going through the
+      // hub reuses that exact stream instead of opening a second one, which is
+      // what used to leave the browser's recording indicator lit afterwards.
+      const hub = getAudioHub();
+      const claim = await hub.acquire(RECORDER_CONSUMER_ID);
+      this._audioHub = hub;
+      this.mediaStream = claim.stream;
+      this.audioContext = claim.context;
+      const source = claim.source;
       const analyser = this.audioContext.createAnalyser();
       analyser.fftSize = 2048;
       source.connect(analyser);
+      // The context is shared and outlives this recording, so the analyser has
+      // to be handed back explicitly or every recording leaves another one
+      // connected to the same graph.
+      hub.trackNode(RECORDER_CONSUMER_ID, analyser);
 
       const mediaRecorder = new MediaRecorder(this.mediaStream);
       this.mediaRecorder = mediaRecorder;
@@ -404,7 +441,6 @@ export class VoiceController {
       };
 
       mediaRecorder.onstop = async () => {
-        const recordingDuration = Date.now() - (this._recordingStartTime || 0);
         this._cleanupRecording();
 
         if (chunks.length === 0) {
@@ -474,8 +510,16 @@ export class VoiceController {
     this._setState('isRecording', false);
     if (this.silenceTimer) { cancelAnimationFrame(this.silenceTimer); this.silenceTimer = null; }
     if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
-    if (this.mediaStream) { this.mediaStream.getTracks().forEach(t => t.stop()); this.mediaStream = null; }
-    if (this.audioContext) { this.audioContext.close().catch(() => {}); this.audioContext = null; }
+    // Release the claim rather than stopping the tracks. The stream is shared
+    // with the wake word detector now, and stopping its tracks here would
+    // silently deafen it -- the detector would keep running against a dead
+    // stream and simply never hear the wake word again.
+    if (this._audioHub) {
+      this._audioHub.release(RECORDER_CONSUMER_ID);
+      this._audioHub = null;
+    }
+    this.mediaStream = null;
+    this.audioContext = null;
     this.mediaRecorder = null;
   }
 

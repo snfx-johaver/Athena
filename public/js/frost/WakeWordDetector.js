@@ -23,6 +23,25 @@ const MEL_HOP = 5;              // slide between embeddings
 const N_CONTEXT = 16;           // consecutive embeddings for classification
 const MODELS_BASE = '/models/wakeword';
 
+// Identifies this consumer to the shared AudioHub. Stable, because releasing
+// under a different name than you acquired under leaves the microphone on.
+const AUDIO_CONSUMER_ID = 'wake-word';
+
+/**
+ * The hub is loaded as a classic script before this module, so it is on the
+ * window by the time anything here runs. Resolved lazily rather than at import
+ * time so the ordering is not load-bearing.
+ */
+function getAudioHub() {
+  const hub = (typeof window !== 'undefined' && window.FrostAudioHub)
+    ? window.FrostAudioHub.sharedAudioHub
+    : null;
+  if (!hub) {
+    throw new Error('[WakeWord] FrostAudioHub is not loaded — check the script order in index.html');
+  }
+  return hub;
+}
+
 export class WakeWordDetector {
   /**
    * @param {Object} options
@@ -117,17 +136,18 @@ export class WakeWordDetector {
     }
 
     // Start microphone capture — use native sample rate, worklet resamples to 16kHz
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
-    });
-
-    this.audioContext = new AudioContext();
+    //
+    // Routed through the shared hub rather than calling getUserMedia directly.
+    // The recorder and the realtime path want the microphone too, and three
+    // independent streams meant the browser's recording indicator stayed lit
+    // after Frost had stopped listening.
+    const hub = getAudioHub();
+    const claim = await hub.acquire(AUDIO_CONSUMER_ID);
+    this._audioHub = hub;
+    this.stream = claim.stream;
+    this.audioContext = claim.context;
     console.log('[WakeWord] AudioContext sample rate:', this.audioContext.sampleRate);
-    const source = this.audioContext.createMediaStreamSource(this.stream);
+    const source = claim.source;
 
     // Register the AudioWorklet processor (requires HTTPS)
     if (!window.isSecureContext) {
@@ -199,9 +219,10 @@ export class WakeWordDetector {
       console.log('[WakeWord] chunk type:', typeof chunk, chunk?.constructor?.name, 'length:', chunk?.length || chunk?.byteLength, 'samples type:', samples.constructor.name, 'len:', samples.length);
     }
     const rms = Math.sqrt(samples.reduce((s, v) => s + v * v, 0) / samples.length);
-    if (this.onAudioLevel) {
-      this.onAudioLevel(isFinite(rms) ? Math.min(rms * 5, 1) : 0);
-    }
+    // The level was already reported in the worklet handler above, before the
+    // modelsLoaded guard, so it keeps working when ONNX fails to load.
+    // Reporting it again here drove the visualiser at twice the rate and made
+    // it jitter.
     if (this._chunkCount === 1 || this._chunkCount % 50 === 0) {
       console.log(`[WakeWord] chunk #${this._chunkCount}, RMS=${rms.toFixed(4)}, buffers: mel=${this.melBuffer.length} emb=${this.embeddingBuffer.length}`);
     }
@@ -355,14 +376,15 @@ export class WakeWordDetector {
       this.workletNode.disconnect();
       this.workletNode = null;
     }
-    if (this.audioContext) {
-      this.audioContext.close().catch(() => {});
-      this.audioContext = null;
+    // The hub owns the stream and the context. Releasing our claim stops the
+    // microphone only if nobody else is still holding it -- which is the
+    // reason this went through a hub in the first place.
+    if (this._audioHub) {
+      this._audioHub.release(AUDIO_CONSUMER_ID);
+      this._audioHub = null;
     }
-    if (this.stream) {
-      this.stream.getTracks().forEach(t => t.stop());
-      this.stream = null;
-    }
+    this.audioContext = null;
+    this.stream = null;
 
     this.melspecSession = null;
     this.embeddingSession = null;

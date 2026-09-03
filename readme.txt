@@ -787,6 +787,7 @@ snfx-online/
         FrostState.js         Voice state machine (idle/listening/thinking/speaking/...)
         speechChunker.js      Splits a streaming answer into speakable sentences
         speechPipeline.js     Overlaps TTS synthesis with playback, in order
+        AudioHub.js           Single shared microphone and AudioContext pool
         Frost.js              Frost UI controller
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
@@ -861,6 +862,8 @@ snfx-online/
     speech-pipeline.js        TTS ordering, overlap and interruption
     frost-streaming-speech-wiring.js  Streaming speech stays wired in VoiceController
     wakeword-training-integrity.js  Training split, labels and loss stay correct
+    audio-hub.js              One microphone, reference counted
+    audio-hub-wiring.js       Every audio path goes through the hub
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

@@ -279,11 +279,24 @@ async function setupVoice() {
         return true;
       }
       if (permState === 'prompt') {
-        // Request mic permission by briefly getting a stream, then release it
+        // Trigger the permission prompt by claiming the microphone, and hold
+        // the claim until the voice controller has taken its own. Releasing
+        // first would stop the device and immediately reopen it, which on some
+        // machines produces an audible click and a second indicator flash.
+        const hub = window.FrostAudioHub ? window.FrostAudioHub.sharedAudioHub : null;
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          stream.getTracks().forEach(t => t.stop());
-          await voiceController.initialize();
+          if (hub) {
+            await hub.acquire('permission-probe');
+            try {
+              await voiceController.initialize();
+            } finally {
+              hub.release('permission-probe');
+            }
+          } else {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream.getTracks().forEach(t => t.stop());
+            await voiceController.initialize();
+          }
           return true;
         } catch (e) {
           console.warn('[Frost] Mic permission denied:', e.message);
