@@ -965,6 +965,7 @@ snfx-online/
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     voice-conversation-bound.js  One wake word may not hold the microphone open forever
+    voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

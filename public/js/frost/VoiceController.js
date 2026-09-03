@@ -619,6 +619,20 @@ export class VoiceController {
 
         const audioBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
         const wavBlob = await this._convertToWav(audioBlob);
+
+        // Hand the measurement to the transcription step. Averages are computed
+        // here rather than in the poll so the poll stays a comparison and a
+        // couple of adds.
+        this._turnAcoustics = acoustics.frames > 0 ? {
+          peak: acoustics.peak,
+          meanLevel: Math.round(acoustics.sumLevel / acoustics.frames),
+          tilt: acoustics.tiltFrames > 0
+            ? Number((acoustics.sumTilt / acoustics.tiltFrames).toFixed(3))
+            : null,
+          loudFrames: acoustics.frames,
+          durationMs: Date.now() - recordingStartTime,
+        } : null;
+
         await this._transcribeAudio(wavBlob);
       };
 
@@ -626,7 +640,40 @@ export class VoiceController {
       const recordingStartTime = Date.now();
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      const freqArray = new Uint8Array(analyser.frequencyBinCount);
       let lastSoundTime = Date.now();
+
+      // Client-side acoustics, measured and reported, deliberately NOT gated.
+      //
+      // The reported far-field case -- a smart speaker three metres away, whose
+      // announcement was transcribed as the owner's speech and answered -- is
+      // invisible to the server-side gate, and correctly so: it really is
+      // speech, so `no_speech_prob` is confident and no evidence rule can
+      // reject it.
+      //
+      // Distance does leave two signatures, and both are already free here:
+      //
+      //   LEVEL. A source at 3 m instead of 0.3 m is ~20 dB down by the inverse
+      //   square law alone. Confounded by how loudly the owner happens to speak
+      //   and by the browser's automatic gain control, so it is suggestive, not
+      //   decisive.
+      //
+      //   SPECTRAL TILT. Air and room absorption attenuate high frequencies
+      //   with distance, and reverberation fills in the low end, so a distant
+      //   source is measurably darker than a near one. This is the more robust
+      //   of the two because AGC scales the whole spectrum and leaves the ratio
+      //   between bands roughly intact.
+      //
+      // Both were being computed and discarded: `checkSilence` already reads the
+      // waveform every 100 ms and threw the number away after one comparison.
+      //
+      // NOTHING HERE GATES ANYTHING. There is no corpus of this room, this
+      // microphone and this speaker, and inventing a threshold is the exact
+      // failure this release has now found three times -- most recently a gate
+      // that passed 28 checks and fired on none of five real fabrications. So
+      // these are logged next to the transcript, and the owner's next Google
+      // Home incident produces the measurement a real bound would need.
+      const acoustics = { peak: 0, sumLevel: 0, frames: 0, sumTilt: 0, tiltFrames: 0 };
 
       // Named for what it measures.
       //
@@ -654,7 +701,35 @@ export class VoiceController {
         if (maxAmplitude > 25) {
           lastSoundTime = Date.now();
           heardSound = true;
+
+          // Measure only while there is sound. Averaging over the silence
+          // either side would drag both numbers toward the room floor and make
+          // a loud short utterance look like a quiet long one.
+          acoustics.sumLevel += maxAmplitude;
+          acoustics.frames += 1;
+
+          // Spectral tilt as a high/low band energy ratio.
+          //
+          // frequencyBinCount spans 0..sampleRate/2. The lower eighth is
+          // roughly the voice fundamental region and the upper half is where
+          // distance and room absorption take their toll, so the ratio falls as
+          // a source moves away. Guarded against a zero denominator, which
+          // happens on digital silence and would otherwise produce Infinity and
+          // poison the average.
+          analyser.getByteFrequencyData(freqArray);
+          const n = freqArray.length;
+          let low = 0;
+          let high = 0;
+          for (let i = 0; i < n; i++) {
+            if (i < n / 8) low += freqArray[i];
+            else if (i > n / 2) high += freqArray[i];
+          }
+          if (low > 0) {
+            acoustics.sumTilt += high / low;
+            acoustics.tiltFrames += 1;
+          }
         }
+        if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
         const window = heardSound ? SILENCE_AFTER_SPEECH_MS : SILENCE_BEFORE_SPEECH_MS;
         if (Date.now() - lastSoundTime > window) {
@@ -750,7 +825,14 @@ export class VoiceController {
       // An empty string now means "nothing was said", from either cause, and
       // `data.filtered` carries which one for anyone debugging.
       if (!text || text === '[BLANK_AUDIO]') {
-        if (data.filtered) console.log('[Frost] No speech detected:', data.filtered);
+        // Log the rejects too. A corpus needs both classes, and the dropped
+        // turns are where the fabrications live -- so these rows are the
+        // negatives that any future far-field bound would be measured against.
+        if (data.filtered) {
+          console.log('[Frost] No speech detected:', data.filtered,
+            JSON.stringify({ server: data.speech || null, client: this._turnAcoustics || null }));
+        }
+        this._turnAcoustics = null;
         this.onTranscript('');
         if (!this._continueConversation(300, false)) this.resumeListening();
         return;
@@ -771,10 +853,22 @@ export class VoiceController {
       // finding: a threshold with nothing behind it. So the numbers are printed
       // for every accepted turn instead, and a real bound can be derived from
       // real data once there is some.
-      if (data.speech) {
+      //
+      // Two sources, printed together because neither is sufficient alone:
+      //   server  -- no_speech_prob / avg_logprob. Answers "was this speech?",
+      //             which the smart speaker passes, because it was.
+      //   client  -- peak, meanLevel, tilt. Answers "how far away was it?",
+      //             which is the question the smart speaker actually fails.
+      //
+      // The client half is the one to watch. When the owner next reports a
+      // fabricated turn, this line is the difference between another anecdote
+      // and a row in a corpus.
+      if (data.speech || this._turnAcoustics) {
         console.log('[Frost] Accepted turn — acoustic evidence:',
-          JSON.stringify(data.speech), 'text:', JSON.stringify(text));
+          JSON.stringify({ server: data.speech || null, client: this._turnAcoustics || null }),
+          'text:', JSON.stringify(text));
       }
+      this._turnAcoustics = null;
 
       console.log('[Frost] Transcript:', text);
       this.onTranscript(text);

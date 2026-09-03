@@ -1681,3 +1681,65 @@ Two corrections to the earlier account, both against my own favour:
 The synthesised positives close the largest gap in the earlier corpus, which had
 no human speech in it at all. They are still not the owner's voice at his own
 microphone, and the far-field smart-speaker case remains ungated.
+---
+
+### The Google Home at three metres: what was done, and what was not
+
+The owner reported that a smart speaker roughly three metres from his microphone
+announced that the washing machine had finished, and Frost recorded him as
+saying *"We're watching the team, that's all"* and answered it.
+
+**This is a different defect from the silence fabrication, and the fix for that
+one cannot touch it.** The evidence gate asks *was there speech in this audio?*
+The honest answer here is **yes** — it was speech, just not his. `no_speech_prob`
+is confident, `avg_logprob` is healthy, and every signal the server has says
+admit it. Widening the gate until it caught this would start discarding the
+owner's own quiet sentences, which is the failure mode that made the original
+blocklist unacceptable.
+
+The property that separates them is **distance**, and distance was being
+measured and thrown away. `checkSilence` already reads the waveform every 100 ms
+and discarded the number after a single comparison. Two signatures are now
+computed from it:
+
+| signal | what it is | how it behaves with distance | weakness |
+|---|---|---|---|
+| **level** (peak, mean) | waveform excursion while sound is present | ~20 dB down at 3 m vs 0.3 m by inverse square alone | confounded by how loudly he speaks, and by browser AGC |
+| **spectral tilt** | high-band / low-band energy ratio | falls — air and room absorption eat the highs, reverberation fills the lows | needs a reasonable signal to be meaningful |
+
+Tilt is the more robust half, and there is a test for the reason why: **automatic
+gain control scales the whole spectrum, so it moves the level and leaves the
+ratio unchanged.** A measurement that tracked AGC would be reporting the
+browser's behaviour rather than the room's geometry.
+
+#### Nothing gates on any of it, deliberately
+
+This release has now had **two** thresholds falsified by measuring the real
+service, one of them after it had passed 28 checks and 11 mutations. There is no
+corpus of this room, this microphone and this speaker. Choosing a far-field
+bound now would be the same mistake a third time, and it would fail in the worst
+direction: silently discarding things the owner actually said.
+
+So the numbers are **printed next to the transcript, for accepted and rejected
+turns both**, and `tests/voice-far-field-instrumentation.js` contains a check
+that fails if anything starts branching on them. That check is not a formality —
+it was mutation-tested by adding a `meanLevel < 40` gate and a `tilt < 0.5` gate,
+and it rejected each.
+
+**The honest status: the far-field case is instrumented, not fixed.** The next
+time it happens, the console holds the measurement that a real bound could be
+derived from, for both the fabricated turn and the genuine ones around it. That
+is the difference between another anecdote and a row in a corpus.
+
+#### One of the new checks was wrong, and its mutation caught it
+
+The check asserting that rejected turns log their acoustics originally searched
+a 400-character window after the log message. Deleting the acoustics from that
+log **did not break it**, because the `this._turnAcoustics = null` reset two
+lines below also lives inside 400 characters.
+
+It was passing on incidental proximity rather than on the property it names —
+the fourth instance in this release of an assertion anchored to nearby text
+instead of behaviour. It now extracts the `console.log` call by its bounds and
+additionally asserts the extracted range has *not* swallowed the reset, so the
+same drift fails loudly rather than quietly.
