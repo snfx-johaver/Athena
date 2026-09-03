@@ -355,9 +355,96 @@ served HTML: **JS** (`deriveMode` returns ambient unconditionally), **DOM**
 absent, not hidden), and **CSS** (every selector names a `frost-cc-*` class and
 no 4.24 element carries one, so the rules match nothing).
 
+**One clarification on the table above, because the wording invited a wrong
+reading.** "0 occurrences of `frost-cc-*` in the served HTML" is true, and it
+is the right measurement of the *DOM* guarantee. But it reads like "no command
+center code reaches the browser," and that is false. The flag gates
+**elements, not bytes**: all seven Frost assets — roughly 77 KB — are fetched
+and executed on every page view by every visitor, flag on or off. What the
+flag guarantees is that none of it *renders*. It does not guarantee that none
+of it *runs*, and the difference turned out to matter (see below).
+
 The stylesheet still loads with the flag off. That is deliberate: it avoids a
 flash of unstyled content at the moment the flag is enabled, and it costs
 nothing because the rules match no elements.
+
+### 12.1 The defect this report originally missed
+
+**Three of the five classic Frost scripts never executed in the browser, in
+every 5.0 build up to and including 5.0.3.**
+
+`index.html` loads five files from `public/js/frost/` as classic `<script>`
+tags. Classic scripts do not get their own scope — they share one global
+lexical environment. Four of those files declared `const api` at top level.
+The first won; each of the other three threw
+`SyntaxError: Identifier 'api' has already been declared`, and that error kills
+the **entire script**, not the offending line. `AudioHub.js` had been wrapped in
+a UMD closure from the start and was the only one of the four that survived.
+
+The measured consequence, before the fix:
+
+| global | expected from | present |
+|---|---|---|
+| `FrostSpeechChunker` | `speechChunker.js` | ✅ (declared first, won) |
+| `FrostAudioHub` | `AudioHub.js` | ✅ (wrapped, no collision) |
+| `FrostSpeechPipeline` | `speechPipeline.js` | ❌ |
+| `FrostState` / `FrostStateMachine` | `FrostState.js` | ❌ |
+| `FrostModes` / `FrostModesApi` | `FrostModes.js` | ❌ |
+
+**`FrostModes` is the feature this release is named after. It never loaded, and
+neither did the state machine underneath it.** The site looked perfect
+throughout, because the flag was off and nothing yet depended on those globals.
+That is the uncomfortable part: the flag was hiding a broken build rather than
+protecting a working one. Had anyone set `frostCommandCenterEnabled: true`, the
+command center could not have worked.
+
+**Why every test in this repository passed anyway.** Node's `require()` gives
+each file its own module scope. Every unit test loaded these files one at a
+time, so each passed in isolation and the collision simply did not exist in the
+test environment. It existed only where four files share one scope, which is
+only ever the browser. Section 13's caveat — *"deliverable 13 is met with visual
+tests, not screenshots"* — named this failure class correctly. It just was not
+reachable from inside `require()`.
+
+**The fix.** All four files are now wrapped in IIFEs, matching `AudioHub.js`, so
+the directory has one module convention instead of two. `api` was the only
+colliding name that day, but there were 33 top-level names across those four
+files sharing one scope; renaming `api` would have fixed the instance and left
+the class, so wrapping was the correct choice. The bodies are deliberately left
+un-indented so each file reads as a two-line diff rather than a thousand-line
+reindent.
+
+**The guard.** `tests/frost-classic-script-scope.js` reproduces the browser's
+shared scope in Node with `vm.createContext`, with `window === self ===
+globalThis` as it is in a real page — `AudioHub.js` publishes onto `self` while
+the others publish onto `window`, and a sandbox that separated them would have
+reported AudioHub missing and been wrong. It reads the `<script>` tags out of
+`index.html` in document order, so it tracks what the page actually loads, and
+skips `type="module"` files, which cannot collide.
+
+It also loads **each file twice into a fresh context**. A file that declares
+nothing at top level is idempotent; a file that declares `const api` at top
+level collides with *itself* on the second pass. That tests the property rather
+than today's accident of naming, and it fails on the first file to regress
+instead of waiting for a second file to collide with it.
+
+This is deliberately not a regex. `^const` cannot distinguish a top-level
+declaration from a column-0 line inside a wrapper — a regex check reported the
+correctly fixed files as broken, which is how that approach was rejected.
+
+Five mutations were injected against the guard: unwrapping a file, leaking a
+top-level `var`, dropping an export, dropping a second export, and adding a
+top-level `const` to a single file. The first version caught four of five — a
+dropped export slipped through, because expectations derived from a file's own
+`window.X =` lines disappear when you delete the line. A pinned floor of
+seven load-bearing globals closes that; all five mutations are now caught.
+
+**Credit and honesty.** I did not find this. A browser-equipped peer session
+found it on the live site, and later built a side-by-side negative control —
+serving the broken and fixed versions to real Chrome — confirming 4 console
+errors and 2/7 globals before, 0 errors and 7/7 globals after. I could verify
+the fix in Node, but the original defect was found with an instrument I do not
+have.
 
 ---
 
@@ -377,7 +464,7 @@ nothing because the rules match no elements.
 | 10 | Versioned Docker image definition | ✅ |
 | 11 | Pre-5.0 commit SHA and image id | ✅ section 1 |
 | 12 | Automated evidence: off / on / rollback | ✅ 63 gate checks |
-| 13 | Visual evidence for 11 states | ⚠️ **visual tests, not screenshots** — 31 checks; no browser exists here |
+| 13 | Visual evidence for 11 states | ⚠️ **visual tests, not screenshots** — 31 checks; no browser exists here. This caveat proved warranted: see 12.1 |
 | 14 | This report | ✅ |
 
 ---

@@ -1,4 +1,20 @@
 'use strict';
+// Wrapped in an IIFE so this file's top-level declarations are function-scoped.
+//
+// index.html loads five of these as classic <script> tags. Classic scripts
+// share ONE global lexical scope, so a top-level `const` here collides with an
+// identically-named `const` in a sibling file -- and that collision is a
+// SyntaxError, which kills the ENTIRE script, not just the offending line.
+//
+// Four files in this directory declared `const api`. The first won; the other
+// three never executed a single statement in the browser, so FrostState,
+// FrostModes and the speech pipeline were absent from every page view. Node's
+// require() gives each file its own scope, so the unit tests could not see it.
+// AudioHub.js was wrapped from the start and was the only one that survived.
+//
+// The body below is deliberately left un-indented so this fix reads as a
+// two-line diff rather than a thousand-line reindent.
+(function () {
 
 // Orders and overlaps text-to-speech for a streaming answer.
 //
@@ -167,3 +183,4 @@ if (typeof module !== 'undefined' && module.exports) {
 if (typeof window !== 'undefined') {
   window.FrostSpeechPipeline = api;
 }
+})();
