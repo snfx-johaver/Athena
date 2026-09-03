@@ -7,34 +7,51 @@
 #     bash /mnt/user/appdata/snfx-online/scripts/deploy-snfx-5.0.sh /tmp/snfx-payload.tar
 #
 # The archive is built on the workstation. That command is not incidental --
-# every part of it is load-bearing, and two of the parts cost real time to
+# every part of it is load-bearing, and three of the parts cost real time to
 # learn:
 #
 #   git -c core.autocrlf=false -c core.eol=lf archive HEAD \
-#       ':(exclude)public/models' \
+#       ':(exclude)public/models/*.glb' \
 #       ':(exclude)public/audio' \
 #       ':(exclude)public/models-alternative' \
 #       ':(exclude)data' \
+#       ':(exclude)public/uploads' \
 #       '.' -o snfx-payload.tar
 #
 #   core.autocrlf=false     git archive HONOURS core.autocrlf, which is true on
 #                           the Windows checkout. Without this every file lands
 #                           on the Linux host with CRLF endings. It is silent.
 #                           Shell scripts break in ways that read as corruption.
+#                           A repo-level .gitattributes now pins eol=lf, so this
+#                           flag is belt-and-braces rather than the only guard.
 #
 #   exclude data            data/ is tracked in git AND bind-mounted as the live
-#                           site content. The repo copy is stale -- production
+#   exclude public/uploads  site content. The repo copies are stale -- production
 #                           content.json has been 4383 bytes against the repo's
-#                           2931. Extracting it over the deploy dir destroys the
-#                           owner's site. .dockerignore does NOT protect against
-#                           this: it scopes the build context, not the host.
+#                           2931. Extracting them over the deploy dir destroys
+#                           the owner's content. .dockerignore does NOT protect
+#                           against this: it scopes the build context, not the
+#                           host. Extraction below excludes them again anyway.
 #
-#   the three big excludes  public/models, public/audio and public/models-
-#                           alternative are ~570MB of tracked binaries. Skipping
-#                           them takes the payload from 633MB to ~23MB. tar does
-#                           not delete what is not in the archive, so files
-#                           already on the host survive untouched.
-#                           ONLY safe while those directories are unchanged.
+#   *.glb, not public/models
+#                           public/audio and public/models-alternative are whole
+#                           directories of unchanged binaries, so excluding them
+#                           is safe: tar does not delete what is not in the
+#                           archive, and the host copies survive.
+#
+#                           public/models is NOT such a directory. The 306MB is
+#                           entirely .glb scene meshes; public/models/wakeword/
+#                           is 3MB of ONNX graphs that 5.0 newly tracked in git.
+#                           Excluding the parent would have shipped a release
+#                           whose wake-word models reached the host only by
+#                           accident of having been copied there by hand
+#                           earlier. Excluding *.glb keeps the saving and ships
+#                           the models. +3MB on a ~27MB payload.
+#
+#                           Whole-directory excludes are ONLY safe while those
+#                           directories are unchanged. Check before every
+#                           deploy:  git diff --name-status <lasttag> HEAD -- \
+#                                      public/audio public/models-alternative
 #
 set -uo pipefail
 
@@ -112,12 +129,37 @@ ok "backup $(du -h "$BACKUP" | cut -f1) at $BACKUP"
 # Preserve the currently-running image before we replace it. This is what makes
 # a fast rollback possible at all; rebuilding from source takes minutes and
 # needs a working build.
+#
+# The tag carries the version it holds. An earlier draft used a fixed
+# `snfx-rollback:pre-${LABEL}`, and deploying 5.0.0 silently moved that tag off
+# the 4.24.0 image it had been pointing at onto the 4.24.3 one -- leaving the
+# older image dangling and one `docker image prune` away from deletion. A tag
+# whose name does not say what it holds is a tag that will eventually be
+# reused. This one does, so preserving a second baseline adds a tag rather than
+# overwriting one.
 CURRENT_IMAGE="$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || echo '')"
 if [ -n "$CURRENT_IMAGE" ]; then
   PREV_VERSION="$(docker exec "$CONTAINER" node -p "require('/app/package.json').version" 2>/dev/null || echo unknown)"
-  docker tag "$CURRENT_IMAGE" "snfx-rollback:pre-${LABEL}" 2>/dev/null \
-    && ok "preserved running image (${PREV_VERSION}) as snfx-rollback:pre-${LABEL}" \
+  PRESERVE_TAG="snfx-rollback:pre-${LABEL}-${PREV_VERSION}"
+
+  # Refuse to move an existing tag onto a different image. If it already points
+  # here the deploy is being re-run, which is fine.
+  EXISTING="$(docker images --no-trunc --format '{{.ID}}' "$PRESERVE_TAG" 2>/dev/null | head -1)"
+  if [ -n "$EXISTING" ] && [ "$EXISTING" != "$CURRENT_IMAGE" ]; then
+    die "$PRESERVE_TAG already exists and points at a different image.
+    Moving it would orphan the image it currently holds, which is somebody's
+    rollback. Retag or remove it deliberately, then re-run."
+  fi
+
+  docker tag "$CURRENT_IMAGE" "$PRESERVE_TAG" 2>/dev/null \
+    && ok "preserved running image (${PREV_VERSION}) as ${PRESERVE_TAG}" \
     || warn "could not preserve the running image"
+
+  # Prove it survived, rather than assuming the tag took. This image is the
+  # entire Level 2 rollback; discovering it is missing during an incident is
+  # discovering it too late.
+  docker image inspect "$PRESERVE_TAG" >/dev/null 2>&1 \
+    || die "the preserved image $PRESERVE_TAG is not retrievable; refusing to deploy"
 fi
 
 # ---------------------------------------------------------------------------
@@ -127,9 +169,17 @@ say "Extracting"
 # --no-overwrite-dir keeps existing directory permissions, which matters because
 # the container runs as a non-root user and a permissions change on data/ has
 # already caused an EACCES crash-loop on this host once.
+#
+# data/ and public/uploads/ are bind-mounted live state: the host copy is the
+# only copy and it is newer than anything in git. The payload is checked above
+# for data/, but checking is not the same as preventing -- so extraction also
+# refuses these paths outright. A payload built with the wrong pathspec then
+# costs a warning instead of the owner's site content.
 tar -xf "$PAYLOAD" -C "$DEPLOY_DIR" --no-overwrite-dir \
+  --exclude='./data' --exclude='data' \
+  --exclude='./public/uploads' --exclude='public/uploads' \
   || die "extraction failed; restore from $BACKUP"
-ok "extracted"
+ok "extracted (data/ and public/uploads/ left untouched)"
 
 # ---------------------------------------------------------------------------
 say "Reconciling the uploads bind mount"

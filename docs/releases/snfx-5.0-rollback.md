@@ -77,9 +77,18 @@ actually reports `4.24.3` rather than assuming the retag worked.
 image  snfx-rollback:pre-snfx-5.0-4.24.3   the rollback target
 tag    pre-snfx-5.0-4.24.3                 (commit 083a450, version 4.24.3)
 
-image  snfx-rollback:pre-snfx-5.0          superseded, kept anyway
+image  snfx-rollback:pre-snfx-5.0-4.24.0   superseded, kept anyway
+image  snfx-rollback:pre-snfx-5.0          same image, original tag name
 tag    pre-snfx-5.0                        (commit cb48676, version 4.24.0)
 ```
+
+The 4.24.0 image carries two tags because the deploy script used to preserve
+under a fixed name. Deploying 5.0.0 moved `snfx-rollback:pre-snfx-5.0` off the
+4.24.0 image and onto the 4.24.3 one, which left the 4.24.0 image dangling and
+one `docker image prune` away from deletion. It was re-tagged by hand as
+`snfx-rollback:pre-snfx-5.0-4.24.0`, and the deploy script now stamps the
+version into the tag so it cannot happen again. Both names are correct; either
+one reaches the 4.24.0 image.
 
 Production moved from 4.24.0 to 4.24.3 while 5.0 was being built, so the
 original pair is no longer the state production was in — rolling back to it

@@ -194,5 +194,61 @@ if (tracked) {
     tracked.includes('scripts/rollback-snfx-5.0.sh'));
 }
 
+
+// ---------------------------------------------------------------------------
+// The documented archive command must not exclude a directory the release
+// changed. This is not hypothetical: 5.0 newly tracked three ONNX graphs under
+// public/models/wakeword/, and the archive line said ':(exclude)public/models'.
+// The payload would have shipped a release whose wake-word models reached the
+// host only because someone had copied them there by hand months earlier -- and
+// it would have looked fine, because they were already on the host.
+// ---------------------------------------------------------------------------
+
+const archiveBlock = deploy.slice(0, deploy.indexOf('set -uo pipefail'));
+
+check('the archive command excludes data/',
+  /:\(exclude\)data/.test(archiveBlock));
+check('the archive command excludes public/uploads',
+  /:\(exclude\)public\/uploads/.test(archiveBlock),
+  'uploads is bind-mounted; the host copy is the only copy');
+check('the archive command does not exclude all of public/models',
+  !/:\(exclude\)public\/models'/.test(archiveBlock)
+  && !/:\(exclude\)public\/models\s*\\/.test(archiveBlock),
+  'public/models/wakeword holds tracked ONNX models the app loads');
+check('the archive command excludes the .glb meshes instead',
+  /:\(exclude\)public\/models\/\*\.glb/.test(archiveBlock));
+
+// Whatever the archive line excludes, the wakeword models must survive it.
+const excluded = [...archiveBlock.matchAll(/:\(exclude\)([^'\s]+)/g)].map((m) => m[1]);
+const modelPath = 'public/models/wakeword/frost.onnx';
+const shadowed = excluded.filter((pattern) => {
+  if (pattern.includes('*')) {
+    const rx = new RegExp('^' + pattern.replace(/[.]/g, '\\.').replace(/\*/g, '[^/]*') + '$');
+    return rx.test(modelPath);
+  }
+  return modelPath === pattern || modelPath.startsWith(pattern + '/');
+});
+check('no exclude pattern would drop the wake-word models',
+  shadowed.length === 0, shadowed.join(', '));
+
+// Extraction must refuse the live paths itself, not merely check the payload.
+// Checking is not preventing: a payload built with the wrong pathspec should
+// cost a warning, not the owner's site content.
+const extractLine = deploy.slice(deploy.indexOf('tar -xf'), deploy.indexOf('tar -xf') + 400);
+check('extraction excludes data/ regardless of the payload',
+  /--exclude=['"]?\.?\/?data['"]?/.test(extractLine));
+check('extraction excludes public/uploads regardless of the payload',
+  /--exclude=['"]?\.?\/?public\/uploads['"]?/.test(extractLine));
+
+// A preserve tag whose name does not say what it holds will eventually be
+// reused. Deploying 5.0.0 moved a fixed `pre-snfx-5.0` tag off the 4.24.0 image
+// onto the 4.24.3 one, leaving the older image dangling.
+check('the preserved image tag carries the version it holds',
+  /PRESERVE_TAG="snfx-rollback:pre-\$\{LABEL\}-\$\{PREV_VERSION\}"/.test(deploy),
+  'a fixed tag name silently orphans the previous baseline');
+check('deploy refuses to move an existing preserve tag to another image',
+  /EXISTING.*!=.*CURRENT_IMAGE/s.test(deploy) && /already exists and points at a different image/.test(deploy));
+check('the preserved image is proved retrievable, not assumed',
+  /docker image inspect "\$PRESERVE_TAG"/.test(deploy));
 console.log(`passed ${passed}   failed ${failed}`);
-process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : 0);
