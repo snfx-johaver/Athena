@@ -461,8 +461,122 @@ check('a successful acquisition records granted',
 check('denied is gated on NotAllowedError/SecurityError',
   /NotAllowedError'\s*\|\|\s*err\.name === 'SecurityError'/.test(vc));
 
-check('both the wake-word and the recorder paths record denial',
-  (vc.match(/_setState\('micPermission',\s*'denied'\)/g) || []).length === 2);
+// ---------------------------------------------------------------------------
+// 6. The early-denial record
+//
+// A peer measured 16.5 seconds with the panel open under denial and gum_calls
+// pinned at 0. startVoice() reads permissions.query, matches neither 'granted'
+// nor 'prompt', and returns false -- correctly declining to make a call it
+// knows will fail. Every writer of micPermission lived inside a catch, so
+// successfully AVOIDING the failure also avoided recording it, and the Mic
+// meter stayed blank until the user clicked the button that cannot work.
+//
+// AN ERROR-DERIVED SIGNAL IS UNAVAILABLE PRECISELY WHEN THE ERROR IS
+// SUCCESSFULLY AVOIDED.
+// ---------------------------------------------------------------------------
+
+const startVoiceBody = bodyAfter(frost, 'async function startVoice');
+check('CONTROL: startVoice body was located',
+  startVoiceBody.length > 200);
+
+// Both of these slice the BRANCH BODY rather than matching within a character
+// window of the condition. The first draft used `{0,400}` and failed against
+// correct code: stripComments replaces comments with spaces to preserve
+// offsets, so the fifteen lines of prose explaining this fix sat between the
+// condition and the call and pushed them apart. A proximity assertion is
+// defeated by documenting the thing it asserts -- measure "in the same block",
+// never "within N characters".
+const deniedBranch = bodyAfter(startVoiceBody, "if (permState === 'denied')");
+check('CONTROL: the denied branch was located',
+  deniedBranch.length > 20);
+
+check('the denied fall-through records the refusal',
+  deniedBranch.includes("noteMicPermission('denied')"));
+
+check('recording the refusal did not change the control flow',
+  /return false;\s*\}$/.test(deniedBranch.trim()));
+
+// hub.acquire() can throw before initialize() is reached, and initialize()'s
+// own catch was the only thing recording permission on that path.
+const probeCatch = bodyAfter(startVoiceBody, 'catch (e)');
+check('CONTROL: the probe catch was located',
+  probeCatch.length > 20);
+
+check('the permission-probe catch records the failure too',
+  probeCatch.includes('noteMicFailure(e)'));
+
+check('the probe catch classifies rather than assuming denial',
+  probeCatch.includes('noteMicFailure(e)') &&
+  !probeCatch.includes("noteMicPermission('denied')"));
+
+// --- the classifier, executed rather than grepped ---------------------------
+
+const classifierBody = bodyAfter(vc, 'export function micPermissionFromError');
+check('CONTROL: the classifier body was located',
+  classifierBody.length > 40);
+
+// Compiled defensively. A syntactically invalid body would otherwise throw out
+// of the suite and take the twenty checks after it with it -- one broken check
+// silently reducing coverage rather than reporting.
+let classify = null;
+try {
+  classify = new Function('err', classifierBody);
+} catch {
+  classify = null;
+}
+check('CONTROL: the classifier compiles',
+  typeof classify === 'function');
+
+const classifies = (err, expected) => classify !== null && classify(err) === expected;
+
+check('BEHAVIOUR: NotAllowedError is denied',
+  classifies({ name: 'NotAllowedError' }, 'denied'));
+check('BEHAVIOUR: SecurityError is denied',
+  classifies({ name: 'SecurityError' }, 'denied'));
+check('BEHAVIOUR: a busy device is unavailable, not denied',
+  classifies({ name: 'NotReadableError' }, 'unavailable'));
+check('BEHAVIOUR: a missing device is unavailable, not denied',
+  classifies({ name: 'NotFoundError' }, 'unavailable'));
+check('BEHAVIOUR: a missing error object does not crash or claim denial',
+  classifies(undefined, 'unavailable'));
+
+// --- the control the fix has to earn ----------------------------------------
+//
+// Closing the early-denial blind spot is only worth anything if the path that
+// DOES reach the device still reports. Otherwise the blind spot has moved
+// rather than closed. This replaces a check that counted
+// _setState('micPermission', 'denied') occurrences and went red when the
+// classification moved into a shared helper -- it was counting an
+// implementation detail, so it could not tell a refactor from a regression.
+
+const recorderCatch = vc.slice(vc.indexOf("console.error('[Frost] Mic error:'"));
+check('CONTROL: the recorder catch was located',
+  recorderCatch.length > 100 && recorderCatch.length < vc.length);
+
+check('CONTROL: the unguarded path still records permission',
+  /_setState\('micPermission',\s*micPermissionFromError\(err\)\)/.test(recorderCatch));
+
+check('CONTROL: the wake-word catch still records denial',
+  /_setState\('micPermission',\s*'denied'\)/.test(vc));
+
+check('every record of denial resolves to the same three values',
+  !/micPermission',\s*'(?!denied|unavailable|granted|unknown)/.test(vc));
+
+// One classifier, one definition. Two callers that disagree about what
+// NotAllowedError means is the drift this consolidation exists to prevent.
+check('the classifier is defined exactly once',
+  (vc.match(/function micPermissionFromError/g) || []).length === 1);
+
+check('the inline classification is gone from the recorder catch',
+  !/err\.name === 'NotAllowedError'[\s\S]{0,120}_setState/.test(recorderCatch));
+
+// noteMicPermission must not re-broadcast an unchanged value: the wake-word arm
+// and the recorder can both conclude 'denied' in the same turn.
+const noteBody = bodyAfter(vc, 'noteMicPermission(value)');
+check('CONTROL: noteMicPermission body was located',
+  noteBody.length > 30);
+check('an unchanged permission does not re-broadcast',
+  /this\.micPermission === value\)\s*return/.test(noteBody));
 
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);

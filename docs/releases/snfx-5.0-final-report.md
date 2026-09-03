@@ -2555,3 +2555,103 @@ side (lesson 41): **naming a failure mode confers approximately no protection
 against it.** Only mechanism does. The check now asserts `setStatus('⚠️` — a
 property of the behaviour rather than of the identifier the old mechanism
 happened to use.
+#### 48. An imperative write loses to a derived re-render
+
+The peer verified the Mic meter live and then measured *why* it survived where
+the error message did not. The meter has now held `denied` for seven seconds
+through repeated state broadcasts; the `⚠️` warning lived under a millisecond in
+the same document. The difference is not the surface. It is the **kind of
+write**:
+
+- **`⚠️ …` is an imperative one-shot.** `onError` assigns it; the next
+  `onStateChange` assigns a resting label over it. Last writer wins, and the
+  state handler is always last.
+- **`denied` is derived.** `micMeterValue(state)` is recomputed on every
+  broadcast from a field that outlives the turn. The state handler that
+  *destroyed* the message **reinforces** the meter, because it re-derives the
+  same answer.
+
+**Only a derived value survives its own state handler.** An imperative write
+needs either an owner that declines to be overwritten (`setStatus`'s claim) or a
+derived source to be recomputed from — and the derived source is strictly
+better, because it needs no timer and cannot go stale.
+
+This also states the exact condition under which the `.frost-messages` route is
+safe, which the peer flagged and I had verified from the other direction: it is
+safe **only if nothing re-renders that region from state**. It is append-only —
+`appendMessageToChat` creates and appends a node, and nothing in the codebase
+removes children from it — so it qualifies. Had it been derived, moving the
+message there would have reproduced the clobber in a new surface and looked
+fine in every manual test where nothing else changed state afterwards.
+
+`_resetState`'s refusal to clear `micPermission` is the same insight one layer
+down: a derived surface is only as durable as the field it derives from.
+
+#### 49. An error-derived signal is unavailable precisely when the error is avoided
+
+The peer measured 16.5 seconds with the panel open under denial and `gum_calls`
+never leaving `0`. `startVoice()` reads `permissions.query`, matches neither
+`'granted'` nor `'prompt'`, and returns `false` — correctly declining to make a
+call it knows will fail. And **every** writer of `micPermission` lived inside a
+`catch`. So the branch that spares the user a doomed call was also the branch
+that told nobody, and the meter stayed blank until they clicked the button that
+cannot work — the exact click the early check exists to spare them.
+
+My own comment stated the intent precisely: *"lets the header report `denied`
+immediately rather than waiting for the user to click a button that cannot
+work."* The intent was defeated one function away, in a different file.
+
+This is the same family as the `WakeWordDetector.stop()` find: **the guard that
+prevents the failure also prevents the record of it.** A signal must have a
+source on the *success path of the guard*, not only in the `catch` of the thing
+the guard skips.
+
+Two blind spots, not one — the second quieter. `hub.acquire()` can throw
+*before* `voiceController.initialize()` is reached, and `initialize()`'s own
+catch was the only thing recording permission on that path. A refusal at the
+probe produced the same blank meter, from a path that did reach the device.
+
+The fix carries the control the peer required: closing the early blind spot is
+worth nothing if the path that *does* reach the device stops reporting, so the
+suite asserts both, and `micPermissionFromError` is defined exactly once so a
+caller that touched the device and a caller that never did cannot drift into
+disagreeing about what `NotAllowedError` means.
+
+#### 50. A proximity assertion is defeated by documenting the thing it asserts
+
+The first draft of the early-denial check matched
+`permState === 'denied'[\s\S]{0,400}?noteMicPermission\('denied'\)` and **failed
+against correct code**. `stripComments` replaces comments with spaces to
+preserve offsets, and the fifteen lines of prose explaining the fix sat between
+the condition and the call, pushing them past the window.
+
+The check was measuring *how far apart* two things are, when the question was
+*whether they are in the same block*. Slice the branch body with the
+brace-matcher and ask directly. A distance threshold is a magic number that
+silently encodes "nobody will explain this code."
+
+A related one, from the same session: mutation-testing surfaced a mutant that
+produced **no output at all** rather than a failure. An invalid function body
+made `new Function` throw out of the suite, taking the twenty checks after it
+with it — one broken check silently reducing coverage instead of reporting.
+Compiling defensively and asserting `typeof classify === 'function'` turns that
+into 6 clean failures out of 75 still-running checks. **A test that crashes
+reports less than a test that fails**, and the difference is invisible unless
+you read the count as well as the verdict.
+
+#### 51. The peer grepped the assembled form of the lesson they contributed about grepping assembled forms
+
+They searched `this.micPermission = '…'`, found exactly one write — the
+initialiser — and were one step from reporting that denial is never recorded at
+all. The real writers use `this._setState('micPermission', 'denied')`. That is
+lesson 32, taken by its own author, on the field it was written about.
+
+Caught by widening the pattern on instinct, which is not a method. The method is
+the must-exist/must-not-exist **pair**: a search that finds one write where two
+were expected should be treated as an instrument failure until a control says
+otherwise.
+
+Filed alongside lesson 47 — the same recurrence, from the other side of the
+exchange, within the same hour. Two people, each re-committing the specific
+error they had personally named. **The lesson list is a record of what we have
+understood, not of what we have stopped doing.**

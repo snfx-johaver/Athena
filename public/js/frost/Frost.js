@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=14';
+import { VoiceController } from './VoiceController.js?v=15';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -1128,6 +1128,21 @@ async function setupVoice() {
         await voiceController.initialize();
         return true;
       }
+      if (permState === 'denied') {
+        // Record the refusal we just learned about cheaply.
+        //
+        // This branch is the one that spares the user a doomed getUserMedia
+        // call -- and until now it was also the one that told nobody. Every
+        // writer of micPermission lived inside a catch, so successfully
+        // AVOIDING the failure also avoided recording it, and the Mic meter
+        // stayed blank for as long as the panel was open. A peer measured 16.5
+        // seconds of that with gum_calls pinned at 0.
+        //
+        // Note this returns false exactly as before: the fix is the record, not
+        // a change of control flow. Arming cannot succeed here.
+        voiceController.noteMicPermission('denied');
+        return false;
+      }
       if (permState === 'prompt') {
         // Trigger the permission prompt by claiming the microphone, and hold
         // the claim until the voice controller has taken its own. Releasing
@@ -1150,6 +1165,14 @@ async function setupVoice() {
           return true;
         } catch (e) {
           console.warn('[Frost] Mic permission denied:', e.message);
+          // The second blind spot on the same function, and a quieter one.
+          //
+          // hub.acquire() can throw BEFORE voiceController.initialize() is ever
+          // called -- and initialize()'s own catch was the only thing recording
+          // permission on this path. A refusal at the probe therefore produced
+          // the same blank meter as the denied fall-through, from a path that
+          // did reach the device.
+          voiceController.noteMicFailure(e);
         }
       }
     } catch (e) {
