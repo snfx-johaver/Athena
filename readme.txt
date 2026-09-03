@@ -956,6 +956,7 @@ snfx-online/
     release-as-hook.js        Release-As footers reach the version bump, not just the changelog
     voice-endpointing.js      End-of-utterance windows and a poller that survives a hidden tab
     deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
+    frost-visual-states.js    Every state is producible, styled and scoped
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

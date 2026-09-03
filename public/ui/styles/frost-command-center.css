@@ -201,6 +201,16 @@
 .frost-cc-state[data-state="error"]::before,
 .frost-cc-state[data-state="degraded"]::before { background: var(--danger); }
 
+/* Interrupted is not an error and not idle. The user cut Frost off mid-answer,
+   which is a normal, deliberate act -- so it must not use --danger, and it must
+   not fall through to the neutral idle dot either, because then a barge-in
+   would look identical to nothing having happened. A dimmed speaking colour
+   says "that answer stopped" while staying in the speaking family. */
+.frost-cc-state[data-state="interrupted"]::before {
+  background: var(--accent3);
+  opacity: 0.45;
+}
+
 /* A pulse only while Frost is actually capturing. Animating the dot in every
    state turns it into decoration and it stops carrying information. */
 .frost-cc-state[data-state="listening"]::before {
