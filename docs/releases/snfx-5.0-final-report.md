@@ -2779,3 +2779,78 @@ The mutant survived. Extracting the nested block with the brace-matcher and
 asserting the meter is in the outer one but **not** the inner one kills it.
 Lesson 24 again: *a test that passes against the mutant is measuring adjacency,
 not the property.* "After X" is a position; "outside Y" is the invariant.
+
+#### 55. A must-not-exist control fires on the comment explaining the removal
+
+Lesson 50 recurred within the hour, and not in the suite this time — in the
+**deploy verification**, which is the last check before calling a release good.
+
+The post-deploy control pair for 5.4.4 was:
+
+```
+must-EXIST      resolveStateFromFlags 2 · micMeterValue 2 · noteMicPermission 2
+must-NOT-EXIST  if (!stateFromFlags) return   1   <- fired
+                ZZZ_NO_SUCH_SYMBOL            0
+```
+
+A `must-not-exist` symbol returning 1 reads exactly like a failed deploy: the
+old guard still in the served bytes. It was line 633 — **my own comment**,
+quoting the removed line verbatim in order to explain why it was removed:
+
+```js
+// `if (!stateFromFlags) return;` sat at the top and skipped EVERYTHING --
+```
+
+The better the explanation, the redder the check. And this is the sharper edge
+of lesson 50: a proximity assertion that misfires produces a **false negative**
+(a real property looks absent), which is a bad afternoon. A must-not-exist
+control that misfires produces a **false positive on a rollback decision** —
+and the natural reaction to "the old code is still live" is to redeploy, or to
+roll back a release that was in fact correct. The cost is asymmetric.
+
+Two things made it survivable, both of them structural rather than lucky:
+
+- **The must-exist row was healthy.** Three symbols at 2, 2, 2, and the
+  not-yet-deployed control had correctly read 0 an hour earlier and now read 2.
+  So the instrument was demonstrably alive and the deploy demonstrably landed,
+  which meant the single 1 had to be explained rather than obeyed.
+- **I read the occurrence instead of the count.** Printing the matching line
+  with its number resolved it in one step. *The count is a claim; the line is
+  the evidence* — the same move as reading `MutationRecord.oldValue` instead of
+  current state, one layer down.
+
+Fixed by stripping comments before the control runs, with a sanity check on the
+strip itself (58,085 B → 25,868 B, 45% retained) so that an over-eager regex
+cannot manufacture a pass by deleting the file. **An absence check needs a
+guard against the absence being caused by the checker.**
+
+The general form, and it applies to every grep-based verification in this
+document: **a source-text control cannot distinguish code from prose about
+code, so any control asserting removal must run on code-only bytes.** Comments
+are the one place where the removed thing is *most* likely to reappear, because
+removal is exactly what gets documented.
+
+The suite was already immune — `frost` is `stripComments(frostRaw)` — but
+**immune by construction, with nothing asserting it**, so the next absence check
+written against `frostRaw` would have inherited the defect silently. Three
+checks now make the immunity explicit, including a control that the removed
+guard *is* quoted in a comment: if that control ever goes green, the trap has
+stopped being real and the protection is untested. Mutating `stripComments`
+into a no-op fails four checks.
+
+**And the sanity guard I added failed against correct code.** I wrote
+`frost.length < frostRaw.length`, imported straight from the post-deploy check
+where a plain regex strip left 45% of the bytes. The suite's `stripComments`
+**pads comments with spaces to preserve offsets** — a deliberate property, so
+that `bodyAfter`'s brace-matching stays aligned with the original — so the
+length is *exactly unchanged*. Two implementations of "strip comments" with
+**opposite length invariants**, one of which I had already documented in the
+lesson about proximity windows and then forgot while writing a check three
+screens away.
+
+That is the recurring shape of this whole section, one level up: **a check
+imported from elsewhere carries the assumptions of where it came from, and
+those assumptions are invisible because the name is the same.** The correct
+guard here asserts the actual invariant — offsets preserved *and* prose gone —
+which is stronger than a length band and would also catch a stripper that
+removed the wrong thing.

@@ -670,5 +670,36 @@ check('FrostState.js still precedes Frost.js in document order',
   indexHtml.indexOf('FrostState.js') > 0 &&
   indexHtml.indexOf('FrostState.js') < indexHtml.indexOf('frost/Frost.js'));
 
+// ---------------------------------------------------------------------------
+// 8. The absence checks above are only sound on comment-stripped source
+//
+// My post-deploy control for this very fix fired a false positive: the string
+// `if (!stateFromFlags) return;` was still in the served bytes -- inside the
+// comment explaining why it was removed. A must-not-exist control that misfires
+// argues for rolling back a correct release, so the cost is asymmetric.
+//
+// This suite is immune because `frost` is stripComments(frostRaw). But it is
+// immune BY CONSTRUCTION and nothing asserted it, so the next absence check
+// written against `frostRaw` would silently inherit the defect. These two make
+// the immunity explicit, and they fail if stripComments stops working.
+// ---------------------------------------------------------------------------
+
+const removalDoc = 'if (!stateFromFlags) return;';
+
+check('CONTROL: the removed guard IS quoted in a comment (the trap is real)',
+  frostRaw.includes(removalDoc));
+
+check('absence checks run on stripped source, where the comment cannot fire',
+  !frost.includes(removalDoc));
+
+// And the strip must not pass by deleting the file. Note this stripper pads
+// with spaces to PRESERVE OFFSETS, so the length is unchanged -- unlike the
+// plain regex strip I used in the post-deploy check, which left 45%. I wrote
+// the length assertion for that one and it failed here against correct code:
+// two implementations of "strip comments" with opposite length invariants.
+check('CONTROL: stripping preserves offsets and removes prose',
+  frost.length === frostRaw.length &&
+  !frost.includes('sat at the top and skipped EVERYTHING'));
+
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);
