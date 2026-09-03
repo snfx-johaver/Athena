@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.2.1](https://github.com/snfx-johaver/snfx-online/compare/v5.2.0...v5.2.1) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** the silence gate did not fire on real silence -- corrected by measurement ([#70](https://github.com/snfx-johaver/snfx-online/issues/70)) ([693ea77](https://github.com/snfx-johaver/snfx-online/commit/693ea77688de2f9f35b1e40fb4e7a5f2ecc0fcf0))
+
 ## [5.2.0](https://github.com/snfx-johaver/snfx-online/compare/v5.1.4...v5.2.0) (2026-09-03)
 
 
