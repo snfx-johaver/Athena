@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.1.1](https://github.com/snfx-johaver/snfx-online/compare/v5.1.0...v5.1.1) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** remove a fourth health claim, and bind the check to the claim ([7f051fb](https://github.com/snfx-johaver/snfx-online/commit/7f051fb0d12b65320c12072f54f968dc38e8cf64))
+
 ## [5.1.0](https://github.com/snfx-johaver/snfx-online/compare/v5.0.9...v5.1.0) (2026-09-03)
 
 
