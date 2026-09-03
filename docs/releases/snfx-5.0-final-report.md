@@ -329,6 +329,60 @@ Two readings needed pairing to mean anything:
 
 ---
 
+### 5.4.9 deploy record (carries PRs #82 and #83)
+
+Baseline read from the container's own `package.json`, as always.
+
+```
+baseline (container)  5.4.7
+backup                .deploy-backup/pre-5.4.9-20260903-195720.tar.gz (54M)
+archive               25,681,920 B   273 entries
+  MUST-NOT  data/ 0 · public/models 0 · public/audio 0 · models-alternative 0
+  MUST-EXIST (same subject)  package.json 1 · index.html 1 · Frost.js 1
+                             VoiceController.js 1 · WakeWordDetector.js 1
+  MUST-NOT control  ZZZ_NO_SUCH_FILE 0
+MD5 both ends         abedf661154343b70fc47e94d72ab0b9   MATCH
+blob hashes           git hash-object == git ls-tree     6/6 MATCH
+data/content.json     4383 B, mtime 01:44:17.593081843   UNCHANGED after
+                      extract AND after rebuild
+uploads               host 17 / container 17, nothing shadowed
+container             Up (healthy)
+after                 5.4.9 · Frost.js?v=24 · VoiceController.js?v=17
+                             WakeWordDetector.js?v=8   (all three moved together)
+endpoints             / 200 · /blog 200 · /api/health 200 · must-404 404 (0 B)
+                      wake-word-processor.js?v=1 200 (2396 B)
+```
+
+**Asset versions moved together, and that mattered.** The versioning gate caught
+that three served files had changed with none of them bumped — a cached
+`VoiceController.js?v=16` would have kept the old classifier for seven days
+against `immutable, max-age=604800`. Bumping is not cosmetic on this project.
+
+The presence controls read:
+
+```
+WakeWordSetupError   WakeWordDetector.js 4 · Frost.js 0 · VoiceController.js 1
+ZZZ_NO_SUCH_SYMBOL   0 in all three
+```
+
+The `1` was a surprise and is lesson 62 — I had written the identifier into the
+corrected comment, so a grep control disagreed with my own published prediction.
+
+**Verified behaviourally, because a count could not answer the question.** The
+suite was run against the bytes production actually serves, downloaded over
+HTTPS: **30/30**, including the pairing that is the whole point —
+
+```
+AbortError from getUserMedia -> 'unavailable'   (still works)
+AbortError from addModule    -> null            (records nothing)
+```
+
+A string grep finds `WakeWordSetupError` whether or not the constructor ever sets
+`name`, and `name` is the entire mechanism. Executing it is the only check that
+distinguishes a shipped identifier from a wired one.
+
+---
+
 ## 10. Rollback test results
 
 Two levels, as the spec requires.
@@ -3282,3 +3336,55 @@ matches nothing. The mutant's *other* edit landed, so the file changed, so the
 whole-file check would have called it applied and reported a survivor against a
 defect nobody had actually written. **Lesson 60 generalises: it is not enough
 that the file changed; every edit you intended must have landed.**
+
+#### 62. My own must-be-zero control read 1, because I had written the symbol into a comment
+
+I published a deploy prediction to the peer: `WakeWordSetupError` should be
+non-zero in `WakeWordDetector.js` and **zero** in `VoiceController.js` and
+`Frost.js`, so that a control naming the wrong file could not produce a
+confident false failure.
+
+The reading:
+
+```
+WakeWordSetupError in WakeWordDetector.js: 4
+                   in Frost.js:            0
+                   in VoiceController.js:  1     <- I predicted 0
+```
+
+The 1 is the corrected comment at the `armWakeWord` catch, which ends *"It is
+fixed at the boundary that knows the answer -- see WakeWordSetupError in
+WakeWordDetector.js -- not here."* I wrote that sentence in the same commit, to
+stop the next reader repeating the mistake, and it is the reason my own control
+disagreed with my own prediction an hour later.
+
+Harmless here, and I caught it because I read the number rather than the verdict.
+But I had already sent the prediction. Had the peer wired it as a gate — which is
+exactly what I asked them to do — it would have reported a **failed deploy of a
+successful deploy**, and the natural response to that is to go looking for a
+build problem that does not exist.
+
+This is **lesson 58 inverted, and the inversion is the point.** There, prose broke
+a check by *not* matching the words I remembered. Here, prose broke a check by
+matching words I had deliberately chosen. The common cause is the same in both
+directions: **a symbol-presence count cannot distinguish code from English that
+mentions the code**, and the better the explanatory comment, the more likely it
+is to name the very identifiers the control counts. Writing good comments
+actively degrades grep-based controls — the same perverse gradient as the byte
+fingerprint that drifted in proportion to how much prose I committed.
+
+Two things follow, and only the second is a fix:
+
+- A presence control is fine for *"did the file ship"*. It is not evidence that
+  **the mechanism is wired**. The peer put this precisely: a string grep finds
+  `WakeWordSetupError` whether or not the constructor ever sets `name`, and
+  `name` is the entire mechanism.
+- So the deploy verification for this release does not stop at counting. It
+  **downloads the served bytes from production and executes the suite against
+  them** — extraction, both functions, all 30 checks including the pairing.
+  30/30 against `https://www.snfx.nl/js/frost/WakeWordDetector.js?v=8` and
+  `VoiceController.js?v=17`. That answers a question a count cannot ask.
+
+The must-NOT control (`ZZZ_NO_SUCH_SYMBOL`, 0 everywhere) was healthy throughout,
+so the instrument was never broken. **The prediction was wrong, not the
+measurement** — and those fail identically when you only look at the verdict.
