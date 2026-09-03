@@ -519,16 +519,37 @@ check('CONTROL: the classifier body was located',
 // Compiled defensively. A syntactically invalid body would otherwise throw out
 // of the suite and take the twenty checks after it with it -- one broken check
 // silently reducing coverage rather than reporting.
+//
+// The guard used to cover compilation only, which is where it had failed
+// before. Splitting the classifier in two relocated the crash to CALL time:
+// micPermissionFromError now delegates to micPermissionFromDeviceError, which
+// compiles fine in isolation and throws ReferenceError on invocation, taking
+// the rest of the suite with it exactly as before. Hardening the step that
+// failed last time is not the same as hardening every step that can fail, so
+// the dependency is now in scope and the call itself is guarded too.
+const deviceClassifierBody = bodyAfter(vc, 'export function micPermissionFromDeviceError');
+check('CONTROL: the declining classifier body was located',
+  deviceClassifierBody.length > 40);
+
 let classify = null;
 try {
-  classify = new Function('err', classifierBody);
+  classify = new Function('err',
+    'function micPermissionFromDeviceError(err) {' + deviceClassifierBody + '}\n' +
+    classifierBody);
 } catch {
   classify = null;
 }
 check('CONTROL: the classifier compiles',
   typeof classify === 'function');
 
-const classifies = (err, expected) => classify !== null && classify(err) === expected;
+const classifies = (err, expected) => {
+  if (classify === null) return false;
+  try {
+    return classify(err) === expected;
+  } catch {
+    return false;
+  }
+};
 
 check('BEHAVIOUR: NotAllowedError is denied',
   classifies({ name: 'NotAllowedError' }, 'denied'));
@@ -557,8 +578,18 @@ check('CONTROL: the recorder catch was located',
 check('CONTROL: the unguarded path still records permission',
   /_setState\('micPermission',\s*micPermissionFromError\(err\)\)/.test(recorderCatch));
 
+// Asserted as behaviour, not as a literal.
+//
+// This check used to be /_setState\('micPermission', 'denied'\)/ and it went red
+// against correct code the moment the catch started computing the value instead
+// of hard-coding it. That is the peer's rule: A CHECK THAT MATCHES AN
+// IMPLEMENTATION DETAIL CANNOT TELL CONSOLIDATION FROM REMOVAL. The property
+// worth protecting is that a denial on the wake-word path still reaches
+// micPermission -- which is the catch recording a classifier result, plus the
+// classifier mapping NotAllowedError to 'denied'. Both are asserted below.
 check('CONTROL: the wake-word catch still records denial',
-  /_setState\('micPermission',\s*'denied'\)/.test(vc));
+  /_setState\('micPermission',\s*permission\)/.test(vc) &&
+  /micPermissionFromDeviceError\(err\)/.test(vc));
 
 check('every record of denial resolves to the same three values',
   !/micPermission',\s*'(?!denied|unavailable|granted|unknown)/.test(vc));
@@ -700,6 +731,88 @@ check('absence checks run on stripped source, where the comment cannot fire',
 check('CONTROL: stripping preserves offsets and removes prose',
   frost.length === frostRaw.length &&
   !frost.includes('sat at the top and skipped EVERYTHING'));
+
+// ---------------------------------------------------------------------------
+// 9. Two classifiers, and why consolidating them is the regression
+//
+// A peer caught me one step from routing armWakeWord's catch through
+// noteMicFailure on the grounds that the duplication looked like drift. That
+// try wraps wakeWordDetector.initialize(), which downloads three ONNX models
+// BEFORE touching the device, so the catch sees two unrelated error
+// populations. micPermissionFromError is total -- unknown becomes
+// 'unavailable' -- so consolidating would make a failed model download report
+// the microphone as unavailable.
+//
+// These checks EXECUTE both classifiers rather than grepping them, because a
+// count of occurrences cannot tell consolidation from removal.
+// ---------------------------------------------------------------------------
+
+let deviceCls = null;
+let totalCls = null;
+try {
+  const factory = new Function(
+    'function micPermissionFromDeviceError(err) {' + deviceClassifierBody + '}\n' +
+    'function micPermissionFromError(err) {' + classifierBody + '}\n' +
+    'return { micPermissionFromError, micPermissionFromDeviceError };');
+  const m = factory();
+  totalCls = m.micPermissionFromError;
+  deviceCls = m.micPermissionFromDeviceError;
+} catch { /* leaves both null -> the control below fails cleanly */ }
+check('CONTROL: both classifiers compiled and are callable',
+  typeof totalCls === 'function' && typeof deviceCls === 'function');
+
+if (typeof totalCls === 'function' && typeof deviceCls === 'function') {
+  check('both agree that NotAllowedError is a denial',
+    deviceCls({ name: 'NotAllowedError' }) === 'denied' &&
+    totalCls({ name: 'NotAllowedError' }) === 'denied');
+
+  check('both agree that SecurityError is a denial',
+    deviceCls({ name: 'SecurityError' }) === 'denied' &&
+    totalCls({ name: 'SecurityError' }) === 'denied');
+
+  // The gap the peer found: a failure that DID reach the device recorded nothing.
+  check('NotReadableError is recorded as unavailable, not dropped',
+    deviceCls({ name: 'NotReadableError' }) === 'unavailable');
+
+  check('a missing device is recorded as unavailable',
+    deviceCls({ name: 'NotFoundError' }) === 'unavailable');
+
+  // The whole point. A failed model download must not touch the mic readout.
+  check('a network error is NOT a microphone verdict on the mixed-origin path',
+    deviceCls(new TypeError('Failed to fetch')) === null &&
+    deviceCls({ name: 'AbortError2' }) === null);
+
+  check('the total classifier still defaults to unavailable for its own callers',
+    totalCls(new TypeError('Failed to fetch')) === 'unavailable');
+
+  // The two differ on exactly one thing: the default for an unknown error.
+  check('the classifiers differ ONLY on the unknown-error default',
+    ['NotAllowedError', 'SecurityError', 'NotReadableError', 'NotFoundError',
+      'OverconstrainedError', 'AbortError'].every(
+      (n) => deviceCls({ name: n }) === totalCls({ name: n })) &&
+    deviceCls({ name: 'ZZZUnknown' }) === null &&
+    totalCls({ name: 'ZZZUnknown' }) === 'unavailable');
+}
+
+// And the call site must keep using the declining classifier.
+//
+// The method is `initialize()`, not `armWakeWord` -- I named it from memory
+// when writing this and the control caught it. Anchored on `async initialize`
+// because the bare identifier is contained in `wakeWordDetector.initialize()`
+// three lines above the catch, which is lesson 52's shadowing exactly.
+const armBody = bodyAfter(vc, 'async initialize');
+check('CONTROL: the arming body was located and downloads models',
+  armBody.includes('wakeWordDetector.initialize()') && armBody.includes('catch'));
+
+check('the mixed-origin catch uses the declining classifier',
+  armBody.includes('micPermissionFromDeviceError(err)'));
+
+check('the mixed-origin catch does NOT use the total classifier',
+  !armBody.includes('micPermissionFromError(err)') &&
+  !armBody.includes('noteMicFailure(err)'));
+
+check('the mixed-origin catch records only when the classifier answers',
+  /if \(permission\)/.test(armBody));
 
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);
