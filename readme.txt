@@ -992,6 +992,9 @@ snfx-online/
     wake-word-visibility.js  A dead wake word must not render identically to a healthy
                              one; the fix for a lying meter left it silent instead
     wake-word-visibility.mutations.js  Mutation harness for the above; 21 defects, all caught
+    frost-staleness-and-boundaries.js  A board whose producer died must not look
+                             identical to one with nothing to report; plus the
+                             two boundaries the site owns, with must-fail controls
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
