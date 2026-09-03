@@ -674,20 +674,44 @@ class ArcticFox {
     const gltfLoader = new GLTFLoader();
     const objLoader = new OBJLoader();
     const stlLoader = new STLLoader();
-    const onError = () => console.warn('Failed to load model:', modelPath);
 
-    if (ext === 'glb' || ext === 'gltf') {
-      gltfLoader.load(modelPath, (gltf) => this.applyLoadedModel(gltf.scene), undefined, onError);
-    } else if (ext === 'obj') {
-      objLoader.load(modelPath, (obj) => this.applyLoadedModel(obj), undefined, onError);
-    } else if (ext === 'stl') {
-      stlLoader.load(modelPath, (geo) => {
-        geo.computeVertexNormals();
-        const wrapper = new THREE.Group();
-        wrapper.add(new THREE.Mesh(geo, this.furMaterial));
-        this.applyLoadedModel(wrapper);
-      }, undefined, onError);
-    }
+    // `ready` resolves when the model is actually on screen, not when this
+    // method returns. The loader screen is gated on it.
+    //
+    // The bug this fixes: every branch below is an un-awaited callback, so
+    // loadModel() returned immediately and the caller reported 'MODEL READY'
+    // while several megabytes were still in flight (the live model, fox.glb,
+    // is 8.5 MB). The loader then hid on a fixed 400 ms timer, so the fox
+    // popped into an already-visible page.
+    //
+    // It resolves rather than rejects on failure: a missing model is not a
+    // reason to trap the user behind a loading screen forever.
+    this.ready = new Promise((resolve) => {
+      const onError = (err) => {
+        console.warn('Failed to load model:', modelPath, err);
+        resolve();
+      };
+      const done = (obj) => {
+        try { this.applyLoadedModel(obj); } finally { resolve(); }
+      };
+
+      if (ext === 'glb' || ext === 'gltf') {
+        gltfLoader.load(modelPath, (gltf) => done(gltf.scene), undefined, onError);
+      } else if (ext === 'obj') {
+        objLoader.load(modelPath, (obj) => done(obj), undefined, onError);
+      } else if (ext === 'stl') {
+        stlLoader.load(modelPath, (geo) => {
+          geo.computeVertexNormals();
+          const wrapper = new THREE.Group();
+          wrapper.add(new THREE.Mesh(geo, this.furMaterial));
+          done(wrapper);
+        }, undefined, onError);
+      } else {
+        // Unknown extension: nothing will ever load, so do not hold the loader.
+        resolve();
+      }
+    });
+    return this.ready;
   }
 
   applyLoadedModel(model) {
@@ -827,23 +851,38 @@ class ArcticFox {
   }
 
   applyTexture(texturePath) {
-    if (!texturePath) return;
+    // Same contract as loadModel: `textureReady` resolves when the texture is
+    // genuinely applied, so the loader can wait for it instead of guessing.
+    // Resolves (never rejects) on failure -- an untextured fox is a far better
+    // outcome than a loading screen that never goes away.
+    if (!texturePath) {
+      this.textureReady = Promise.resolve();
+      return this.textureReady;
+    }
     this.pendingTexture = texturePath;
     const loader = new THREE.TextureLoader();
-    loader.load('/images/' + texturePath, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.generateMipmaps = true;
-      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      this.textureMap = tex;
-      console.log('[scene] Texture loaded:', texturePath, tex.image.width + 'x' + tex.image.height);
-      if (this.model) this._setTextureOnModel();
-    }, undefined, (err) => {
-      console.warn('[scene] Failed to load texture:', texturePath, err);
+    this.textureReady = new Promise((resolve) => {
+      loader.load('/images/' + texturePath, (tex) => {
+        try {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.generateMipmaps = true;
+          tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          this.textureMap = tex;
+          console.log('[scene] Texture loaded:', texturePath, tex.image.width + 'x' + tex.image.height);
+          if (this.model) this._setTextureOnModel();
+        } finally {
+          resolve();
+        }
+      }, undefined, (err) => {
+        console.warn('[scene] Failed to load texture:', texturePath, err);
+        resolve();
+      });
     });
+    return this.textureReady;
   }
 
   _setTextureOnModel() {
@@ -2984,7 +3023,7 @@ function updateCameraDolly() {
 const loaderFill = document.querySelector('.loader-fill');
 const loaderText = document.querySelector('.loader-text');
 let loadSteps = 0;
-const totalSteps = 7; // settings, fox, volumetric, spine, bubbles, bg, gpu
+const totalSteps = 8; // settings, fox, model-arrived, volumetric, spine, bubbles, bg, gpu
 
 function updateLoader(label) {
   loadSteps++;
@@ -3002,6 +3041,36 @@ function hideLoader() {
     loader.classList.add('hidden');
     setTimeout(() => { loader.style.display = 'none'; }, 800);
   }
+}
+
+// How long the loader may wait for the heavy scene assets before giving up and
+// revealing the page anyway. The fox model is measured in megabytes and lives
+// on the same connection as everything else, so this has to be generous -- but
+// a loading screen that can never be dismissed is a worse failure than a pop,
+// so it is bounded.
+const CRITICAL_ASSET_TIMEOUT_MS = 8000;
+
+// Minimum time the loader stays up. Preserves the original pacing on a warm
+// cache, where the assets resolve almost immediately and hiding instantly would
+// read as a flash rather than a transition.
+const LOADER_MIN_VISIBLE_MS = 400;
+
+// Wait for the assets that actually determine whether the page looks finished.
+//
+// This replaces a bare `setTimeout(hideLoader, 400)`. That timer was the whole
+// bug behind the "fox pops in" defect: the loader was never connected to asset
+// loading at all, so it hid 400 ms in while the model was still downloading,
+// and 'MODEL READY' was reported at construction time rather than on load.
+//
+// Guarantees: resolves after at least LOADER_MIN_VISIBLE_MS, and after at most
+// CRITICAL_ASSET_TIMEOUT_MS, whatever the assets do. Rejections cannot escape,
+// so one failed texture cannot strand the loader.
+function whenCriticalAssetsReady(assets) {
+  const pending = (assets || []).filter((a) => a && typeof a.then === 'function');
+  const settled = Promise.allSettled(pending);
+  const timeout = new Promise((resolve) => setTimeout(resolve, CRITICAL_ASSET_TIMEOUT_MS));
+  const floor = new Promise((resolve) => setTimeout(resolve, LOADER_MIN_VISIBLE_MS));
+  return Promise.all([floor, Promise.race([settled, timeout])]);
 }
 
 // ---- FADE-IN SYSTEM ----
@@ -3144,7 +3213,11 @@ async function init() {
     setThemeEffects(resolvedTheme);
     // Start invisible for fade-in
     fox.group.traverse(c => { if (c.material) { c.material.transparent = true; } });
-    updateLoader('MODEL READY');
+    // 'MODEL READY' used to be reported here, at construction time, which was
+    // simply untrue -- the download had barely started. Report it when the
+    // model has actually arrived so the progress bar means something.
+    updateLoader('MODEL');
+    if (fox.ready) fox.ready.then(() => updateLoader('MODEL READY'));
 
     if (!isMobile) {
       volumetric = new VolumetricBacklight();
@@ -3233,19 +3306,26 @@ async function init() {
 
   updateLoader('READY');
 
-  // Hide loader, start fade-in
-  setTimeout(() => {
-    hideLoader();
-    fadeInStartTime = performance.now() * 0.001;
-    if (volumetric) volumetric.group.visible = true;
-  }, 400);
+  // Hide the loader once the heavy assets are genuinely on screen, not on a
+  // fixed timer. See whenCriticalAssetsReady() for the bounds.
+  const criticalAssets = fox ? [fox.ready, fox.textureReady] : [];
 
   // ---- ACCESSIBILITY: Reduced motion — render one static frame, no animation loop ----
   if (prefersReducedMotion) {
-    hideLoader();
-    composer.render();
+    // The single frame has to be rendered AFTER the model exists, otherwise the
+    // one and only frame these users ever get is the one without the fox in it.
+    whenCriticalAssetsReady(criticalAssets).then(() => {
+      hideLoader();
+      composer.render();
+    });
     return;
   }
+
+  whenCriticalAssetsReady(criticalAssets).then(() => {
+    hideLoader();
+    fadeInStartTime = performance.now() * 0.001;
+    if (volumetric) volumetric.group.visible = true;
+  });
 
   sceneInitialized = true;
   animate();

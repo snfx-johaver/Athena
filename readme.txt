@@ -849,6 +849,7 @@ snfx-online/
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
     model-warmer.js           Warm-ups stay harmless when the model server is down
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
+    scene-loader-gating.js    Loader waits for the fox instead of a 400ms guess
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary
