@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.21](https://github.com/snfx-johaver/snfx-online/compare/v5.4.20...v5.4.21) (2026-09-03)
+
+
+### Fixed
+
+* **deploy:** read the flag from the endpoint the surface consults ([#95](https://github.com/snfx-johaver/snfx-online/issues/95)) ([4eab7b0](https://github.com/snfx-johaver/snfx-online/commit/4eab7b0a3d96e204e67f9760e1a4c1f274d4d81e))
+
 ## [5.4.20](https://github.com/snfx-johaver/snfx-online/compare/v5.4.19...v5.4.20) (2026-09-03)
 
 
