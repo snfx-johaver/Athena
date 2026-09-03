@@ -164,7 +164,32 @@ const scenarios = {
   setupFailed:    { muted: false, wakeWordSetupFailed: true,  wakeWordDetector: null },
   // The peer's measured case: worklet died, device fine, detector still there.
   workletFailed:  { muted: false, wakeWordSetupFailed: true,  wakeWordDetector: detector({ running: false }) },
+  // NON-CHROMIUM insecure context: `mediaDevices` exists, so hub.acquire
+  // SUCCEEDS, `_attachWorklet`'s secondary guard fires, and nothing throws --
+  // `wakeWordSetupFailed` stays false. This is the engine the analyser fallback
+  // exists for, and the reason initialize()'s recorder must not `return`.
   insecure:       { muted: false, wakeWordSetupFailed: false, wakeWordDetector: detector({ unsupported: 'insecure-context', running: false }) },
+  // CHROMIUM insecure context -- the state the peer actually measured.
+  //
+  // `navigator.mediaDevices` is undefined here, so hub.acquire throws and the
+  // catch sets `wakeWordSetupFailed = true`. BOTH flags are live at once, and
+  // this is the only combination in which the ordering of the `unsupported` and
+  // `wakeWordSetupFailed` checks changes the answer.
+  //
+  // HONEST ACCOUNT OF WHY THIS ROW EXISTS. I added it believing the ordering
+  // was behaviourally untested -- no row in this map had both flags set, so I
+  // concluded the whole file lacked the case. It did not: the "renders as the
+  // actionable cause" check in section 5 builds this exact state inline. I had
+  // searched the scenarios map and concluded about the suite, which is the same
+  // subset-search error the peer had filed against themselves a day earlier.
+  // Verified before claiming it: under a reversed ordering that inline check
+  // fails, so the guarantee was already held.
+  //
+  // The row is kept because a state asserted once inline is graded only by that
+  // assertion, while a named scenario is put through every section -- verdict,
+  // distinctness, rendering, collision. Promoting it costs one line and removes
+  // the question. It is an improvement to coverage, NOT the repair of a hole.
+  insecureChromium: { muted: false, wakeWordSetupFailed: true, wakeWordDetector: detector({ unsupported: 'insecure-context', running: false }) },
   // Cannot happen today: _attachWorklet's early return fires before `running`
   // is ever set. Included anyway, because without it the ordering of the
   // `unsupported` and `running` checks is UNTESTED -- the mutation harness
@@ -257,6 +282,19 @@ check('setup failure -> unavailable', verdict.setupFailed === 'unavailable');
 check('worklet failure -> unavailable (device was fine; the wake word was not)',
   verdict.workletFailed === 'unavailable');
 check('insecure context -> unsupported', verdict.insecure === 'unsupported');
+// THE ordering check, behaviourally, in the scenario table. Section 5 already
+// held this guarantee with an inline controller; these grade the same state
+// through the full machinery above rather than one assertion.
+check('CHROMIUM insecure: the cause outranks the failure it produced',
+  verdict.insecureChromium === 'unsupported');
+check('...and it is NOT reported as the symptom',
+  verdict.insecureChromium !== 'unavailable');
+check('...which renders as the actionable string a user can act on',
+  rendered.insecureChromium === 'needs https');
+// Control: the same controller WITHOUT the cause must still say 'unavailable',
+// so the check above cannot pass by the ordering being ignored entirely.
+check('control: setup failure with no recorded cause still -> unavailable',
+  status({ muted: false, wakeWordSetupFailed: true, wakeWordDetector: detector({ unsupported: null, running: false }) }) === 'unavailable');
 check('a missing CAPABILITY outranks a running flag that claims otherwise',
   verdict.unsupportedRunning === 'unsupported');
 check('model download failed -> no model', verdict.modelsFailed === 'no model');
@@ -467,5 +505,49 @@ check('the muted paint does not invent a mic reading',
 check('the muted paint does not invent a link reading',
   !/if \(startMuted\)[\s\S]{0,1400}?linkMeter\.set/.test(stripComments(frost)));
 
+// --- 13. the detector must SURVIVE its own setup failure ---------------------
+//
+// Sections 1-12 all grade `_wakeWordStatus()` given a controller object. This
+// one grades who owns the reference, because that is where the next regression
+// lives and the function cannot see it.
+//
+// `_wakeWordStatus()` short-circuits on a null detector: `det && det.unsupported`.
+// So the whole 5.4.14 fix -- the reason an insecure origin renders `needs https`
+// instead of `unavailable` -- rests on the detector still EXISTING after
+// initialize() has thrown. It does: the catch records the failure and does not
+// tear the detector down. `stop()` is the only place that nulls it.
+//
+// A peer caught the comment above that check asserting the opposite --
+// "the detector is torn down on failure and cannot be asked afterwards".
+// False, and dangerous in a way a wrong comment usually is not: it is an
+// INSTRUCTION. Nulling the detector in the catch reads like defensive hygiene,
+// and the moment anyone does it, `needs https` reverts to `unavailable` with
+// every behavioural check in this file still green. Filed as lesson 69 --
+// a fix whose correctness depends on a neighbouring comment being wrong.
+console.log('  -- the detector outlives the failure that is reported through it --');
+const ownInitBody = bodyAfter(vcCode, 'async initialize()');
+check('initialize() was found in the shipped source', typeof ownInitBody === 'string' && ownInitBody.length > 400);
+const initCatch = ownInitBody ? bodyAfter(ownInitBody, '} catch (') : null;
+check('initialize()\'s catch block was found', typeof initCatch === 'string' && initCatch.length > 100);
+// The guarantee: the catch may record whatever it likes, but it may not drop
+// the reference the recorded cause is read back through.
+check('the catch does NOT null the detector it just recorded a cause on',
+  initCatch !== null && !/this\.wakeWordDetector\s*=/.test(initCatch));
+// Positive control. Without this the check above passes when the extractor
+// returns a fragment too small to contain anything -- an absence proved by an
+// instrument that cannot find a presence is not evidence.
+const stopBody = bodyAfter(vcCode, 'stop() {');
+check('control: the same search DOES find the assignment inside stop()',
+  stopBody !== null && /this\.wakeWordDetector\s*=\s*null/.test(stopBody));
+check('control: the catch body is large enough to have contained one',
+  initCatch !== null && stopBody !== null && initCatch.length > stopBody.length / 4);
+// And the reason the flag exists at all, which is what the false comment was
+// reaching for: `stop()` nulls the detector but leaves `wakeWordSetupFailed`
+// set, so the flag is the durable record AFTER a stop -- not after a throw.
+check('stop() does NOT clear wakeWordSetupFailed, so the flag outlives it',
+  stopBody !== null && !/wakeWordSetupFailed\s*=/.test(stopBody));
+// The behaviour that combination produces, asserted rather than reasoned about.
+check('after a stop following a setup failure, the meter still says unavailable',
+  status({ muted: false, wakeWordSetupFailed: true, wakeWordDetector: null }) === 'unavailable');
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);
