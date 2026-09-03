@@ -71,6 +71,13 @@ export class WakeWordDetector {
     this.stream = null;
     this.workletNode = null;
 
+    // Suspended means: models still loaded, but the audio graph is torn down
+    // and the microphone claim released. Distinct from paused (claim held,
+    // worklet silent) and from stopped (models discarded). Initialised here so
+    // `resume()`'s guard reads a real boolean on a detector that has never
+    // been suspended, rather than `undefined`.
+    this.suspended = false;
+
     // Inference state
     this.melBuffer = [];
     this.embeddingBuffer = [];
@@ -147,6 +154,24 @@ export class WakeWordDetector {
     this.stream = claim.stream;
     this.audioContext = claim.context;
     console.log('[WakeWord] AudioContext sample rate:', this.audioContext.sampleRate);
+
+    await this._attachWorklet(claim);
+
+    console.log('[WakeWord] Listening for "Frost"...');
+  }
+
+  /**
+   * Build the audio graph for a hub claim and arm the detector.
+   *
+   * Extracted from start() so resumeFromSuspend() cannot drift from it. Two
+   * copies of this would be two places to forget the warm-up re-arm, and a
+   * detector that fires on buffered audio the instant it re-attaches is
+   * indistinguishable from the wake word being unreliable -- which is the
+   * defect this release was asked to fix, not to reintroduce.
+   *
+   * @private
+   */
+  async _attachWorklet(claim) {
     const source = claim.source;
 
     // Register the AudioWorklet processor (requires HTTPS)
@@ -190,8 +215,6 @@ export class WakeWordDetector {
     this._resetState();
     this._chunkCount = 0;
     this.listeningSince = Date.now();
-
-    console.log('[WakeWord] Listening for "Frost"...');
   }
 
   /**
@@ -355,6 +378,18 @@ export class WakeWordDetector {
    */
   resume() {
     if (!this.modelsLoaded) return;
+    // A suspended detector has no worklet and no claim on the microphone. The
+    // guard below (`if (this.workletNode)`) would skip the postMessage and
+    // this method would still set `running = true` and return -- leaving a
+    // detector that reports itself as listening with nothing attached to
+    // deliver it audio.
+    //
+    // That is not hypothetical here: dismiss() suspends, and _endConversation()
+    // calls resumeListening(), which calls this. Guarding in the class rather
+    // than at the five call sites is deliberate -- a rule enforced in one place
+    // cannot be forgotten by the sixth caller. resumeFromSuspend() is the only
+    // way back.
+    if (this.suspended) return;
     this.running = true;
     this._resetState();
     // Re-arm the warm-up: audio buffered while paused must not fire immediately.
@@ -365,10 +400,92 @@ export class WakeWordDetector {
   }
 
   /**
+   * Let go of the microphone without throwing away the loaded models.
+   *
+   * The owner's decision is that closing Frost must actually release the
+   * microphone -- the track has to reach `readyState: "ended"`, not merely be
+   * hidden behind a panel with `opacity: 0`. The hub stops the device when the
+   * LAST consumer releases, so the wake word's claim has to go too, or the
+   * track stays live no matter what the recorder does.
+   *
+   * `pause()` cannot do it: it silences the worklet but keeps the claim, so
+   * the device stays open. `stop()` does release the claim, but it also drops
+   * the three ONNX sessions and sets `modelsLoaded = false`, so re-opening
+   * would pay the model load again on every single open. On a page that is
+   * already criticised for a visible pop while assets load, adding an ONNX
+   * compile to the open path would be trading one owner complaint for another.
+   *
+   * So this is the middle: tear down the audio graph and release the claim --
+   * everything that holds the device -- and keep `melspecSession`,
+   * `embeddingSession`, `frostSession` and `modelsLoaded` exactly as they are.
+   * `resumeFromSuspend()` then re-attaches to a fresh stream cheaply.
+   *
+   * The honest limit: this only ends the device if nobody else holds a claim.
+   * That is the hub's contract and it is the right one, but it means a caller
+   * cannot conclude "I suspended, therefore the microphone is off". Only
+   * `MediaStreamTrack.readyState` can say that, which is why the test for this
+   * asserts on the track and not on the call.
+   */
+  suspend() {
+    this.running = false;
+    this._resetState();
+
+    if (this.workletNode) {
+      this.workletNode.port.postMessage('stop');
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
+    if (this._audioHub) {
+      this._audioHub.release(AUDIO_CONSUMER_ID);
+      this._audioHub = null;
+    }
+    this.audioContext = null;
+    this.stream = null;
+    this.suspended = true;
+  }
+
+  /**
+   * Re-attach to the microphone after suspend(), reusing the loaded models.
+   *
+   * Returns false when there is nothing to resume, so callers can fall back to
+   * a full start() rather than assuming a silent success -- a detector that
+   * quietly fails to re-arm is the wake word "being unreliable" again, and
+   * this release has spent enough time on instruments that return nothing and
+   * are read as fine.
+   */
+  async resumeFromSuspend() {
+    if (!this.modelsLoaded) return false;
+    if (!this.suspended) return this.running;
+
+    const hub = (typeof window !== 'undefined' && window.FrostAudioHub)
+      ? window.FrostAudioHub.sharedAudioHub
+      : null;
+    if (!hub) return false;
+
+    const claim = await hub.acquire(AUDIO_CONSUMER_ID);
+    this._audioHub = hub;
+    this.stream = claim.stream;
+    this.audioContext = claim.context;
+
+    // suspended is cleared BEFORE attaching so that a failure below leaves the
+    // detector in a state a later resumeFromSuspend() can retry, rather than
+    // one that returns this.running forever without ever re-attaching.
+    this.suspended = false;
+    await this._attachWorklet(claim);
+
+    // Deliberately NOT `this.running = true`. _attachWorklet sets it, and it
+    // returns early WITHOUT setting it when the page is not a secure context
+    // and no worklet can be created. Forcing it here would produce exactly the
+    // failure this release keeps finding: a flag claiming the detector is
+    // listening when nothing is attached to deliver it audio. `running` is a
+    // boolean anyone can set; the truth is whether the graph exists.
+    return this.running === true;
+  }
+
+  /**
    * Stop detection completely and release all resources.
    */
-  stop() {
-    this.running = false;
+  stop() {    this.running = false;
     this._resetState();
 
     if (this.workletNode) {

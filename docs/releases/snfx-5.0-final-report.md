@@ -2014,3 +2014,123 @@ And more generally: **every destructive recipe in this file should state its
 precondition in the same breath as its command**, because the moment it is most
 likely to be reached for is the moment least likely to involve re-deriving why
 it was safe.
+#### 30. A null result and a signal can be the same reading
+
+The peer instrumented `getUserMedia` and got back `APPLIED: { ERROR: "no track
+captured" }`. They filed it as an instrument failure — "my patch missed it,
+re-run" — which was correct.
+
+It was also the finding. The hook was installed after page load; it missed
+because **the microphone had already been acquired before any page script the
+harness could hook.** Re-running with `addInitScript` produced
+`gum_before_any_click: 1` and the whole mic-lifecycle defect.
+
+The generalisation: **when a probe misses its target because the target already
+happened, the timing of the miss is data.** A null gets filed under "unmeasured,
+retry" and the *shape* of the failure is discarded along with the failure. The
+question to ask of every null is not only "why did this not measure?" but "what
+would have to be true for it to miss in exactly this way?"
+
+#### 31. Nothing that measures the microphone can measure the listener
+
+This one arrived as a review of the *verification*, not the fix, and it is the
+sharpest instance of the M8 argument turned back on its author.
+
+I asked the peer to confirm three readings after a dismiss: `gum_calls` still 1,
+tracks still `live`, `frost-mic-btn` no longer `active` — and claimed the second
+distinguished my fix from the tempting one. It does not. `pause()` on the
+detector produces:
+
+```
+gum_calls          1        <- passes
+tracks             live     <- passes
+frost-mic-btn      inactive <- passes
+wake word          DEAD
+```
+
+Three green readings over an open microphone with nothing listening — **strictly
+worse than the mutation I was defending against**, because M8 at least released
+the device. The peer then checked the obvious second instrument and found it no
+better: `pause()` never calls `release()`, so `AudioHub.consumerCount` stays
+`active` too.
+
+**Both intuitive instruments are downstream of RESOURCE HOLDING; the failure is
+in WORK BEING DONE.** They cannot see it, and there are five `pause()` call
+sites in the served `VoiceController.js` for it to arrive from.
+
+The honest instrument is evidence of work: `_chunkCount` sampled twice across a
+window and required to *increase*, since the worklet handler returns early
+unless `running` is true. A rising count proves delivery and inference both.
+`running === true` is a boolean anyone can set — including, as it turned out,
+by my own first draft of `resumeFromSuspend()`, which set it unconditionally
+after an `_attachWorklet()` that returns early in a non-secure context. The
+review found the bug before the runtime did.
+
+**And the control that instrument needs:** sample `_chunkCount` *before* the
+dismiss too, and require it was already climbing. An always-zero counter —
+models never loaded, worklet never added — otherwise reads as a clean pass on a
+detector that was never alive. Empty-slice hazard, one extra line.
+
+#### 32. Grep the prefix, not the assembled name
+
+The peer grepped all five served files for `frost-cc-active`, a class they had
+just measured on `document.body`, and got **zero matches**. The source never
+spells it:
+
+```js
+const CLASS_PREFIX = 'frost-cc';
+const ROOT_CLASS = CLASS_PREFIX + '-active';
+```
+
+This is a third species of the comment traps. Those were about **a match that
+should not count**. This is about **an identifier that cannot match at all** —
+and unlike a false positive, it has no symptom. The search looks perfectly
+healthy while returning nothing, and the natural next step is to go hunting in
+the stylesheet for a class that was never there.
+
+Rule: when a grep for a name you have *observed at runtime* returns zero,
+that is not evidence of absence, it is evidence the name is assembled. Grep the
+prefix.
+
+#### 33. Mutation-testing a prohibition proves it is enforced, not that it is right
+
+`tests/voice-dismiss-teardown.js` shipped with a prohibition group: *dismiss()
+must NOT release the wake-word claim*. It was reasoned about carefully,
+documented at length, and mutation-tested to 15/15 — including two mutations
+written specifically to defend it.
+
+The owner reversed the decision within the hour. The scope was never a voice
+turn; it was the lifetime of the tab, which is how a Google Home three metres
+away and a sentence spoken at an unattended browser tab both reached the
+pipeline.
+
+**Every one of those fifteen mutations was caught, and the thing being defended
+was wrong.** A mutation score measures the distance between a suite and its
+own specification. It says nothing whatever about the distance between that
+specification and the truth, and a high score reads like confidence in both.
+
+The suite has been inverted rather than rewritten from scratch, and the original
+argument is preserved in its header, because the failure mode is worth more than
+the code. The practical form: **a prohibition deserves a named owner of the
+decision it encodes, and a re-check date** — otherwise it becomes a very
+well-tested fossil.
+
+#### 34. An equivalent mutation is not a gap, and closing it is fabrication
+
+Re-running the inverted harness gave 16/17 with one survivor: moving
+`this._turnAcoustics = null` to *after* `this._endConversation()`.
+
+The reflex was to add an ordering check and get to 17/17. `_endConversation()`
+does not read `_turnAcoustics`, so the mutation changes nothing observable —
+it is an **equivalent mutation**, and a check written to catch it would enforce
+an arbitrary statement order purely to make a number in this document look
+better. Deleting the record entirely *is* a real defect, and is caught (M16).
+
+So the mutation was removed, the reason recorded in the harness, and a genuinely
+untested property — that `suspend()` records `this.suspended = true`, without
+which `resume()` never refuses and `resumeFromSuspend()` never re-attaches —
+took its place. 17/17, honestly.
+
+**A mutation score is a measurement, and padding it is the same act as a status
+row claiming health it never checked.** This document would otherwise contain a
+fabricated number in the section about fabricated numbers.

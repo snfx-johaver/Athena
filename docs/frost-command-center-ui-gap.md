@@ -387,3 +387,67 @@ two documents, and 84 screenshots at 6 resolutions × 14 states.
 **This is days, not hours.** It will not be compressed into one night, and saying
 otherwise would be the same species of comfortable answer this release has spent
 its whole length removing from the interface.
+
+## Microphone lifecycle — resolved in 5.4.1
+
+The fourth instance of "a control whose appearance disagrees with what it
+measures", after `Online — LocalAI`, `401 → unreachable`, and the mic button's
+`active` class. This one is the device itself.
+
+**Measured on production 5.3.1** with a `getUserMedia` hook installed via
+`addInitScript`, before any page script:
+
+```
+gum_before_any_click             1        <- no user gesture whatsoever
+user_gesture_made                false
+mic_btn_class                    "frost-mic-btn active"
+tracks_before_close              ["live"]
+tracks_after_close               ["live"]
+tracks_3s_later                  ["live"]
+CONTROL_gum_calls                1        <- acquired once, held for the tab
+```
+
+Stack: `AudioHub.acquire → AudioHub._ensureStream → AudioHub.js:233`.
+
+**This reframes two earlier findings rather than adding a third.** The Google
+Home heard at three metres, and the sentence spoken at a browser tab nobody was
+looking at, were not far-field captures *during a voice turn*. They were
+captures by a microphone that had been open since the page loaded. Every
+threshold discussion in this document assumed the smaller window.
+
+**Owner's decision:** the microphone's life is the command centre's life.
+Opening the panel arms it; closing releases it; the wake word stays available
+while the panel is open. Chosen explicitly *over* gating on an extra user
+gesture, so opening the panel is the gesture.
+
+**Shipped:**
+
+| change | file |
+|---|---|
+| acquisition moved from page load to the panel `open` transition | `Frost.js` |
+| `dismiss()` releases the wake-word claim via `suspend()` | `VoiceController.js` |
+| `suspend()` / `resumeFromSuspend()` — release the claim, keep the ONNX models | `WakeWordDetector.js` |
+| `resume()` refuses while suspended | `WakeWordDetector.js` |
+| `isListening` derived from `detector.running`, not from having called `resume()` | `VoiceController.js` |
+
+**The proof is `MediaStreamTrack.readyState === "ended"` on the same track
+object that was handed out, with a control that it was `live` immediately
+before** — a `stop()` called on the wrong stream object leaves `live` behind
+while the source reads correct, and a test that never acquired anything passes
+for the wrong reason.
+
+**And a second assertion is required, which no microphone measurement can
+supply.** A `dismiss()` that reached `wakeWordDetector.pause()` would show
+`gum_calls: 1`, tracks `live`, mic button inactive — three green readings over a
+dead listener holding an open microphone. Track state and hub refcount are both
+downstream of resource holding; that failure is in work being done. After a
+re-open, assert **`_chunkCount` is climbing**, with a pre-dismiss sample proving
+it was already climbing. See lesson 31.
+
+### Still unmeasured
+
+**Behaviour without microphone permission.** The peer's `clearPermissions()`
+did not take — `navigator.permissions.query` still returned `granted` and both
+arms of the experiment ran in the same state. Nobody should infer "this only
+affects users who granted permission" from that run. It is a null, and per
+lesson 30 the shape of the null is worth checking before it is dismissed.

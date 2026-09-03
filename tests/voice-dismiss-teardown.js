@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Closing Frost must end the turn -- and must NOT deafen the wake word.
+ * Closing Frost must end the turn AND release the microphone -- without
+ * throwing away the wake word's loaded models.
  *
  * WHY THIS SUITE EXISTS
  *
@@ -14,29 +15,61 @@
  *     tracks_3s_later       ["live"]
  *     mic_btn_class         "frost-mic-btn active"   (with no user gesture)
  *
- * The microphone staying live is, on its own, NOT the defect. Frost is a
- * wake-word assistant; the greeting says `Say "Hey Frost" to wake me`, and an
- * open microphone is how that works at all. Releasing the wake-word claim on
- * close would mean the wake word silently stops functioning the first time the
- * panel is dismissed -- a regression wearing a privacy fix as a disguise.
+ * The same run proved something larger: `gum_before_any_click: 1`. The
+ * microphone was acquired at page load, with no user gesture, and held for the
+ * lifetime of the tab.
  *
- * The defect is that the interface disagreed with the system. An in-flight
- * answer kept speaking into a closed panel, the recorder kept its claim on the
- * shared stream, and the mic button kept its `active` class. That is the third
- * instance this release of "a control whose appearance disagrees with what it
- * measures", after `Online -- LocalAI` and `401 -> unreachable`, and this one
- * is about a microphone.
+ * A PREVIOUS VERSION OF THIS FILE ENFORCED THE OPPOSITE, AND WAS WRONG
  *
- * So this suite enforces BOTH halves, and the second half is the one that will
- * matter in six months:
+ * It argued that the microphone staying live was not the defect -- that Frost
+ * is a wake-word assistant, the greeting says `Say "Hey Frost" to wake me`,
+ * and releasing on close would break that. It made "dismiss() must NOT release
+ * the wake-word claim" a prohibition and mutation-tested it.
+ *
+ * The owner decided the other way and his reason is better: the exposure
+ * window was never a voice turn, it was the whole tab. That is how a Google
+ * Home three metres away, and a sentence spoken at a browser tab nobody was
+ * looking at, both reached the pipeline. The microphone's life is now the
+ * command centre's life.
+ *
+ * This note stays because the inversion is the interesting part. A suite that
+ * mutation-tests a prohibition proves the prohibition is enforced; it says
+ * nothing about whether the prohibition is right. 15/15 caught, defending a
+ * decision that was about to be reversed.
+ *
+ * WHAT THIS SUITE NOW ENFORCES
  *
  *   1. dismiss() tears down everything belonging to the turn.
- *   2. dismiss() does NOT stop the wake word detector or release its claim.
+ *   2. dismiss() releases the WAKE WORD claim -- the one that actually holds
+ *      the device open between turns.
+ *   3. dismiss() does NOT stop() the detector or null it. suspend(), not
+ *      stop(): stopping discards three loaded ONNX sessions and makes every
+ *      re-open pay a model compile on a page already criticised for a visible
+ *      pop while assets load.
+ *   4. The microphone is acquired when the panel OPENS, not at page load.
+ *   5. Re-arming reports whether it actually worked, and nothing fabricates
+ *      `running` or `isListening` from the fact that a call was made.
  *
- * Check 2 is a prohibition. It exists because the tempting "fix" for the
- * peer's finding -- stop all tracks on close -- passes every check in group 1
- * and breaks the product. A suite that only tested teardown would wave it
- * through.
+ * Group 3 is the half that will matter in six months. The tempting "fix" for a
+ * privacy finding -- stop every track on close -- passes groups 1 and 2 and
+ * breaks the product on the next open.
+ *
+ * WHAT THIS SUITE CANNOT PROVE, AND WHY THAT MATTERS HERE
+ *
+ * A peer put this precisely while reviewing the verification protocol, not the
+ * fix: `pause()` releases nothing, so a dismiss() that reached
+ * `wakeWordDetector.pause()` would leave the track live, `gum_calls` at 1, and
+ * the mic button inactive -- three green readings over a dead listener holding
+ * an open microphone. Both intuitive instruments, track state and hub
+ * refcount, are downstream of RESOURCE HOLDING, and that failure is in WORK
+ * BEING DONE. Nothing that measures the microphone can measure the listener.
+ *
+ * The runtime consequence is that after a re-open the only honest proof the
+ * wake word is alive is that `_chunkCount` is CLIMBING -- the worklet handler
+ * returns early unless `running` is true, so a rising count proves delivery
+ * and inference both. `running === true` is a boolean anyone can set. That
+ * check belongs in a browser harness; this file asserts the source properties
+ * that make it possible, and check 5 exists so the flag cannot be forged.
  *
  * WHY SOURCE READING, AND WHY COMMENTS ARE STRIPPED FIRST
  *
@@ -54,9 +87,11 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const VC_PATH = path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js');
 const FROST_PATH = path.join(ROOT, 'public', 'js', 'frost', 'Frost.js');
+const WWD_PATH = path.join(ROOT, 'public', 'js', 'frost', 'WakeWordDetector.js');
 
 const vcRaw = fs.readFileSync(VC_PATH, 'utf8');
 const frostRaw = fs.readFileSync(FROST_PATH, 'utf8');
+const wwdRaw = fs.readFileSync(WWD_PATH, 'utf8');
 
 /**
  * Blank out comment bodies while preserving newlines, so line numbers and
@@ -87,6 +122,7 @@ function stripComments(src) {
 
 const vc = stripComments(vcRaw);
 const frost = stripComments(frostRaw);
+const wwd = stripComments(wwdRaw);
 
 let failed = 0;
 let checks = 0;
@@ -208,10 +244,44 @@ check('capture is stopped BEFORE the conversation is ended',
   dismiss.indexOf('_stopRecorder()') < dismiss.indexOf('_endConversation()'));
 
 // ---------------------------------------------------------------------------
-// Group 2 -- the prohibition. This is the half that protects the product.
+// Group 2 -- the microphone is actually released.
+//
+// This group replaced a prohibition that said the opposite. See the header.
 // ---------------------------------------------------------------------------
 
-console.log('\nprohibition: the wake word survives dismissal');
+console.log('\nrelease: the microphone ends with the panel');
+
+// The wake-word claim is the one that holds the device open between turns.
+// The hub only stops the stream when the LAST consumer releases, so releasing
+// the recorder claim alone leaves the track live -- which is precisely what
+// the peer measured three seconds after close.
+check('dismiss() releases the wake word claim',
+  /wakeWordDetector\s*\.\s*suspend\s*\(/.test(dismiss));
+
+check('suspend() exists on WakeWordDetector and releases the hub claim',
+  methodBody(wwd, '\n  suspend()').includes('release(AUDIO_CONSUMER_ID)'));
+
+const suspendBody = methodBody(wwd, '\n  suspend()');
+
+// A suspend() that keeps the worklet would keep the graph alive on a context
+// whose stream has gone.
+check('suspend() tears the audio graph down',
+  /workletNode\s*=\s*null/.test(suspendBody));
+
+// Without the flag, resume()'s guard never fires and resumeFromSuspend()
+// returns early reporting the stale `running` -- the detector would look
+// resumable forever and never re-attach.
+check('suspend() records that it suspended',
+  /this\.suspended\s*=\s*true/.test(suspendBody));
+
+// ---------------------------------------------------------------------------
+// Group 3 -- the prohibitions that still hold.
+//
+// The tempting fix for a privacy finding is to stop everything. It passes
+// groups 1 and 2 and breaks the product on the next open.
+// ---------------------------------------------------------------------------
+
+console.log('\nprohibition: re-opening must not pay a model load');
 
 check('dismiss() does not stop the wake word detector',
   !/wakeWordDetector\s*\.\s*stop\s*\(/.test(dismiss));
@@ -219,14 +289,23 @@ check('dismiss() does not stop the wake word detector',
 check('dismiss() does not null the wake word detector',
   !/wakeWordDetector\s*=\s*null/.test(dismiss));
 
-// The blunt "fix" for the peer's measurement. It would satisfy every teardown
-// check above and silently break "Hey Frost" until the page is reloaded.
-check('dismiss() does not stop the media tracks',
-  !/getTracks\s*\(\s*\)/.test(dismiss) && !/\.stop\(\)\s*;\s*\}?\s*\)/.test(
-    dismiss.replace(/_activeSpeech[\s\S]{0,80}?\.stop\(\)/g, '')));
+// The three ONNX sessions are the expensive part. suspend() must keep them or
+// every re-open recompiles them on a page already criticised for a visible pop
+// while assets load.
+check('suspend() keeps the loaded models',
+  !/modelsLoaded\s*=\s*false/.test(suspendBody) &&
+  !/melspecSession\s*=\s*null/.test(suspendBody) &&
+  !/frostSession\s*=\s*null/.test(suspendBody));
 
-check('dismiss() does not release the wake word consumer claim',
-  !/release\(\s*WAKE/i.test(dismiss) && !dismiss.includes('wake-word'));
+// ...and stop() must still discard them, or suspend/stop have collapsed into
+// the same method and the distinction this group defends is fictional.
+check('CONTROL: stop() DOES discard the models, so the two differ',
+  /modelsLoaded\s*=\s*false/.test(methodBody(wwd, '\n  stop()')));
+
+// dismiss() must not reach for the tracks directly. The hub owns the device;
+// a caller that stops tracks behind its back leaves the refcount lying.
+check('dismiss() does not stop the media tracks directly',
+  !/getTracks\s*\(\s*\)/.test(dismiss));
 
 // stop() is the real teardown and must stay reachable and distinct -- muting
 // is the honest way to close the microphone, and it goes through stop().
@@ -237,10 +316,10 @@ check('dismiss() and stop() are different methods',
   dismiss !== methodBody(vc, '\n  stop()'));
 
 // ---------------------------------------------------------------------------
-// Group 3 -- the interface stops disagreeing with the system.
+// Group 4 -- acquisition follows the panel, and nothing fabricates liveness.
 // ---------------------------------------------------------------------------
 
-console.log('\nwiring and appearance');
+console.log('\nlifecycle: acquire on open, and no forged flags');
 
 const closeHandler = (() => {
   const marker = frost.indexOf("closeBtn.addEventListener('click'");
@@ -250,6 +329,56 @@ const closeHandler = (() => {
 
 check('CONTROL: a close handler was found in Frost.js',
   closeHandler.length > 200);
+
+// The finding underneath all of this: `gum_before_any_click: 1`. An unmuted
+// preference used to mean startVoice() ran at page load.
+check('startVoice() is not called unconditionally at module init',
+  !/\n\s*await startVoice\(\);/.test(frost));
+
+check('the panel open transition arms the microphone',
+  /armVoiceForPanel\(\)/.test(frost) &&
+  /MutationObserver/.test(frost));
+
+const armBody = methodBody(frost, 'async function armVoiceForPanel()');
+check('CONTROL: armVoiceForPanel() was found',
+  armBody.length > 60);
+
+check('arming respects mute',
+  /voiceController\.muted/.test(armBody));
+
+// A re-open must actually re-acquire. Without dropping the armed flag, the
+// second open would skip acquisition and a closed panel's silence would look
+// exactly like an open one's.
+check('closing disarms so the next open re-acquires',
+  closeHandler.includes('disarmVoiceForPanel()'));
+
+// resumeFromSuspend() must report what happened. Returning `true` because the
+// call completed is the boolean-anyone-can-set failure: _attachWorklet returns
+// early without arming when the page is not a secure context.
+const resumeBody = methodBody(wwd, '\n  async resumeFromSuspend()');
+check('CONTROL: resumeFromSuspend() was found',
+  resumeBody.length > 200);
+
+check('resumeFromSuspend() reports the real state, not the call',
+  /return\s+this\.running\s*===\s*true/.test(resumeBody) &&
+  !/this\.running\s*=\s*true/.test(resumeBody));
+
+// resume() must refuse on a suspended detector. Without this, dismiss()'s own
+// _endConversation() -> resumeListening() -> resume() sets running = true on a
+// detector with no worklet and no claim: listening indicator over a released
+// microphone.
+check('resume() refuses while suspended',
+  /if\s*\(\s*this\.suspended\s*\)\s*return/.test(methodBody(wwd, '\n  resume()')));
+
+check('resumeListening() derives isListening from the detector, not the call',
+  /_setState\(\s*'isListening'\s*,\s*this\.wakeWordDetector\.running\s*===\s*true\s*\)/
+    .test(methodBody(vc, '\n  async resumeListening()')));
+
+// ---------------------------------------------------------------------------
+// Group 5 -- the interface stops disagreeing with the system.
+// ---------------------------------------------------------------------------
+
+console.log('\nwiring and appearance');
 
 check('the close button calls dismiss()',
   closeHandler.includes('voiceController.dismiss()'));
