@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.2](https://github.com/snfx-johaver/snfx-online/compare/v5.4.1...v5.4.2) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** make transcribing reachable, and stop the mic meter reporting idle when it is denied ([#76](https://github.com/snfx-johaver/snfx-online/issues/76)) ([d62e5fa](https://github.com/snfx-johaver/snfx-online/commit/d62e5faa7f7e621e037546d64abe564ee75e2ea7))
+
 ## [5.4.1](https://github.com/snfx-johaver/snfx-online/compare/v5.4.0...v5.4.1) (2026-09-03)
 
 
