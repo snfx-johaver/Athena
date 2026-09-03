@@ -795,6 +795,18 @@ export class VoiceController {
           audio: base64,
           model: this.config.WHISPER_MODEL,
           language: this.config.WHISPER_LANGUAGE || 'en',
+          // Sent so the far-field measurement survives the browser console.
+          //
+          // The Google Home case is an ACCEPTED turn -- it really is speech, so
+          // the server gate admits it and logs nothing. That means the one
+          // scenario we most need a corpus for is the one that leaves no trace.
+          // The owner will not have devtools open when it happens again, and an
+          // instrument nobody reads produces no data.
+          //
+          // These are three numbers, no audio and no text. The server logs them
+          // beside its own evidence and does not branch on them; see the note
+          // in server.js at the transcribe route.
+          acoustics: this._turnAcoustics || null,
         }),
       }, { timeoutMs: 15000, maxRetries: 2 });
 

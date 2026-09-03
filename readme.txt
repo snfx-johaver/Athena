@@ -830,6 +830,7 @@ snfx-online/
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
+    turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
     postGallery.js            Re-export of public/utils/postGallery.js for the server
@@ -967,6 +968,7 @@ snfx-online/
     voice-conversation-bound.js  One wake word may not hold the microphone open forever
     voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate
     mic-constraints.js        Every recording path opens the mic the same way; AGC is off
+    turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
