@@ -428,10 +428,29 @@ else
 fi
 
 say "Deployed ${VERSION}"
+
+# This line is read in an emergency, by someone restoring the database, so it has
+# to be a path they can paste. It used to be built as ${DB_BACKUP_OK:+${DB_BACKUP}}
+# followed by ${DB_BACKUP_OK:-...}, which reads like a ternary and is not one:
+# when DB_BACKUP_OK is set, the second expansion yields DB_BACKUP_OK's own VALUE
+# rather than the fallback. DB_BACKUP_OK is 1, so every successful deploy printed
+# the real path with a "1" welded onto the end -- a filename that does not exist.
+#
+# The failure branch was correct, which is why this survived: the loud case worked
+# and the quiet case was wrong. Nothing downstream reads this string, so the only
+# thing that could have caught it is someone using it for its stated purpose, and
+# you only do that on the worst day. Written out longhand; a conditional that is
+# actually a conditional is worth five lines here.
+if [ -n "${DB_BACKUP_OK}" ]; then
+  DB_BACKUP_LINE="${DB_BACKUP}"
+else
+  DB_BACKUP_LINE="*** NONE TAKEN -- the posts are NOT backed up ***"
+fi
+
 cat <<EOF
 
     backup    ${BACKUP}
-    database  ${DB_BACKUP_OK:+${DB_BACKUP}}${DB_BACKUP_OK:-*** NONE TAKEN -- the posts are NOT backed up ***}
+    database  ${DB_BACKUP_LINE}
     rollback  bash ${DEPLOY_DIR}/scripts/rollback-snfx-5.0.sh
 
 EOF

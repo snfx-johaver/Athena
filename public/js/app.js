@@ -4782,10 +4782,15 @@
               reader.onload = function() {
                 var base64 = reader.result.split(',')[1];
                 inputEl.value = '⏳ Transcribing...';
+                // `source` names this caller in the server's turn log. That log
+                // is route-level and Frost's voice loop posts here too, so
+                // without it these turns -- which carry no acoustics, because
+                // this button has no analyser -- look exactly like a Frost turn
+                // whose analyser broke. See lib/turnAcoustics.js.
                 fetch('/api/ai/transcribe', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ audio: base64, model: 'whisper-small' })
+                  body: JSON.stringify({ audio: base64, model: 'whisper-small', source: 'chat-mic' })
                 })
                   .then(function(r) { return r.json(); })
                   .then(function(data) {

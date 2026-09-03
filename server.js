@@ -43,7 +43,7 @@ const {
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
 const { assessTranscription } = require('./lib/speechEvidence');
-const { sanitiseAcoustics } = require('./lib/turnAcoustics');
+const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -2881,9 +2881,16 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     // in a corpus is worse than nothing because it looks like a reading.
     const clientAcoustics = sanitiseAcoustics(req.body.acoustics);
 
+    // WHICH CLIENT THIS WAS. This route serves both Frost's voice loop and the
+    // site chat microphone, and only the first has an analyser. Without this
+    // field a chat-mic turn and a Frost turn whose analyser never ran are the
+    // same row, and `client: null` cannot be read. See lib/turnAcoustics.js.
+    const turnSource = sanitiseTurnSource(req.body.source);
+
     console.log(
       '[AI] Whisper turn:',
       JSON.stringify({
+        source: turnSource,
         verdict: verdict.keep ? 'keep' : verdict.reason,
         chars: String(verdict.text || '').length,
         text: String(data.text || '').slice(0, 120),
@@ -2898,6 +2905,7 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
       console.log(
         '[AI] Whisper output dropped as silence:',
         JSON.stringify({
+          source: turnSource,
           reason: verdict.reason,
           text: String(data.text || '').slice(0, 120),
           evidence: verdict.evidence,
