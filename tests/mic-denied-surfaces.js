@@ -205,12 +205,18 @@ check('CONTROL: onError handler body was located and is non-trivial',
 check('onError appends the diagnosis to the message area',
   /appendMessageToChat\(\s*panel\s*,/.test(onError));
 
-// The old behaviour is not removed -- the header line is still written for the
-// classic panel, where it IS visible. This check exists so a future edit that
-// "cleans up" the duplicate does not silently reintroduce the single-surface
-// failure by deleting the wrong one of the two.
+// The header write is not removed -- it is now a CLAIM. This check exists so a
+// future edit that "cleans up" the duplicate does not silently reintroduce the
+// single-surface failure by deleting the wrong one of the two.
+//
+// This check previously read `onError.includes('statusEl')` and FAILED when the
+// ownership fix landed, because onError no longer names statusEl -- it calls
+// setStatus. That is lesson 38 (an expected value is evidence with a shelf
+// life) reproduced inside the suite guarding the fix, about one hour after
+// writing it down. The expected value is now derived from the mechanism rather
+// than from the identifier the old mechanism happened to use.
 check('onError still writes the header status as well',
-  onError.includes('statusEl'));
+  /setStatus\('⚠️/.test(onError));
 
 check('the append is not conditional on the error kind',
   onError.indexOf('appendMessageToChat') < onError.indexOf('retractWakeWordPromise'));
@@ -295,6 +301,89 @@ check('no new data-state was introduced for the denied path',
   !/setAttribute\(\s*'data-state'\s*,\s*'unavailable'/.test(frost));
 
 // ---------------------------------------------------------------------------
+// 4b. The status label has an owner
+//
+// A peer measured the denied click with a MutationObserver reading each
+// record's OWN addedNodes/removedNodes, and caught six writes to one element
+// inside a single millisecond:
+//
+//   Local models -> "Listening..." -> "Waiting for Frost..." -> "Listening..."
+//   -> "Mic access denied..." -> Local models
+//
+// The error lived under a millisecond. My stated cause -- "the classic header
+// is not shown in command-centre mode" -- was WRONG, and the cause determines
+// the fix. They measured offsetParent !== null and display: block. It is a
+// LIFETIME problem, not a visibility one, and moving an overwritten message
+// only changes which element overwrites it.
+//
+// Hence ownership: a write may CLAIM the label, and routine status writes
+// decline to overwrite an unexpired claim.
+// ---------------------------------------------------------------------------
+
+check('setStatus exists',
+  /function\s+setStatus\s*\(/.test(frost));
+
+const setStatusBody = bodyAfter(frost, 'function setStatus');
+check('CONTROL: setStatus body was located',
+  setStatusBody.length > 80);
+
+check('setStatus refuses to overwrite an unexpired claim',
+  /Date\.now\(\)\s*<\s*statusClaimUntil\)\s*return/.test(setStatusBody));
+
+check('the error write claims the label',
+  /setStatus\('⚠️ ' \+ msg,\s*5000\)/.test(frost));
+
+// The dead 5s timeout the peer found -- it rewrote 'Local models' over
+// 'Local models' at +5503ms because the state handler had already reset it.
+check('the old unconditional restore timeout is gone',
+  !/setTimeout\(\(\) => \{ statusEl\.textContent = IDLE_STATUS_TEXT; \}, 5000\)/.test(frost));
+
+check('the release is conditional on the claim not having been extended',
+  /Date\.now\(\)\s*>=\s*statusClaimUntil/.test(setStatusBody));
+
+// Every writer must go through the owner. One direct write is a bypass, and it
+// will be the one that destroys an error message.
+const rawWrites = (frost.match(/statusEl\.textContent\s*=/g) || []).length;
+const insideHelper = (setStatusBody.match(/statusEl\.textContent\s*=/g) || []).length;
+check('CONTROL: setStatus does assign the label itself',
+  insideHelper >= 2);
+check('every statusEl write goes through setStatus',
+  rawWrites === insideHelper);
+
+// ---------------------------------------------------------------------------
+// 4c. The message-area route does NOT inherit that race
+//
+// The peer's warning was that any surface written by both the error path and
+// onStateChange inherits the clobber. Correct in general -- and it does not
+// apply here, for a reason worth stating precisely: the race comes from SHARED
+// OWNERSHIP OF ONE MUTABLE ELEMENT, not from being a surface. appendMessageToChat
+// creates a new node owned by the message that created it; nothing in the
+// codebase removes children from .frost-messages.
+//
+// Asserted rather than assumed, because "nothing removes it" is exactly the
+// kind of claim that silently stops being true.
+// ---------------------------------------------------------------------------
+
+const appendBody = bodyAfter(frost, 'function appendMessageToChat');
+check('CONTROL: appendMessageToChat body was located',
+  appendBody.length > 60);
+
+check('the message route appends a node rather than overwriting one',
+  appendBody.includes('createElement') && appendBody.includes('appendChild'));
+
+check('the message route does not assign textContent on a shared element',
+  !/messagesEl\.textContent\s*=/.test(appendBody) &&
+  !/messagesEl\.innerHTML\s*=/.test(appendBody));
+
+check('nothing clears or replaces the message list wholesale',
+  !/messagesEl\.innerHTML\s*=/.test(frost) &&
+  !/frost-messages'\)\.innerHTML\s*=/.test(frost));
+
+check('nothing removes children from the message list',
+  !/messagesEl\.removeChild/.test(frost) &&
+  !/messagesEl\.replaceChildren/.test(frost));
+
+// ---------------------------------------------------------------------------
 // 5. The Mic meter -- the primary fix
 //
 // A peer's first report said the denied path produced no visible change at all
@@ -372,8 +461,144 @@ check('a successful acquisition records granted',
 check('denied is gated on NotAllowedError/SecurityError',
   /NotAllowedError'\s*\|\|\s*err\.name === 'SecurityError'/.test(vc));
 
-check('both the wake-word and the recorder paths record denial',
-  (vc.match(/_setState\('micPermission',\s*'denied'\)/g) || []).length === 2);
+// ---------------------------------------------------------------------------
+// 6. The early-denial record
+//
+// A peer measured 16.5 seconds with the panel open under denial and gum_calls
+// pinned at 0. startVoice() reads permissions.query, matches neither 'granted'
+// nor 'prompt', and returns false -- correctly declining to make a call it
+// knows will fail. Every writer of micPermission lived inside a catch, so
+// successfully AVOIDING the failure also avoided recording it, and the Mic
+// meter stayed blank until the user clicked the button that cannot work.
+//
+// AN ERROR-DERIVED SIGNAL IS UNAVAILABLE PRECISELY WHEN THE ERROR IS
+// SUCCESSFULLY AVOIDED.
+// ---------------------------------------------------------------------------
+
+const startVoiceBody = bodyAfter(frost, 'async function startVoice');
+check('CONTROL: startVoice body was located',
+  startVoiceBody.length > 200);
+
+// Both of these slice the BRANCH BODY rather than matching within a character
+// window of the condition. The first draft used `{0,400}` and failed against
+// correct code: stripComments replaces comments with spaces to preserve
+// offsets, so the fifteen lines of prose explaining this fix sat between the
+// condition and the call and pushed them apart. A proximity assertion is
+// defeated by documenting the thing it asserts -- measure "in the same block",
+// never "within N characters".
+const deniedBranch = bodyAfter(startVoiceBody, "if (permState === 'denied')");
+check('CONTROL: the denied branch was located',
+  deniedBranch.length > 20);
+
+check('the denied fall-through records the refusal',
+  deniedBranch.includes("noteMicPermission('denied')"));
+
+check('recording the refusal did not change the control flow',
+  /return false;\s*\}$/.test(deniedBranch.trim()));
+
+// hub.acquire() can throw before initialize() is reached, and initialize()'s
+// own catch was the only thing recording permission on that path.
+const probeCatch = bodyAfter(startVoiceBody, 'catch (e)');
+check('CONTROL: the probe catch was located',
+  probeCatch.length > 20);
+
+check('the permission-probe catch records the failure too',
+  probeCatch.includes('noteMicFailure(e)'));
+
+check('the probe catch classifies rather than assuming denial',
+  probeCatch.includes('noteMicFailure(e)') &&
+  !probeCatch.includes("noteMicPermission('denied')"));
+
+// --- the classifier, executed rather than grepped ---------------------------
+
+const classifierBody = bodyAfter(vc, 'export function micPermissionFromError');
+check('CONTROL: the classifier body was located',
+  classifierBody.length > 40);
+
+// Compiled defensively. A syntactically invalid body would otherwise throw out
+// of the suite and take the twenty checks after it with it -- one broken check
+// silently reducing coverage rather than reporting.
+let classify = null;
+try {
+  classify = new Function('err', classifierBody);
+} catch {
+  classify = null;
+}
+check('CONTROL: the classifier compiles',
+  typeof classify === 'function');
+
+const classifies = (err, expected) => classify !== null && classify(err) === expected;
+
+check('BEHAVIOUR: NotAllowedError is denied',
+  classifies({ name: 'NotAllowedError' }, 'denied'));
+check('BEHAVIOUR: SecurityError is denied',
+  classifies({ name: 'SecurityError' }, 'denied'));
+check('BEHAVIOUR: a busy device is unavailable, not denied',
+  classifies({ name: 'NotReadableError' }, 'unavailable'));
+check('BEHAVIOUR: a missing device is unavailable, not denied',
+  classifies({ name: 'NotFoundError' }, 'unavailable'));
+check('BEHAVIOUR: a missing error object does not crash or claim denial',
+  classifies(undefined, 'unavailable'));
+
+// --- the control the fix has to earn ----------------------------------------
+//
+// Closing the early-denial blind spot is only worth anything if the path that
+// DOES reach the device still reports. Otherwise the blind spot has moved
+// rather than closed. This replaces a check that counted
+// _setState('micPermission', 'denied') occurrences and went red when the
+// classification moved into a shared helper -- it was counting an
+// implementation detail, so it could not tell a refactor from a regression.
+
+const recorderCatch = vc.slice(vc.indexOf("console.error('[Frost] Mic error:'"));
+check('CONTROL: the recorder catch was located',
+  recorderCatch.length > 100 && recorderCatch.length < vc.length);
+
+check('CONTROL: the unguarded path still records permission',
+  /_setState\('micPermission',\s*micPermissionFromError\(err\)\)/.test(recorderCatch));
+
+check('CONTROL: the wake-word catch still records denial',
+  /_setState\('micPermission',\s*'denied'\)/.test(vc));
+
+check('every record of denial resolves to the same three values',
+  !/micPermission',\s*'(?!denied|unavailable|granted|unknown)/.test(vc));
+
+// One classifier, one definition. Two callers that disagree about what
+// NotAllowedError means is the drift this consolidation exists to prevent.
+check('the classifier is defined exactly once',
+  (vc.match(/function micPermissionFromError/g) || []).length === 1);
+
+check('the inline classification is gone from the recorder catch',
+  !/err\.name === 'NotAllowedError'[\s\S]{0,120}_setState/.test(recorderCatch));
+
+// noteMicPermission must not re-broadcast an unchanged value: the wake-word arm
+// and the recorder can both conclude 'denied' in the same turn.
+const noteBody = bodyAfter(vc, 'noteMicPermission(value)');
+check('CONTROL: noteMicPermission body was located',
+  noteBody.length > 30);
+check('an unchanged permission does not re-broadcast',
+  /this\.micPermission === value\)\s*return/.test(noteBody));
+
+// The dedupe guard above and the eager surface build are coupled, and the
+// coupling is invisible from either site.
+//
+// A derived surface only ever shows what a broadcast tells it. The denial
+// broadcast fires once, on panel open; the guard then suppresses every repeat.
+// So if the surface were built lazily -- on first open, say -- the broadcast
+// could precede its existence, and the guard would make that loss PERMANENT:
+// a blank meter under denial, which is the exact defect this section fixes,
+// reintroduced by a change that looks like an unrelated performance tweak.
+//
+// Lazy-building this surface is on my own improvement list, which is precisely
+// why this is asserted rather than trusted.
+const surfaceBuildLine = frostRaw
+  .split('\n')
+  .findIndex(l => /const surfaceEls = buildCommandCenterSurface\(\)/.test(l));
+check('CONTROL: the surface build site was located',
+  surfaceBuildLine > 0);
+
+const buildStmt = frostRaw.split('\n')[surfaceBuildLine] || '';
+check('the command-centre surface is built eagerly, not on panel open',
+  /^\s{0,4}const surfaceEls = buildCommandCenterSurface\(\);\s*$/.test(buildStmt));
 
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);

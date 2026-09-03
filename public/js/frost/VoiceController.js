@@ -7,6 +7,25 @@ const RECORDER_CONSUMER_ID = 'recorder';
 const REALTIME_CONSUMER_ID = 'realtime';
 
 /**
+ * What a microphone acquisition failure says about permission.
+ *
+ * Only NotAllowedError/SecurityError mean denied. A device that is busy, absent
+ * or broken is a different failure and must not be labelled a permission
+ * problem -- that would send the user to a settings page that is already
+ * correct.
+ *
+ * Module-level and shared so that every caller classifies identically. There
+ * are two kinds of caller and they are easy to let drift: one has just been
+ * refused by the device, the other is acting on a permissions.query result and
+ * may never call getUserMedia at all.
+ */
+export function micPermissionFromError(err) {
+  return err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
+    ? 'denied'
+    : 'unavailable';
+}
+
+/**
  * End-of-utterance detection.
  *
  * The old rule was a flat 2000ms of silence, applied identically whether the
@@ -177,6 +196,37 @@ export class VoiceController {
       // isRecording, which only answers "are we listening right now".
       micPermission: this.micPermission,
     });
+  }
+
+  // Record what we learned about the microphone, from anywhere -- including the
+  // paths that never touch the device.
+  //
+  // A peer measured 16.5 seconds with the panel open under denial and
+  // `gum_calls` never leaving 0: `startVoice()` reads `permissions.query`,
+  // matches neither 'granted' nor 'prompt', and returns false. It correctly
+  // avoids a getUserMedia call it knows will fail -- and because EVERY writer of
+  // micPermission lived inside a catch, avoiding the failure also avoided
+  // recording it. The meter stayed blank until the user clicked the button that
+  // cannot work, which is precisely the click the early check exists to spare
+  // them.
+  //
+  // The general form: AN ERROR-DERIVED SIGNAL IS UNAVAILABLE PRECISELY WHEN THE
+  // ERROR IS SUCCESSFULLY AVOIDED. Same family as the WakeWordDetector.stop()
+  // find -- the guard that prevents the failure also prevents the record of it.
+  // A signal must therefore have a source on the success path of the guard, not
+  // only in the catch of the thing the guard skips.
+  noteMicPermission(value) {
+    if (this.micPermission === value) return;
+    this._setState('micPermission', value);
+  }
+
+  // Classify an acquisition failure and record it.
+  //
+  // Deliberately the same classifier the recorder's own catch uses, called from
+  // one place, so a caller that reaches the device and a caller that never does
+  // cannot drift into disagreeing about what the same error means.
+  noteMicFailure(err) {
+    this.noteMicPermission(micPermissionFromError(err));
   }
 
   _resetState() {
@@ -907,12 +957,10 @@ export class VoiceController {
       // absent or broken is a different failure and must not be labelled a
       // permission problem -- that would send the user to a settings page that
       // is already correct.
-      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
-        this._setState('micPermission', 'denied');
-      } else {
-        this._setState('micPermission', 'unavailable');
-      }
-      this.onError('Mic access denied — check browser permissions.');
+      // Classification lives in micPermissionFromError so that this path -- which
+      // reached the device and failed -- and noteMicFailure -- which may never
+      // have touched it -- cannot drift into disagreeing about the same error.
+      this._setState('micPermission', micPermissionFromError(err));      this.onError('Mic access denied — check browser permissions.');
       this._cleanupRecording();
       this.resumeListening();
     }

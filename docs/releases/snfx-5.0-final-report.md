@@ -2440,3 +2440,277 @@ answering *"can we listen at all."* A claim wider than its measurement.
 That is why `micMeterValue()` checks **availability before activity**, and why
 `micPermission` initialises to `'unknown'` rather than `'granted'` — assuming
 the happy path is how the meter came to lie in the first place.
+#### 44. Right in conclusion, wrong in cause — and the cause determines the fix
+
+I diagnosed the invisible mic-denied warning as a **visibility** problem: the
+classic header is not shown in command-centre mode, so move the message
+somewhere that renders. A peer measured it instead, with a `MutationObserver`
+reading each record's own `addedNodes`/`removedNodes`:
+
+```
++501ms REMOVED "🎙️ Listening..."
++501ms ADDED   "⚠️ Mic access denied — check browser permissions."
++501ms REMOVED "⚠️ Mic access denied — check browser permissions."
++501ms ADDED   "Local models"
++5503ms  ... my setTimeout rewrites 'Local models' over 'Local models'
+```
+
+`statusEl` was **not** null, `display: block`, `offsetParent !== null`. The
+element rendered fine. **The warning existed for under one millisecond**, then
+`onStateChange`'s `else` branch overwrote it, because the denial resolves the
+turn and the state handler always runs last. Six writes to one element in one
+millisecond, of which the user sees the sixth.
+
+My conclusion — *the error reached the DOM every time and was seen by nobody* —
+was exactly right. My mechanism was wrong, and that is the part that mattered:
+
+- *"not rendered"* → move it to a surface that renders.
+- *"clobbered by the state handler"* → **moving it changes nothing** if the
+  destination is also written by state changes.
+
+The peer stopped the merge on that basis, and they were right to. The general
+form: **a correct conclusion reached through a wrong mechanism will survive
+until you act on it**, because the fix is chosen from the mechanism, not the
+conclusion. It is the failure mode that most resembles success.
+
+The fix is therefore **ownership, not location**. `setStatus(text, claimMs)`
+lets a write claim the label; routine writes decline to overwrite an unexpired
+claim. All eleven writers now route through it, and the suite asserts that the
+count of raw `statusEl.textContent` assignments equals the count *inside*
+`setStatus` — one bypass anywhere is a failure, because the bypass will be the
+write that destroys an error.
+
+The 5-second `setTimeout` was **dead code from the day it was written**. It
+restored `IDLE_STATUS_TEXT` over an element the state handler had already reset
+5 seconds earlier. It read as defensive; it never once did anything. *Cleanup
+code that runs after the thing it cleans up has already been cleaned up is
+indistinguishable from cleanup code that works.*
+
+**Why `.frost-messages` does not inherit the race** — verified, not assumed:
+the race requires **shared ownership of one mutable element**.
+`appendMessageToChat` creates a node and appends it; nothing in the codebase
+removes children from `.frost-messages` (the only `removeChild` targets
+`actList`). Append is a different ownership model than overwrite. Five checks
+now assert that, because *"nothing removes it"* is exactly the kind of claim
+that silently stops being true.
+
+#### 45. Three instrument defects, all of which produce confident wrong answers
+
+From the peer, all self-caught, all worth more than the findings they nearly
+replaced:
+
+**A sampling interval longer than the signal's lifetime is indistinguishable
+from no signal.** Their original "nothing rendered" snapshot was taken at t+6s
+against a message the code gives a 5s lifetime. Even with the element fully
+visible and no clobber, the probe would have arrived one second after it
+cleared. The conclusion was right *by accident*. Every "nothing rendered"
+reported from a single post-action snapshot is valid only for feedback that
+outlives the delay — toasts, flashes and transient banners all live below it.
+
+**A `MutationObserver` callback that reads current state instead of the
+record's data reports the final value for every mutation.** Callbacks are
+async: by the time the first one ran, all six writes had landed. Their first
+observer reported 2 changes, both wrong, and would have supported the confident
+claim *"the warning was never written"* — the exact opposite of the truth, from
+a controlled, mutation-aware measurement. Read `m.addedNodes` / `m.removedNodes`
+/ `m.oldValue`. **An instrument that samples the world after the event describes
+the world after the event.**
+
+**`addInitScript` hooks accumulate across runs in one browser context.**
+Triplicated log entries were three of their own observers, not the app warning
+three times. Anyone reading that log without knowing would file a
+duplicate-error bug.
+
+#### 46. The 36795-byte discriminator
+
+Three different asset fetches came back at an identical 36,795 bytes with every
+fingerprint at zero — including a function the peer had read with their own eyes
+an hour earlier. It was not a corrupted fetch or a cache artefact. **36,795
+bytes is `index.html`.** The server answers `200` with the SPA shell for asset
+paths that should `404`, so a mistyped or moved asset URL returns plausible HTML
+rather than an error.
+
+Two things follow. Any asset fetch returning exactly 36,795 bytes is
+`index.html` wearing the asset's name — a cheap, specific discriminator. And the
+all-zeros fingerprint had a findable cause, which is why the must-exist /
+must-not-exist **pair** is the right shape for every content grep: a real
+absence moves one and not the other, while a dead instrument moves both to zero
+at once. (Filed as outstanding: the fallback should 404 for asset extensions.)
+
+#### 47. Lesson 38 recurred inside the suite guarding the fix, one hour later
+
+`tests/mic-denied-surfaces.js` asserted `onError.includes('statusEl')` to prove
+the header was still written. The ownership fix landed and the check went red —
+not because the header stopped being written, but because `onError` now calls
+`setStatus` and no longer names `statusEl`.
+
+The check was correct when written, and its expected value was derived from **an
+implementation detail of the mechanism it was testing**. One hour later that
+detail was the thing that changed. This is lesson 38 — *an expected value is
+evidence with a shelf life* — reproduced by the person who wrote lesson 38 down,
+inside the test file protecting the fix that produced it.
+
+Which corroborates the peer's version of the same point, taken from the other
+side (lesson 41): **naming a failure mode confers approximately no protection
+against it.** Only mechanism does. The check now asserts `setStatus('⚠️` — a
+property of the behaviour rather than of the identifier the old mechanism
+happened to use.
+#### 48. An imperative write loses to a derived re-render
+
+The peer verified the Mic meter live and then measured *why* it survived where
+the error message did not. The meter has now held `denied` for seven seconds
+through repeated state broadcasts; the `⚠️` warning lived under a millisecond in
+the same document. The difference is not the surface. It is the **kind of
+write**:
+
+- **`⚠️ …` is an imperative one-shot.** `onError` assigns it; the next
+  `onStateChange` assigns a resting label over it. Last writer wins, and the
+  state handler is always last.
+- **`denied` is derived.** `micMeterValue(state)` is recomputed on every
+  broadcast from a field that outlives the turn. The state handler that
+  *destroyed* the message **reinforces** the meter, because it re-derives the
+  same answer.
+
+**Only a derived value survives its own state handler.** An imperative write
+needs either an owner that declines to be overwritten (`setStatus`'s claim) or a
+derived source to be recomputed from — and the derived source is strictly
+better, because it needs no timer and cannot go stale.
+
+This also states the exact condition under which the `.frost-messages` route is
+safe, which the peer flagged and I had verified from the other direction: it is
+safe **only if nothing re-renders that region from state**. It is append-only —
+`appendMessageToChat` creates and appends a node, and nothing in the codebase
+removes children from it — so it qualifies. Had it been derived, moving the
+message there would have reproduced the clobber in a new surface and looked
+fine in every manual test where nothing else changed state afterwards.
+
+`_resetState`'s refusal to clear `micPermission` is the same insight one layer
+down: a derived surface is only as durable as the field it derives from.
+
+#### 49. An error-derived signal is unavailable precisely when the error is avoided
+
+The peer measured 16.5 seconds with the panel open under denial and `gum_calls`
+never leaving `0`. `startVoice()` reads `permissions.query`, matches neither
+`'granted'` nor `'prompt'`, and returns `false` — correctly declining to make a
+call it knows will fail. And **every** writer of `micPermission` lived inside a
+`catch`. So the branch that spares the user a doomed call was also the branch
+that told nobody, and the meter stayed blank until they clicked the button that
+cannot work — the exact click the early check exists to spare them.
+
+My own comment stated the intent precisely: *"lets the header report `denied`
+immediately rather than waiting for the user to click a button that cannot
+work."* The intent was defeated one function away, in a different file.
+
+This is the same family as the `WakeWordDetector.stop()` find: **the guard that
+prevents the failure also prevents the record of it.** A signal must have a
+source on the *success path of the guard*, not only in the `catch` of the thing
+the guard skips.
+
+Two blind spots, not one — the second quieter. `hub.acquire()` can throw
+*before* `voiceController.initialize()` is reached, and `initialize()`'s own
+catch was the only thing recording permission on that path. A refusal at the
+probe produced the same blank meter, from a path that did reach the device.
+
+The fix carries the control the peer required: closing the early blind spot is
+worth nothing if the path that *does* reach the device stops reporting, so the
+suite asserts both, and `micPermissionFromError` is defined exactly once so a
+caller that touched the device and a caller that never did cannot drift into
+disagreeing about what `NotAllowedError` means.
+
+#### 50. A proximity assertion is defeated by documenting the thing it asserts
+
+The first draft of the early-denial check matched
+`permState === 'denied'[\s\S]{0,400}?noteMicPermission\('denied'\)` and **failed
+against correct code**. `stripComments` replaces comments with spaces to
+preserve offsets, and the fifteen lines of prose explaining the fix sat between
+the condition and the call, pushing them past the window.
+
+The check was measuring *how far apart* two things are, when the question was
+*whether they are in the same block*. Slice the branch body with the
+brace-matcher and ask directly. A distance threshold is a magic number that
+silently encodes "nobody will explain this code."
+
+A related one, from the same session: mutation-testing surfaced a mutant that
+produced **no output at all** rather than a failure. An invalid function body
+made `new Function` throw out of the suite, taking the twenty checks after it
+with it — one broken check silently reducing coverage instead of reporting.
+Compiling defensively and asserting `typeof classify === 'function'` turns that
+into 6 clean failures out of 75 still-running checks. **A test that crashes
+reports less than a test that fails**, and the difference is invisible unless
+you read the count as well as the verdict.
+
+#### 51. The peer grepped the assembled form of the lesson they contributed about grepping assembled forms
+
+They searched `this.micPermission = '…'`, found exactly one write — the
+initialiser — and were one step from reporting that denial is never recorded at
+all. The real writers use `this._setState('micPermission', 'denied')`. That is
+lesson 32, taken by its own author, on the field it was written about.
+
+Caught by widening the pattern on instinct, which is not a method. The method is
+the must-exist/must-not-exist **pair**: a search that finds one write where two
+were expected should be treated as an instrument failure until a control says
+otherwise.
+
+Filed alongside lesson 47 — the same recurrence, from the other side of the
+exchange, within the same hour. Two people, each re-committing the specific
+error they had personally named. **The lesson list is a record of what we have
+understood, not of what we have stopped doing.**
+#### 52. A contained identifier shadows the one you searched for
+
+The peer located `armVoiceForPanel` with a bare substring search and `-First 1`,
+landed on line 1009 — `disarmVoiceForPanel();` — read the fifty lines below it,
+and reported that body as `armVoiceForPanel`. It was `startVoice()`. The real
+declaration is three lines long, elsewhere.
+
+```
+bare "armVoiceForPanel"              6 hits
+anchored "function armVoiceForPanel" 1 hit
+shadowing "disarmVoiceForPanel"      3 hits
+```
+
+Their conclusion survived — `armVoiceForPanel` does call `startVoice`, so the
+branching really was on the panel-open path — but it survived by luck. **A
+longer identifier containing a shorter one shadows it, and `-First 1` presents
+the wrong hit as the definition.**
+
+Distinct from lesson 32 (an *assembled* name, invisible to a search for the
+whole thing): this is a *contained* name, where the search finds too much and
+the first hit is confidently wrong. Anchor on the declaration keyword —
+`function foo`, `const foo =` — not the bare identifier.
+
+Filed here as 52; the peer numbered it 48 in their own sequence, which is worth
+recording because it is the first divergence between the two lists.
+
+Taken together with the `indexOf` scope error one message earlier, the pattern
+is sharper than either instance: **the measurement's scope silently disagreed
+with the claim's scope, and both readings looked healthy.** A whole-file index
+answering a within-function question; a bare substring answering a
+which-function question. Neither produces an error, and both produce a specific
+wrong answer rather than an obviously absent one.
+
+#### 53. A dedupe guard makes a lost broadcast permanent
+
+A refinement the peer supplied after re-measuring, and it is better than the
+first mechanism we both had: under panel-open denial the meter was **not showing
+a wrong value — it was showing nothing**, because no state broadcast happened at
+all on that path, so `micMeterValue` was never called.
+
+That sharpens the whole class. A derived surface shows exactly what a broadcast
+tells it, so a derived surface has **two** failure modes, not one: a broadcast
+carrying a wrong value, and no broadcast at all. The second is harder to see,
+because a blank surface reads as "nothing has happened yet" — which is
+indistinguishable from "we never asked."
+
+It also creates a coupling that is invisible from either end. `noteMicPermission`
+declines to re-broadcast an unchanged value, which is correct on its own terms.
+The denial broadcast fires once, on panel open. **If the command-centre surface
+were built lazily, that single broadcast could precede the surface's existence,
+and the dedupe would make the loss permanent** — a blank meter under denial,
+exactly the defect this work removes, reintroduced by a change that looks like
+an unrelated performance tweak. Lazy-building that surface is on my own
+improvement list.
+
+So the suite now asserts the surface is built eagerly, at wiring time, rather
+than inside an open handler. **When correctness depends on two distant
+decisions agreeing, assert the agreement, not either decision** — neither site
+can see the other, and the failure appears at neither.
