@@ -31,11 +31,29 @@
    -------------------------------------------------------------------------- */
 
 .frost-cc-active {
-  --frost-cc-rail-w: 320px;
+  /* Both tracks grow with the display instead of being fixed, because the
+     surplus on a wide screen has to go somewhere and the reading column is the
+     one place it must NOT go. The rails hold real content -- service rows, and
+     now measured tool activity -- so width spent on them buys legible detail;
+     width spent on the transcript buys a 3000px line. */
+  --frost-cc-rail-w: clamp(280px, 19vw, 460px);
   --frost-cc-gutter: 24px;
   --frost-cc-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --frost-cc-dur: 320ms;
   --frost-cc-scrim: rgba(10, 10, 18, 0.72);
+  /* The cap on the conversation column. See the grid-template rules below:
+     this is what stops extra display width being poured into the reading
+     measure. A prose measure rather than a round number -- at the panel's font
+     size this is roughly 90-110 characters, the top of the comfortable range.
+
+     Being straight about the limit: at 3840px the whole composition settles
+     around 2000px and is centred, so a 4K display still carries deliberate
+     margin. That is a choice, not an oversight. Filling 3840px edge to edge
+     would mean adding panels, and there is no third source of real data to put
+     in them -- inventing one is precisely what addendum 440 forbids. A centred
+     composition with breathing room is honest; a wall of placeholder cards is
+     not. */
+  --frost-cc-measure: clamp(0px, 100%, 1100px);
 }
 
 /* --------------------------------------------------------------------------
@@ -120,12 +138,30 @@
 
 /* Track count is decided by the code that knows whether it filled a rail,
    not re-derived from the DOM. `:empty` below still hides a rail that has
-   nothing in it; these stop a hidden rail leaving a blank column behind. */
-.frost-cc-surface.frost-cc-with-left  { grid-template-columns: var(--frost-cc-rail-w) 1fr; }
-.frost-cc-surface.frost-cc-with-right { grid-template-columns: 1fr var(--frost-cc-rail-w); }
+   nothing in it; these stop a hidden rail leaving a blank column behind.
+
+   The centre track is `minmax(0, var(--frost-cc-measure))` rather than `1fr`.
+   That single character was criterion 442's whole failure: with `1fr` the
+   conversation column absorbed every pixel of extra width, so on a 3840px
+   display the grid measured 320px + 3438px and the widest message bubble was
+   372px -- 9.7% of the screen. Nothing reflowed, nothing redistributed, and
+   more monitor bought more emptiness.
+
+   Capping the measure and letting the SIDES take the surplus is the fix, and it
+   is not a max-width tweak: `justify-content: center` plus a capped track means
+   the growth goes somewhere deliberate instead of into the reading column.
+   Prose has an optimal measure of roughly 70-90 characters and a 3438px line
+   is not better than a 900px one, it is worse. */
+.frost-cc-surface.frost-cc-with-left  { grid-template-columns: var(--frost-cc-rail-w) minmax(0, var(--frost-cc-measure)); }
+.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(0, var(--frost-cc-measure)) var(--frost-cc-rail-w); }
 .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
-  grid-template-columns: var(--frost-cc-rail-w) 1fr var(--frost-cc-rail-w);
+  grid-template-columns: var(--frost-cc-rail-w) minmax(0, var(--frost-cc-measure)) var(--frost-cc-rail-w);
 }
+
+/* Centre the whole composition once the tracks stop growing, so the surplus is
+   split evenly instead of pooling on one side. Below the cap this is a no-op --
+   the tracks still fill the surface. */
+.frost-cc-surface { justify-content: center; }
 
 .frost-cc-active.frost-cc-mode-command-center .frost-cc-surface {
   opacity: 1;
@@ -238,18 +274,83 @@
 
 /* A rail is hidden when it has nothing genuine to show.
 
-   The RIGHT rail is empty today: the openclaw container on the NAS has no
-   integration in server.js, so any "recent activity" there would be invented,
-   and spec line 266 admits that rail "only when genuine activity information
-   exists". An empty panel with a heading is worse than no panel -- it looks
-   like a feature that is broken rather than one that is absent. `:empty` makes
-   that automatic, so the rail appears by itself the day something fills it.
+   The right rail starts empty and fills itself the moment a real tool call
+   happens -- `addActivity` attaches its panel on the first `frost:activity`
+   event and not before, so an interface that has done nothing shows nothing
+   rather than a heading over a blank box. `:empty` makes that automatic in CSS
+   too, which means the rail cannot be left visible-but-blank by a JS path that
+   forgets to check.
 
-   That reasoning is about THIS rail. Spec line 280 forbids filling a panel
-   with fake content; it does not license shipping no content when real
-   content is available, which for service status (260-262) it is. */
+   Spec line 280 forbids filling a panel with fake content; it does not license
+   shipping no content when real content is available, which for service status
+   (260-262) and now for measured pipeline activity (addendum 439) it is. */
 .frost-cc-rail:empty {
   display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Activity list (addendum 439).
+
+   Every row here is a thing that actually happened, with a duration that was
+   actually measured. Newest first, capped at eight in JS -- a rail that grows
+   without bound turns into a scroll region nobody reads, and the ninth-oldest
+   search is not information.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.frost-cc-act {
+  border-left: 2px solid var(--accent);
+  padding-left: 10px;
+}
+
+/* The kinds are distinguishable, for the same reason the states are: a search
+   and a model run are different events and a single accent for both makes the
+   rail a list of undifferentiated blips. */
+.frost-cc-act[data-kind="search"] { border-left-color: var(--accent2); }
+.frost-cc-act[data-kind="model"]  { border-left-color: var(--accent); }
+.frost-cc-act[data-kind="result"] { border-left-color: var(--muted); }
+.frost-cc-act[data-failed="true"] { border-left-color: var(--danger); }
+
+.frost-cc-act-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frost-cc-act-label {
+  font-size: 0.8rem;
+  color: var(--text);
+  /* Model names and queries are both arbitrary length and neither is worth a
+     second line in a rail. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frost-cc-act-ms {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.7rem;
+  color: var(--muted);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.frost-cc-act-detail {
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .frost-cc-panel {
@@ -257,6 +358,44 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
+}
+
+/* --------------------------------------------------------------------------
+   The empty conversation (addendum 441).
+
+   Measured before this rule existed: roughly half the viewport height was blank
+   between the greeting and the composer, with the greeting pinned to the top of
+   a 1032px region. The layout was CORRECT -- an empty conversation genuinely
+   has nothing in it -- but "correct" and "designed" are different claims, and
+   441 asks for the second one.
+
+   The fix is not to add content. There is nothing true to put there, and a row
+   of suggested prompts would be invented copy dressed as a feature. Instead the
+   emptiness is composed: the greeting centres in the region it occupies, so it
+   reads as a deliberate resting state rather than as a list that failed to
+   load. Same bytes, same information, no fabrication.
+
+   Keyed on the absence of a user message rather than on a child count, because
+   that is what "the conversation has not started" actually means -- and it
+   survives the greeting being one bubble or three. The moment the owner sends
+   anything the rule stops matching and the transcript goes back to growing from
+   the top, which is the correct behaviour for a log.
+   -------------------------------------------------------------------------- */
+.frost-cc-active .frost-cc-main > .frost-panel .frost-messages:not(:has(.frost-msg-user)) {
+  justify-content: center;
+}
+
+/* A touch more presence while it is the only thing on screen. This is the same
+   greeting, not a different one -- it simply stops looking like a stray line at
+   the top of an empty box. */
+.frost-cc-active .frost-cc-main > .frost-panel .frost-messages:not(:has(.frost-msg-user)) .frost-msg-assistant {
+  align-self: center;
+  text-align: center;
+  max-width: 46ch;
+  font-size: 14px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
 }
 
 .frost-cc-title {
@@ -399,6 +538,49 @@
   opacity: 0.45;
 }
 
+/* Confirming is the one state whose entire purpose is to ask for something, and
+   it used to fall through to the neutral default -- pixel-identical to idle. A
+   state that means "I am waiting for you to approve this" rendering exactly like
+   "nothing is happening" is a functional defect rather than a polish gap: the
+   one moment the interface genuinely needs attention was the moment it looked
+   most inert. It gets the warning hue and a slow breath, so it reads as
+   outstanding rather than as silence. */
+.frost-cc-state[data-state="confirming"]::before {
+  background: var(--warn, #ffb020);
+  animation: frost-cc-breathe 2.4s ease-in-out infinite;
+}
+
+/* The busy family: transcribing, thinking and executing were one colour and no
+   other difference, so three quite different waits were indistinguishable. They
+   stay in one hue family -- they ARE all "Frost is working" -- and separate on
+   a second channel, which is what makes them readable side by side without
+   inventing three unrelated colours.
+
+   Transcribing is turning sound into text: bounded, fast, and driven by
+   something the user just did, so it ticks.
+   Thinking is unbounded generation, so it breathes.
+   Executing is doing something in the world, so it is solid and unmissable --
+   a ring, because that is the one that may have side effects. */
+.frost-cc-state[data-state="transcribing"]::before {
+  animation: frost-cc-tick 0.9s steps(1, end) infinite;
+}
+.frost-cc-state[data-state="thinking"]::before {
+  animation: frost-cc-breathe 1.8s ease-in-out infinite;
+}
+.frost-cc-state[data-state="executing"]::before {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  animation: frost-cc-ring 1.4s ease-out infinite;
+}
+
+/* Error and degraded shared --danger and nothing else, so a partial outage and
+   a hard failure looked the same. Degraded means some of it still works, which
+   is a materially different instruction to the owner -- it is hollow rather
+   than solid, because something is still running inside it. */
+.frost-cc-state[data-state="degraded"]::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
 /* A pulse only while Frost is actually capturing. Animating the dot in every
    state turns it into decoration and it stops carrying information. */
 .frost-cc-state[data-state="listening"]::before {
@@ -408,6 +590,25 @@
 @keyframes frost-cc-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50%      { opacity: 0.45; transform: scale(0.82); }
+}
+
+/* Distinct from pulse on purpose: pulse changes size and opacity together and
+   reads as active capture; breathe is opacity only and reads as waiting. */
+@keyframes frost-cc-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+
+/* Stepped rather than eased, so it reads as discrete events arriving rather
+   than as a continuous process -- which is what transcription is. */
+@keyframes frost-cc-tick {
+  0%, 49%   { opacity: 1; }
+  50%, 100% { opacity: 0.3; }
+}
+
+@keyframes frost-cc-ring {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); }
 }
 
 /* --------------------------------------------------------------------------
@@ -483,5 +684,26 @@
   .frost-cc-active .frost-cc-state::before {
     transition-duration: 1ms;
     animation: none;
+  }
+
+  /* Killing the animations re-collapses the states that were separated BY
+     animation -- arming vs listening, and transcribing vs thinking, each of
+     which shares a hue and differs only in how it moves. Turning motion off
+     would hand a reduced-motion user the exact ambiguity this section set out
+     to remove, and it would do it silently.
+
+     So each animated state gets a static stand-in on a channel that does not
+     move. Same information, no motion. */
+  .frost-cc-state[data-state="listening"]::before {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent2) 30%, transparent);
+  }
+  .frost-cc-state[data-state="transcribing"]::before {
+    border-radius: 2px;                       /* a square tick, not a dot */
+  }
+  .frost-cc-state[data-state="thinking"]::before {
+    opacity: 0.6;
+  }
+  .frost-cc-state[data-state="confirming"]::before {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn, #ffb020) 30%, transparent);
   }
 }

@@ -45,6 +45,51 @@ const SILENCE_AFTER_SPEECH_MS = 900;
 const SILENCE_POLL_MS = 50;
 
 /**
+ * How long conversation mode may keep the microphone open with nothing usable
+ * coming back.
+ *
+ * Conversation mode exists so the owner can keep talking without repeating the
+ * wake word: after each turn the recorder re-arms itself. It was unbounded.
+ * `conversationActive` was set true on wake word and on panel open, and cleared
+ * ONLY by an explicit session end, a websocket close, or destroy -- so a single
+ * wake-word hit put the microphone into a record -> transcribe -> record loop
+ * that ran for as long as the panel stayed open, with a 300-400ms gap.
+ *
+ * That is the blast radius behind a real report: a Google Home three metres
+ * away announced that the washing machine had finished, and it was transcribed
+ * (badly -- "We're watching the team, that's all") and answered as though the
+ * owner had said it. The room does not have to be silent for hours for this to
+ * matter; it only has to contain a television, a speaker, or another person.
+ *
+ * These two bounds are deliberately NOT acoustic thresholds. They do not try to
+ * decide what is speech -- there is no corpus here to justify such a number,
+ * and inventing one is the failure this release keeps finding. They are POLICY
+ * bounds, and a policy needs only to be stated and honoured:
+ *
+ *   MAX_UNUSABLE_TURNS -- conversation mode assumes the owner is still talking
+ *   to Frost. Several consecutive turns yielding nothing falsify that. This is
+ *   the silent-room bound.
+ *
+ *   CONVERSATION_MAX_MS -- the microphone will not stay open indefinitely
+ *   without the owner explicitly invoking it again. This one exists because the
+ *   miss counter CANNOT catch a room that keeps producing transcribable audio:
+ *   a television or a smart speaker resets the counter on every turn. No
+ *   time-since-last-useful-turn measure catches that either, for the same
+ *   reason. Only an absolute cap does.
+ *
+ * The first version of the second bound measured time since the last useful
+ * turn, and was dead code: every re-arm marked the turn usable and reset the
+ * clock before the check could read it. The test caught it. It is recorded here
+ * because the broken version looked more sophisticated than the one that works.
+ *
+ * Failing closed is cheap: the cost of ending conversation mode early is saying
+ * the wake word again. The cost of leaving it open is the microphone
+ * transcribing the room.
+ */
+const MAX_UNUSABLE_TURNS = 3;
+const CONVERSATION_MAX_MS = 120000;
+
+/**
  * The hub is loaded as a classic script before this module runs. Resolved
  * lazily so script ordering is not load-bearing at import time.
  */
@@ -73,6 +118,13 @@ export class VoiceController {
     this.isProcessing = false;
     this.isSpeaking = false;
     this.conversationActive = false;
+
+    // Bookkeeping for the conversation-mode bounds declared above.
+    // `_unusableTurns` counts consecutive recordings that produced nothing the
+    // system could use; `_conversationStartedAt` is when this wake word opened
+    // the microphone, and caps how long it may hold it.
+    this._unusableTurns = 0;
+    this._conversationStartedAt = 0;
 
     this.chatHistory = [];
     this.wakeWordDetector = null;
@@ -442,6 +494,78 @@ export class VoiceController {
     this.resumeListening();
   }
 
+  /**
+   * Re-arm the microphone for the next conversational turn, or stop.
+   *
+   * Every re-arm in this file goes through here. Previously each site did
+   * `if (this.conversationActive) setTimeout(() => this.startRecording(), 300)`
+   * independently, which is how the loop came to be unbounded: there was no one
+   * place that could decide to stop, so nothing ever did.
+   *
+   * `usable` says whether the turn that just finished produced anything the
+   * system could act on. It is the caller's judgement, not a measurement made
+   * here.
+   */
+  _continueConversation(delayMs, usable) {
+    if (!this.conversationActive) return false;
+
+    const now = Date.now();
+    if (usable) this._unusableTurns = 0;
+    else this._unusableTurns++;
+
+    // First bound: consecutive turns that produced nothing. The silent room.
+    if (this._unusableTurns >= MAX_UNUSABLE_TURNS) {
+      console.log('[Frost] Ending conversation mode: '
+        + this._unusableTurns + ' consecutive turns produced nothing usable.');
+      this._endConversation();
+      return false;
+    }
+
+    // Second bound: an absolute cap on how long one wake word may hold the
+    // microphone open. Measured from when conversation mode STARTED, not from
+    // the last useful turn -- a room with a television in it produces a useful
+    // -looking turn every few seconds, so any relative clock is reset forever by
+    // exactly the noise it is meant to bound.
+    if (this._conversationStartedAt && (now - this._conversationStartedAt) > CONVERSATION_MAX_MS) {
+      console.log('[Frost] Ending conversation mode: open for '
+        + Math.round((now - this._conversationStartedAt) / 1000)
+        + 's. Say the wake word to continue.');
+      this._endConversation();
+      return false;
+    }
+
+    setTimeout(() => this.startRecording(), delayMs);
+    return true;
+  }
+
+  /**
+   * Enter conversation mode and start its clock.
+   *
+   * Callers used to assign `conversationActive = true` directly from two places
+   * in Frost.js, which is why nothing recorded when it began.
+   */
+  beginConversation() {
+    this.conversationActive = true;
+    this._unusableTurns = 0;
+    this._conversationStartedAt = Date.now();
+  }
+
+  /**
+   * Leave conversation mode and go back to waiting for the wake word.
+   *
+   * Deliberately NOT silent. The microphone closing is a state change the owner
+   * needs to see, or the next thing he says goes nowhere and looks like the
+   * wake word failing again.
+   */
+  _endConversation() {
+    this.conversationActive = false;
+    this._unusableTurns = 0;
+    this._conversationStartedAt = 0;
+    this._setState('isRecording', false);
+    this._setState('isProcessing', false);
+    this.resumeListening();
+  }
+
   // ---- HTTP Fallback: Record + Transcribe ----
 
   async startRecording() {
@@ -503,7 +627,19 @@ export class VoiceController {
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       let lastSoundTime = Date.now();
-      let heardSpeech = false;
+
+      // Named for what it measures.
+      //
+      // This was `heardSpeech`, and it does not detect speech -- it detects
+      // any waveform excursion past a fixed amplitude. A door, a keyboard, a
+      // television, or a smart speaker across the room all set it. That name
+      // mattered: it made the endpointing logic read as though the recorder
+      // knew the difference between the owner talking and the room being noisy,
+      // which is precisely the confusion behind the Google Home report.
+      //
+      // It gates TIMING only -- which silence window applies -- and never
+      // admission. Nothing here decides whether audio becomes a user turn.
+      let heardSound = false;
 
       const checkSilence = () => {
         if (!this.isRecording) return;
@@ -517,10 +653,10 @@ export class VoiceController {
 
         if (maxAmplitude > 25) {
           lastSoundTime = Date.now();
-          heardSpeech = true;
+          heardSound = true;
         }
 
-        const window = heardSpeech ? SILENCE_AFTER_SPEECH_MS : SILENCE_BEFORE_SPEECH_MS;
+        const window = heardSound ? SILENCE_AFTER_SPEECH_MS : SILENCE_BEFORE_SPEECH_MS;
         if (Date.now() - lastSoundTime > window) {
           this._stopRecorder();
         }
@@ -566,19 +702,13 @@ export class VoiceController {
   async _transcribeAudio(audioBlob) {
     if (audioBlob.size < 5000) {
       console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping transcription');
-      this.resumeListening();
+      // Counts as an unusable turn. This is the branch a silent room takes, so
+      // if it re-armed unconditionally the loop could never end.
+      if (!this._continueConversation(300, false)) this.resumeListening();
       return;
     }
 
     try {
-      // Skip tiny audio blobs — not enough data for real speech
-      if (audioBlob.size < 5000) {
-        console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping');
-        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
-        else this.resumeListening();
-        return;
-      }
-
       this._setState('isProcessing', true);
 
       const base64 = await this._blobToBase64(audioBlob);
@@ -598,22 +728,52 @@ export class VoiceController {
 
       this._setState('isProcessing', false);
 
+      // The silence gate now runs on the server, in lib/speechEvidence.js,
+      // where the acoustic evidence exists. What used to be here was a
+      // thirteen-entry blocklist compared with exact array membership, and it
+      // could not work:
+      //
+      //   - "Thank you very much." normalises to "thank you very much" and
+      //     missed the entry "thank you" by three words. The single most common
+      //     Whisper silence artefact was not caught by a filter written
+      //     specifically to catch Whisper silence artefacts. On production it
+      //     was rendered as the owner's own speech and answered by the model.
+      //
+      //   - Lengthening the list cannot fix it. A genuine "thank you very much"
+      //     is textually identical to a fabricated one, so any text filter
+      //     discards real speech to suppress fake speech.
+      //
+      // The discriminating signal is `no_speech_prob` / `avg_logprob`, which
+      // Whisper computes and the server was throwing away. Filtering there also
+      // covers app.js's microphone button, which had no filter at all.
+      //
+      // An empty string now means "nothing was said", from either cause, and
+      // `data.filtered` carries which one for anyone debugging.
       if (!text || text === '[BLANK_AUDIO]') {
+        if (data.filtered) console.log('[Frost] No speech detected:', data.filtered);
         this.onTranscript('');
-        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
-        else this.resumeListening();
+        if (!this._continueConversation(300, false)) this.resumeListening();
         return;
       }
 
-      // Filter known Whisper hallucinations on near-silent audio
-      const normalized = text.toLowerCase().replace(/[.!?,;:'"]/g, '').trim();
-      const hallucinations = ['thank you', 'thanks for watching', 'thank you for watching', 'bye', 'you', 'the end', 'thanks', 'yeah', 'okay', 'hmm', 'uh', 'um'];
-      if (hallucinations.includes(normalized) || normalized.length < 3) {
-        console.log('[Frost] Filtered hallucination:', text);
-        this.onTranscript('');
-        if (this.conversationActive) setTimeout(() => this.startRecording(), 300);
-        else this.resumeListening();
-        return;
+      // Log the acoustic evidence for every ACCEPTED turn.
+      //
+      // This is instrumentation, not a gate, and it is here on purpose. The
+      // server-side gate above catches fabrication on silence, where there is
+      // no speech at all. It does NOT catch the other reported case: a Google
+      // Home three metres away, whose announcement was real speech and was
+      // therefore correctly admitted -- then transcribed as something the owner
+      // never said and answered as though he had.
+      //
+      // Rejecting far-field speech needs a confidence threshold, and there is
+      // no corpus of this room, this microphone and this speaker to justify one.
+      // Picking a number now would be exactly the failure this release keeps
+      // finding: a threshold with nothing behind it. So the numbers are printed
+      // for every accepted turn instead, and a real bound can be derived from
+      // real data once there is some.
+      if (data.speech) {
+        console.log('[Frost] Accepted turn — acoustic evidence:',
+          JSON.stringify(data.speech), 'text:', JSON.stringify(text));
       }
 
       console.log('[Frost] Transcript:', text);
@@ -621,6 +781,7 @@ export class VoiceController {
 
       // Full pipeline: if conversation is active, run chat → TTS → resume listening
       if (this.conversationActive) {
+        this._unusableTurns = 0;
         await this._doChat(text);
       }
     } catch (err) {
@@ -704,7 +865,11 @@ export class VoiceController {
       await speech.finish();
     } catch (err) {
       console.error('[Frost] Chat error:', err.message);
-      this.onError('Chat failed — check LocalAI connection.');
+      // No vendor name, and no instruction. This said "check LocalAI
+      // connection" -- a service that is not on this network -- and it fires on
+      // ANY throw in this block, including an expired session, so it could not
+      // have known the connection was the problem either.
+      this.onError('Chat failed. See the console for details.');
       this._setState('isProcessing', false);
       this._setState('isSpeaking', false);
       this._activeSpeech = null;
@@ -790,8 +955,11 @@ export class VoiceController {
   // streaming and buffered paths cannot drift apart -- if only one of them
   // resumed listening, that path would end the conversation dead.
   _afterSpeaking() {
-    if (this.conversationActive) setTimeout(() => this.startRecording(), 400);
-    else this.resumeListening();
+    // Frost has just spoken, so the conversation is genuinely live and the
+    // idle clock restarts here -- this is the moment the owner's opportunity to
+    // reply begins. Routed through the gate rather than re-arming directly so
+    // there is exactly one place that can decide to stop.
+    if (!this._continueConversation(400, true)) this.resumeListening();
   }
 
   // Synthesis only -- no playback, no state changes, no listening transitions.
@@ -951,19 +1119,17 @@ export class VoiceController {
       this._setState('isSpeaking', false);
 
       // After speaking, resume listening for next turn
-      if (this.conversationActive) {
-        // Continue conversation loop: record next user input
-        setTimeout(() => this.startRecording(), 400);
-      } else {
+      if (!this._continueConversation(400, true)) {
         this.resumeListening();
       }
     } catch (err) {
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;
       this._setState('isSpeaking', false);
-      if (this.conversationActive) {
-        setTimeout(() => this.startRecording(), 400);
-      } else {
+      // A failed TTS turn is not a usable turn. If synthesis keeps failing, the
+      // loop must not spin on the microphone forever waiting for a reply the
+      // owner never heard a prompt for.
+      if (!this._continueConversation(400, false)) {
         this.resumeListening();
       }
     }

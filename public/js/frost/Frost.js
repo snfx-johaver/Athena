@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=7';
+import { VoiceController } from './VoiceController.js?v=8';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -99,15 +99,27 @@ async function setupVoice() {
   //
   // It read "Online — LocalAI", asserted from this file in two places and
   // baked into app.js's markup as a third. It was never derived from
-  // anything: LocalAI could be stopped, the container down, the whole
-  // backend unreachable, and this still said Online. A string shaped like
+  // anything: the backend could be stopped, the container down, the whole
+  // service unreachable, and this still said Online. A string shaped like
   // telemetry that is not connected to an instrument.
   //
   // Spec 279 forbids fabricating system health and 309 names fake telemetry
-  // outright, so the health claim is gone. The provider name stays because it
-  // is a real configuration fact. The command centre's left rail carries the
-  // actual reachability, probed.
-  const IDLE_STATUS_TEXT = 'LocalAI';
+  // outright, so the health claim went first. This comment then said "the
+  // provider name stays because it is a real configuration fact" -- and that
+  // was wrong in the same way, one layer down. It is not a configuration fact;
+  // it is a hardcoded literal that happens to be shaped like one. It was also
+  // simply false: LOCALAI_BASE_URL points at an Ollama container, proven by
+  // /api/tags and /api/version answering and /readyz returning 404.
+  //
+  // The name is not replaced with "Ollama". getCloudProvider() shows the
+  // backend is configurable and there is a live OpenAI path, so a second
+  // hardcoded vendor is the identical defect in a new colour -- correct today,
+  // false the next time it is switched, with nothing to detect the drift.
+  //
+  // It is described by what it IS rather than who makes it. Same reasoning as
+  // describeProbeFailure: a name that cannot be wrong beats a name that
+  // happens to be right.
+  const IDLE_STATUS_TEXT = 'Local models';
   const micBtn = panel.querySelector('.frost-mic-btn');
   const inputEl = panel.querySelector('.frost-input');
   const sendBtn = panel.querySelector('.frost-send-btn');
@@ -330,30 +342,114 @@ async function setupVoice() {
       status: row('Status'),
       uptime: row('Uptime'),
       build: row('Build'),
-      localai: row('LocalAI'),
+      // Labelled by function, not by vendor. See IDLE_STATUS_TEXT above: this
+      // row said "LocalAI" while the endpoint was an Ollama container, so the
+      // rail was reporting a true status under a false component name.
+      localai: row('Local models'),
       network: row('Network'),
       model: row('Model'),
     };
 
     railLeft.appendChild(svcPanel);
 
-    // ---- Right rail: OpenClaw activity (spec 264-266) --------------------
+    // ---- Right rail: real tool activity (spec 264-266, addendum 439) -----
     //
-    // Created EMPTY and it stays empty. `.frost-cc-rail:empty` hides it, so
-    // it costs nothing until something real fills it.
+    // Created EMPTY, and it stays empty until something real happens.
+    // `.frost-cc-rail:empty` hides it, so it costs nothing until then.
     //
-    // That is deliberate rather than unfinished: there is an openclaw
-    // container on the NAS but server.js has no integration with it, so any
-    // "recent activity" here would be invented, and line 266 admits this rail
-    // "only when genuine activity information exists". An empty panel with a
-    // heading reads as broken; an absent one reads as absent.
+    // The rail spec asks for OpenClaw activity, and that remains unavailable:
+    // there is an openclaw container on the NAS but server.js has no
+    // integration with it, so anything attributed to it here would be invented.
+    // Line 266 admits this rail "only when genuine activity information
+    // exists", and addendum 440 requires the interface to hold up with no fake
+    // data at all.
     //
-    // Note this reasoning applies to THIS rail and not to the left one. Line
-    // 280 forbids filling a panel with fake content; it does not license
-    // shipping no content when real content is available, and for service
-    // status it is.
+    // What DOES exist is the AI pipeline, and it is real tool activity by any
+    // reasonable reading: `/api/ai/search` sends a query to SearXNG and gets
+    // results back; `/api/ai/chat` runs a model to completion. Both are timed
+    // at the point they actually happen, in app.js, and arrive here as
+    // `frost:activity` events carrying a measured duration.
+    //
+    // So the rail is real, and it is honest about its own emptiness: before the
+    // first tool call there is nothing to report, and it renders nothing rather
+    // than a heading over a blank box. An empty panel with a title reads as
+    // broken; an absent one reads as absent.
     const railRight = document.createElement('aside');
     railRight.className = 'frost-cc-rail frost-cc-rail-right';
+    railRight.setAttribute('aria-label', 'Recent activity');
+
+    // Built once but not attached; the first real event attaches it. Keeping
+    // the nodes out of the document until then means the empty case is
+    // genuinely empty rather than empty-looking.
+    const actPanel = document.createElement('section');
+    actPanel.className = 'frost-cc-panel';
+    const actTitle = document.createElement('h2');
+    actTitle.className = 'frost-cc-title';
+    actTitle.textContent = 'Activity';
+    const actList = document.createElement('ol');
+    actList.className = 'frost-cc-activity';
+    actList.setAttribute('aria-live', 'polite');
+    actPanel.appendChild(actTitle);
+    actPanel.appendChild(actList);
+
+    const ACTIVITY_MAX = 8;
+
+    function addActivity(entry) {
+      if (!entry || !entry.label) return;
+
+      if (!actPanel.isConnected) {
+        railRight.appendChild(actPanel);
+        surface.classList.add('frost-cc-with-right');
+      }
+
+      const li = document.createElement('li');
+      li.className = 'frost-cc-act';
+      li.setAttribute('data-kind', String(entry.kind || 'event'));
+      if (entry.ok === false) li.setAttribute('data-failed', 'true');
+
+      const head = document.createElement('div');
+      head.className = 'frost-cc-act-head';
+
+      const label = document.createElement('span');
+      label.className = 'frost-cc-act-label';
+      // textContent throughout. A search query is attacker-influenced only via
+      // the owner's own typing, but the result COUNT and the model name pass
+      // through the same renderer, and this release has already found three
+      // innerHTML sinks in the chat region. The rail does not add a fourth.
+      label.textContent = String(entry.label);
+      head.appendChild(label);
+
+      if (typeof entry.ms === 'number') {
+        const ms = document.createElement('span');
+        ms.className = 'frost-cc-act-ms';
+        // Rendered only when measured. `null` means no duration was observed --
+        // a result count has no duration of its own -- and an unmeasured field
+        // is absent rather than zero, which is the same rule the header meters
+        // follow.
+        ms.textContent = entry.ms >= 1000
+          ? (entry.ms / 1000).toFixed(1) + ' s'
+          : entry.ms + ' ms';
+        head.appendChild(ms);
+      }
+
+      li.appendChild(head);
+
+      if (entry.detail) {
+        const det = document.createElement('div');
+        det.className = 'frost-cc-act-detail';
+        det.textContent = String(entry.detail);
+        li.appendChild(det);
+      }
+
+      actList.insertBefore(li, actList.firstChild);
+      while (actList.childElementCount > ACTIVITY_MAX) {
+        actList.removeChild(actList.lastElementChild);
+      }
+    }
+
+    window.addEventListener('frost:activity', function(ev) {
+      addActivity(ev && ev.detail);
+    });
 
     surface.appendChild(railLeft);
     surface.appendChild(main);
@@ -364,8 +460,13 @@ async function setupVoice() {
     // filled a rail instead of being re-derived from the DOM. `:empty` still
     // hides an empty rail visually; this stops it leaving a blank column
     // behind when it does.
+    //
+    // Only the LEFT rail is decided here. The right rail is empty at build
+    // time by design -- it has had no activity to report yet -- so a
+    // child-count check at this point could only ever be false. `addActivity`
+    // adds `frost-cc-with-right` at the moment it attaches the panel, which is
+    // the moment the column has something to hold.
     if (railLeft.childElementCount > 0) surface.classList.add('frost-cc-with-left');
-    if (railRight.childElementCount > 0) surface.classList.add('frost-cc-with-right');
 
     document.body.appendChild(scrim);
     document.body.appendChild(surface);
@@ -673,7 +774,7 @@ async function setupVoice() {
         orb.style.transform = 'scale(0.5)';
         orb.style.pointerEvents = 'none';
       }
-      voiceController.conversationActive = true;
+      voiceController.beginConversation();
       if (window._frostSetSpeaking) window._frostSetSpeaking(true);
       if (statusEl) statusEl.textContent = '✨ Wake detected!';
 
@@ -748,7 +849,7 @@ async function setupVoice() {
         micBtn.classList.remove('active');
       } else {
         // Start continuous conversation
-        voiceController.conversationActive = true;
+        voiceController.beginConversation();
         // Pre-create AudioContext during user gesture to avoid autoplay blocks
         if (!voiceController.ttsAudioContext || voiceController.ttsAudioContext.state === 'closed') {
           voiceController.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();

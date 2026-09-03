@@ -2987,7 +2987,7 @@
 
   async function connectLocalAI(savedData) {
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI &amp; Ollama...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to model service...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
@@ -2996,7 +2996,7 @@
         statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
         populateModelDropdowns(data.models, savedData);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI & Ollama')}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
         // Still set saved values even if not connected
         setModelDropdownValues(savedData);
       }
@@ -3153,7 +3153,7 @@
     // Preserve current dropdown selections before re-populating
     const currentSelections = getCurrentModelSelections();
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to LocalAI &amp; Ollama...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to model service...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
@@ -3163,7 +3163,7 @@
         // Re-populate dropdowns but keep current selections
         populateModelDropdowns(data.models, currentSelections);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach LocalAI & Ollama')}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
       }
     } catch (e) {
       statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';

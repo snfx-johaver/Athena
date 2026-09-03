@@ -117,12 +117,43 @@ check(
   'setupVoice can run again on a later auth event'
 );
 
+// The 5.0 form of this check was `!/railRight\.appendChild/` -- the rail was
+// created empty and NOTHING was allowed to fill it, because no real activity
+// source existed. That encoded the reason rather than the principle, and the
+// reason expired: addendum 439 asks for real tool activity, and the AI pipeline
+// is real tool activity that was already being performed. `/api/ai/search`
+// sends a query and gets results; `/api/ai/chat` runs a model to completion.
+// Both are now timed where they happen and reported here.
+//
+// The principle the old check was really protecting is unchanged and is what
+// this one asserts: the rail must not exist until something true has happened.
+// So the panel may be attached, but only from inside `addActivity`, and only on
+// a real event -- never at build time.
 check(
-  'the right rail is created empty and nothing fills it',
-  /railRight\.className\s*=\s*['"]frost-cc-rail frost-cc-rail-right['"]/.test(frost)
-    && !/railRight\.appendChild/.test(frost),
-  'no openclaw integration exists in server.js; inventing activity would be '
-  + 'worse than absence (spec 266, 280)'
+  'the right rail is empty at build time and filled only by a real event',
+  (() => {
+    const appends = frost.match(/railRight\.appendChild\(/g) || [];
+    if (appends.length !== 1) return false;
+    // The single append must live inside addActivity, behind the
+    // not-yet-connected guard, rather than in the builder's straight-line body.
+    const start = frost.indexOf('function addActivity');
+    if (start < 0) return false;
+    const end = frost.indexOf("window.addEventListener('frost:activity'", start);
+    if (end <= start) return false;
+    const body = frost.slice(start, end);
+    return /if \(!actPanel\.isConnected\)/.test(body)
+      && /railRight\.appendChild\(/.test(body);
+  })(),
+  'the rail may only appear once a real tool call has happened. An empty panel '
+  + 'with a heading reads as broken; an absent one reads as absent (spec 266, 280)'
+);
+
+check(
+  'the right rail reserves no grid column before it has content',
+  !/if \(railRight\.childElementCount > 0\) surface\.classList\.add/.test(frost),
+  'the rail is empty at build time by design, so a build-time child count can '
+  + 'only ever be false -- and if it somehow were not, it would reserve a '
+  + 'column for content that has not arrived'
 );
 
 check(
@@ -390,12 +421,37 @@ check(
   + 'scheduled to overwrite it with a claim the service was up'
 );
 
+// This control used to assert the literal string `LocalAI`, with the rationale
+// "because it is true". It was not true. The peer session proved the endpoint at
+// LOCALAI_BASE_URL is an Ollama container -- /api/tags and /api/version answer in
+// Ollama's formats and /readyz, which LocalAI serves, 404s. The label was never
+// derived from configuration; it was a hardcoded vendor name that happened to
+// look like a configuration fact, and it was wrong.
+//
+// The control's real job is to prove the health-claim check above found the
+// element it thinks it found, rather than passing because the markup vanished.
+// That property needs a label to be PRESENT; it never needed the label to name a
+// vendor. So it now asserts presence and non-healthiness, and 5.1.5 replaces the
+// vendor name with a functional one that cannot go stale when the backend
+// changes -- same reasoning as describeProbeFailure: a name that cannot be wrong
+// beats a name that happens to be right.
+const headerLabel = (app.match(/frost-header-status">([^<]+)</) || [])[1];
+const idleLabel = (frost.match(/IDLE_STATUS_TEXT\s*=\s*'([^']+)'/) || [])[1];
+const HEALTH_WORDS = /\b(online|offline|healthy|up|down|reachable|unreachable)\b/i;
 check(
-  'the provider label survives, because it is true',
-  /frost-header-status">LocalAI</.test(app)
-  && /IDLE_STATUS_TEXT\s*=\s*'LocalAI'/.test(frost),
+  'the status element still carries a label, and it is not a health claim',
+  !!headerLabel && !!idleLabel
+  && !HEALTH_WORDS.test(headerLabel) && !HEALTH_WORDS.test(idleLabel),
   'control: proves the check above is finding the element it thinks it is, '
-  + 'and did not pass merely because the markup vanished'
+  + 'and did not pass merely because the markup vanished. '
+  + `saw header=${JSON.stringify(headerLabel)} idle=${JSON.stringify(idleLabel)}`
+);
+
+check(
+  'the idle label and the header label agree',
+  headerLabel === idleLabel,
+  'two sources for one string drift. The header would keep saying one thing '
+  + 'while the module reset it to another on the first idle transition'
 );
 
 check(

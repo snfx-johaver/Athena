@@ -74,12 +74,22 @@ if (before && after) {
 // the window is actually selected, not just declared
 // ---------------------------------------------------------------------------
 
-check('a flag records whether speech was heard', /let heardSpeech\s*=\s*false/.test(code));
+// Renamed heardSpeech -> heardSound in 5.1.5. The flag is a PEAK-AMPLITUDE test:
+// it goes true for a television, a speaker in the next room, or a door. It never
+// distinguished the owner's voice from the room, and the old name asserted a
+// capability the code does not have -- the same naming defect this release found
+// in the status rail, one layer down. It gates timing only, never admission, so
+// the rename is safe; what changed is that the name no longer over-claims.
+check('a flag records whether sound was heard', /let heardSound\s*=\s*false/.test(code));
 check('the flag is set when sound crosses the threshold',
-  /maxAmplitude > 25\)\s*\{[\s\S]{0,160}heardSpeech\s*=\s*true/.test(code),
+  /maxAmplitude > 25\)\s*\{[\s\S]{0,160}heardSound\s*=\s*true/.test(code),
   'set in the same branch that refreshes lastSoundTime, or the two disagree');
 check('the flag chooses which window applies',
-  /heardSpeech\s*\?\s*SILENCE_AFTER_SPEECH_MS\s*:\s*SILENCE_BEFORE_SPEECH_MS/.test(code));
+  /heardSound\s*\?\s*SILENCE_AFTER_SPEECH_MS\s*:\s*SILENCE_BEFORE_SPEECH_MS/.test(code));
+check('the flag is not named as though it detects speech',
+  !/heardSpeech/.test(code),
+  'amplitude is not speech; a name that claims otherwise makes the endpointing '
+  + 'logic read as though the recorder can tell the owner from the room');
 check('neither constant is bypassed by a leftover literal',
   !/lastSoundTime\s*>\s*\d{3,}/.test(code),
   'a hard-coded comparison here would silently override both windows');
