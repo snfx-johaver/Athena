@@ -829,6 +829,7 @@ snfx-online/
     featureDefaults.js        Public feature defaults: one source for read & write
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
+    speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
     postGallery.js            Re-export of public/utils/postGallery.js for the server
@@ -962,6 +963,8 @@ snfx-online/
     frost-markdown-escaping.js  Chat markdown escapes HTML and allow-lists link schemes
     frost-error-honesty.js    A refusal is never reported as an outage
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
+    speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
+    voice-conversation-bound.js  One wake word may not hold the microphone open forever
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

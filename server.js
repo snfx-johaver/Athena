@@ -42,6 +42,7 @@ const {
   buildLocalChatBody,
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
+const { assessTranscription } = require('./lib/speechEvidence');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -2802,10 +2803,22 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     const parts = [
       `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${modelName}\r\n`,
       `--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${lang}\r\n`,
+      // Ask for the acoustic evidence, not just the words.
+      //
+      // Without this Whisper returns its short form -- `{ text }` and nothing
+      // else -- and the one signal that can tell a real utterance from a
+      // fabricated one is discarded at the source. See lib/speechEvidence.js:
+      // Whisper invents polite filler on silence, and that text was being
+      // rendered as the owner's own speech and answered by the model.
+      //
+      // Supported by both backends this route talks to: OpenAI's whisper-1 and
+      // Faster-Whisper's OpenAI-compatible endpoint both return per-segment
+      // `no_speech_prob` and `avg_logprob` under verbose_json.
+      `--${boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\nverbose_json\r\n`,
       `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
     ];
 
-    const header = Buffer.from(parts[0] + parts[1] + parts[2]);
+    const header = Buffer.from(parts.join(''));
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
     const body = Buffer.concat([header, audioBuffer, footer]);
 
@@ -2824,7 +2837,54 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
       console.log('[AI] Whisper error:', data.error || aiRes.status);
       return res.status(502).json({ error: 'Transcription failed' });
     }
-    res.json({ text: data.text || '' });
+
+    // The silence gate lives HERE, on the server, and not in either client.
+    //
+    // There are two consumers of this route -- VoiceController.js for the wake
+    // word pipeline and app.js for the panel's microphone button -- and only
+    // one of them had a hallucination filter at all. The panel path sent
+    // whatever came back straight into sendMessage(). That is the same shape as
+    // the innerHTML defect earlier in this release: the guard was written at
+    // the site somebody happened to be looking at, while the property was
+    // violated everywhere.
+    //
+    // The server is the only place the acoustic evidence exists, and it is the
+    // single point both clients pass through, so it is the only place the gate
+    // can be complete. A third consumer added later inherits it for free.
+    const verdict = assessTranscription(data);
+
+    if (!verdict.keep && verdict.reason !== 'empty') {
+      // Logged with the numbers that produced the decision. "Filtered" on its
+      // own is an error branch that erases what happened.
+      console.log(
+        '[AI] Whisper output dropped as silence:',
+        JSON.stringify({
+          reason: verdict.reason,
+          text: String(data.text || '').slice(0, 120),
+          evidence: verdict.evidence,
+        })
+      );
+    }
+
+    if (verdict.reason === 'unverified') {
+      // Loud, because it means the backend ignored response_format and the
+      // system is running on the lexical fallback -- which cannot distinguish a
+      // real pleasantry from a fabricated one and is only there so a
+      // misconfigured backend degrades instead of losing the guard entirely.
+      console.warn(
+        '[AI] Whisper returned no per-segment evidence; silence detection is '
+        + 'running on the lexical fallback. Check that the STT backend honours '
+        + 'response_format=verbose_json.'
+      );
+    }
+
+    res.json({
+      text: verdict.text,
+      // Reported so a client can show why a turn produced nothing, and so this
+      // is observable in the browser rather than only in a server log.
+      speech: verdict.evidence || null,
+      filtered: verdict.keep ? null : verdict.reason,
+    });
   } catch (e) {
     console.error('[AI] Whisper proxy error:', e.message);
     res.status(502).json({ error: 'Cannot reach STT service' });

@@ -176,10 +176,34 @@ check(
   /sign in/i.test(chat401),
   `401 produced "${chat401}"`
 );
+// This check used to require the 502 message to name "LocalAI", on the reasoning
+// that a genuine gateway failure IS about that component and naming it helps.
+// The peer session then proved the endpoint is not LocalAI at all -- it is an
+// Ollama container, and getCloudProvider() shows the backend is configurable
+// with a live OpenAI path besides. So the check was pinning a vendor name that
+// was already false and would go false again on the next switch.
+//
+// The property was never "name the vendor". It is: a 502/504 must distinguish
+// itself from an auth failure by pointing at the model service rather than at
+// the session. That is what is asserted now, plus the two things the old message
+// got wrong -- no vendor name, and no instruction to go start something.
+const chat502 = chatFailureMessage(502);
 check(
-  'a genuine gateway failure still names LocalAI',
-  /LocalAI/i.test(chatFailureMessage(502)),
-  `502 produced "${chatFailureMessage(502)}"`
+  'a genuine gateway failure points at the model service, not the session',
+  /model service/i.test(chat502) && !/sign in/i.test(chat502),
+  `502 produced "${chat502}"`
+);
+check(
+  'a gateway failure names no vendor',
+  !/(localai|ollama|openai)/i.test(chat502),
+  'a hardcoded vendor is correct only until the backend changes, and nothing '
+  + `detects the drift. 502 produced "${chat502}"`
+);
+check(
+  'a gateway failure does not instruct the owner to start a service',
+  !/make sure it'?s running|start (it|the)/i.test(chat502),
+  'the old text sent the owner to start a service that does not exist on his '
+  + `network -- a confident wrong instruction. 502 produced "${chat502}"`
 );
 check(
   'an unclassified status carries its number',

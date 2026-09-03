@@ -4253,7 +4253,7 @@
           '</div>' +
         '</div>' +
         '<div class="frost-panel-mid">' +
-          '<div class="frost-header-status">LocalAI</div>' +
+          '<div class="frost-header-status">Local models</div>' +
           '<div class="frost-messages">' +
             '<div class="frost-msg frost-msg-assistant">Hey 👋 Ask me anything. Say <strong>"Hey Frost"</strong> to wake me.</div>' +
           '</div>' +
@@ -4945,7 +4945,13 @@
           return 'Your session expired. Sign in again to keep chatting.';
         }
         if (status === 502 || status === 503 || status === 504) {
-          return 'Sorry, I couldn\'t reach LocalAI. Make sure it\'s running.';
+          // Named by function, not vendor. This said "LocalAI. Make sure it's
+          // running." while LOCALAI_BASE_URL pointed at an Ollama container --
+          // so the one sentence that tells the owner what to DO named a service
+          // that does not exist on his network. The instruction is gone with it:
+          // the gateway failed, which is a fact; which process to restart is a
+          // guess this code is not in a position to make.
+          return 'Sorry, the model service didn\'t respond. It may be starting up or offline.';
         }
         if (status) {
           return 'Sorry, the chat request failed (error ' + status + ').';

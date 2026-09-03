@@ -421,12 +421,37 @@ check(
   + 'scheduled to overwrite it with a claim the service was up'
 );
 
+// This control used to assert the literal string `LocalAI`, with the rationale
+// "because it is true". It was not true. The peer session proved the endpoint at
+// LOCALAI_BASE_URL is an Ollama container -- /api/tags and /api/version answer in
+// Ollama's formats and /readyz, which LocalAI serves, 404s. The label was never
+// derived from configuration; it was a hardcoded vendor name that happened to
+// look like a configuration fact, and it was wrong.
+//
+// The control's real job is to prove the health-claim check above found the
+// element it thinks it found, rather than passing because the markup vanished.
+// That property needs a label to be PRESENT; it never needed the label to name a
+// vendor. So it now asserts presence and non-healthiness, and 5.1.5 replaces the
+// vendor name with a functional one that cannot go stale when the backend
+// changes -- same reasoning as describeProbeFailure: a name that cannot be wrong
+// beats a name that happens to be right.
+const headerLabel = (app.match(/frost-header-status">([^<]+)</) || [])[1];
+const idleLabel = (frost.match(/IDLE_STATUS_TEXT\s*=\s*'([^']+)'/) || [])[1];
+const HEALTH_WORDS = /\b(online|offline|healthy|up|down|reachable|unreachable)\b/i;
 check(
-  'the provider label survives, because it is true',
-  /frost-header-status">LocalAI</.test(app)
-  && /IDLE_STATUS_TEXT\s*=\s*'LocalAI'/.test(frost),
+  'the status element still carries a label, and it is not a health claim',
+  !!headerLabel && !!idleLabel
+  && !HEALTH_WORDS.test(headerLabel) && !HEALTH_WORDS.test(idleLabel),
   'control: proves the check above is finding the element it thinks it is, '
-  + 'and did not pass merely because the markup vanished'
+  + 'and did not pass merely because the markup vanished. '
+  + `saw header=${JSON.stringify(headerLabel)} idle=${JSON.stringify(idleLabel)}`
+);
+
+check(
+  'the idle label and the header label agree',
+  headerLabel === idleLabel,
+  'two sources for one string drift. The header would keep saying one thing '
+  + 'while the module reset it to another on the first idle transition'
 );
 
 check(

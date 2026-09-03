@@ -115,9 +115,24 @@ test('both speech paths return to listening', () => {
   // dead and the user would have to reload.
   assert.match(src, /_afterSpeaking\(\)/, 'the resume logic must be shared');
   const start = src.indexOf('_afterSpeaking() {');
-  const body = src.slice(start, start + 260);
-  assert.match(body, /this\.startRecording\(\)/, 'conversation mode must record again');
+  const body = src.slice(start, start + 500);
+
+  // This used to assert `this.startRecording()` literally in the body. That was
+  // an assert-the-spelling check: the property is "conversation mode records
+  // again", and 5.1.5 satisfies it through the single _continueConversation gate
+  // that bounds how long one wake word may hold the microphone open. The literal
+  // call moved one level down and the property is unchanged, so the check is
+  // rewritten to follow the delegation rather than to pin the old text.
+  assert.match(body, /this\._continueConversation\(/,
+    'conversation mode must record again, via the gate that can also stop');
   assert.match(body, /this\.resumeListening\(\)/, 'otherwise the wake word must resume');
+
+  // Following the delegation is only honest if the target really does re-arm.
+  // Without this, the check above would pass against a gate that does nothing.
+  const gate = src.indexOf('_continueConversation(');
+  const gateBody = src.slice(gate, src.indexOf('\n  }', gate));
+  assert.match(gateBody, /this\.startRecording\(\)/,
+    'the gate must be where the re-arm actually happens');
 });
 
 test('markup stripping is shared, not duplicated', () => {

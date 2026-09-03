@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=7';
+import { VoiceController } from './VoiceController.js?v=8';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -99,15 +99,27 @@ async function setupVoice() {
   //
   // It read "Online — LocalAI", asserted from this file in two places and
   // baked into app.js's markup as a third. It was never derived from
-  // anything: LocalAI could be stopped, the container down, the whole
-  // backend unreachable, and this still said Online. A string shaped like
+  // anything: the backend could be stopped, the container down, the whole
+  // service unreachable, and this still said Online. A string shaped like
   // telemetry that is not connected to an instrument.
   //
   // Spec 279 forbids fabricating system health and 309 names fake telemetry
-  // outright, so the health claim is gone. The provider name stays because it
-  // is a real configuration fact. The command centre's left rail carries the
-  // actual reachability, probed.
-  const IDLE_STATUS_TEXT = 'LocalAI';
+  // outright, so the health claim went first. This comment then said "the
+  // provider name stays because it is a real configuration fact" -- and that
+  // was wrong in the same way, one layer down. It is not a configuration fact;
+  // it is a hardcoded literal that happens to be shaped like one. It was also
+  // simply false: LOCALAI_BASE_URL points at an Ollama container, proven by
+  // /api/tags and /api/version answering and /readyz returning 404.
+  //
+  // The name is not replaced with "Ollama". getCloudProvider() shows the
+  // backend is configurable and there is a live OpenAI path, so a second
+  // hardcoded vendor is the identical defect in a new colour -- correct today,
+  // false the next time it is switched, with nothing to detect the drift.
+  //
+  // It is described by what it IS rather than who makes it. Same reasoning as
+  // describeProbeFailure: a name that cannot be wrong beats a name that
+  // happens to be right.
+  const IDLE_STATUS_TEXT = 'Local models';
   const micBtn = panel.querySelector('.frost-mic-btn');
   const inputEl = panel.querySelector('.frost-input');
   const sendBtn = panel.querySelector('.frost-send-btn');
@@ -330,7 +342,10 @@ async function setupVoice() {
       status: row('Status'),
       uptime: row('Uptime'),
       build: row('Build'),
-      localai: row('LocalAI'),
+      // Labelled by function, not by vendor. See IDLE_STATUS_TEXT above: this
+      // row said "LocalAI" while the endpoint was an Ollama container, so the
+      // rail was reporting a true status under a false component name.
+      localai: row('Local models'),
       network: row('Network'),
       model: row('Model'),
     };
@@ -759,7 +774,7 @@ async function setupVoice() {
         orb.style.transform = 'scale(0.5)';
         orb.style.pointerEvents = 'none';
       }
-      voiceController.conversationActive = true;
+      voiceController.beginConversation();
       if (window._frostSetSpeaking) window._frostSetSpeaking(true);
       if (statusEl) statusEl.textContent = '✨ Wake detected!';
 
@@ -834,7 +849,7 @@ async function setupVoice() {
         micBtn.classList.remove('active');
       } else {
         // Start continuous conversation
-        voiceController.conversationActive = true;
+        voiceController.beginConversation();
         // Pre-create AudioContext during user gesture to avoid autoplay blocks
         if (!voiceController.ttsAudioContext || voiceController.ttsAudioContext.state === 'closed') {
           voiceController.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();

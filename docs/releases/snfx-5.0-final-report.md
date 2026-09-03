@@ -417,6 +417,57 @@ indistinguishable from "a deploy was missed" — which is the same
 absence-needs-a-working-instrument problem as 12.2, wearing operational
 clothes. Under the settled convention this should simply never arise.
 
+### The microphone still hears the room, and 5.1.5 does not fix that
+
+Two microphone defects were reported. They look alike and they are not alike,
+and conflating them would let the second one ship as "fixed".
+
+| | **fabrication on silence** | **far-field speech** |
+|---|---|---|
+| observed | `"Thank you very much."` appeared as the owner's turn in a silent room, and was answered | a Google Home ~3 m away announced the washing machine had finished; it was transcribed as `"We're watching the team, that's all"` and answered |
+| what the microphone captured | **no speech** | **real speech** |
+| `no_speech_prob` | high | **low — correctly** |
+| caught by `lib/speechEvidence.js`? | yes | **no, and it should not be** |
+| status after 5.1.5 | **fixed** | **bounded and instrumented, not gated** |
+
+The acoustic gate asks one question: *was there speech behind this audio?* For
+the smart speaker the honest answer is yes. Whisper is not hallucinating; it is
+transcribing, accurately, a real human voice that happens not to belong to the
+owner. Every signal the gate reads is behaving correctly.
+
+**Gating this needs a confidence or identity threshold, and there is no data to
+set one from.** No corpus exists of this room, this microphone, this speaker at
+this distance. Picking a number now would be inventing evidence — the exact
+failure this release has spent its length identifying elsewhere. It would also
+be the worst kind, because a threshold set too high silently discards the
+owner's real speech, and he would experience that as Frost ignoring him with no
+error and nothing to read.
+
+What 5.1.5 does instead:
+
+1. **Bounds the blast radius.** Before this release, `conversationActive` was set
+   on a wake word and cleared only by explicit session end. Five separate sites
+   re-armed the recorder, each asking `if (this.conversationActive)` — so no
+   single place could ever decide to stop. One wake-word hit opened an unbounded
+   record → transcribe → record loop. All five now funnel through one gate with
+   two policy bounds: three consecutive unusable turns, or two minutes absolute
+   from the start of the conversation. These are **policies, not measurements** —
+   a policy needs only to be stated and honoured, and needs no corpus.
+2. **Records the evidence.** Every accepted turn now logs its `no_speech_prob`
+   and `avg_logprob` to the browser console. That is the raw material a real
+   threshold would be derived from, and it did not exist before, because
+   `server.js` requested Whisper's short response format and returned
+   `{ text }` alone.
+
+**Honest boundary:** neither bound helps a *continuously* chatty room inside the
+two-minute window. If the television is on and the wake word fires, Frost will
+hold a short conversation with the television and then stop. That is strictly
+better than the previous behaviour, which was to hold that conversation
+indefinitely, and it is not the same as a fix.
+
+Failing closed is cheap here and that asymmetry drove the design: ending a
+conversation early costs one wake word; leaving it open costs an open microphone
+transcribing the room.
 ---
 
 ## 12. Production verification with the flag off
@@ -1408,3 +1459,88 @@ rather than in production by the owner. Those remaining gaps are not oversights
 to be tidied up in a later paragraph; they are the honest boundary of what this
 environment could establish, and the reason the release ships behind a flag
 that is off.
+
+---
+
+### Seventeen: two properties joined by AND mask a single-property regression
+
+The STT gate requires **both** `no_speech_prob` below a threshold **and**
+`avg_logprob` above one. Segments are aggregated optimistically —
+`min(no_speech_prob)`, `max(avg_logprob)` — because the question is "was there
+speech *anywhere* in this clip".
+
+Mutating `min` to `max` on the no-speech aggregation survived the entire
+suite. Not one of twenty-eight checks noticed. The reason is arithmetic rather
+than oversight: the verdict is an AND, so flipping one input still leaves the
+other input optimistic, and the AND's output never changed for any fixture I
+had written. Every assertion read the verdict; none read the input.
+
+The fix was to pin each property **where it is computed** — assertions directly
+on `summariseSegments` — rather than inferring it from a combined verdict. The
+general rule: *a test that only reads a conjunction can prove at most that the
+conjunction is false somewhere. It cannot tell you which half is doing the
+work, and it will not notice when one half stops working.*
+
+### Eighteen: a bound that resets its own clock before reading it
+
+The first conversation-mode bound was `CONVERSATION_IDLE_MS`, measuring time
+since the last useful turn. It was dead code. The gate set
+`_lastUsefulTurnAt = now` on every usable turn and *then* compared against it,
+so the clock could never accumulate.
+
+Worse than merely dead: it was dead **in exactly the case it existed for**. The
+defect being bounded is a room that keeps producing plausible transcripts — a
+television, a smart speaker, a conversation in the next room. In that case every
+turn looks usable, so every turn resets the clock, so the bound can never fire.
+*Any relative clock is reset forever by precisely the noise it is meant to
+bound.*
+
+Replaced with `CONVERSATION_MAX_MS`, absolute, measured from conversation start.
+Two minutes of open microphone per wake word, and the wake word can always be
+said again. The broken version looked considerably more sophisticated than the
+one that works.
+
+### Nineteen: asserting the exact count of a thing that must exist
+
+The regex hunting for surviving bare re-arms —
+`setTimeout\([^)]*startRecording` — could never match anything, because
+`[^)]*` stops at the `)` in `() =>`. It was a permanently-zero instrument
+scanning for a permanently-zero result: two nulls agreeing.
+
+What caught it was asserting `count === 1` rather than `count <= 1`. There is
+exactly one legitimate re-arm — the one inside the gate — and demanding to see
+it turned a silent pass into a loud failure at zero. *An instrument that
+searches for violations should be pointed at something that is known to be
+present, or its silence proves nothing.* This is the `cssRules → []` shape from
+the peer session, expressed as a count instead of a list.
+
+### Twenty: three existing tests were pinned to claims that were already false
+
+Making the vendor-name and microphone-bound fixes broke five checks in three
+suites. Not one was a regression. Every one had asserted a **spelling or a
+claim** where it meant a **property**:
+
+| suite | asserted | actual property |
+|---|---|---|
+| `frost-streaming-speech-wiring` | `this.startRecording()` literally inside `_afterSpeaking` | conversation mode records again — now via the gate, one level down |
+| `frost-command-center-modes-wiring` | the literal string `LocalAI`, with the rationale *"because it is true"* | the status element carries a label and it is not a health claim |
+| `frost-error-honesty` | the 502 message names `LocalAI` | the 502 message points at the model service rather than the session |
+| `voice-endpointing` (×3) | the identifier `heardSpeech` | a flag records that sound crossed the amplitude threshold and selects the window |
+
+The middle row is the one worth keeping. That check was a **control** — its job
+was to prove the health-claim check above it had found the element rather than
+passing because the markup vanished — and it was a good control, written for a
+good reason. But it bought its discriminating power by naming a vendor, and the
+vendor name was wrong the entire time. It passed for weeks while asserting
+something false, and it carried a comment stating the falsehood as a
+justification.
+
+*A control's power should come from the property it is guarding, not from
+incidental detail that happens to be nearby.* The rewritten version asserts
+presence and non-healthiness — it still fails if the markup vanishes, verified
+by mutation — and cannot go stale when the backend changes.
+
+Rewriting a failing test to accommodate one's own change is exactly how a suite
+gets hollowed out, so each rewrite was mutation-tested afterwards: 3/3, 5/5 and
+1/1 respectively. A relaxed assertion that cannot be broken on purpose has not
+been relaxed, it has been deleted.
