@@ -740,6 +740,8 @@ snfx-online/
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
+    aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
+    modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
@@ -844,6 +846,9 @@ snfx-online/
     blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
     blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
     uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
+    ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
+    model-warmer.js           Warm-ups stay harmless when the model server is down
+    frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

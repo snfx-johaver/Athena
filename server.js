@@ -37,6 +37,13 @@ const {
   createXttsHealthChecker,
 } = require('./lib/ttsProvider');
 const {
+  REASONING_EFFORTS,
+  resolveReasoningEffort,
+  buildLocalChatBody,
+  stripReasoningEffort,
+} = require('./lib/aiChatOptions');
+const { createModelWarmer } = require('./lib/modelWarmer');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -231,6 +238,7 @@ function defaultIntegrations(settings = {}) {
     localaiKey: process.env.LOCALAI_API_KEY || '',
     searxngUrl: process.env.SEARXNG_BASE_URL || '',
     localaiChatModel: '',
+    localaiReasoningEffort: '',
     localaiWhisperModel: '',
     localaiTtsModel: '',
     localaiTtsVoice: '',
@@ -2258,6 +2266,12 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     }
   }
   if ('localaiChatModel' in body) updated.localaiChatModel = String(body.localaiChatModel || '').slice(0, 200).trim();
+  // Not free text: an unrecognised value is dropped to '' so it falls through
+  // to the safe default rather than being forwarded to the model server.
+  if ('localaiReasoningEffort' in body) {
+    const requested = String(body.localaiReasoningEffort || '').trim().toLowerCase();
+    updated.localaiReasoningEffort = REASONING_EFFORTS.includes(requested) ? requested : '';
+  }
   if ('localaiWhisperModel' in body) updated.localaiWhisperModel = String(body.localaiWhisperModel || '').slice(0, 200).trim();
   if ('localaiTtsModel' in body) updated.localaiTtsModel = String(body.localaiTtsModel || '').slice(0, 200).trim();
   if ('localaiTtsVoice' in body) updated.localaiTtsVoice = String(body.localaiTtsVoice || '').slice(0, 100).trim();
@@ -2437,10 +2451,38 @@ function getFrostEnabled() {
   const configured = settings.integrations ? settings.integrations.frostEnabled : undefined;
   return resolveFrostEnabled(configured, process.env.FROST_ENABLED);
 }
+// How hard the local chat model is allowed to "think" before answering.
+// Defaults to 'none' for a measured reason: the configured model is a reasoning
+// model, its chain-of-thought is returned in a `reasoning` field that no client
+// in this codebase reads, and generating it cost ~1.9s of silence before the
+// first spoken word (23-29ms with it off). Same tri-state care as
+// getFrostEnabled above -- 'none' is a real, meaningful value, so an empty
+// settings field must fall through to the default rather than be forwarded.
+// See lib/aiChatOptions.js for the measurements.
+function getReasoningEffort() {
+  const settings = readJSON('settings.json');
+  const configured = settings.integrations ? settings.integrations.localaiReasoningEffort : undefined;
+  return resolveReasoningEffort(configured, process.env.LOCALAI_REASONING_EFFORT);
+}
 // One process-wide checker so the 5s cache is actually shared between requests.
 const checkXttsHealth = createXttsHealthChecker({
   onResult: ({ url, healthy, detail }) => {
     console.log(`[TTS] XTTS liveness ${healthy ? 'OK' : 'DOWN'} via ${url} (${detail})`);
+  },
+});
+// Keeps the local chat model resident so the first interaction of a session
+// does not pay a cold start. Reads its configuration lazily on every tick, so
+// an admin changing the model or URL takes effect without a restart.
+const modelWarmer = createModelWarmer({
+  getBaseUrl: getLocalAIBase,
+  getModel: () => {
+    const settings = readJSON('settings.json');
+    return (settings.integrations && settings.integrations.localaiChatModel) || 'qwen3:8b';
+  },
+  getApiKey: getLocalAIKey,
+  onResult: (r) => {
+    if (!r.ok) return; // a down model server is the next real request's problem
+    console.log(`[AI] chat model warm (${r.ms}ms)`);
   },
 });
 function getCloudProvider() {
@@ -2476,8 +2518,16 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     vadModel: int.localaiVadModel || 'silero-vad-ggml',
     ttsVoice: int.localaiTtsVoice || 'frost',
     speechSpeed: parseFloat(int.localaiSpeechSpeed) || 1.0,
-    wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.5,
-    sttUrl: int.sttUrl || 'http://192.168.1.5:10020',
+    // 0.85, not 0.5. The old default was reached whenever the settings field
+    // was left empty (`parseFloat('') || 0.5`), and it silently overwrote the
+    // client's own 0.85 default via loadVoiceConfig() -- so the shipped
+    // threshold was far looser than the one the client was written for, which
+    // shows up to a user as the wake word firing at random.
+    wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.85,
+    // `sttUrl` deliberately removed. It served an internal LAN address to the
+    // browser, and no client code has ever read it. Transcription is proxied
+    // through /api/ai/transcribe, so the address stays server-side in
+    // getSttBase(). Do not reintroduce it here.
     cloudProvider: int.cloudProvider || 'local',
   });
 });
@@ -2643,14 +2693,34 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const LOCALAI_BASE = getLocalAIBase();
       const LOCALAI_API_KEY = getLocalAIKey();
       const localModel = model || 'qwen3:8b';
-      const resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+      // Reasoning is disabled by default. See lib/aiChatOptions.js for the
+      // measurements: it costs ~1.9 s of silence before the first spoken word
+      // and produces text that no client in this codebase ever reads.
+      const chatBody = buildLocalChatBody({
+        model: localModel,
+        messages: clean,
+        stream: true,
+        reasoningEffort: getReasoningEffort(),
+      });
+      const localInit = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
         },
-        body: JSON.stringify({ model: localModel, messages: clean, stream: true }),
-      });
+        body: JSON.stringify(chatBody),
+      };
+      let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', localInit);
+      // Ollama builds older than 0.33 do not know `reasoning_effort`. They
+      // should ignore an unknown field, but if one is strict enough to reject
+      // the call outright we would be trading the whole chat feature for a
+      // latency optimisation. Retry once without it instead of failing.
+      if (resp.status === 400) {
+        resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+          ...localInit,
+          body: JSON.stringify(stripReasoningEffort(chatBody)),
+        });
+      }
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] LocalAI error:', resp.status, err.slice(0, 200));
@@ -3173,5 +3243,11 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
+    // Ollama evicts an idle model; the first request afterwards was measured at
+    // 2307ms before its first token, against 45ms warm. Warm once at boot so
+    // the very first visitor does not pay it, then on a slow timer.
+    // Failures are intentionally silent -- see lib/modelWarmer.js.
+    modelWarmer.warmOnce();
+    modelWarmer.start();
   });
 });
