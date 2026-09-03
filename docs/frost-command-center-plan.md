@@ -1,6 +1,10 @@
 # Frost Command Center — Architecture and Rollback Plan (snfx.nl 5.0.0)
 
-Status: Phase 1 audit complete. Written before any implementation, as required.
+Status: **implemented.** Sections 0–19 were written before any code, as the
+spec requires, and have been left as they were written. Where implementation
+proved a plan wrong, the correction is recorded rather than the original
+quietly edited — decision 6 is the clearest example, and the disagreement is
+more useful than a tidy document would have been.
 
 Baseline audited: commit `cb48676` (`chore(release): 4.24.0`), tag `pre-snfx-5.0`.
 
@@ -9,6 +13,48 @@ production host. Where documentation and code disagreed, the code won and the
 discrepancy is recorded.
 
 ---
+
+## Audit findings, and where each one ended up
+
+The audit produced fourteen findings. This table is the map from those to the
+commits that resolved them, so nothing quietly disappears.
+
+| | Finding | Outcome |
+| --- | --- | --- |
+| P1 | Four independent `getUserMedia` calls | Fixed — `AudioHub`, reference counted |
+| P2 | Training/test split leaked across recordings | Fixed — `GroupShuffleSplit` |
+| P3 | Windows overlapping a wake word edge labelled positive | Fixed — `window_labels()` |
+| P4 | Positive class weight computed but never passed to the loss | Fixed — `pos_weight` |
+| P5 | Wake word ONNX graphs untracked, present only on the NAS | Fixed — tracked and hash-verified |
+| P6 | Detection threshold 0.5, not the tuned 0.85 | Fixed |
+| P7 | `sttUrl` leaked a LAN address to the browser | Fixed |
+| P8 | Loader hid on a timer, not on assets loading | Fixed |
+| P9 | Serial generate → synthesise → play, and a flat 2000 ms hangover | Both fixed |
+| P10 | `onAudioLevel` reported from two places | Fixed |
+| P11 | Dead `_recordingStartTime` | Removed |
+| P12 | `models-alternative` 127 MB, one file referenced | **Deferred** — see decision 6 |
+| P13 | Reasoning tokens generated and discarded unread | Fixed — measured, 1.9 s |
+| P14 | Cold start after model eviction | Fixed — `modelWarmer` |
+
+## What shipped, and what it is worth
+
+| Change | Effect | Evidence |
+| --- | --- | --- |
+| Reasoning disabled | ~1.9 s per turn | **Measured** on the NAS, 3 runs each way |
+| Model kept resident | 2307 ms → 45 ms cold | **Measured** |
+| Endpointing split 2000 → 900/2500 ms | ~1.1 s per turn | **Reasoned** from conversational timing |
+| Streaming speech | speaks before generation finishes | Unit-tested; **not heard** |
+| One microphone | removes 3 redundant streams | Unit-tested; **not observed live** |
+| Loader gated on assets | removes the fox pop | Unit-tested; **not seen** |
+| Wake word pipeline | measurement is now honest | 32 + 39 checks; **no accuracy figure — see decision 20** |
+| Command centre | three modes, off by default | 49 + 35 checks; **never rendered** |
+
+The right-hand column is the important one. This environment has no browser, no
+microphone and no way to hear TTS, so "tested" and "verified" are not the same
+word here and are not used interchangeably.
+
+---
+
 
 ## 0. Verified production baseline
 
@@ -494,10 +540,19 @@ made, and why.
    namespace the new work `frost-cc-*`.
 5. **Right rail hidden by default.** No OpenClaw integration exists in this repo,
    and inventing activity would violate spec lines 279–280.
-6. **`public/models-alternative` is excluded from the Docker build context, not
-   deleted.** Only one file in it is referenced, but deletion is irreversible and
-   spec line 607 permits removal only when redundancy is demonstrable; excluding
-   it from the image is reversible and achieves the same operational benefit.
+6. **`public/models-alternative` is left exactly as it is — neither deleted nor
+   excluded.** This reverses the plan's original intent, and the reversal is
+   worth recording. Only `/models-alternative/home/jellyfish.json` is referenced
+   (`scene.js:2069`), so 127 MB across 123 files looked like obvious dead weight.
+   But `tests/docker-build-context.js` deliberately fails when any file inside a
+   `COPY`d directory is excluded by `.dockerignore` — a guard that exists because
+   a silently missing asset is exactly the class of bug this release spent a day
+   on elsewhere (see decision 12). Excluding the directory would mean relaxing
+   that guard for a benefit that turns out to be small: image size affects deploy
+   time, not page load, and the fox pop was caused by loader timing rather than
+   by bytes on disk. Weakening a correctness guard to save deploy seconds is a
+   bad trade. Deferred, deliberately, with the reasoning here so the next person
+   does not have to rediscover it.
 
 7. **No Ollama model is added, replaced or removed, despite explicit permission
    to do so.** The owner offered a model change mid-release. It was measured
@@ -521,3 +576,105 @@ made, and why.
    repository and survives a host rebuild. Changing `OLLAMA_KEEP_ALIVE` on the
    NAS would work too, but it is undocumented, invisible to this codebase and
    would silently not apply to a fresh environment.
+
+10. **One microphone, reference counted — not single ownership.** Four code
+    paths each called `getUserMedia`. The obvious fix is to give one component
+    the stream and have the others ask it, but the consumers genuinely overlap:
+    the wake word detector is listening while the recorder records. Reference
+    counting is the only model that handles overlap without one consumer's
+    teardown deafening another.
+
+    Sample rates are **pooled, not unified**. An `AudioContext`'s rate is fixed
+    at construction and the realtime path needs 24 kHz, so a single shared
+    context cannot serve everyone. A small pool keyed by rate can.
+
+    This change introduced a second-order bug that is worth recording because it
+    is the kind sharing always creates. Once the context is shared it *outlives*
+    any individual consumer, so nodes hung off it — an analyser, a processor, a
+    source — are no longer torn down when that consumer closes its own context,
+    because it no longer has one. Every recording would have left another live
+    node in the same graph. Fixed centrally with a `consumerId -> nodes` map and
+    disconnect-on-release, rather than by asking each call site to remember.
+
+11. **Mode is derived, never assigned.** `deriveMode()` is pure; `apply()` writes
+    the DOM; there is no third path. This codebase has already produced the
+    alternative twice — six independent voice booleans, and an audio level
+    reported from two places — and the symptom here would be the interface stuck
+    full-screen after an interrupted turn.
+
+    The flag is the first check and returns unconditionally, tested against every
+    combination of the other inputs. `degraded`, `error` and unknown states
+    derive **ambient**, not conversation: announcing a failure full-screen would
+    be obnoxious, and a state added in future should degrade towards the quiet
+    end rather than the loud one.
+
+12. **Panel state is observed, not reported.** `.open` is toggled from `Frost.js`
+    *and* from `app.js`, which is 4,700 lines of legacy this release has no
+    business rewriting. Threading a callback through it would mean finding every
+    toggle and trusting that no future one is added without it. A
+    `MutationObserver` makes the mode a consequence of the panel's actual state —
+    the same principle as the pure `deriveMode()`, applied across a module
+    boundary that is not ours to change.
+
+13. **The wake word models are tested via `git ls-files`, not `fs.existsSync`.**
+    The models were missing from git but present on the NAS build context, which
+    still had them from an old `tar -x`. A filesystem check would therefore pass
+    on precisely the machine where the problem is invisible, and fail only in CI
+    — the worst possible split. Asserting on what git tracks tests the actual
+    claim.
+
+14. **The end-of-utterance window is split in two rather than lowered.** A flat
+    2000 ms was the largest fixed cost in a voice turn. Simply lowering it would
+    have clipped anyone who paused to think before starting. Before speech and
+    after speech are different situations and now get different windows: 2500 ms
+    (more patient than before) and 900 ms (much less). Named constants, because
+    900 ms is the number most likely to want tuning against a real voice and this
+    environment has no microphone to tune it with.
+
+15. **Silence is polled on a timer, not on animation frames.** `rAF` is throttled
+    hard in background tabs and halted outright in some browsers, so a recording
+    started before the user switched tabs would never end itself — the 10 s
+    ceiling was quietly load-bearing. A 50 ms interval is frame-rate independent
+    and keeps running when hidden.
+
+16. **Line endings are pinned in `.gitattributes` rather than in the deploy
+    command.** The CRLF trap was costing real time: `git archive` honours
+    `core.autocrlf`, which is `true` on the Windows checkout, so archives arrived
+    on the Linux host with CRLF on every text file and shell scripts failed with
+    errors that read like corruption. The documented workaround was to remember
+    `-c core.autocrlf=false` on every invocation. Remembering is not a control.
+    `* text=auto eol=lf` makes it a property of the repository. Verified by
+    building an archive *without* the flag and confirming zero CR bytes.
+
+17. **`Release-As:` is wired into the version bump.** The bundled changelog
+    writer already recognised the footer; the bump did not, so using it would
+    have produced a CHANGELOG and a `package.json` that disagreed silently. This
+    mattered because Conventional Commits can only reach a major version through
+    `BREAKING CHANGE:` — a claim about compatibility that would have been false
+    here. Inventing a breaking change to move a number would have put a permanent
+    falsehood in the changelog. The hook prints nothing in the normal case, so
+    ordinary releases are unaffected.
+
+18. **The deploy traps are encoded as refusals, not as documentation.** A payload
+    containing `data/` is rejected outright rather than warned about, because
+    overwriting live content is silent, irreversible and the single most
+    destructive mistake available. CRLF payloads are rejected. The running image
+    is preserved *before* the build, not after. The container is proved able to
+    write both bind mounts — the `EACCES` crash-loop this host suffered was
+    invisible to a health check, because the failure only appears when the app
+    first tries to write.
+
+19. **The right rail ships empty and hidden.** It is created, and
+    `.frost-cc-rail:empty` collapses the grid to one column. There is an
+    `openclaw` container on the NAS but `server.js` has no integration with it,
+    so anything shown here would be invented. An empty panel with a heading reads
+    as broken; an absent one reads as absent.
+
+20. **No accuracy figure is published for the wake word.** The pipeline that
+    would produce one was itself the defect — data leakage put windows from the
+    same recording on both sides of the split, so any prior number was measuring
+    memorisation. A figure from before the fix is meaningless and one from after
+    requires a real retraining run on the 371/56 corpus, which this environment
+    cannot do. Spec line 376 forbids fabricating one, and a plausible-looking
+    number would have been worse than none.
+
