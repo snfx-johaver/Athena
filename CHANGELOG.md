@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.1.0](https://github.com/snfx-johaver/snfx-online/compare/v5.0.9...v5.1.0) (2026-09-03)
+
+
+### Added
+
+* **frost:** make command-center mode reachable and host the real chat inside it ([ef89a88](https://github.com/snfx-johaver/snfx-online/commit/ef89a8864c573a7f0e3d8df37b8aaeff0d704e78))
+
 ## [5.0.9](https://github.com/snfx-johaver/snfx-online/compare/v5.0.8...v5.0.9) (2026-09-03)
 
 
