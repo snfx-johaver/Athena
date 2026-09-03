@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.14](https://github.com/snfx-johaver/snfx-online/compare/v5.4.13...v5.4.14) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** make `needs https` reachable and paint the muted wake meter ([#88](https://github.com/snfx-johaver/snfx-online/issues/88)) ([32b2f35](https://github.com/snfx-johaver/snfx-online/commit/32b2f352a2f6494c5fa5fad9a1c6215666290aa3))
+
 ## [5.4.13](https://github.com/snfx-johaver/snfx-online/compare/v5.4.12...v5.4.13) (2026-09-03)
 
 
