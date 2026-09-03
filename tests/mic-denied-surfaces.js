@@ -1,0 +1,379 @@
+'use strict';
+
+/**
+ * When the microphone is unavailable, the user must be told -- and must stop
+ * being instructed to use it.
+ *
+ * WHY THIS SUITE EXISTS
+ *
+ * A peer session ran the denied-permission arm against production 5.4.1
+ * (labelled simulation: getUserMedia rejecting NotAllowedError plus
+ * permissions.query returning 'denied', injected before any page script, with
+ * both conditions asserted as live controls). The good news first:
+ *
+ *     at page load        gumAttempts 0
+ *     after opening panel gumAttempts 1   (the only stack was the probe itself)
+ *                         det_exists      false
+ *                         vc.isListening  false
+ *                         data-state      idle
+ *
+ * Nothing claimed to be listening. The `running = true` over a missing worklet
+ * -- fixed in three places earlier in this release -- does not manifest here.
+ *
+ * Then they clicked the microphone button:
+ *
+ *     mic button class   unchanged
+ *     data-state         idle       unchanged
+ *     isRecording        false
+ *     message area       unchanged
+ *
+ * Nothing. No error, no toast, no flicker. Meanwhile the console held three
+ * messages, all correct:
+ *
+ *     [ERROR]   [Frost] Mic error: NotAllowedError Permission denied
+ *     [WARNING] [Frost] Mic access denied - check browser permissions.
+ *     [WARNING] [Frost] Wake word unavailable: Permission denied
+ *
+ * The second one is precisely the sentence the user needs. It exists, it is
+ * accurate, it is well phrased, and it was routed to console.warn.
+ *
+ * THE SHAPE, AND WHY IT IS THE WORST ONE
+ *
+ * Every other defect this release was a surface CLAIMING MORE THAN WAS
+ * MEASURED -- `Online - LocalAI` over an unprobed service, `unreachable` on a
+ * 401, `running = true` over no worklet. This is the mirror image: measured
+ * correctly, diagnosed correctly, worded correctly, and delivered to the one
+ * audience that is not the user.
+ *
+ * It is arguably worse than the fabrications, for a reason specific to this
+ * product. A wrong label can be doubted. But here the user is handed an
+ * INSTRUCTION -- 'Say "Hey Frost" to wake me' -- for a capability the runtime
+ * has already determined is unavailable, in the same tick, in the same
+ * component. They will say it, nothing will happen, and they will conclude
+ * Frost is unreliable. That is the exact complaint this release cycle exists to
+ * remove, and the app was manufacturing it while holding the correct
+ * explanation in its hand.
+ *
+ * The severity rule this release runs on -- a false pass is worse than a false
+ * fail, because only one announces itself -- has a sibling, and this is it:
+ * A CORRECT DIAGNOSIS DELIVERED TO THE WRONG AUDIENCE IS INDISTINGUISHABLE
+ * FROM NO DIAGNOSIS AT ALL.
+ *
+ * WHY IT RENDERED NOWHERE, MECHANICALLY
+ *
+ * `onError` was not silent. It wrote to `statusEl`, which is captured once as
+ * `panel.querySelector('.frost-header-status')` -- the CLASSIC panel's header
+ * line. In command-centre mode the surface renders its own condensed header
+ * (`Idle / MIC idle / REALTIME off`) and that node is not visible. The error
+ * reached the DOM every time and was seen by nobody.
+ *
+ * That is its own small lesson: writing to a node is not displaying to a user,
+ * and a handler that assigns textContent looks correct in every code review.
+ *
+ * WHAT IS ENFORCED
+ *
+ *   1. onError routes to the MESSAGE AREA, the surface with the most evidence
+ *      of actually rendering.
+ *   2. The greeting's wake-word promise is retractable, and is retracted on a
+ *      microphone or permission error.
+ *   3. The promise is targeted BY ATTRIBUTE, never by matching its wording.
+ *   4. No new data-state was invented for this.
+ *
+ * WHAT IS DELIBERATELY NOT ENFORCED
+ *
+ * That the message is worded a particular way. The wording comes from
+ * VoiceController and is already good; pinning the string here would make this
+ * suite fail on an improvement.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const FROST_PATH = path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js');
+const APP_PATH = path.join(__dirname, '..', 'public', 'js', 'app.js');
+const VC_PATH = path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js');
+
+const frostRaw = fs.readFileSync(FROST_PATH, 'utf8');
+const appRaw = fs.readFileSync(APP_PATH, 'utf8');
+const vcRaw = fs.readFileSync(VC_PATH, 'utf8');
+
+/**
+ * Blank out comment bodies while preserving newlines, so line numbers and
+ * overall structure survive but prose can no longer satisfy a code check.
+ *
+ * This is load-bearing here beyond the usual reason: the fix this suite guards
+ * is documented in comments that quote the very strings being asserted on.
+ * Without stripping, every check below would pass on the explanation alone.
+ */
+function stripComments(src) {
+  let out = '';
+  let mode = 'code';
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    const n = src[i + 1];
+    if (mode === 'code') {
+      if (c === '/' && n === '/') { mode = 'line'; i += 2; out += '  '; continue; }
+      if (c === '/' && n === '*') { mode = 'block'; i += 2; out += '  '; continue; }
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (mode === 'line') {
+      if (c === '\n') { mode = 'code'; out += '\n'; i += 1; continue; }
+      out += ' '; i += 1; continue;
+    }
+    if (c === '*' && n === '/') { mode = 'code'; out += '  '; i += 2; continue; }
+    out += (c === '\n' ? '\n' : ' ');
+    i += 1;
+  }
+  return out;
+}
+
+const frost = stripComments(frostRaw);
+const app = stripComments(appRaw);
+const vc = stripComments(vcRaw);
+
+let failed = 0;
+let checks = 0;
+function check(name, ok) {
+  checks += 1;
+  if (ok) { console.log('  ok   ' + name); return; }
+  failed += 1;
+  console.error('  FAIL ' + name);
+}
+
+/**
+ * Extract a handler body by brace matching from its declaration.
+ * Returns '' when absent, so callers fail rather than pass on a missing
+ * handler -- an empty string satisfies no positive check.
+ */
+function bodyAfter(src, decl) {
+  const start = src.indexOf(decl);
+  if (start === -1) return '';
+  const open = src.indexOf('{', start);
+  if (open === -1) return '';
+  let depth = 0;
+  for (let i = open; i < src.length; i += 1) {
+    if (src[i] === '{') depth += 1;
+    else if (src[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(open, i + 1);
+    }
+  }
+  return '';
+}
+
+console.log('\nmic-denied-surfaces\n');
+
+// ---------------------------------------------------------------------------
+// CONTROLS
+//
+// Paired must-exist / must-not-exist. All-zeros across BOTH simultaneously is
+// the fingerprint of a dead instrument, not a finding: a real absence moves
+// exactly one of them. A must-exist control alone is defeated by a read that
+// skims; the pair diagnoses it.
+// ---------------------------------------------------------------------------
+
+check('CONTROL: comment stripping is active (prose gone from stripped Frost.js)',
+  frostRaw.includes('indistinguishable from no diagnosis') &&
+  !frost.includes('indistinguishable from no diagnosis'));
+
+check('CONTROL: stripping preserved structure (line count identical)',
+  frostRaw.split('\n').length === frost.split('\n').length);
+
+check('CONTROL: must-exist anchor found in Frost.js',
+  frost.includes('onError'));
+
+check('CONTROL: must-NOT-exist anchor absent from Frost.js',
+  !frost.includes('onErrrorRoutingNotAThing'));
+
+check('CONTROL: must-exist anchor found in app.js',
+  app.includes('frost-messages'));
+
+check('CONTROL: must-NOT-exist anchor absent from app.js',
+  !app.includes('frost-messages-not-a-real-class'));
+
+const onError = bodyAfter(frost, 'onError:');
+check('CONTROL: onError handler body was located and is non-trivial',
+  onError.length > 40);
+
+// ---------------------------------------------------------------------------
+// 1. The route
+// ---------------------------------------------------------------------------
+
+check('onError appends the diagnosis to the message area',
+  /appendMessageToChat\(\s*panel\s*,/.test(onError));
+
+// The old behaviour is not removed -- the header line is still written for the
+// classic panel, where it IS visible. This check exists so a future edit that
+// "cleans up" the duplicate does not silently reintroduce the single-surface
+// failure by deleting the wrong one of the two.
+check('onError still writes the header status as well',
+  onError.includes('statusEl'));
+
+check('the append is not conditional on the error kind',
+  onError.indexOf('appendMessageToChat') < onError.indexOf('retractWakeWordPromise'));
+
+// ---------------------------------------------------------------------------
+// 2. The retraction
+// ---------------------------------------------------------------------------
+
+check('retractWakeWordPromise is defined in Frost.js',
+  /function\s+retractWakeWordPromise\s*\(/.test(frost));
+
+check('onError retracts the wake-word promise',
+  onError.includes('retractWakeWordPromise(panel)'));
+
+check('retraction is gated on a microphone/permission error',
+  /\/mic\|microphone\|permission\/i\.test\(msg\)/.test(onError));
+
+const retract = bodyAfter(frost, 'function retractWakeWordPromise');
+check('CONTROL: retractWakeWordPromise body was located',
+  retract.length > 20);
+
+check('retraction removes the node rather than blanking it',
+  retract.includes('.remove()'));
+
+check('retraction is null-safe (mic can be denied before the panel is built)',
+  /if\s*\(\s*promise\s*\)/.test(retract));
+
+// ---------------------------------------------------------------------------
+// 3. Targeting by attribute, not by wording
+//
+// A grep for a sentence is a false negative with no symptom the moment anyone
+// rewords it: the search looks perfectly healthy and returns nothing. The
+// attribute is authored in the same markup as the sentence, so the two move
+// together or the miss shows up in a diff.
+// ---------------------------------------------------------------------------
+
+check('the greeting markup carries the wake-promise attribute',
+  app.includes('data-frost-wake-promise'));
+
+check('the greeting markup carries a greeting attribute',
+  app.includes('data-frost-greeting'));
+
+check('retraction targets the attribute',
+  retract.includes('[data-frost-wake-promise]'));
+
+check('retraction does NOT match on the sentence wording',
+  !retract.includes('Hey Frost'));
+
+// The attribute must actually wrap the wake-word clause. An attribute on the
+// wrong node removes the wrong text -- or nothing -- and every check above
+// still passes.
+//
+// Each index is asserted found BEFORE it is ordered. `indexOf` returns -1 on a
+// miss, and -1 is less than every real index, so a bare `a < b` ordering test
+// passes vacuously the moment `a` is absent. Mutation M2 (strip the attribute
+// from the markup) proved this: the ordering check went green against a
+// greeting that no longer had the attribute at all.
+const greetingLine = app.split('\n').find((l) => l.includes('data-frost-greeting')) || '';
+const iPromise = greetingLine.indexOf('data-frost-wake-promise');
+const iWake = greetingLine.indexOf('Hey Frost');
+const iTyped = greetingLine.indexOf('Ask me anything');
+
+check('CONTROL: all three greeting landmarks are present on one line',
+  iPromise !== -1 && iWake !== -1 && iTyped !== -1);
+
+check('the attribute wraps the wake-word clause specifically',
+  iPromise !== -1 && iWake !== -1 && iPromise < iWake);
+
+check('the greeting still offers the typed path after retraction',
+  iTyped !== -1 && iPromise !== -1 && iTyped < iPromise);
+
+// ---------------------------------------------------------------------------
+// 4. No new state
+//
+// Five styled states are already unreachable by any code path. A sixth, added
+// for an error surface that has a working home in the message area, would make
+// the stylesheet less honest rather than more.
+// ---------------------------------------------------------------------------
+
+check('no new data-state was introduced for the denied path',
+  !/setAttribute\(\s*'data-state'\s*,\s*'denied'/.test(frost) &&
+  !/setAttribute\(\s*'data-state'\s*,\s*'unavailable'/.test(frost));
+
+// ---------------------------------------------------------------------------
+// 5. The Mic meter -- the primary fix
+//
+// A peer's first report said the denied path produced no visible change at all
+// and recommended routing the console sentence to the message area. They then
+// re-measured the WHOLE document instead of three surfaces and corrected
+// themselves: text changed with node_delta 0, meaning an existing element
+// updated. It was `.frost-cc-meter-v` for Mic, and it read `idle`.
+//
+// Their correction made the fix SMALLER. The surface already exists, already
+// renders, and was observed updating in direct response to this exact click --
+// with a control proving it does not merely rotate on a timer (8 samples over
+// 14s with no click: "LOCAL MODELS" every time). What was needed was not a new
+// surface but the correct value in the one that already reports it.
+// ---------------------------------------------------------------------------
+
+check('the Mic meter no longer derives its value inline from isRecording',
+  !/micMeter\.set\([^)]*isRecording/.test(frost));
+
+check('the Mic meter value comes from a named function',
+  frost.includes('surfaceEls.micMeter.set(micMeterValue(state))'));
+
+const micVal = bodyAfter(frost, 'function micMeterValue');
+check('CONTROL: micMeterValue body was located',
+  micVal.length > 40);
+
+check('micMeterValue reports denied',
+  micVal.includes("=== 'denied'") && micVal.includes("return 'denied'"));
+
+check('micMeterValue distinguishes unavailable from denied',
+  micVal.includes("return 'unavailable'"));
+
+// Ordering is the whole defect. Checking isRecording first would let a denied
+// microphone report `idle` again, and every other check here would still pass.
+const iDenied = micVal.indexOf("'denied'");
+const iRecording = micVal.indexOf('isRecording');
+check('CONTROL: both availability and activity branches are present',
+  iDenied !== -1 && iRecording !== -1);
+check('availability is checked BEFORE activity',
+  iDenied !== -1 && iRecording !== -1 && iDenied < iRecording);
+
+check('micMeterValue is null-safe',
+  /state\s*\|\|\s*\{\}/.test(micVal));
+
+// ---------------------------------------------------------------------------
+// 6. The source of truth behind the meter
+// ---------------------------------------------------------------------------
+
+check('VoiceController declares micPermission',
+  /this\.micPermission\s*=\s*'unknown'/.test(vc));
+
+check('micPermission is NOT optimistically initialised to granted',
+  !/this\.micPermission\s*=\s*'granted'\s*;[\s\S]{0,80}constructor/.test(vc) &&
+  /this\.micPermission\s*=\s*'unknown'/.test(vc));
+
+check('micPermission is broadcast by _setState',
+  bodyAfter(vc, '_setState(key, value)').includes('micPermission: this.micPermission'));
+
+// Permission is a device fact, not a turn fact. Clearing it at the end of a
+// turn would restore the false-healthy `idle` one turn after the meter was
+// finally correct.
+const resetBody = bodyAfter(vc, '_resetState()');
+check('CONTROL: _resetState body was located',
+  resetBody.includes('isRecording = false'));
+check('_resetState does NOT clear micPermission',
+  !/this\.micPermission\s*=/.test(resetBody));
+check('_resetState still forwards micPermission in its broadcast',
+  resetBody.includes('micPermission: this.micPermission'));
+
+check('a successful acquisition records granted',
+  /this\._setState\('micPermission',\s*'granted'\)/.test(vc));
+
+// Only a permission error may be labelled a permission problem. A busy or
+// missing device sent to the same label would point the user at a settings
+// page that is already correct.
+check('denied is gated on NotAllowedError/SecurityError',
+  /NotAllowedError'\s*\|\|\s*err\.name === 'SecurityError'/.test(vc));
+
+check('both the wake-word and the recorder paths record denial',
+  (vc.match(/_setState\('micPermission',\s*'denied'\)/g) || []).length === 2);
+
+console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
+process.exit(failed === 0 ? 0 : 1);

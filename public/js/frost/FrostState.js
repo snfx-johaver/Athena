@@ -322,6 +322,10 @@ function stateFromFlags(flags) {
   const f = flags || {};
   if (f.isRecording) return STATES.LISTENING;
   if (f.isSpeaking) return STATES.SPEAKING;
+  // BEFORE isProcessing, because the transcribe path sets both. Transcribing is
+  // the more specific claim: it says which wait the user is in, where
+  // `thinking` only says that some wait is happening.
+  if (f.isTranscribing) return STATES.TRANSCRIBING;
   if (f.isProcessing) return STATES.THINKING;
   if (f.conversationActive) return STATES.ARMING;
   return STATES.IDLE;

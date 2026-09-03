@@ -82,6 +82,13 @@ const EXCLUDED = {
     'Not run by any workflow. Needs a server on localhost:3000 -- BASE is ' +
     'hardcoded with no env override, so unlike security-check.js it cannot be ' +
     'pointed at production. Run manually per SECURITY.md.',
+  'state-tiers-agree.mutations.js':
+    'A mutation harness, not a suite. It deliberately writes defects into ' +
+    'FrostState.js, VoiceController.js, the stylesheet and its own target ' +
+    'suite, then reverts them. Running it in the test chain would mean CI ' +
+    'mutating tracked source on every push, and a crash mid-run would leave ' +
+    'the tree corrupted. It measures whether state-tiers-agree.js is worth ' +
+    'anything (13/13 killed); run it by hand when that suite changes.',
 };
 
 // ---------------------------------------------------------------------------

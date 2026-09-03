@@ -4255,7 +4255,7 @@
         '<div class="frost-panel-mid">' +
           '<div class="frost-header-status">Local models</div>' +
           '<div class="frost-messages">' +
-            '<div class="frost-msg frost-msg-assistant">Hey 👋 Ask me anything. Say <strong>"Hey Frost"</strong> to wake me.</div>' +
+            '<div class="frost-msg frost-msg-assistant" data-frost-greeting>Hey 👋 Ask me anything.<span data-frost-wake-promise> Say <strong>"Hey Frost"</strong> to wake me.</span></div>' +
           '</div>' +
         '</div>' +
         '<div class="frost-panel-bottom">' +

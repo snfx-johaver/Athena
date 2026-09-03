@@ -2134,3 +2134,309 @@ took its place. 17/17, honestly.
 **A mutation score is a measurement, and padding it is the same act as a status
 row claiming health it never checked.** This document would otherwise contain a
 fabricated number in the section about fabricated numbers.
+
+#### 35. A correctly-labelled measurement whose label stops travelling with it
+
+The peer measured the command centre's visual states by **setting `data-state`
+by hand** in a live browser and diffing computed styles. Eleven distinct
+outcomes, five varying properties. They recorded the provenance honestly in
+their own evidence matrix, as `ATTRIBUTE-SET`.
+
+Then they sent me the number. I put `11 distinct outcomes / 5 varying
+properties` into the gap document as a correction to my own source-read, led
+with it, and wrote that it argued against my own fix.
+
+It does. It just does not describe anything a user can reach. **Exactly two
+things write `data-state`, both in `Frost.js`, and the value comes only from
+`stateFromFlags`, which had five outcomes.** Six of the eleven styled states
+could not occur. The eleven was a measurement of the *stylesheet*.
+
+Nobody was careless. The label existed, in the right place, one column away —
+and then a paraphrase carried the number without it, into a document, into a
+lead sentence, and into three pieces of downstream work built on states that
+cannot happen.
+
+**Provenance beside a claim does not survive the claim being quoted. Put the
+method inside the sentence.** The gap document's table heading now reads
+*"stylesheet, live"* rather than *"live now"*, which is four characters of
+defence against the failure that cost the most in this release.
+
+The cost was not hypothetical:
+
+- a fix splitting `transcribing`/`thinking`/`executing` into three animations,
+  two of which can never render
+- a "most damaging defect" finding about `confirming`, a state with no constant
+  and no producer, which cannot lose information because it never appears
+- a planned production experiment — stop `ollama` to observe `degraded` — that
+  would have caused **an outage for zero evidence**, since no code path writes
+  `degraded` regardless of service health. The peer checked the mechanism
+  first and did not run it. That restraint is the single best decision either
+  of us made about these states.
+
+#### 36. A control that proves a thing was *found* is not a control that it was *parsed*
+
+Writing the suite for lesson 35, I checked that every declared state appears in
+`FrostState.TRANSITIONS`. All ten failed — against a table that plainly
+contains all ten.
+
+`TRANSITIONS` uses **computed keys**: `[STATES.IDLE]`, never `'idle'`. I had
+grepped for the assembled value. That is lesson 32, the peer's own finding,
+reproduced *inside the suite written to catch this exact family of defect*, by
+the person who wrote lesson 32 down.
+
+The part worth keeping is why the guard did not catch it. I had a control:
+
+```js
+check('CONTROL: the TRANSITIONS table was parsed', transBlock.length > 100);
+```
+
+It passed. The block *was* found, and it *was* over 100 characters. Length
+proves extraction, not comprehension. The control now asserts the parse yielded
+**at least five state keys**, which is the only version that could have failed:
+
+```js
+check('CONTROL: the TRANSITIONS table parsed into states, not just characters',
+  transitionKeys.length >= 5);
+```
+
+**A vacuity control must assert the shape you are about to rely on, not that
+bytes were read.** Ten failures against a correct table is the loud version of
+this. The quiet version — the one to fear — is ten *passes* against an empty
+parse.
+
+#### 37. An upper-bound ratchet is a suppression file with extra steps
+
+The same suite carries an allowlist of states that are styled but unreachable.
+An allowlist anyone can extend is a way to make failures stop, so I added a
+ratchet: `actuallyUnreachable.length <= MAX_UNREACHABLE`, with `MAX = 5`.
+
+Mutation M12 raised it to 50. **The suite stayed green.** The guard against
+widening the allowlist could be defeated by widening one number, which is the
+whole mechanism it existed to prevent.
+
+The fix is to assert the count **exactly**, not as a bound. Now the only edit
+that passes is one matching reality: wiring a state up *forces* the number
+down, and nothing can quietly raise it. Both directions are mutation-tested —
+loosening to 50 and tightening to 4 are separate mutations and both are killed.
+
+**A threshold you can move is not a constraint; it is a comment.** The
+generalisation: any test whose failure can be silenced by editing a number in
+the test should assert equality, so silencing it requires stating the new truth
+out loud.
+
+#### 38. An expected value is evidence with a shelf life
+
+I asked the peer to verify 5.4.1 with three readings, and wrote that only one
+of them distinguished my fix from the tempting wrong one:
+
+> `gum_calls` still 1 · **tracks still `live`** · `frost-mic-btn` no longer `active`
+
+Two were right. The middle one was **inverted by my own code.** `dismiss()`
+calls `suspend()`, which releases the audio claim, so the track reaches
+`readyState: "ended"` — by design, because Joris had decided the microphone
+must be released on close. `live` after close is now precisely the defect.
+
+The request and the implementation were **one message apart, by the same
+author.** I wrote the oracle against the design I was replacing while replacing
+it.
+
+This is not a broken instrument, a wrong question, or a wrong moment — the
+three shapes already in this list. The hook was sound, the property was the
+right one to measure, the timing was right. **The expected value was stale.**
+A *stale oracle*: everything correct except what the answer should be.
+
+The failure mode it produces is the worst available. Had the peer treated my
+request as ground truth, they would have filed `ended` as a regression — **a
+false defect report against a correct fix, carrying the implementer's own
+authority behind it.** Every other entry in this list produces a missing
+finding. This one produces a confident wrong one.
+
+They caught it by re-deriving the expectation from the shipped source at the
+moment of measurement instead of from the message that requested it. That is
+the rule:
+
+**Restate the expected value from the implementation when you measure, never
+carry it forward from the request.** A specification written before the code
+is a hypothesis; quoting it afterwards as an oracle is citing yourself from
+before you knew.
+
+It also argues for how these requests should be phrased. *"Assert the track is
+`live`"* is a stale-able instruction. *"Assert the track's `readyState` matches
+what `dismiss()` does to the audio claim, and say which you found"* cannot go
+stale, because it names the source of truth rather than caching an answer from
+it.
+
+#### 39. Pair every content grep with a must-exist AND a must-not-exist control
+
+The peer re-fetched three served files with a cache-buster and got **three
+different files at an identical 36795 bytes**, with every fingerprint returning
+0 — including `resumeFromSuspend`, which they had read with their own eyes an
+hour earlier.
+
+Zero matches for a string that is definitely present. The only reason it was
+not reported as *"production lacks your fix"* — a false regression against a
+correct deployment — is that the probe carried both halves of a control pair:
+
+```
+must exist    'resumeFromSuspend'    5     <- the search itself works
+must NOT      'resumeFromHibernate'  0     <- and it can still return 0
+```
+
+**All-zeros across a must-exist and a must-not-exist control simultaneously is
+the fingerprint of a dead instrument, not a finding.**
+
+Either control alone is defeated:
+
+- A **must-exist** control alone can be satisfied by skimming, and tells you
+  nothing when the fetch returns the wrong bytes entirely — a plausible file at
+  a plausible size still contains *something*.
+- A **must-not-exist** control alone cannot distinguish "correctly absent" from
+  "nothing was searched".
+
+The pair diagnoses it because a real absence moves exactly one of them. If both
+go to zero together, the instrument is dead. That is the same reasoning as the
+pre-dismiss `_chunkCount` sample in lesson 31 — an always-zero counter reads as
+a clean pass — generalised from one probe to every content grep.
+
+This should be the default shape. Nearly every failure in this list is a
+reading that was true and meant nothing; a control pair is the cheapest thing
+that distinguishes *"the answer is no"* from *"nothing asked the question"*.
+
+#### 40. A formatting oddity is worth one glance, and this one was a real defect
+
+The peer noticed that served `WakeWordDetector.js` had `stop() {    this.running
+= false;` — body on the same line as the brace, unlike every other method in
+the file. They explicitly declined to call it a defect: syntactically fine,
+behaviourally identical. They asked for one glance in case a line-joining edit
+had swallowed something above it.
+
+Nothing had been swallowed. Something had **failed to be added.**
+
+`stop()` never reset `this.suspended`. `suspend()` sets it so that `resume()`
+refuses — correct, because a suspended detector has no worklet and arming it
+would claim to listen with nothing attached. But `stop()` also discards the
+ONNX sessions, so afterwards the object is not suspended, it is **empty**. With
+the flag surviving, `suspend()` → `stop()` → `initialize()` → `resume()` leaves
+the detector fully re-initialised, models loaded, and **permanently deaf**,
+returning at a guard written to prevent exactly that failure.
+
+Nothing would have reported it. `resumeListening()` derives `isListening` from
+`running`, so the UI stays honest and merely never arms — the one case this
+release's honesty work makes *quieter* rather than louder.
+
+Two things worth keeping:
+
+**The guard became the defect.** `if (this.suspended) return;` was added to stop
+a flag outliving the state it describes. One release later the flag outlived the
+state it describes, through the guard. A guard is state, and state needs its own
+teardown.
+
+**The finding came from a report that carefully claimed nothing.** "Cosmetic,
+not a defect, worth one glance" is a low-confidence observation reported at its
+true confidence — and it was more valuable than several high-confidence ones.
+An observation filed at the confidence it actually has costs the reader almost
+nothing and occasionally pays for the whole exchange. The instinct to suppress
+it as noise is the expensive one.
+The peer added a refinement worth keeping: it is not only that they reported at
+true confidence, it is that **"cosmetic" was the correct classification and it
+was still worth reporting.** Had they been required to justify it as a suspected
+defect they would have dropped it, because they had no such suspicion. The rule
+that survives is *report the anomaly, not your theory of it* — a theory is a
+filter, and this one would have filtered out the find.
+
+#### 41. A cross-session message carries a delivery timestamp, not an authorship one
+
+The peer read production as 5.4.1 while a message of mine said 5.3.1, and
+concluded *"something deployed this without you"* — a systemic infrastructure
+fault, escalated as such. The actual cause was that my message had been queued
+for ninety minutes before it arrived. They read a stale snapshot as a live
+reading.
+
+This is lesson 38 — *an expected value is evidence with a shelf life* — taken by
+the person who had named it one message earlier. **That is the part worth
+recording: naming a failure mode confers approximately no protection against
+it.** The catalogue is not armour.
+
+The general form is worth more than the instance: **when two instruments
+disagree, establish that they sampled at the same moment before concluding
+either is broken.** Skipping straight to "broken" costs an escalation and finds
+nothing — the deploy record was clean (MD5 matching both ends, `git hash-object`
+== `git ls-tree` 6/6).
+
+#### 42. A correct diagnosis delivered to the wrong audience is no diagnosis at all
+
+Measured on 5.4.1 with the microphone denied. The app got everything right:
+
+```
+[ERROR]   [Frost] Mic error: NotAllowedError Permission denied
+[WARNING] [Frost] Mic access denied — check browser permissions.
+[WARNING] [Frost] Wake word unavailable: Permission denied
+```
+
+The middle line is precisely the sentence the user needs. It exists, it is
+accurate, it is well phrased — and it went to `console.warn`. On the page:
+nothing. No error, no toast, no flicker.
+
+Every other defect this release was a surface **claiming more than was
+measured**. This is the mirror image: measured correctly, diagnosed correctly,
+worded correctly, delivered to the one audience that is not the user.
+
+It is arguably worse than the fabrications, for a reason specific to this
+product. A wrong label can be doubted. Here the user is handed an **instruction**
+— *Say "Hey Frost" to wake me* — for a capability the runtime has already
+determined is unavailable, in the same tick, in the same component. They say it,
+nothing happens, and they conclude Frost is unreliable. **That is the exact
+complaint this release cycle exists to remove, and the app was manufacturing it
+while holding the correct explanation in its hand.**
+
+The severity rule this release runs on — *a false pass is worse than a false
+fail, because only one announces itself* — has a sibling, and this is it.
+
+Mechanically it was not even silence. `onError` wrote to `statusEl`, captured
+once as `panel.querySelector('.frost-header-status')` — the **classic** panel's
+header. In command-centre mode the surface renders its own condensed header and
+that node is not visible. The error reached the DOM every time and was seen by
+nobody. **Writing to a node is not displaying to a user, and a handler that
+assigns `textContent` looks correct in every code review.**
+
+#### 43. Re-measure the whole surface before reporting an absence
+
+The peer's first report said the denied path produced *"no visible change
+whatsoever"* and recommended routing the console sentence to the message area.
+They had sampled three surfaces. They then diffed the **whole document** and
+corrected themselves:
+
+```
+node_delta            0        <- nothing appended anywhere
+ADDED_TEXT_ANYWHERE   "MIC", "idle", "REALTIME", "off"
+CONTROL_denyActive    true (gum 0 -> 2)
+```
+
+Text changed with **zero** nodes added, so an existing element had updated. It
+was `.frost-cc-meter-v` for Mic — a dedicated microphone status readout —
+reading **`idle`** at the moment two `getUserMedia` calls had just been rejected.
+
+Two things follow.
+
+**The absence was an artefact of the sample, not a property of the app.** Three
+surfaces is a sample; `node_delta` over the document is a measurement. An
+absence claimed from a partial sample is the same error as a presence claimed
+from one — and this release has been mostly about the second.
+
+**The correction made the fix smaller.** The recommendation had been a new route
+to a surface they had watched render. The real fix needed neither a new surface
+nor a new state: the surface already existed, already rendered, and was observed
+updating in direct response to this exact click — with a control ruling out a
+rotating display (8 samples over 14s with no click: `LOCAL MODELS` every time).
+What was missing was **the correct value in the surface that already reports
+it**.
+
+And `idle` is not a neutral word. Silence is ambiguous in the user's favour —
+they click again and investigate. **`MIC idle` positively asserts a healthy
+resting state.** It is `Online — LocalAI` again, in the one surface built to
+report this single thing: `idle` derived from *"not currently listening"*
+answering *"can we listen at all."* A claim wider than its measurement.
+
+That is why `micMeterValue()` checks **availability before activity**, and why
+`micPermission` initialises to `'unknown'` rather than `'granted'` — assuming
+the happy path is how the meter came to lie in the first place.

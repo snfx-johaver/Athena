@@ -12,9 +12,18 @@ Status vocabulary: **complete** / **partial** / **missing** / **blocked**.
 ## 0. The one-line summary
 
 The **state machine underneath every visual requirement already exists**; the
-**visual differentiation does not**. `FrostState` emits all ten states the
-addendum enumerates (lines 148-189) and every one of them reaches the DOM. What
-each state does *visually* is set one 8 px dot's background colour — and the ten
+**visual differentiation does not**. `FrostState` declares all ten states the
+addendum enumerates (lines 148-189).
+
+> **Correction, added later and the most important line in this document:**
+> *"and every one of them reaches the DOM"* — which is what this paragraph said
+> for the whole of 5.0 through 5.4.1 — **was false.** Six of the eleven styled
+> states could not be produced by any code path. The table below is a
+> measurement of the stylesheet and of `FrostState`'s declarations; it is
+> **not** a measurement of what a user can reach. See *"The correction that
+> matters most"* below before citing anything here.
+
+What each state does *visually* is set one 8 px dot's background colour — and the ten
 states share **four** colours between them. That is the expensive half done and
 the visible half not started, which is a fair description of 5.0 as a whole.
 
@@ -22,8 +31,8 @@ Measured:
 
 | | count |
 |---|---|
-| states in `FrostState` | 10 |
-| states reaching the DOM via `data-state` | 10 |
+| states declared in `FrostState` | 10 |
+| states reaching the DOM via `data-state` | ~~10~~ **6** (5 before 5.4.2) |
 | states with any CSS treatment | 9 (`idle` is the unstyled default) |
 | **distinct visual outcomes** | **7** (measured at runtime, see below) |
 | properties varied per state | 3 (`::before` background, opacity, animation) |
@@ -68,10 +77,11 @@ state of the product is arguing against a version that no longer exists — and
 arguing *against this project's own fix*, which is worse than merely being out
 of date.
 
-Re-measured live at 5.2.1 and after, by the same method (set each `data-state`,
-diff computed styles of the element and its `::before`, with settle time):
+Re-measured live at 5.2.1 and after, **by setting each `data-state` value by
+hand in a browser** and diffing computed styles of the element and its
+`::before`, with settle time:
 
-| | 5.1.x, as documented above | live now |
+| | 5.1.x, as documented above | stylesheet, live |
 |---|---|---|
 | distinct visual outcomes | 7 | **11** |
 | properties that vary | 3 | **5** |
@@ -82,11 +92,122 @@ three distinguishable behaviours, and `confirming` — the pair this document
 called the most damaging, because it rendered a request for approval identically
 to silence — is now amber, `rgb(255, 176, 32)`.
 
+> **Read the column heading.** It says *stylesheet*, and that qualifier is
+> load-bearing. See the section immediately below, which is the reason it is
+> there.
+
+### The correction that matters most: eleven is a property of the CSS, not of the product
+
+The table above was carried into this document, and into a release report, as
+a measurement of **the application**. It is not. It was produced by setting
+`data-state` by hand — so it describes what the stylesheet *would* paint if
+something set those values.
+
+The peer who produced it labelled it `ATTRIBUTE-SET` in their own evidence
+matrix, then handed over the number without the qualifier; it was accepted and
+led with. **A correctly-labelled measurement whose label stopped travelling
+with it** — recorded as lesson 35, and the reason the heading above now carries
+the method inside the claim rather than beside it.
+
+What can actually happen was then measured, and independently re-verified here
+rather than accepted:
+
+```
+writers of data-state across every served frontend file
+  Frost.js:214   -> 'idle'              (construction)
+  Frost.js:543   -> stateFromFlags(...)
+  app.js, AudioHub, VoiceController, WakeWordDetector, FrostModes, FrostState: 0
+```
+
+`stateFromFlags` is therefore the **only** producer, and before 5.4.2 it had
+five outcomes. So the three tiers disagreed:
+
+| tier | count | |
+|---|---|---|
+| styled in CSS | **11** | 10 explicit selectors + `idle`, the unstyled default |
+| declared in `STATES` | **10** | `confirming` is styled but is *not a constant* |
+| producible by `stateFromFlags` | **5** | before 5.4.2 |
+
+**Six styled states could not occur.** The consequences are not cosmetic:
+
+- The 5.2.x triptych fix this document praises above is **unreachable in
+  production**. `frost-cc-tick` and `frost-cc-ring` are genuinely distinct and
+  nobody will ever see either, because `transcribing` and `executing` never
+  render. The work is not wrong; it is dead.
+- The `idle == confirming` finding — argued above as the one that *should lead
+  any summary of section 2*, on the grounds that it loses information the user
+  needs in order to act — **cannot lose anything, because `confirming` never
+  renders.** It has no constant and no producer. It was the most emphatic claim
+  in this document and it was empty.
+- A planned experiment to stop `ollama` on production to reach `degraded` would
+  have caused **an outage for zero evidence**: no code path writes `degraded`
+  or `error` regardless of service health, so it would have produced `idle`,
+  and the result would have been filed under the wrong cause. The peer checked
+  the mechanism before running it and did not run it.
+
+`FrostState.js` also exports a complete `TRANSITIONS` table, described in its
+own header as *"the specification of the voice loop… the only place that knows
+the shape of a turn"*. **Nothing walks it.** `Frost.js` calls `stateFromFlags`
+directly and never instantiates `FrostState`. The state machine is written,
+tested, exported and bypassed.
+
+### What was done about it in 5.4.2
+
+Neither "wire all six" nor "delete all six".
+
+**`transcribing` is now reachable**, and it was the only one that could be
+wired without inventing behaviour. The two phases were *already distinct in the
+code* — `_transcribeAudio` and the response path each set `isProcessing` — and
+only the flag was shared, collapsing STT and generation into one `thinking`.
+The change is one flag, one branch ordered before `isProcessing`, and a
+`finally` so no exit path can leave it stuck. It makes shipped-but-dead CSS
+reachable and tells the user *which* wait they are in.
+
+**The other five are recorded as unreachable, by name, with a reason each**, in
+`tests/state-tiers-agree.js`:
+
+| state | why it cannot occur |
+|---|---|
+| `executing` | no tool-execution phase exists; wiring it means inventing product behaviour |
+| `interrupted` | barge-in cuts playback but sets no flag; a transient state needs a timer |
+| `degraded` | provider health is computed for the rail (`describeProbeFailure`) but never reaches the voice state |
+| `error` | errors call `onError()` and fall back to idle; no flag survives to render |
+| `confirming` | CSS-only — not a constant, and no confirmation flow exists |
+
+`interrupted` and `degraded` are the two worth doing next: both have a real
+signal already computed elsewhere, and `interrupted` currently renders as
+`idle`, which is a genuine misreport rather than an absence.
+
+**The point of that file is not the list.** It reads all three tiers from
+source — CSS selectors, the `STATES` block, and the branches inside
+`stateFromFlags` — and requires them to reconcile against that allowlist
+exactly. A new styled state nothing can produce fails. A constant absent from
+`TRANSITIONS` fails. A second module writing `data-state` fails. The count is
+asserted **exact, not as an upper bound**, so the allowlist can only ever be
+edited in the direction of fewer exceptions — a mutation that loosened it from
+5 to 50 survived the first version of the check, which is precisely how an
+allowlist becomes a suppression file. 22 checks, 13/13 mutations killed.
+
+This gap existed for the entire release. What made it expensive was not that it
+existed — it was that **nothing in the repository said so**, so three separate
+pieces of work were built on top of states that cannot happen.
+
 Two things are worth extracting from that:
 
-**The correction came from outside.** This document's figures were wrong twice:
-first too generous to itself (4 and 1, read out of the stylesheet), then too
-harsh (7 and 3, correct at the time, left to rot). Both errors were found by
+**The correction came from outside.** This document's figures were wrong three
+times: first too generous to itself (4 and 1, read out of the stylesheet), then
+too harsh (7 and 3, correct at the time, left to rot), then wrong about *what
+was being measured at all* (11 and 5, true of the CSS, presented as true of the
+app). Every one of those was found by someone else. A living
+system needs re-measurement as a maintenance task, not a one-time act.
+
+**Staleness is the same failure this whole release is about.** A gap document
+claiming eleven states collapse into seven, when they no longer do, is a status
+report describing something it has not looked at recently — exactly like a rail
+reading `Online` from a variable nobody refreshed. The mechanism is identical;
+only the artefact differs. And a document claiming eleven reachable states when
+five are is the *same* failure one level up: not stale, but **measuring the
+wrong layer and not saying which one.**
 someone else measuring rather than reading. A document that reports on a moving
 system needs re-measurement as a maintenance task, not a one-time act.
 
