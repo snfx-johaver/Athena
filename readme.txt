@@ -332,11 +332,30 @@ Module files:
 
 E. BLOG SYSTEM
 --------------
-- Dual-storage: PostgreSQL (primary) + JSON (fallback)
+- PostgreSQL only. blog_posts is the sole store: migrate/dal.js `posts` issues
+  SQL directly with no JSON fallback branch. The dual-write path and its
+  DAL_DUAL_WRITE / DAL_PREFER_PG switches were removed in 1.1.0; data/posts.json
+  survives only as an input to the one-time importer in migrate/run.js.
 - Draft/publish toggle
 - Quill WYSIWYG editing (100KB content limit)
 - LinkedIn URL validation for cross-posting
 - Public listing on homepage
+- Inline image gallery in the reader. Stored as metadata.gallery, an ordered
+  [{src, caption}] validated by lib/postGallery.js. Purely additive and
+  site-only: `content` stays plain text, and the LinkedIn cross-post path never
+  reads the gallery, so an illustrated post produces byte-identical LinkedIn
+  output to an unillustrated one. Blog CARDS show the cover image only.
+
+  GET /api/posts RESPONSE SHAPE. The API does NOT expose the metadata jsonb
+  column. dal.mapPostRow FLATTENS it, so a list entry is exactly:
+
+    id, title, content, excerpt, date, image, gallery, linkedInUrl,
+    position, published
+
+  There is no `metadata` object and no `slug`. Probing `post.metadata.gallery`
+  therefore returns undefined on a post whose gallery is perfectly intact --
+  which reads exactly like data loss and has already caused one false alarm.
+  Read `post.gallery`.
 
 F. 3D SCENE (public/js/scene.js)
 ---------------------------------------------
@@ -708,8 +727,6 @@ PG_PORT                   9999                 PostgreSQL port
 PG_DATABASE               snfx                 Database name
 PG_USER                   homeadmin            PostgreSQL user
 PG_PASSWORD               (from .env)          PostgreSQL password
-DAL_PREFER_PG             true                 Use PostgreSQL for reads
-DAL_DUAL_WRITE            false                Write to both JSON + PG
 LOCALAI_BASE_URL          (from settings)      LocalAI chat API endpoint
 LOCALAI_API_KEY           (from settings)      LocalAI auth key
 SEARXNG_BASE_URL          (from settings)      Meta-search engine URL
