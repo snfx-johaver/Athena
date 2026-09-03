@@ -174,6 +174,13 @@ compose file gained nothing. This was an explicit constraint and it held.
   feature exists, which is not a meaningful disclosure for a personal site.
 - **Pre-existing:** `npm audit` reports 1 moderate advisory in the production
   dependency tree. It predates this release and was not introduced by it.
+- **Pre-existing, exploitable, and fixed here:** the chat renderer wrote the
+  model's reply into `innerHTML` **without escaping it**, reachable from
+  arbitrary third-party page text via the SearXNG search proxy. This was found
+  while assessing the UI addendum, not during this release's own security work —
+  which is itself worth noting, since section 6 had already been written and
+  signed off without it. Full analysis in **12.7**; covered by
+  `tests/frost-markdown-escaping.js`, mutation-proven 7/7.
 
 ---
 
@@ -884,7 +891,80 @@ the entire subject of section 14. An `AbortController` at 4s renders
 
 ---
 
+### 12.7 The chat window would run whatever the internet told it to
+
+Found while assessing the UI addendum, in code that predates this release and was
+never part of its scope. `public/js/app.js` writes the assistant's reply into the
+DOM twice:
+
+```js
+app.js:4854   div.innerHTML     = formatMarkdown(content);
+app.js:5018   msgDiv.innerHTML  = formatMarkdown(assistantText);
+```
+
+`formatMarkdown` substituted `**bold**`, `` `code` `` and `[a](b)` into HTML tags
+and **never escaped its input**. Anything the model emitted that looked like
+markup was markup.
+
+That alone would be a latent bug. What makes it a live vulnerability is where the
+text comes from:
+
+> `/api/ai/search` (server.js:2576) proxies **SearXNG** → a third-party page's
+> text enters the model's context → the model echoes some of it → it lands
+> unescaped in `innerHTML` **inside the owner's authenticated session**, with his
+> cookies, on his own domain.
+
+The attacker does not need access to anything. They need a page that ranks for a
+search the owner might run. `<img src=x onerror=fetch('/api/admin/...')>` in the
+body text of an indexed page is the whole exploit.
+
+**Escaping is necessary and not sufficient.** `javascript:alert(1)` contains no
+character that HTML-escaping touches, so `[click](javascript:alert(1))` survives
+a correct escaper intact and becomes a working link. Two mechanisms are required
+and both are now present:
+
+- `escapeChatHtml` — escapes `&`, `<`, `>` and `"` **before** any tag
+  substitution, so the substitutions remain the only source of markup. `'` is
+  deliberately not escaped: every attribute the renderer emits is
+  double-quoted, and an apostrophe in prose is not a defect. That is a claim
+  about the emitted markup, so it is pinned by the attribute-breakout test
+  rather than asserted here.
+- `safeChatUrl` — an **allow-list** (`https:`, `http:`, `mailto:`), not a
+  deny-list. A deny-list is the intuitive fix and the wrong one: it must
+  enumerate every dangerous scheme and gets case, leading whitespace and novel
+  schemes wrong. The test pins the allow-list shape explicitly so the intuitive
+  regression cannot pass.
+
+`tests/frost-markdown-escaping.js` **executes** the real functions — extracted
+from `app.js` by brace-matching — against real payloads, rather than grepping for
+the presence of the fix. Two things about it are deliberate:
+
+1. It includes a **control asserting ordinary markdown still renders**. Without
+   it, every single security assertion would also pass for a `formatMarkdown`
+   that returned the empty string. A test suite that a broken-but-safe function
+   passes is not measuring safety, it is measuring silence.
+2. Two of its assertions are named honestly rather than flatteringly. The
+   uppercase-scheme and leading-whitespace cases **cannot fail** against an
+   allow-list, because an allow-list fails *closed* on both. Naming them "is
+   neutralised" would have read as protection that was not there; they are now
+   labelled as such and paired with controls that pin what `/i` and `.trim()`
+   actually buy, which is the *usability* half.
+
+That second point emerged from the mutation run. Two of the first five mutations
+were reported MISSED — and the tests were right; **the mutations were wrong.**
+Making the allow-list case-sensitive or dropping the trim rejects *more* URLs, so
+neither introduces a defect. Re-mutating with the realistic regression (allow-list
+→ deny-list) gives **7 caught, 0 missed**. A mutation that survives is not
+automatically a gap in the tests; it can be a mutation that does not break
+anything, and the two are distinguished only by reading it.
+
+Separately, and recorded for the addendum's performance work: line 5018 rebuilds
+the **entire** message `innerHTML` on **every streamed token**.
+
+---
+
 ## 13. Deliverables
+
 
 | # | item | status |
 |---|---|---|
@@ -927,9 +1007,9 @@ verifying a test run through a character filter that could not distinguish pass
 from fail — let a broken gate reach CI. It is recorded here rather than
 quietly fixed, because the lesson generalises: read the exit code.
 
-That turned out not to be an isolated mistake but the night's dominant failure
-mode, hit eight times across eight unrelated tools, by two independent sessions.
-Every instance produced the same thing: **a success-shaped null.**
+That turned out not to be an isolated mistake but the release's dominant failure
+mode, hit **eleven** times across eleven unrelated tools, by two independent
+sessions. Every instance produced the same thing: **a success-shaped null.**
 
 | # | instrument | what it returned | why it lied |
 |---|---|---|---|
@@ -941,6 +1021,72 @@ Every instance produced the same thing: **a success-shaped null.**
 | 6 | `tar -tzf … \| grep -c '^data/'` | `0` | entries are `./`-prefixed; reads as "backup omits the content" |
 | 7 | `Select-String 'FAIL'` on a test log | 90 matching lines | case-insensitive by default; matched every test *named* "fails" |
 | 8 | `node --check bad.js \| Select-Object -First 1` | `EXIT=0` on a file with a syntax error | `Select-Object` short-circuits the pipeline; the exit code is the *selector's* |
+| 9 | `document.styleSheets[…].cssRules` filtered for a selector | `[]` | the browser **blocked the read**. An invalid measurement, not a negative result — indistinguishable from "the rule is absent" without a control |
+| 10 | `grep 'transform: none' file` | `True` | the only match was **inside a comment explaining why `transform: none` is not used**. The string was present; the defect was not |
+| 11 | line numbers quoted from a colleague's message | four cited defect sites | three of the four were wrong in this tree. Correct facts, stale coordinates |
+
+The ninth was caught only by its author's control: alongside the empty array they
+printed `CONTROL_total_rules: 41` and `CONTROL_found_known_rule: false`, against a
+stylesheet 139 KB in size. A known rule failing to appear proved the *instrument*
+was broken. Without it, the conclusion would have been "the CSS fix is missing
+from production" — a false alarm with a rollback attached, against a deploy that
+was fine.
+
+The tenth is the grep trap in its purest form, and it fired **within five minutes
+of being written down in this document**, on the exact fix its author had asked
+for. It belongs to the same family as `^const api` matching an un-indented IIFE
+body: *the string is present and the defect is absent.* **Locate the match before
+believing it.**
+
+The eleventh is mine and it is the newest. Writing the visual gap assessment I
+cited `Frost.js:182`, `app.js:4959`, `app.js:4966`, `app.js:4993` and
+`VoiceController.js:394` — every one of them lifted from a colleague's message
+rather than measured in my own checkout. **Four of the five were wrong here**
+(345, 4984, 4987, 5018, 393). The *findings* were correct and independently
+verified; only the coordinates were stale, because they had been read from a
+different revision. Nothing about a wrong line number announces itself: it is a
+plausible integer next to a true statement, and it survives review precisely
+because the sentence around it is right. A document full of citations that do not
+resolve is worse than one with none, because it invites trust it has not earned.
+**A number is a measurement or it is a rumour; there is no third category.** Every
+line reference in `docs/frost-command-center-ui-gap.md` was re-derived from this
+tree before it was committed.
+
+### The eight-and-nine pair, and what distinguishes them
+
+Entries 8-11 divide cleanly into two kinds, and the distinction is worth keeping:
+
+- **Broken instrument** (3, 5, 8, 9): the tool did not do what was asked, and
+  reported success anyway.
+- **Working instrument, wrong question** (6, 7, 10, 11): the tool answered
+  exactly what it was asked; the question did not mean what its author thought.
+
+The first kind is defeated by a control that must fail. The second is not — a
+control passes happily while you measure the wrong thing. The second kind is
+only defeated by **reading the actual match**, which is slower and has no
+automation. That is the uncomfortable half of this table.
+
+### Two true observations, one false conclusion
+
+The most interesting failure of the release belongs to neither kind. Late on, I
+reported that someone was **editing production settings concurrently**, from two
+facts:
+
+1. `data/settings.json` had an mtime of 12:59 — minutes earlier.
+2. A `wc -c` on it returned ENOENT mid-probe, consistent with a write in flight.
+
+**Both observations were true. The conclusion was false.** The mtime was my
+colleague's own flag edit three hours earlier — their backup filename carries the
+same second — and the ENOENT is a known UNRAID FUSE artifact: immediately after a
+write under `/mnt/user/appdata/`, a read on the very next line can report "No such
+file" and then resolve. Five consecutive reads afterwards returned 1874 bytes
+each.
+
+Every other entry in this table is one broken or misread instrument. This one is
+**two correct measurements composing into a wrong answer**, and it is harder to
+defend against, because "a writer is active" is a far more legible explanation
+than "the filesystem lied for exactly one syscall". No control would have caught
+it. What caught it was someone who knew what they had done at 12:59.
 
 The eighth is the worst of them, because it is the third entry in this same
 table. `Select-Object -First N` terminates the pipeline early and reports its

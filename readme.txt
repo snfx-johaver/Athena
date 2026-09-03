@@ -959,6 +959,7 @@ snfx-online/
     deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
     frost-visual-states.js    Every state is producible, styled and scoped
     frost-classic-script-scope.js  Classic scripts share one scope and must not collide
+    frost-markdown-escaping.js  Chat markdown escapes HTML and allow-lists link schemes
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

@@ -4878,14 +4878,39 @@
         window._frostSetAudioLevel(0);
       }
 
+      // Markdown is substituted into innerHTML, so the input must be escaped
+      // BEFORE any tags are introduced -- otherwise the assistant's own output
+      // is live HTML in an authenticated session. That is not theoretical here:
+      // /api/ai/search proxies SearXNG, so text from arbitrary third-party web
+      // pages reaches the model and can be echoed back into this element.
+      // Escaping first is safe for every pattern below, because none of them
+      // match on &, <, > or " -- and escaping an & inside a URL is what an href
+      // attribute wants anyway.
+      function escapeChatHtml(s) {
+        return String(s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // An escaped string still yields a working `javascript:` URL, because that
+      // scheme contains no escapable character. Allow-list the schemes instead
+      // of trying to spot the dangerous ones.
+      function safeChatUrl(u) {
+        return /^(?:https?:|mailto:)/i.test(String(u).trim()) ? u : '#';
+      }
+
       function formatMarkdown(text) {
         // Basic markdown: bold, italic, code blocks, inline code, links
-        return text
+        return escapeChatHtml(text)
           .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
           .replace(/`([^`]+)`/g, '<code>$1</code>')
           .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
           .replace(/\*(.+?)\*/g, '<em>$1</em>')
-          .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+          .replace(/\[([^\]]+)\]\(([^)]+)\)/g, function(_m, label, href) {
+            return '<a href="' + safeChatUrl(href) + '" target="_blank" rel="noopener">' + label + '</a>';
+          })
           .replace(/\n/g, '<br>');
       }
 
