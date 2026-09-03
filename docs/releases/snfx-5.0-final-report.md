@@ -3388,3 +3388,46 @@ Two things follow, and only the second is a fix:
 The must-NOT control (`ZZZ_NO_SUCH_SYMBOL`, 0 everywhere) was healthy throughout,
 so the instrument was never broken. **The prediction was wrong, not the
 measurement** — and those fail identically when you only look at the verdict.
+
+#### 63. A gate coupled to a spelling reports a strengthened guarantee as a regression
+
+Moving the fetch deadline into `errors.js` turned a green check red:
+
+```
+FAIL every status fetch has a deadline
+     /AbortController/.test(frost) && /signal:\s*ctl\.signal/.test(frost)
+```
+
+Nothing about the guarantee had weakened. Every status read still went through
+a deadline; the deadline had become *more* honest, because its expiry now
+carries `FrostTimeoutError` instead of an `AbortError` that blamed the user.
+The check went red because it asserted **where the code lived and how it was
+spelled** -- the identifier `ctl`, in the file `Frost.js` -- rather than the
+property it existed to protect.
+
+The dangerous part is the obvious response. A red check during a refactor reads
+as *"I broke something"*, and the cheapest way to make it green is to relax the
+predicate until it passes. That converts a real gate into a decorative one, in
+the exact commit where the reviewer's attention is on something else.
+
+What it was rewritten to instead follows the guarantee across the file
+boundary, and is **stronger than the original**:
+
+```
+Frost imports fetchWithDeadline from './errors.js?v=N'   <- it delegates
+Frost calls fetchWithDeadline(                            <- it actually uses it
+errors.js contains new AbortController()                  <- and that thing
+errors.js passes signal: controller.signal                   really arms a
+errors.js arms a setTimeout                                  deadline
+```
+
+The old form would have passed against a `Frost.js` that merely *mentioned*
+`AbortController` anywhere in 58 KB, including in a comment -- the suite strips
+comments now, but it did not always.
+
+The general shape: **a test that names an implementation detail has quietly
+made that detail part of the contract.** It will fire on every improvement that
+touches it, and each firing is an invitation to weaken the test rather than
+read it. The tell is that the check's own description --- *"every status fetch
+has a deadline"* --- was still true when the assertion failed. **When a check's
+prose and its predicate disagree, the predicate is the thing that is wrong.**

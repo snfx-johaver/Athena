@@ -113,6 +113,21 @@ const EXCLUDED = {
     'the verdict is then about a defect nobody chose. Run it by hand when ' +
     '_attachWorklet or micPermissionFromDeviceError changes: ' +
     'npm run test:attribution-mutations',
+  'timeout-error-attribution.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'three above: it writes defects into errors.js AND VoiceController.js and ' +
+    'reverts them, which CI must not do to tracked source on every push. It ' +
+    'measures whether timeout-error-attribution.js is worth anything (12/12 ' +
+    'killed). Two of its mutants exist because the design is deliberately ' +
+    'REDUNDANT -- abort(reason) and the timedOut flag both produce a ' +
+    'FrostTimeoutError, so breaking either one alone leaves the observable ' +
+    'behaviour intact and the suite green. Redundancy is what makes a suite ' +
+    'lie, so each mechanism is broken separately. Mutant 6 was killed by ' +
+    'exactly one check -- the identity assertion that the rejection IS the ' +
+    'object handed to abort() -- which did not exist until this harness ' +
+    'demanded it, and without which half the design would have shipped ' +
+    'untested while looking covered. Run it by hand when errors.js or ' +
+    'micPermissionFromDeviceError changes: npm run test:timeout-mutations',
 };
 
 // ---------------------------------------------------------------------------

@@ -392,11 +392,38 @@ check(
   + 'names, so it would report healthy models while LocalAI was dead'
 );
 
+// This check asserted a SPELLING, not the property it cares about: it required
+// the tokens `AbortController` and `signal: ctl.signal` to appear in Frost.js
+// itself. In 5.4.10 the deadline moved to errors.js so that its expiry carries
+// our own name rather than `AbortError` -- the guarantee was strengthened and
+// the check went red, which is the signature of a test coupled to where code
+// lives rather than to what it does.
+//
+// The fix is not to relax it. It now follows the guarantee across the file
+// boundary and is strictly stronger than before: Frost must delegate to the
+// shared helper, AND the helper it delegates to must genuinely arm a deadline
+// and hand the signal to fetch. The old form would have passed on a Frost.js
+// that merely mentioned AbortController somewhere.
+const errorsModule = stripComments(read('public/js/frost/errors.js'));
+
 check(
   'every status fetch has a deadline',
-  /AbortController/.test(frost) && /signal:\s*ctl\.signal/.test(frost),
+  /import\s*\{[^}]*fetchWithDeadline[^}]*\}\s*from\s*'\.\/errors\.js\?v=\d+'/.test(frost)
+  && /fetchWithDeadline\(/.test(frost)
+  && /new AbortController\(\)/.test(errorsModule)
+  && /signal:\s*controller\.signal/.test(errorsModule)
+  && /setTimeout\(/.test(errorsModule),
   'the server-side LocalAI proxy has no timeout, so a hung backend would '
   + 'leave the rail showing its last value with a request still in flight'
+);
+
+check(
+  'the deadline reports itself, rather than blaming the user',
+  /class FrostTimeoutError extends Error/.test(errorsModule)
+  && /this\.name = 'FrostTimeoutError'/.test(errorsModule),
+  'an untagged controller.abort() rejects with "The user aborted a request." '
+  + '-- a false statement about causation in every timeout ever logged, and a '
+  + 'name shared with getUserMedia and audioWorklet.addModule'
 );
 
 check(
