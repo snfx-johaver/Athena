@@ -1,0 +1,296 @@
+'use strict';
+
+// Frost's state machine.
+//
+// Today the voice experience has no state model. VoiceController tracks
+// `isRecording`, `conversationActive`, `isSpeaking` and `_realtimeActive` as
+// four independent booleans, WakeWordDetector tracks `isRunning` and `isPaused`
+// as two more, and the UI reads whichever it can reach. Six booleans is 64
+// nominal combinations, most of them meaningless, and nothing anywhere says
+// which are legal. That is how you end up with the wake word firing while Frost
+// is talking, or a microphone left open after a turn ends.
+//
+// This replaces those with one explicit state and a table of legal transitions.
+// If a transition is not in the table it does not happen -- and it is reported,
+// not silently ignored, because a rejected transition is a bug somewhere and
+// swallowing it is how the current defects survived.
+//
+// Deliberately DOM-free and dependency-free so it runs under `node tests/`.
+// It is loaded both as a CommonJS module (tests) and as a browser global
+// (public/js/frost/), hence the export shim at the bottom. It knows nothing
+// about microphones, sockets or elements; it decides what is allowed, and the
+// controllers do the work.
+
+// ---------------------------------------------------------------------------
+// States
+// ---------------------------------------------------------------------------
+
+const STATES = {
+  // Wake word running, nothing else. The resting state of the whole system.
+  IDLE: 'idle',
+  // Wake word fired; committing to a turn. Distinct from LISTENING because the
+  // detector must be stopped and the recorder started, and that gap is exactly
+  // where a second microphone stream gets opened by mistake.
+  ARMING: 'arming',
+  // Capturing the user's speech.
+  LISTENING: 'listening',
+  // Capture finished, audio in flight to STT.
+  TRANSCRIBING: 'transcribing',
+  // Transcript in flight to the model.
+  THINKING: 'thinking',
+  // A tool or command is running on the user's behalf.
+  EXECUTING: 'executing',
+  // Frost is talking.
+  SPEAKING: 'speaking',
+  // The user cut Frost off. Its own state because it is not an error and not
+  // idle: playback must be torn down before the next turn can start.
+  INTERRUPTED: 'interrupted',
+  // Running with something missing -- no microphone permission, no wake-word
+  // model, no TTS. The user can still work; the UI must say so rather than
+  // pretending everything is fine.
+  DEGRADED: 'degraded',
+  // A turn failed. Recoverable: the way out is back to idle.
+  ERROR: 'error',
+};
+
+const ALL_STATES = Object.values(STATES);
+
+// ---------------------------------------------------------------------------
+// Transitions
+// ---------------------------------------------------------------------------
+//
+// Read this table as the specification of the voice loop. It is the only place
+// that knows the shape of a turn.
+
+const TRANSITIONS = {
+  [STATES.IDLE]: [STATES.ARMING, STATES.LISTENING, STATES.DEGRADED, STATES.ERROR],
+  // ARMING can go back to IDLE: a false wake-word trigger must be cheap to
+  // abandon. With detection this imperfect, that path is not an edge case.
+  [STATES.ARMING]: [STATES.LISTENING, STATES.IDLE, STATES.DEGRADED, STATES.ERROR],
+  [STATES.LISTENING]: [STATES.TRANSCRIBING, STATES.IDLE, STATES.DEGRADED, STATES.ERROR],
+  // TRANSCRIBING -> IDLE covers empty transcripts: silence, a cough, a false
+  // trigger that got as far as the recorder. There is nothing to answer, so the
+  // turn ends rather than sending an empty prompt to the model.
+  [STATES.TRANSCRIBING]: [STATES.THINKING, STATES.IDLE, STATES.ERROR],
+  [STATES.THINKING]: [STATES.SPEAKING, STATES.EXECUTING, STATES.IDLE, STATES.ERROR],
+  [STATES.EXECUTING]: [STATES.SPEAKING, STATES.IDLE, STATES.ERROR],
+  // SPEAKING -> LISTENING is the continuous-conversation path: Frost finishes
+  // and listens again without needing the wake word.
+  [STATES.SPEAKING]: [STATES.IDLE, STATES.LISTENING, STATES.INTERRUPTED, STATES.ERROR],
+  // An interruption is usually the user starting to talk, so LISTENING is the
+  // expected exit, not IDLE.
+  [STATES.INTERRUPTED]: [STATES.LISTENING, STATES.IDLE, STATES.ERROR],
+  // DEGRADED -> IDLE is recovery: permission finally granted, model finally
+  // downloaded. Degraded is a condition, not a dead end.
+  [STATES.DEGRADED]: [STATES.IDLE, STATES.LISTENING, STATES.ERROR],
+  [STATES.ERROR]: [STATES.IDLE, STATES.DEGRADED],
+};
+
+// States in which the microphone must be capturing for a turn. Used to assert
+// that capture is torn down on the way out -- the fix for the audit's finding
+// that pause() stops inference but leaves the stream open.
+const CAPTURING_STATES = new Set([STATES.LISTENING]);
+
+// States in which the wake-word detector must NOT be running. Leaving it live
+// while Frost speaks means Frost can wake itself up, which is the loop the
+// current code has no guard against.
+const WAKE_WORD_MUST_BE_OFF = new Set([
+  STATES.ARMING,
+  STATES.LISTENING,
+  STATES.TRANSCRIBING,
+  STATES.THINKING,
+  STATES.EXECUTING,
+  STATES.SPEAKING,
+  STATES.INTERRUPTED,
+]);
+
+// States a user may interrupt. Interrupting THINKING is as legitimate as
+// interrupting SPEAKING -- if the answer is slow, the user gets to give up.
+const INTERRUPTIBLE_STATES = new Set([
+  STATES.THINKING,
+  STATES.EXECUTING,
+  STATES.SPEAKING,
+]);
+
+function canTransition(from, to) {
+  const allowed = TRANSITIONS[from];
+  return Array.isArray(allowed) && allowed.includes(to);
+}
+
+// ---------------------------------------------------------------------------
+// The machine
+// ---------------------------------------------------------------------------
+
+class FrostState {
+  constructor(options) {
+    const opts = options || {};
+    this.state = STATES.IDLE;
+    this.previousState = null;
+    // Why we are in this state. Carried into the UI so a degraded or errored
+    // Frost can say what is wrong instead of showing a dead microphone icon.
+    this.reason = null;
+    this._listeners = new Set();
+    // Injectable so tests are not at the mercy of the wall clock.
+    this._now = typeof opts.now === 'function' ? opts.now : () => Date.now();
+    this.enteredAt = this._now();
+    // Bounded: this runs for the lifetime of a browser tab, and an unbounded
+    // array of every state change would be a slow leak.
+    this._history = [];
+    this._historyLimit = Number.isFinite(opts.historyLimit) ? opts.historyLimit : 50;
+    // Rejected transitions are counted rather than thrown. A throw here would
+    // take down the page over a race between a wake word and a click; a silent
+    // ignore is how these bugs hide. Counting makes them visible in diagnostics.
+    this.rejectedTransitions = 0;
+  }
+
+  is(state) { return this.state === state; }
+
+  isCapturing() { return CAPTURING_STATES.has(this.state); }
+
+  // True when the wake-word detector must be stopped. Callers ask the state
+  // machine rather than maintaining a parallel boolean, which is what let the
+  // detector stay live during playback.
+  shouldWakeWordBeStopped() { return WAKE_WORD_MUST_BE_OFF.has(this.state); }
+
+  canInterrupt() { return INTERRUPTIBLE_STATES.has(this.state); }
+
+  // True when a turn is in flight. The UI uses this for "busy" affordances so
+  // it does not have to enumerate states itself and drift out of sync.
+  isBusy() {
+    return this.state !== STATES.IDLE
+      && this.state !== STATES.DEGRADED
+      && this.state !== STATES.ERROR;
+  }
+
+  msInState() { return this._now() - this.enteredAt; }
+
+  transition(to, reason) {
+    if (!ALL_STATES.includes(to)) {
+      this.rejectedTransitions += 1;
+      return false;
+    }
+    // A no-op transition is not a failure and must not fire listeners; the UI
+    // would flicker and any "on enter" work would run twice. But it does
+    // refresh the reason, so a second failure can update the message shown.
+    if (to === this.state) {
+      if (reason) this.reason = reason;
+      return true;
+    }
+    if (!canTransition(this.state, to)) {
+      this.rejectedTransitions += 1;
+      return false;
+    }
+
+    const from = this.state;
+    this.previousState = from;
+    this.state = to;
+    this.reason = reason || null;
+    this.enteredAt = this._now();
+
+    this._history.push({ from, to, reason: this.reason, at: this.enteredAt });
+    if (this._history.length > this._historyLimit) this._history.shift();
+
+    this._emit({ from, to, reason: this.reason });
+    return true;
+  }
+
+  // The escape hatch, and the only way to move without consulting the table.
+  //
+  // Needed because ERROR and DEGRADED must be reachable from anywhere: if the
+  // microphone is revoked mid-turn there is no orderly path back, and refusing
+  // the transition would leave Frost stuck in LISTENING with no microphone --
+  // exactly the failure the state machine exists to prevent. Restricted to
+  // those two states so it cannot become a general-purpose bypass.
+  fail(reason, options) {
+    const target = options && options.degraded ? STATES.DEGRADED : STATES.ERROR;
+    if (this.state === target) {
+      this.reason = reason || this.reason;
+      return true;
+    }
+    const from = this.state;
+    this.previousState = from;
+    this.state = target;
+    this.reason = reason || null;
+    this.enteredAt = this._now();
+    this._history.push({ from, to: target, reason: this.reason, at: this.enteredAt, forced: true });
+    if (this._history.length > this._historyLimit) this._history.shift();
+    this._emit({ from, to: target, reason: this.reason, forced: true });
+    return true;
+  }
+
+  // Return to rest. Always legal -- every state has a path to IDLE, directly or
+  // via ERROR -- because "stop everything" must never be refused.
+  reset(reason) {
+    if (this.state === STATES.IDLE) return true;
+    if (canTransition(this.state, STATES.IDLE)) return this.transition(STATES.IDLE, reason);
+    const from = this.state;
+    this.previousState = from;
+    this.state = STATES.IDLE;
+    this.reason = reason || null;
+    this.enteredAt = this._now();
+    this._history.push({ from, to: STATES.IDLE, reason: this.reason, at: this.enteredAt, forced: true });
+    if (this._history.length > this._historyLimit) this._history.shift();
+    this._emit({ from, to: STATES.IDLE, reason: this.reason, forced: true });
+    return true;
+  }
+
+  onChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._listeners.add(listener);
+    return () => this._listeners.delete(listener);
+  }
+
+  _emit(change) {
+    for (const listener of Array.from(this._listeners)) {
+      try {
+        listener(change, this);
+      } catch (err) {
+        // One broken listener -- a UI component mid-teardown, say -- must not
+        // stop the others from running or abort the transition. The state has
+        // already changed by this point; throwing here would desynchronise the
+        // machine from the code that depends on it.
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[FrostState] listener failed', err);
+        }
+      }
+    }
+  }
+
+  history() { return this._history.slice(); }
+
+  // A snapshot for diagnostics. Contains no audio, no transcripts and no user
+  // content by design -- it is intended to be safe to log or display.
+  snapshot() {
+    return {
+      state: this.state,
+      previousState: this.previousState,
+      reason: this.reason,
+      msInState: this.msInState(),
+      busy: this.isBusy(),
+      capturing: this.isCapturing(),
+      rejectedTransitions: this.rejectedTransitions,
+    };
+  }
+}
+
+const api = {
+  STATES,
+  ALL_STATES,
+  TRANSITIONS,
+  CAPTURING_STATES,
+  WAKE_WORD_MUST_BE_OFF,
+  INTERRUPTIBLE_STATES,
+  canTransition,
+  FrostState,
+};
+
+// Dual export: Node for the tests, window for the browser. Written defensively
+// because public/js is loaded as classic scripts in some places and as modules
+// in others, and this file must not throw in either.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = api;
+}
+if (typeof window !== 'undefined') {
+  window.FrostState = FrostState;
+  window.FrostStateMachine = api;
+}

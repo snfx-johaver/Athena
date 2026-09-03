@@ -742,6 +742,7 @@ snfx-online/
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
+    frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
@@ -783,6 +784,7 @@ snfx-online/
       scene.js                Three.js 3D scene
       frost/
         config.js             AI config loader
+        FrostState.js         Voice state machine (idle/listening/thinking/speaking/...)
         Frost.js              Frost UI controller
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
@@ -850,6 +852,9 @@ snfx-online/
     model-warmer.js           Warm-ups stay harmless when the model server is down
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
     scene-loader-gating.js    Loader waits for the fox instead of a 400ms guess
+    frost-command-center-flag.js  Feature flag: default OFF, stored false wins
+    frost-state.js            Frost voice state machine transitions
+    frost-command-center-wiring.js  The flag stays wired; /api/version exists
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

@@ -44,6 +44,12 @@ const {
 } = require('./lib/aiChatOptions');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const {
+  FLAG_SETTING: FROST_CC_SETTING,
+  isCommandCenterEnabled,
+  publicFlagPayload,
+  normaliseFlagForStorage,
+} = require('./lib/frostCommandCenter');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -1296,6 +1302,10 @@ app.get('/api/settings/public', (req, res) => {
     spineModel: settings.spineModel != null ? settings.spineModel : '',
     glowingEyes: settings.glowingEyes !== false,
     modelTexture: settings.modelTexture || '',
+    // The Frost Command Center flag. Server-decided and read-only here: there
+    // is deliberately no query-parameter override, so this response is the
+    // single answer to "what is this visitor seeing?".
+    frostCommandCenter: publicFlagPayload(settings),
     defaults: defaults,
   });
 });
@@ -1599,7 +1609,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
-    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture'];
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING];
   const normalizedResult = normalizeSettingsStore(current);
   const updated = { ...normalizedResult.settings };
   // Keys the caller sent that this route refuses to persist. The allowlist is a
@@ -1652,6 +1662,20 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   // Sanitize modelTexture — must be a filename only
   if ('modelTexture' in req.body) {
     updated.modelTexture = req.body.modelTexture ? path.basename(String(req.body.modelTexture)).slice(0, 100) : '';
+  }
+  // The Frost Command Center flag. This is the owner's live kill switch for the
+  // whole 5.0 surface, so an uninterpretable value must not be stored: doing so
+  // would leave a toggle that appears to work and silently does nothing, with
+  // the feature stuck on whatever the default is. Delete the key instead, which
+  // falls back to the env var and then to OFF.
+  if (FROST_CC_SETTING in req.body) {
+    const flag = normaliseFlagForStorage(req.body[FROST_CC_SETTING]);
+    if (flag === undefined) {
+      delete updated[FROST_CC_SETTING];
+      ignoredKeys.push(FROST_CC_SETTING);
+    } else {
+      updated[FROST_CC_SETTING] = flag;
+    }
   }
   writeJSON('settings.json', updated);
   dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
@@ -3002,6 +3026,30 @@ app.use('/social', sessionGuard.requireAuthOrRedirect, verifyCsrfUnsafe, social.
 // ---- HEALTH CHECK (for Docker/orchestration probes) ----
 app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
+});
+
+// Deployment observability.
+//
+// Until 5.0 there was no way to ask a running instance what it was, so
+// confirming a deploy meant `docker exec` into the container to read
+// package.json. That is fine when you are already at a shell and useless when
+// you are checking from a phone, and it makes automated post-deploy
+// verification awkward.
+//
+// It also reports the Command Center flag, which is the thing most worth
+// knowing about this particular release: 5.0 ships with the feature OFF, and
+// "did it actually ship disabled?" should be answerable with one HTTP request
+// rather than inferred from the absence of a UI.
+//
+// Public and unauthenticated, like /api/health, so it carries only the version
+// and the flag -- no paths, no hostnames, no dependency versions. The version
+// of a public website is not a secret; its internal topology is.
+app.get('/api/version', (req, res) => {
+  const settings = readJSON('settings.json');
+  res.status(200).json({
+    version: pkg.version,
+    frostCommandCenterEnabled: isCommandCenterEnabled(settings),
+  });
 });
 
 // Unmatched API routes must 404 as JSON. Without this they fall through to the
