@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.3.0](https://github.com/snfx-johaver/snfx-online/compare/v5.2.2...v5.3.0) (2026-09-03)
+
+
+### Added
+
+* **voice:** measure how far away a speaker was, and report it without gating ([#72](https://github.com/snfx-johaver/snfx-online/issues/72)) ([4377f9e](https://github.com/snfx-johaver/snfx-online/commit/4377f9e69905f420dc4ebf14368d025c2acdc21f))
+
 ## [5.2.2](https://github.com/snfx-johaver/snfx-online/compare/v5.2.1...v5.2.2) (2026-09-03)
 
 ## [5.2.1](https://github.com/snfx-johaver/snfx-online/compare/v5.2.0...v5.2.1) (2026-09-03)
