@@ -1,7 +1,9 @@
 # snfx.nl 5.0.0 — final implementation report
 
 Deliverable 14. Written after the release shipped and was verified in
-production with the feature flag off.
+production with the feature flag off. **The flag was later enabled by the owner
+on 2026-09-03 at 12:59; sections 1 and 12 are dated measurements of the flag-off
+state, not descriptions of production now — see 13.9.**
 
 This report separates three things that are easy to blur together: what was
 **measured**, what was **reasoned** from reading code, and what is
@@ -28,9 +30,23 @@ honestly be made here. Those are listed rather than omitted.
 `release.yml` cuts a patch release on every push to `main`, and the settled
 convention (section 11) is that production tracks `main` — so *this document
 being edited advances the version it reports*. The number will be stale almost
-by construction. The invariant that actually holds is the row below it: **flag
-off, healthy, `main` and production on the same version.** Check that against
-`/api/version` rather than trusting the number here.
+by construction. Check `/api/version` rather than trusting the number here.
+
+> **Correction, recorded 2026-09-03 (see 13.9).** The paragraph above used to end
+> by naming the invariant that survives the stale version: *"flag off, healthy,
+> `main` and production on the same version."* **The flag row is no longer true.**
+> The owner enabled the command centre in `data/settings.json` at **12:59:12 on
+> 2026-09-03**; production has served `frostCommandCenterEnabled: true` for every
+> release from **5.1.1** onward. The table above remains an accurate measurement
+> *of 5.0.7*, when the key was genuinely absent. It is not a description of
+> production now.
+>
+> The paragraph is left in place rather than quietly rewritten, because the error
+> is the instructive part: it was written to warn a reader which row would go
+> stale, it picked the version correctly, and it then promoted the flag to an
+> invariant — and the flag is the row that moved. A staleness warning that names
+> what is stable is making a second claim, and that claim needs the same expiry
+> discipline as the first.
 
 5.0.0 was the release. 5.0.1 through 5.0.7 are same-night patches to deployment
 tooling, test coverage, one genuine defect (5.0.4 — section 12.1) and this
@@ -760,6 +776,12 @@ transcribing the room.
 ---
 
 ## 12. Production verification with the flag off
+
+> **Dated 5.0.2 (2026-09-03, morning).** Every row below is a real measurement of
+> a flag-**off** production. The owner enabled the flag at 12:59 the same day, so
+> this section documents a state production is no longer in. It is kept unedited
+> because it is the evidence that shipping-disabled worked; re-running it today
+> would measure a different system and answer a different question. See 13.9.
 
 The point of shipping disabled is that 5.0 must be invisible. Measured against
 the live site after deploy:
@@ -1551,6 +1573,111 @@ failed read now warns instead of falling back to the env var, because falling
 back would be the original defect wearing an error path. Four checks in
 `tests/deploy-rollback-scripts.js` hold it, and the script was syntax-checked by
 the real interpreter on the NAS rather than locally.
+
+### 13.8 5.4.19 --- the fixed gate, checked by using it
+
+Deployed from PR #93 (`bba5b80`, release `06ce9e6`). The new script was scp'd to
+`/tmp/deploy-new.sh` and run **from there** rather than from the deploy directory,
+for two reasons: bash reads a script incrementally, so a deploy that extracts a new
+copy of the script it is currently executing is reading a file that changes
+underneath it; and running the new copy is the only way this deploy exercises the
+gate it shipped. `DEPLOY_DIR` is hardcoded, so location does not change behaviour.
+
+The gate printed what it had been unable to say for six previous deploys:
+
+```
+ok   command centre is true (as the app itself reports it)
+ok     from env FROST_COMMAND_CENTER_ENABLED=<unset>, plus data/settings.json
+```
+
+Headline is the decision; the env var is demoted to an input, named as one. This
+line is the evidence for lesson 76, produced by the fix rather than asserted about
+it.
+
+**The verification claim for this release is an identity, not a difference.**
+5.4.19 changed no file under `public/`, so the predicted result was that all three
+runtime hashes match 5.4.18's exactly:
+
+```
+api                      5.4.19  frostCommandCenterEnabled: true
+Frost.js?v=29            d26e325010de   IDENTICAL
+VoiceController.js?v=22  5c2c9dac6930   IDENTICAL
+WakeWordDetector.js?v=10 efeeefc0e157   IDENTICAL
+negative control                        discriminates
+```
+
+Worth stating because a suite of `IDENTICAL` rows reads like a null result, and
+here it is the assertion: a tooling-only release that moved a shipped byte would
+be a defect, and this is the instrument that would have caught it. The negative
+control is what separates "all three agree" from "the comparison is broken" ---
+the distinction §14's catalogue exists for.
+
+Accepting a known regress: the terminal release's own deploy record necessarily
+lags the release, since the record is written after the deploy it describes. The
+runtime hashes above are the durable attribution key, not this document's ordering.
+
+### 13.9 The flag has been on since 12:59, and this report said otherwise
+
+Chasing the 13.7 gate defect to its end meant asking the question the gate had
+been answering wrongly: *what has the flag actually been, and since when?* The
+answer changes claims in sections 1 and 12.
+
+Live `data/settings.json` carries `"frostCommandCenterEnabled": true` at top
+level, mtime **2026-09-03 12:59:12**. The env var is unset and absent from
+`docker-compose.yml`, and `integrations` is empty — so settings is the only input
+that is set, which is why `isCommandCenterEnabled()` returns true.
+
+Dated across every deploy backup, with a per-row control (below):
+
+```
+07:20  snfx-5.0.7    key absent      flag off
+07:30  snfx-5.0.8    key absent      flag off
+        ---- settings.json mtime 12:59:12 ----
+13:39  files-511     "...":  true    flag ON
+...    every later backup            flag ON
+22:45  snfx-5.0 (5.4.19)             flag ON
+```
+
+**Production has run with the command centre enabled for every release from
+5.1.1 onward.** That is the flag working as designed — it exists to be turned on,
+and the owner turned it on. What is wrong is this document, which describes
+flag-off as the shipped state in its opening line, its summary table and a
+section heading, and a deploy gate that reinforced it six times in a row.
+
+The two defects compound in the direction that hides them. 13.7's gate read the
+env var, which is genuinely unset, and printed a confident *false*. This report
+said the same. Two independent-looking sources agreeing, both reading the same
+wrong input. The peer's browser measurements have shown `surfaceBuilt=true` and
+`meterCount=5` throughout — that was the contradicting evidence, sitting in plain
+sight in their reports, and neither of us reconciled it against my "flag off"
+because each of us was measuring the half we owned.
+
+Sections 1 and 12 are annotated rather than rewritten. They are correct
+measurements of a state that existed; deleting them would destroy the evidence
+that shipping-disabled actually worked, which was a gate of the release.
+
+**How the dating was almost fabricated.** The first scan extracted
+`data/settings.json` from each backup and printed `KEY-ABSENT` for every one of
+twelve rows — including a backup taken four minutes earlier, which necessarily
+contained the live file I had just read the key from. The contradiction is what
+saved it: the archives store `./data/settings.json`, my pathspec lacked the `./`,
+and `tar` matched no member and exited quietly. Twelve empty extractions, each
+labelled with a conclusion it could not support.
+
+That is the peer's lesson 68 — *never label a negative result with its
+conclusion* — reproduced by me within hours of them filing it, in a scan built to
+audit a defect of exactly this shape. The label `KEY-ABSENT` asserted a cause;
+the honest label was `no output, cause unknown`. Re-run with a must-succeed
+control per row (`siteName`, which is present in every settings file ever
+written) the same twelve rows came back `ok` and `true`, and the control column
+is what makes the four `key absent` rows at the bottom mean absence rather than
+failure.
+
+Had the contradiction not been available — had I scanned only the old backups,
+where `absent` was the true answer — the void run and the real one would have
+been indistinguishable, and I would have published a correct conclusion supported
+by nothing. The rescue was luck in its timing and structure in its form: a
+must-fire control turns that luck into a property of the instrument.
 
 ## 14. Honest summary
 
@@ -4388,3 +4515,65 @@ with `bash -n` **on the NAS**, transferred by `scp` with `md5sum` agreeing on bo
 ends and a `tr -cd '\r' | wc -c` of zero. A local opinion about bash syntax, on a
 Windows host that has already corrupted line endings twice this release, is not
 evidence about the machine that will run it.
+
+#### 77. Two wrong readings of the same input look like corroboration
+
+Following 76 to its end meant asking what the flag had *actually* been. It has
+been **on since 12:59 on 2026-09-03** — the owner enabled it in `settings.json`,
+and production has served `frostCommandCenterEnabled: true` for every release from
+5.1.1 onward. This report's opening line, its section-1 table and a section-12
+heading all said flag-off, and the deploy gate said flag-off six times.
+
+Those were not two witnesses. They were one mistake with two mouths: both read
+the environment variable, which is genuinely unset, and both rendered it as the
+decision. Agreement between a document and a tool means nothing when the document
+was written from the tool's output, or — as here — when both consult the same
+input for the same wrong reason.
+
+> Corroboration requires independent access to the fact. Two readings of the same
+> input are one reading, however different the two instruments look.
+
+The contradicting evidence existed the whole time and was in the peer's reports:
+their browser measured `surfaceBuilt=true` and `meterCount=5` on production, which
+is only possible with the flag on. Neither of us reconciled it, because the flag
+state was *my* half of the system and the rendered surface was *theirs*, and
+neither reading was surprising inside its own half. A cross-check that only ever
+runs within one side of a division of labour cannot see a contradiction that
+spans it.
+
+The section-1 correction has its own smaller lesson. The paragraph that broke was
+the one written specifically to warn future readers about staleness: it said the
+version number would go stale, correctly, and then named *"flag off, healthy,
+`main` and production on the same version"* as the invariant that survives. It
+picked the volatile row right and then promoted a second row to permanent. **A
+staleness warning that names what is stable is making a second, unguarded claim** —
+and it will be trusted more than the thing it was written to qualify.
+
+#### 78. `KEY-ABSENT` is a conclusion, not an observation
+
+Dating the flag transition, I extracted `data/settings.json` from each deploy
+backup and printed `KEY-ABSENT` wherever the grep came back empty. All twelve rows
+said `KEY-ABSENT`, including a backup taken four minutes earlier that necessarily
+contained the file I had just read `true` from.
+
+The archives store `./data/settings.json`. My pathspec said `data/settings.json`.
+`tar` matched no member, wrote nothing, and exited 0. Every row was void, and the
+word I had chosen for "no output" asserted a cause the run had not established.
+
+This is the peer's lesson 68 landing on me within hours of them filing it, inside
+a scan written to audit a defect of the same family. The fix is mechanical and I
+have applied it: **a per-row must-succeed control**. Each row now also extracts
+`siteName`, present in every settings file ever written, and reports `ok` or
+`VOID` in its own column. Re-run, the twelve rows came back `ok` / `true`, and the
+older rows came back `ok` / `key absent` — and only the control column makes that
+second reading mean *absence* rather than *failure*.
+
+The part worth keeping is what rescued it. It was not care; it was that the void
+answer happened to contradict something I already knew. Scanning only the old
+backups — where `absent` is the true answer — a void run and a real one would have
+agreed, and I would have published a correct conclusion resting on nothing.
+
+> A wrong instrument is caught by contradiction, which is luck. A control converts
+> that luck into a property of the instrument. Subject-presence must be reported
+> separately from outcome, in every row, including the rows you expect to be
+> negative — *especially* those, because that is where void and true agree.
