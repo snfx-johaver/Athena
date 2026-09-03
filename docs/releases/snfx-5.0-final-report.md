@@ -2154,6 +2154,132 @@ of a definition --- three sightings this release of *one token, two meanings* --
 and the reason it was caught is that the next command printed the result back
 rather than assuming it.
 
+**97. A non-vacuity control guards against a false ZERO. Letting it veto a
+positive inverts its purpose.** I ran a probe to prove my RFC1918 regex could
+match anything at all, then treated its result as a precondition on a search
+that had already returned hits. A zero needs the control because a zero is what
+a broken instrument and a clean system both produce; a positive is
+self-evidently non-vacuous, because the instrument just demonstrated it works by
+firing. The discipline is not "always run the control" --- it is *ask which
+failure mode this control is for*, and only apply it to that one.
+
+**98. Never filter the output of the run you are using as evidence.** Piping a
+deploy through `Select-String` to keep the log short moves the exit status to
+the filter: `$LASTEXITCODE` becomes grep's, not the command's. A failed deploy
+that printed nothing matching the pattern reads as a clean, quiet success. The
+compounding is the dangerous part --- every subsequent measurement would have
+been taken against a build that never left the machine, so the failure does not
+surface once, it re-reads as a series of confusing results with no common cause.
+Run it unfiltered, capture the status, *then* filter a copy for display.
+
+**99. "The test never ran" is the most common failure of a green suite, and it
+wears the costume of a result.** Four distinct instances appeared in a single
+branch, all green, all invisible to reading and all found only by mutation.
+They are worth separating because the remedies differ:
+
+- *The mutant could not reach the code.* I wrote `level` where the source uses
+  `lvl`, so the edit was a no-op and the survivor was not a survivor. **An
+  invalid mutant is indistinguishable from a real one until you check the
+  identifier exists.**
+- *The control's inputs could not reach the branch.* My false-positive check fed
+  `10.2.3` and `v5.4.24` to a pattern that requires four octets --- they were
+  rejected on structure before the anchoring logic it was written to exercise
+  ever ran. It would have kept passing with every anchor deleted.
+- *The pattern could not match the code.* An honesty check searched for
+  `return 'executing'` in a function that returns `STATES.EXECUTING`. It could
+  never have matched, so it passed for a reason unrelated to its name and would
+  have kept passing after the very thing it watched for arrived.
+- *The assertion could not distinguish pass from fail.* Asserting that `sweep`
+  is *present* cannot see it set to `0`; asserting no key matches `192.168`
+  cannot see a key that was blanked to `""`. Both mutations satisfy the
+  assertion as written.
+
+The peer added the sharpest framing: **a green negative assertion reads as
+reassurance in a way a green positive does not.** "No leak found" feels like
+news. It is only news if the check could have found one.
+
+**100. A wrong note is worse than a wrong test, because it tells the next person
+not to look.** My design note for the payload guard stated that a bare
+four-octet version string like `10.0.1.2` would survive. It does not --- it is
+blanked. The behaviour is the right trade, so the code was fine and the prose
+was the defect, and prose has no suite. The peer found it by running the module
+against inputs I had not written. Anything asserted in a comment about
+behaviour should either be pinned by a check or written as an intention rather
+than a fact.
+
+**101. A rationale in a comment is not a tested property.** I wrote out why a
+scrubbed key must be *dropped* rather than blanked --- blanking two host-shaped
+keys collides them --- and then asserted only that no surviving key matches
+`192.168`. A blanked key satisfies that too, so the mutant lived. The reasoning
+was correct, recorded, and unenforced. When a comment explains why an
+implementation choice matters, that "why" is the assertion; write it down as
+one.
+
+**102. A source grep measures what is hardcoded, so it scores hardcoded systems
+as present and data-driven ones as missing.** This is the peer's lesson and it
+is the most useful thing either of us learned this week, because it inverts the
+usual reading. Their audit reported six of ten agents as NOT IMPLEMENTED; the
+agents are rows in `frost_agents`, ingested over a producer-agnostic endpoint
+that deliberately does not name them. A worse design --- a hardcoded array ---
+would have scored full marks. The instrument was blind to exactly the
+best-engineered part of the system, and it failed by returning a confident zero
+rather than an error. Board and agent coverage is now verified by querying
+Postgres or calling `GET /api/frost/boards`, never by reading source.
+
+**103. When a lookup has a fallback, checking the primary source alone always
+over-reports missing.** The Frost tab list is a union of `frost_agents` and
+`FROST_STATIC_TABS`. Three boards had `agent_key` values absent from the first,
+which is true, and the conclusion drawn --- that they render under no tab ---
+was false, because the second supplies them. Absence from one source of a union
+is not absence. The same shape sits behind `readInfraLinks()`, where fixing the
+primary store leaves the fallback armed and the leak returns silently through a
+path nobody re-audits, because it was fixed once.
+**104. Widening a mechanism's blast radius makes defects reachable that were
+unreachable at the narrow scope.** The payload guard walked its input
+recursively, and `typeof new Date() === 'object'` with zero own keys --- so it
+rebuilt every Date as `{}` and every Buffer as a map of numeric indices. That
+could not happen while the guard ran on one hand-built payload of literals.
+Applied to all 56 API routes it would have silently destroyed every timestamp in
+every anonymous response. **Nothing about the guard changed; only its reach
+did.** So when a mechanism is generalised, re-test it against the population it
+will now see rather than the one it was written against --- the old suite stays
+green precisely because it only ever exercised the old population. The fix is
+also the more precise rule: delegate to `toJSON()` and scrub what will actually
+be sent, which is the same principle the guard already rested on.
+
+**105. Filtering the population you scan destroys your ability to see where one
+member ends and the next begins.** To find unguarded streaming routes I matched
+`app.<method>('/api...` and attributed each `res.write` to the nearest preceding
+match. It reported `GET /api/version (res.sendFile)` --- a route whose body is
+three lines of `res.json`. The real owner was the SPA fallback further down, but
+that registration is not an `/api` route, so the filtered scan could not see it
+and ownership never reset. Then it happened *again* one level in: the fallback
+is a path-less `app.use((req, res, next) => ...)`, and my second pattern required
+a quoted path, so ownership stopped at the `/api` 404 handler instead. **The
+filter belongs on the result, not on the scan.** This is a sibling of 102 and 103
+and distinct from both: those are about mistaking absence for non-existence, this
+is about losing the boundaries between the things you did find.
+
+**106. Knowing a rule is not having the habit; only a mechanical step is.** I
+wrote lesson 96 --- *a search-and-replace has as many producers as the string has
+occurrences* --- and then, hours later, replaced `node tests/frost-empty-tabs.js`
+in `package.json`, where it appears in both the aggregate chain and its own
+standalone entry, corrupting the second. The follow-up replace then found no
+anchor, so the new script was never added and the corruption was the only effect.
+Remembering the lesson demonstrably did not prevent the lesson. What prevents it
+is counting the occurrences and refusing to proceed unless the count is what you
+assumed --- which is what the repaired edit does, and which is the same shape as
+every must-fail control in this repo: assert the precondition rather than trust
+it.
+
+**107. A tool that formats output can corrupt the artefact you are measuring.**
+The peer's, and worth carrying. They read `server.js` through PowerShell's
+`Out-File`, which hard-wraps at console width, and measured 6,933 lines in a
+3,497-line file. Every line number they were about to report was fiction ---
+**and a wrong coordinate survives review in a way a wrong assertion does not,
+because nobody re-derives it.** They caught it with a shape check on the
+surrounding lines before publishing. Verify the shape of an artefact before
+making any claim keyed to position in it.
 ## 14. Honest summary
 
 
