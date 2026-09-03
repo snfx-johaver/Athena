@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.1.3](https://github.com/snfx-johaver/snfx-online/compare/v5.1.2...v5.1.3) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** escape search results, and test the property not the sites ([98ed32c](https://github.com/snfx-johaver/snfx-online/commit/98ed32cff50ae10a0dd6f2982a3e75051343b040))
+
 ## [5.1.2](https://github.com/snfx-johaver/snfx-online/compare/v5.1.1...v5.1.2) (2026-09-03)
 
 
