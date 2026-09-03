@@ -84,9 +84,18 @@ check('the comment stripper is not a no-op', () => {
 
 check('a well-formed record passes through, rounded', () => {
   assert.deepStrictEqual(
-    sanitiseAcoustics({ peak: 200, meanLevel: 40.12345, tilt: 0.5 }),
-    { peak: 200, meanLevel: 40.123, tilt: 0.5 }
+    sanitiseAcoustics({ peak: 200, meanLevel: 40.12345, tilt: 0.5, loudFrames: 12, polls: 40 }),
+    { peak: 200, meanLevel: 40.123, tilt: 0.5, loudFrames: 12, polls: 40 }
   );
+});
+
+check('an older client that sends no counts still produces a record', () => {
+  // The browser bundle and the server deploy independently, so a turn from a
+  // cached older client must not be discarded for lacking fields it never had.
+  const out = sanitiseAcoustics({ peak: 200, meanLevel: 40, tilt: 0.5 });
+  assert.strictEqual(out.peak, 200, 'a record without counts was rejected outright');
+  assert.strictEqual(out.loudFrames, null);
+  assert.strictEqual(out.polls, null);
 });
 
 check('a string never reaches the log', () => {
@@ -145,6 +154,69 @@ check('a record with only one usable field still survives', () => {
   const out = sanitiseAcoustics({ peak: 120, meanLevel: undefined, tilt: null });
   assert.strictEqual(out.peak, 120);
   assert.strictEqual(out.meanLevel, null);
+});
+
+// ---------------------------------------------------------------------------
+// 2b. A measured zero is not an absence
+//
+// This is the production defect, not a hypothetical. Seven real turns were
+// captured; six were Whisper silence fabrications ("Thank you.", "Thank you
+// for watching.") and every one logged `client: null`. The client discarded
+// its entire record when no frame crossed the loudness threshold -- destroying
+// `peak`, which is measured OUTSIDE that threshold precisely so it survives
+// silence. The one field that could have said whether those six were digital
+// silence, a quiet room, or a television was the field thrown away.
+// ---------------------------------------------------------------------------
+
+check('a silent turn keeps the room floor it measured', () => {
+  // The shape the six fabrications would now produce: the analyser polled all
+  // the way through, nothing crossed threshold, so the averages are absent but
+  // the peak is a real reading of the room.
+  const out = sanitiseAcoustics({ peak: 8, meanLevel: null, tilt: null, loudFrames: 0, polls: 200 });
+  assert.notStrictEqual(out, null,
+    'a silent turn produced no record at all; that is the defect this test exists for');
+  assert.strictEqual(out.peak, 8, 'the measured room floor was discarded');
+  assert.strictEqual(out.loudFrames, 0, 'a measured zero must reach the corpus as 0');
+  assert.strictEqual(out.polls, 200);
+});
+
+check('digital silence is a reading, not a failure', () => {
+  // peak 0 is the strongest possible statement about the room. `coerce` must
+  // not treat it as falsy and drop it, and the all-null rule must not fire.
+  const out = sanitiseAcoustics({ peak: 0, meanLevel: null, tilt: null, loudFrames: 0, polls: 200 });
+  assert.notStrictEqual(out, null, 'a measured digital silence was reported as no measurement');
+  assert.strictEqual(out.peak, 0);
+});
+
+check('zero and unmeasured are different values in the corpus', () => {
+  // The whole point. If these collapse to the same thing, a reader cannot tell
+  // "the analyser watched and the room was quiet" from "the analyser never ran".
+  const measured = sanitiseAcoustics({ peak: 8, meanLevel: null, tilt: null, loudFrames: 0, polls: 200 });
+  const absent = sanitiseAcoustics({ peak: 8, meanLevel: null, tilt: null });
+  assert.strictEqual(measured.loudFrames, 0);
+  assert.strictEqual(absent.loudFrames, null);
+  assert.notStrictEqual(measured.loudFrames, absent.loudFrames,
+    'a measured zero and an unmeasured field are indistinguishable in the log');
+});
+
+check('a fractional or impossible count is rejected, not rounded', () => {
+  // Counts must be whole. Rounding 3.7 frames to 4 puts a broken instrument's
+  // output into the corpus wearing a plausible number, which is the failure
+  // mode this module was written to prevent.
+  const base = { peak: 100, meanLevel: 50, tilt: 0.5 };
+  assert.strictEqual(sanitiseAcoustics({ ...base, loudFrames: 3.7 }).loudFrames, null);
+  assert.strictEqual(sanitiseAcoustics({ ...base, loudFrames: -1 }).loudFrames, null);
+  assert.strictEqual(sanitiseAcoustics({ ...base, polls: 1e9 }).polls, null,
+    'an impossible poll count was accepted');
+  assert.strictEqual(sanitiseAcoustics({ ...base, polls: '200' }).polls, null,
+    'a string count survived; that is a log-injection vector');
+  assert.strictEqual(sanitiseAcoustics({ ...base, polls: NaN }).polls, null);
+});
+
+check('a broken count does not discard the levels beside it', () => {
+  const out = sanitiseAcoustics({ peak: 100, meanLevel: 50, tilt: 0.5, loudFrames: 'lots' });
+  assert.strictEqual(out.peak, 100, 'a valid peak was thrown away with a bad count');
+  assert.strictEqual(out.loudFrames, null);
 });
 
 // ---------------------------------------------------------------------------

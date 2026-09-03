@@ -969,6 +969,7 @@ snfx-online/
     voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate
     mic-constraints.js        Every recording path opens the mic the same way; AGC is off
     turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it
+    turn-acoustics.mutations.js  Mutation harness for the above; 12 defects, all caught
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     state-tiers-agree.js     CSS, STATES and stateFromFlags must reconcile; unreachable states are named
     state-tiers-agree.mutations.js  Mutation harness for the above; 13 defects, all caught
