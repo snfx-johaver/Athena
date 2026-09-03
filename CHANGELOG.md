@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.11](https://github.com/snfx-johaver/snfx-online/compare/v5.4.10...v5.4.11) (2026-09-03)
+
+
+### Fixed
+
+* a backend timeout is not a broken microphone, and not the user's doing ([#85](https://github.com/snfx-johaver/snfx-online/issues/85)) ([78a10e2](https://github.com/snfx-johaver/snfx-online/commit/78a10e2c2b36761ad1111e054fca59854af0e4bb))
+
 ## [5.4.10](https://github.com/snfx-johaver/snfx-online/compare/v5.4.9...v5.4.10) (2026-09-03)
 
 
