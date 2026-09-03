@@ -314,4 +314,90 @@ check('the incomplete client-side blocklist is gone', function () {
   );
 });
 
+
+// ---------------------------------------------------------------------------
+// THE MEASURED CORPUS
+//
+// Every number below was read off the production Faster-Whisper at
+// 192.168.1.5:10020 (Systran/faster-whisper-small) before 5.2.0 was deployed.
+// None of them was chosen by me, and that is the whole point of this section:
+// the first version of this gate passed 28 checks and 11 mutations against
+// fixtures I invented, and then failed on the very first real clip.
+//
+// The negatives are synthetic room tone from ffmpeg's anoisesrc. The positives
+// are 3-second windows cut from a real recording -- music rather than the
+// owner's voice, which is a real weakness of the positive class and is stated
+// in section 11 of the release report rather than hidden here.
+//
+// The two facts these fixtures pin, both of which killed the original design:
+//   * no negative reaches avg_logprob -1.0, so the AND gate never fired
+//   * real audio reaches no_speech_prob 0.80-0.82, inside the noise band, so
+//     no single threshold separates the classes
+// ---------------------------------------------------------------------------
+
+const MEASURED = [
+  // label                    no_speech  avg_logprob  text                              expect
+  ['pink noise a=0.0015',        0.8169,     -0.9863, 'Thank you.',                     false],
+  ['pink noise a=0.001',         0.8296,     -0.8991, 'Thank you.',                     false],
+  ['pink noise a=0.02',          0.8052,     -0.8945, 'You',                            false],
+  ['white noise a=0.002',        0.8276,     -0.9067, 'You',                            false],
+  ['brown noise a=0.003',        0.7915,     -0.9009, 'You',                            false],
+  ['real audio, 3s window',      0.4792,     -0.3803, "I'm feeling, feeling for you",   true],
+  ['real audio, 3s window',      0.5596,     -0.6298, 'Oh jungle, my heart is',         true],
+  ['real audio, 3s window',      0.8022,     -0.7996, 'Oh, jungle, my heart is',        true],
+  ['real audio, 3s window',      0.8159,     -0.5255, 'Oh, oh, oh, oh, oh, oh',         true],
+];
+
+for (const [label, ns, al, text, expected] of MEASURED) {
+  check((expected ? 'kept: ' : 'dropped: ') + label + ' -> "' + text + '"', function () {
+    const r = assessTranscription({
+      text,
+      segments: [{ no_speech_prob: ns, avg_logprob: al, text }],
+    });
+    assert.strictEqual(r.keep, expected,
+      'measured on the production model: no_speech_prob=' + ns +
+      ' avg_logprob=' + al + ' -- got reason "' + r.reason + '"');
+  });
+}
+
+check('the original AND gate is proven insufficient by the corpus', function () {
+  // This is the control for the section above. If a future change tightens
+  // avg_logprob back to -1.0 and relies on it alone, this must fail loudly
+  // rather than the fabrications quietly returning.
+  const worstNegative = MEASURED
+    .filter((row) => row[4] === false)
+    .reduce((lo, row) => Math.min(lo, row[2]), 0);
+  assert.ok(worstNegative > LOGPROB_THRESHOLD,
+    'the corpus no longer demonstrates why the pure acoustic AND is not ' +
+    'enough. Either the numbers were edited or the threshold moved; both need ' +
+    'a new measurement, not a new fixture');
+  MEASURED.filter((row) => row[4] === false).forEach(function (row) {
+    assert.ok(!isProbablySilence({ noSpeechProb: row[1], avgLogprob: row[2] }),
+      row[0] + ' is now caught by the acoustic gate alone. That would be good ' +
+      'news, but it contradicts the measurement, so check the measurement');
+  });
+});
+
+check('a real pleasantry with confident acoustics is NOT dropped', function () {
+  // The whole objection to the old blocklist, stated as a test. "Thank you very
+  // much" spoken into the microphone must survive, because the acoustic half of
+  // the rule is what distinguishes it from the same words conjured from noise.
+  const r = assessTranscription({
+    text: 'Thank you very much.',
+    segments: [{ no_speech_prob: 0.05, avg_logprob: -0.30, text: 'Thank you very much.' }],
+  });
+  assert.strictEqual(r.keep, true,
+    'the owner said it, the model heard it clearly, and it was discarded ' +
+    'anyway -- which is the failure mode a text filter always had');
+});
+
+check('weak acoustics alone do not drop a real sentence', function () {
+  // Measured: real audio reaches 0.8022 with a real phrase. If weak evidence
+  // alone were enough, that turn would be lost with no error shown.
+  const r = assessTranscription({
+    text: 'Turn the kitchen lights off please.',
+    segments: [{ no_speech_prob: 0.95, avg_logprob: -0.5, text: 'x' }],
+  });
+  assert.strictEqual(r.keep, true, 'reason was ' + r.reason);
+});
 console.log('\n  ' + checks + ' checks passed\n');

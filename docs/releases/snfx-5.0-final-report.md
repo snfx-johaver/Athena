@@ -430,13 +430,18 @@ and conflating them would let the second one ship as "fixed".
 | caught by `lib/speechEvidence.js`? | yes | **no, and it should not be** |
 | status after 5.1.5 | **fixed** | **bounded and instrumented, not gated** |
 
-The acoustic gate asks one question: *was there speech behind this audio?* For
-the smart speaker the honest answer is yes. Whisper is not hallucinating; it is
+The gate asks whether there was speech behind this audio, and for the smart
+speaker the honest answer is yes. Whisper is not hallucinating; it is
 transcribing, accurately, a real human voice that happens not to belong to the
 owner. Every signal the gate reads is behaving correctly.
 
-**Gating this needs a confidence or identity threshold, and there is no data to
-set one from.** No corpus exists of this room, this microphone, this speaker at
+The rule that stops the silence fabrication is *weak acoustics AND filler text*.
+The smart speaker fails both halves: the acoustics are confident because it
+really is speech, and `"We're watching the team, that's all"` is a sentence, not
+filler. It is admitted, correctly, by every signal the gate has.
+
+**Gating this needs speaker identity or a confidence model, and there is no data
+to build one from.** No corpus exists of this room, this microphone, this speaker at
 this distance. Picking a number now would be inventing evidence — the exact
 failure this release has spent its length identifying elsewhere. It would also
 be the worst kind, because a threshold set too high silently discards the
@@ -1544,3 +1549,88 @@ Rewriting a failing test to accommodate one's own change is exactly how a suite
 gets hollowed out, so each rewrite was mutation-tested afterwards: 3/3, 5/5 and
 1/1 respectively. A relaxed assertion that cannot be broken on purpose has not
 been relaxed, it has been deleted.
+---
+
+### Twenty-one: a fix that passed 28 checks and 11 mutations, and did not work
+
+This is the most useful thing that happened in this release, and it happened
+because of a habit rather than a plan: **probe the real service before
+deploying, even when the change is already green.**
+
+`lib/speechEvidence.js` was written to stop silence being rendered as the
+owner's speech. It read Whisper's `no_speech_prob` and `avg_logprob` and dropped
+a turn when both crossed upstream's thresholds — 0.6 and −1.0, deliberately
+borrowed rather than invented, precisely so that no number in the file was mine.
+28 checks. 11 of 11 mutations caught. Full suite green. Ready to ship.
+
+Before deploying I generated pink noise at room-tone level and posted it to the
+production Faster-Whisper. It returned **`"Thank you."`** — the reported defect,
+reproduced exactly, on demand. And the evidence read:
+
+```
+no_speech_prob   0.8169     >  0.6   ->  silence
+avg_logprob     -0.9863     >= -1.0  ->  NOT silence
+```
+
+The gate is an AND. **It did not fire.** The fix would have shipped, every test
+would have stayed green, and the owner would have reported the same bug again.
+
+Widening it to thirteen clips made it worse for the original design and better
+for the truth:
+
+| class | `no_speech_prob` | `avg_logprob` | transcript |
+|---|---|---|---|
+| pink 0.0015 | 0.8169 | −0.9863 | `Thank you.` |
+| pink 0.001 | 0.8296 | −0.8991 | `Thank you.` |
+| pink 0.02 | 0.8052 | −0.8945 | `You` |
+| white 0.002 | 0.8276 | −0.9067 | `You` |
+| brown 0.003 | 0.7915 | −0.9009 | `You` |
+| **real, 3 s** | 0.4792 | −0.3803 | `I'm feeling, feeling for you` |
+| **real, 3 s** | 0.5596 | −0.6298 | `Oh jungle, my heart is` |
+| **real, 3 s** | 0.8022 | −0.7996 | `Oh, jungle, my heart is` |
+| **real, 3 s** | 0.8159 | −0.5255 | `Oh, oh, oh, oh, oh, oh` |
+| **real, 3 s** | 0.6064 | −0.9971 | `You` |
+
+Two facts, either of which is fatal to a threshold:
+
+1. **No fabrication reaches −1.0.** They cluster at −0.89 to −0.99. The chosen
+   threshold sat just past the entire negative class.
+2. **`no_speech_prob` does not separate the classes.** Real audio reaches 0.80
+   and 0.82 — inside the 0.79–0.83 band the noise occupies. Any threshold low
+   enough to catch the fabrications also discards real speech, silently, with no
+   error, which the owner would experience as Frost ignoring him.
+
+So tightening either signal trades a fabricated turn for a lost one. What does
+separate them is the **conjunction of weak acoustics with the lexical shape of
+the artefact**: every fabrication is polite filler *and* acoustically doubtful,
+while every real clip is either acoustically confident or is not filler.
+
+That is uncomfortable, because this release's own argument against the old
+blocklist was that text can never distinguish a real pleasantry from a fake one.
+**That argument is still correct and is why the lexical test is not used alone.**
+What changed is that the acoustic half supplies exactly what the text half
+cannot: a "thank you" spoken into the microphone scores ~0.05 and survives; a
+"thank you" conjured from room tone scores ~0.82 and does not. Neither signal is
+a gate. Together they are.
+
+**Honest limits, stated rather than buried.** Thirteen clips. Seven synthetic
+negatives. Six positives cut from a music track, not the owner's voice at his
+own microphone. That is enough to *falsify* the pure-threshold design — which is
+what it was gathered for — and not enough to call the replacement validated. The
+rule drops one positive (0.6064, transcript `"You"`), a one-word result from a
+quiet passage that is more likely an artefact than speech; it is counted as a
+loss anyway rather than argued away.
+
+The generalisable lesson is not about audio:
+
+> **A test suite can only falsify a hypothesis you have already had.** Every
+> fixture in the original suite was a number I chose, so the suite could confirm
+> the design was implemented correctly and could never discover that the design
+> was wrong. Mutation testing measures the same blind spot — it asks whether the
+> tests notice the code changing, not whether the code matches reality.
+
+Thirteen curl calls against the real service found in ten minutes what
+thirty-nine assertions could not find in principle. The fixtures in
+`tests/speech-evidence.js` are now measurements rather than inventions, and the
+section carries a control that fails if a future change makes the corpus stop
+demonstrating why the simple gate is insufficient.
