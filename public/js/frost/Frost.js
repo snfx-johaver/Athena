@@ -656,6 +656,16 @@ async function setupVoice() {
     if (name) {
       modes.setVoiceState(name);
       recordLatency(name);
+      // The orb is a third consumer of the SAME derived name, so the avatar
+      // cannot disagree with the mode classes or the surface readout -- they
+      // are one broadcast, not three parallel derivations that could drift.
+      //
+      // Guarded because the orb only exists on the classic layout; a missing
+      // avatar must not break mode switching or latency recording, which is
+      // the scoping lesson recorded immediately above.
+      if (typeof window !== 'undefined' && window._frostSetVisualState) {
+        window._frostSetVisualState(name);
+      }
     }
     if (surfaceEls) {
       if (name) {

@@ -5372,6 +5372,44 @@ body.blog-reader-open .blog-card {
 }
 .fcc-card-time { font-size: 0.68rem; color: var(--muted); }
 
+/* ---- STALENESS ----
+   Age was already printed on every card; what was missing was any CONSEQUENCE
+   attached to it. "8d ago" and "2h ago" rendered in the same muted grey, so a
+   board whose producer has died looked exactly like one whose producer simply
+   had nothing to report. Detecting staleness is not the same as accounting for
+   it.
+
+   Colour is deliberately the SECOND signal, not the only one: `is-stale` also
+   gets a dotted underline, so the distinction survives greyscale, projection
+   and the ~8% of male readers with a colour deficiency. A status that can only
+   be read in colour is not a status for everyone.
+
+   Nothing is hidden at any age. A board that disappears is a WORSE signal than
+   a stale one, because absence reads as "nothing to report" -- which is the
+   exact ambiguity this is here to remove. */
+.fcc-card-time.is-aging { color: var(--warn, #ffb020); }
+.fcc-card-time.is-stale {
+  color: var(--danger, #ff5c5c);
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 2px;
+}
+
+/* The tile rolls up its agent's NEWEST board, so "this producer has stopped"
+   is legible from Overview without opening the tab. Kept to a hairline border
+   and a small caption: the council grid is a navigation surface, and a wall of
+   red would drown the per-board status dot that already lives there. */
+.fcc-agent-tile.is-aging { border-color: color-mix(in srgb, var(--warn, #ffb020) 45%, transparent); }
+.fcc-agent-tile.is-stale { border-color: color-mix(in srgb, var(--danger, #ff5c5c) 55%, transparent); }
+.fcc-agent-stale {
+  display: block;
+  font-size: 0.62rem;
+  line-height: 1.2;
+  margin-top: 2px;
+  opacity: 0.85;
+}
+.fcc-agent-tile.is-aging .fcc-agent-stale { color: var(--warn, #ffb020); }
+.fcc-agent-tile.is-stale .fcc-agent-stale { color: var(--danger, #ff5c5c); }
+
 /* ---- SYNOPSIS ----
    The at-a-glance block on a card: a status dot, one headline fact, and up to
    three bullet titles. Deliberately tighter than body copy — it is a signal,

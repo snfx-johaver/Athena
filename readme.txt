@@ -826,6 +826,7 @@ snfx-online/
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
+    publicPayloadGuard.js     Strips private-network addresses from public responses
     featureDefaults.js        Public feature defaults: one source for read & write
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
@@ -992,6 +993,13 @@ snfx-online/
     wake-word-visibility.js  A dead wake word must not render identically to a healthy
                              one; the fix for a lying meter left it silent instead
     wake-word-visibility.mutations.js  Mutation harness for the above; 21 defects, all caught
+    frost-empty-tabs.js       A registered tab with zero boards is a dead end;
+                             suppressed by data, so it returns on first push
+    frost-orb-state.js        The orb shows Frost's state, not the microphone level;
+                             level and state are different signals
+    frost-staleness-and-boundaries.js  A board whose producer died must not look
+                             identical to one with nothing to report; plus the
+                             two boundaries the site owns, with must-fail controls
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
