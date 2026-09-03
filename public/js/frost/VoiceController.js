@@ -14,15 +14,44 @@ const REALTIME_CONSUMER_ID = 'realtime';
  * problem -- that would send the user to a settings page that is already
  * correct.
  *
- * Module-level and shared so that every caller classifies identically. There
- * are two kinds of caller and they are easy to let drift: one has just been
- * refused by the device, the other is acting on a permissions.query result and
- * may never call getUserMedia at all.
+ * USE THIS ONLY WHERE THE ERROR IS KNOWN TO COME FROM A DEVICE ACQUISITION.
+ * It is total: every unrecognised error becomes 'unavailable'. That default is
+ * right for a caller that has just been refused by getUserMedia and wrong for
+ * anyone else, because it turns "I don't know what this is" into a confident
+ * claim about hardware. For mixed-origin call sites use
+ * micPermissionFromDeviceError, which declines to answer instead.
+ *
+ * A peer caught me one step from consolidating armWakeWord's catch into this
+ * function on the grounds that the duplication looked like drift. It is not
+ * drift; see the comment at that catch.
  */
 export function micPermissionFromError(err) {
-  return err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
-    ? 'denied'
-    : 'unavailable';
+  return micPermissionFromDeviceError(err) || 'unavailable';
+}
+
+/**
+ * The same classification, for callers that cannot vouch for the error's origin.
+ *
+ * Returns null -- meaning "this is not a microphone error, record nothing" --
+ * rather than guessing 'unavailable'. Recognised device errors are the
+ * getUserMedia family; anything else (a failed model download, a parse error,
+ * a bug) is someone else's problem and must not reach the permission readout.
+ *
+ * Deliberately defined as the single source of truth, with
+ * micPermissionFromError layered on top, so the two callers can never disagree
+ * about what a NotAllowedError means while still disagreeing -- as they must --
+ * about what an unknown error means.
+ */
+export function micPermissionFromDeviceError(err) {
+  if (!err) return null;
+  if (err.name === 'NotAllowedError' || err.name === 'SecurityError') return 'denied';
+  // Present but unusable: busy, absent, or unable to satisfy the constraints.
+  if (err.name === 'NotReadableError' || err.name === 'NotFoundError'
+    || err.name === 'OverconstrainedError' || err.name === 'AbortError'
+    || err.name === 'DevicesNotFoundError' || err.name === 'TrackStartError') {
+    return 'unavailable';
+  }
+  return null;
 }
 
 /**
@@ -222,9 +251,21 @@ export class VoiceController {
 
   // Classify an acquisition failure and record it.
   //
-  // Deliberately the same classifier the recorder's own catch uses, called from
-  // one place, so a caller that reaches the device and a caller that never does
-  // cannot drift into disagreeing about what the same error means.
+  // FOR CALL SITES THAT KNOW THE ERROR CAME FROM A DEVICE ACQUISITION. It uses
+  // the total classifier, so an unrecognised error is recorded as 'unavailable'
+  // -- a reasonable default when getUserMedia has just refused you, and a wrong
+  // one anywhere else.
+  //
+  // An earlier version of this comment said only that the shared classifier
+  // stops callers drifting, which read as an invitation to route every catch
+  // through here. A peer spotted the invitation before I acted on it:
+  // armWakeWord's catch also wraps a model download, and consolidating it would
+  // make a network failure report the microphone as unavailable. That catch
+  // uses micPermissionFromDeviceError instead, which declines to answer for
+  // errors it does not recognise.
+  //
+  // The two agree on every device error and differ only on the default, which
+  // is the one thing they SHOULD differ on. Do not "fix" the asymmetry.
   noteMicFailure(err) {
     this.noteMicPermission(micPermissionFromError(err));
   }
@@ -285,8 +326,32 @@ export class VoiceController {
       // panel open, well before any mic-button click. Recording it here is what
       // lets the header report `denied` immediately rather than waiting for the
       // user to click a button that cannot work.
-      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
-        this._setState('micPermission', 'denied');
+      //
+      // DO NOT route this through noteMicFailure/micPermissionFromError, however
+      // much it looks like the same classification with the shared helper
+      // forgotten. A peer caught me about to do exactly that.
+      //
+      // The try above wraps `wakeWordDetector.initialize()`, which downloads
+      // three ONNX models over the network BEFORE it touches the device. So this
+      // catch sees two unrelated populations of error. micPermissionFromError is
+      // total -- every unrecognised error becomes 'unavailable' -- which is
+      // correct only where the caller can vouch that the error came from a
+      // device acquisition. This caller cannot. Consolidating would make a
+      // FAILED MODEL DOWNLOAD REPORT THE MICROPHONE AS UNAVAILABLE, sending the
+      // user to check hardware that is fine.
+      //
+      // micPermissionFromDeviceError returns null for anything outside the
+      // getUserMedia error family, so a network failure records nothing and the
+      // meter keeps whatever it legitimately knew. Same shared understanding of
+      // what a NotAllowedError means; different, and deliberate, answer for what
+      // an unknown error means.
+      //
+      // It also closes a real gap the peer found: NotReadableError on this path
+      // used to record nothing at all, leaving the meter blank after a failure
+      // that HAD reached the device.
+      const permission = micPermissionFromDeviceError(err);
+      if (permission) {
+        this._setState('micPermission', permission);
       }
       this._setState('isListening', false);
     }

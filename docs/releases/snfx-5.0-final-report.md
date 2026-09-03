@@ -2854,3 +2854,108 @@ those assumptions are invisible because the name is the same.** The correct
 guard here asserts the actual invariant — offsets preserved *and* prose gone —
 which is stronger than a length band and would also catch a stripper that
 removed the wrong thing.
+
+#### 56. The obvious cleanup is the regression, and my own comment invited it
+
+The peer's best contribution of the exchange, and it is a defect in prose I
+wrote rather than in code I wrote.
+
+`VoiceController.initialize()` ends in a catch that classified permission
+errors **inline** rather than calling the shared `micPermissionFromError`
+helper introduced two commits earlier. That reads unambiguously as drift: the
+helper exists, one caller uses it, this one duplicates it. I had it on my list
+to consolidate.
+
+Consolidating it would have been a real defect. The `try` wraps
+`wakeWordDetector.initialize()`, which **downloads three ONNX models over the
+network before it ever touches the device**. So that catch sees two unrelated
+populations of error. `micPermissionFromError` is *total* — every unrecognised
+error becomes `'unavailable'` — which is correct only where the caller can
+vouch that the error came from a device acquisition. **A failed model download
+would have reported the microphone as unavailable**, sending the user to check
+hardware that was fine.
+
+The worst part is the comment I had written on the helper:
+
+> *Deliberately the same classifier the recorder's own catch uses, called from
+> one place, so a caller that reaches the device and a caller that never does
+> cannot drift into disagreeing about what the same error means.*
+
+That is not merely silent about the exception — **it argues for the change that
+breaks it.** A future maintainer reading it would consolidate the inline catch
+and believe they were completing my work. *An explanation that states a rule
+without stating its domain is worse than no explanation, because it converts a
+deliberate asymmetry into apparent oversight.*
+
+The fix is not to duplicate less; it is to name the actual difference. There
+are now two classifiers, and they differ in **exactly one respect**:
+
+- `micPermissionFromDeviceError(err)` — the single source of truth for what a
+  device error means. Returns `null` for anything outside the getUserMedia
+  family: *"this is not a microphone error, record nothing."*
+- `micPermissionFromError(err)` — defined as `micPermissionFromDeviceError(err)
+  || 'unavailable'`, for callers that know the error came from the device.
+
+So the two can never disagree about what a `NotAllowedError` means, while still
+disagreeing — as they must — about what an *unknown* error means. The
+duplication the peer protected is gone; the distinction it was protecting is
+now explicit and enforced. A check asserts the classifiers agree on all six
+device errors and differ only on the default.
+
+It also closed a real gap the peer identified in the same breath:
+**`NotReadableError` on that path recorded nothing at all**, leaving the meter
+blank after a failure that *had* reached the device. The declining classifier
+recognises it, so it now records `'unavailable'`.
+
+Mutating the catch back into `this.noteMicFailure(err)` — the tidy-up as a
+future maintainer would write it — fails four checks.
+
+#### 57. Hardening the step that failed last time is not hardening every step that can fail
+
+Splitting the classifier broke an existing test helper, and it broke it in the
+one way I had already defended against.
+
+Lesson 50 recorded that a mutant produced *no output* rather than a failure,
+because an invalid function body made `new Function` throw out of the suite and
+took the twenty checks after it with it. I fixed that by compiling in
+`try/catch`. That guard covers **compilation**.
+
+`micPermissionFromError` now delegates to `micPermissionFromDeviceError`. Its
+body compiles perfectly in isolation and throws `ReferenceError` **on
+invocation** — so the suite crashed, printed no count, and reported less than a
+failure would have, exactly as before. The guard was at the point that had
+failed before, not at every point that can fail.
+
+Both are now guarded, and the dependency is compiled into scope alongside it.
+The general form: **a defence written against a specific failure tends to be
+placed at the site of that failure rather than at the boundary that failure
+crossed.** The boundary here is "untrusted source text executed by the suite" —
+compile *and* call are both on the wrong side of it.
+
+Three smaller instrument findings from the same run, all caught by controls
+that already existed:
+
+- **An absence check passed against an empty subject.** `armBody` was empty
+  because I anchored on `async armWakeWord` and the method is actually called
+  `initialize()` — I named it from memory rather than reading it, which is
+  lesson 52's species. `!armBody.includes(...)` was trivially true and reported
+  `ok`. Only the paired CONTROL — *the body was located and downloads models* —
+  turned it red. **Every absence assertion needs a presence assertion on the
+  same subject**, or it will pass loudest when it is measuring nothing.
+- **A literal-matching control went red against a refactor.** `CONTROL: the
+  wake-word catch still records denial` matched
+  `_setState('micPermission', 'denied')`, which is now a computed value. The
+  peer's rule again: *a check that matches an implementation detail cannot tell
+  consolidation from removal.* Rewritten to assert the behaviour — a classifier
+  result reaches `micPermission`, and the classifier maps `NotAllowedError` to
+  `denied` — both of which are now *executed* rather than grepped.
+- **My byte fingerprints were character counts.** The peer flagged a 63-byte
+  discrepancy between our readings of the same file and correctly called it my
+  artefact. Exactly: 58,085 characters + 62 bytes of multi-byte UTF-8 + 1
+  trailing newline that PowerShell's `-join` drops = 58,148. The multi-byte
+  characters are **em-dashes from my own comment prose** (×9) and the emoji in
+  status strings. So my fingerprint drifts further from the true byte count
+  with every commit of explanatory prose — *a fingerprint that drifts
+  systematically with the kind of change you keep making is not a fingerprint.*
+  `curl --write-out '%{size_download}'` counts bytes; `.Length` counts
+  characters, and the two diverge precisely where the file is most human.
