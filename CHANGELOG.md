@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.0](https://github.com/snfx-johaver/snfx-online/compare/v5.3.1...v5.4.0) (2026-09-03)
+
+
+### Added
+
+* **voice:** every turn leaves a sanitised acoustic record, and nothing gates on it ([#74](https://github.com/snfx-johaver/snfx-online/issues/74)) ([3839efc](https://github.com/snfx-johaver/snfx-online/commit/3839efcef73baa9f1677b89cfc5e2a40ed0670ad))
+
 ## [5.3.1](https://github.com/snfx-johaver/snfx-online/compare/v5.3.0...v5.3.1) (2026-09-03)
 
 
