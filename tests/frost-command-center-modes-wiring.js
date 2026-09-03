@@ -43,6 +43,10 @@ function stripComments(src) {
 
 const frost = stripComments(read('public/js/frost/Frost.js'));
 const modes = stripComments(read('public/js/frost/FrostModes.js'));
+// Read raw, not stripped. The assertions against this file are about strings
+// in generated markup, and a comment that happened to contain the fabricated
+// health claim should fail this suite rather than be quietly excused.
+const app = read('public/js/app.js');
 const css = read('public/ui/styles/frost-command-center.css');
 const html = read('public/index.html');
 const server = read('server.js');
@@ -114,10 +118,18 @@ check(
 );
 
 check(
-  'the rail is created empty',
-  /rail\.className = ['"]frost-cc-rail['"];?\s*\n\s*(?!.*appendChild\(.*rail\.)/.test(frost)
-    || !/rail\.appendChild/.test(frost),
-  'no activity source exists yet; inventing content would be worse than absence'
+  'the right rail is created empty and nothing fills it',
+  /railRight\.className\s*=\s*['"]frost-cc-rail frost-cc-rail-right['"]/.test(frost)
+    && !/railRight\.appendChild/.test(frost),
+  'no openclaw integration exists in server.js; inventing activity would be '
+  + 'worse than absence (spec 266, 280)'
+);
+
+check(
+  'the left rail is filled, because real status data exists',
+  /railLeft\.appendChild\(/.test(frost),
+  'spec 260-262 asks for service status from existing health mechanisms. '
+  + '"No fake content" does not license no content when real content exists'
 );
 
 check(
@@ -127,7 +139,18 @@ check(
 
 check(
   'aria-hidden follows the mode',
-  /aria-hidden['"],\s*mode === ['"]command-center['"]/.test(frost)
+  (() => {
+    const at = frost.indexOf('modes.onChange(');
+    if (at < 0) return false;
+    const body = frost.slice(at, at + 700);
+    return /['"]aria-hidden['"]/.test(body) && /['"]command-center['"]/.test(body);
+  })(),
+  // This assertion used to be /aria-hidden['"],\s*mode === ['"]command-center['"]/
+  // and it failed the moment the comparison was hoisted into a named variable,
+  // which changed no behaviour whatsoever. A test that breaks on a rename is
+  // testing the spelling of the implementation, not the seam. Asserting on the
+  // handler body keeps the seam and drops the spelling.
+  'the handler must set aria-hidden from the mode'
 );
 
 check(
@@ -278,6 +301,101 @@ check('the namespace is frost-cc, not fcc',
   check('the stylesheet is linked',
     /<link rel="stylesheet" href="\/ui\/styles\/frost-command-center\.css\?v=\d+"/.test(html));
 }
+
+// --- section C: the surface has to contain something ----------------------
+//
+// 5.0.0 through 5.0.9 shipped this surface as a frame. It had a scrim, a
+// grid, a state pill and an empty rail, every assertion above passed, and it
+// was unreachable: nothing anywhere called setCommandCenterRequested(true).
+// Enabling the flag produced no interface, and 31 structural tests agreed
+// that it should.
+//
+// These checks pin the parts whose loss would be silent again. They are
+// still structural -- there is no browser here and that limitation has not
+// changed -- so they cannot tell you the interface is usable. What they can
+// do is fail if a specific thing that was wrong once becomes wrong again.
+
+check(
+  'something requests command-center mode',
+  /setCommandCenterRequested\(true\)/.test(frost),
+  'THE 5.0 DEFECT: the dismissal at close was written and the entry never '
+  + 'was, so the mode could only be reached from a browser console'
+);
+
+check(
+  'and the dismissal still exists alongside it',
+  /setCommandCenterRequested\(false\)/.test(frost),
+  // Positive control for the check above: if the grep can find `false` it is
+  // capable of finding `true`, so the assertion passing means the call is
+  // there rather than the pattern being wrong.
+  'control: proves the pattern above can match a call that does exist'
+);
+
+check(
+  'the real chat panel is hosted, not reimplemented',
+  /main\.appendChild\(panel\)/.test(frost),
+  'spec 276 says reuse the same chat, voice and state components. A second '
+  + 'chat UI would regress streaming, TTS, wake word and model selection'
+);
+
+check(
+  'the neutralisation does not delete the panel open animation',
+  !/frost-cc-main\s*>\s*\.frost-panel\s*\{[^}]*transform:\s*none/.test(css),
+  'the panel opens scale(1.05) -> scale(1) over 0.5s and this block outranks '
+  + 'both rules, so `transform: none` here removes the animation rather than '
+  + 'softening it -- and the transform is also the containing block its '
+  + 'descendants have always been laid out against'
+);
+
+check(
+  'the surface takes the panel\u2019s own stacking position',
+  /\.frost-cc-surface\s*\{[^}]*z-index:\s*9001/.test(css),
+  'the panel it now hosts was 9001. At the original 100 the orb (9000) and '
+  + 'the mute button (9001) would float over the command centre'
+);
+
+check(
+  'LocalAI health is read from the AI endpoint, not the 3D model list',
+  /['"]\/api\/ai\/models['"]/.test(frost) && !/['"]\/api\/models['"]/.test(frost),
+  'GET /api/models returns .glb meshes and answers 200 with a JSON array of '
+  + 'names, so it would report healthy models while LocalAI was dead'
+);
+
+check(
+  'every status fetch has a deadline',
+  /AbortController/.test(frost) && /signal:\s*ctl\.signal/.test(frost),
+  'the server-side LocalAI proxy has no timeout, so a hung backend would '
+  + 'leave the rail showing its last value with a request still in flight'
+);
+
+check(
+  'meters render nothing until something is measured',
+  /el\.hidden = true;/.test(frost),
+  'spec 271 wants measured latency. A field showing "--" or "0 ms" before '
+  + 'the first turn is indistinguishable from one reporting a real zero'
+);
+
+check(
+  'no fabricated health claim survives anywhere',
+  !/Online \u2014 LocalAI/.test(frost) && !/Online \u2014 LocalAI/.test(app),
+  'spec 279 forbids fabricating system health and 309 names fake telemetry. '
+  + 'That string was asserted from two places in Frost.js and baked into '
+  + 'app.js markup as a third, and was never derived from anything'
+);
+
+check(
+  'the provider label survives, because it is true',
+  /frost-header-status">LocalAI</.test(app),
+  'control: proves the check above is finding the element it thinks it is, '
+  + 'and did not pass merely because the markup vanished'
+);
+
+check(
+  'the rails collapse before the phone breakpoint, then get out of the way',
+  /@media \(max-width: 900px\)/.test(css) && /@media \(max-width: 560px\)/.test(css),
+  'spec 277-278: collapse secondary panels, keep mobile focused on '
+  + 'conversation -- two instructions, two breakpoints'
+);
 
 console.log(`\n  ${pass} passed, ${fail} failed\n`);
 if (fail > 0) process.exit(1);

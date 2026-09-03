@@ -582,11 +582,31 @@ are self-referential.** Deriving the expected globals from each file's own
 its expectation, so the check can only ever exonerate. Derive for breadth, pin
 a floor for what must not disappear.
 
-### 12.3 Four ways to measure this host wrongly
+### 12.3 Five ways to measure this host wrongly
 
 Every one of these produced a wrong answer during real verification, and all
-four are instrument artefacts rather than faults. They are recorded because
+five are instrument artefacts rather than faults. They are recorded because
 the next person will reach for the same obvious check.
+
+**0. `/api/models` returns spaceships.** The obvious endpoint for "is the AI
+backend up, and what does it serve" is one path segment away from the right
+one, returns HTTP 200, returns a JSON array of names, and has nothing to do
+with AI:
+
+```
+GET /api/models     -> ["ST-defiant.glb","anubis.glb","scifi_drone.glb", ...]
+GET /api/ai/models   -> proxies LocalAI /v1/models; 502 when it is unreachable
+```
+
+The first is the site's 3D mesh catalogue. The response *shape* is identical
+to what an AI model list would look like, so a left rail fed from it would
+have reported "19 models, healthy" while LocalAI was stopped — confidently,
+plausibly, and in the one panel whose purpose is honest health. **The name was
+more legible than the content**, which is the same mechanism as the
+`content.json` trap below and fails in the same direction: not with an error,
+but with a believable number. A peer session hit this while building the rail.
+The wiring suite now asserts `/api/ai/models` is used and that a bare
+`/api/models` appears nowhere, and the assertion is mutation-proven.
 
 **1. `content.json` does not contain the posts, and looking for them there
 fails in the exact shape of data loss.** The obvious integrity probe — check
@@ -723,6 +743,118 @@ silently swallow a `blog_posts_tags` table.
 
 ---
 
+### 12.5 The success criterion I signed off unmet
+
+Spec line 691 is one of the fifteen items under *"Do not consider version 5.0
+complete unless"*:
+
+> Command-center mode works when enabled.
+
+It did not work. It could not be entered at all, and if entered it was an
+opaque full-screen panel containing the single grey word "Idle". I marked
+section C delivered across ten releases, 5.0.0 through 5.0.9.
+
+**Two independent defects, both mine.**
+
+`deriveMode()` returns `COMMAND_CENTER` only when `commandCenterRequested` is
+true. Exhaustive grep of the running container found the flag initialised to
+`false`, a setter, a clear-on-disable, and exactly one real call site —
+`Frost.js:379`, passing `false`, the dismissal when the panel closes. Nothing
+anywhere passed `true`. **The exit was written against an opener that did not
+exist.** The comment I left at that line reads "the next wake word reopens
+into a full-screen view the user just dismissed", which assumes an opener; I
+wrote the assumption down and never wrote the thing.
+
+And the surface itself was a frame. `buildCommandCenterSurface()` built a
+scrim, a grid, a state pill and one deliberately empty rail. Spec 251-272 asks
+for five things in the centre, a left rail of service status, a right rail of
+agent activity, and a header carrying voice state, connection state and
+measured latency. One of those eight existed.
+
+**How it passed 31 tests.** The tests were written by the same session that
+wrote the shell, with no browser, and they assert what the shell contains. A
+suite cannot distinguish a frame from an interface when the same faculty
+produced both. This is 12.2's self-referential-expectation problem operating
+at release scale rather than at function scale: derive your expectations from
+the artifact and the artifact always conforms.
+
+It took the owner enabling the flag and reporting *"I don't see an interface
+at all"* to surface it. He is, for the logged-in view, the only working
+instrument either session has.
+
+**A measurement that reframed the repair.** `.frost-panel` is already
+`position: fixed; inset: 0; z-index: 9001` and `.frost-cc-surface` was
+`z-index: 100`. The panel was not losing to the command centre — **it was
+covering it.** Two full-screen overlays, the wrong one in front. So the
+surface now sits at 9001, the panel's own value, and hosts the panel inside
+it. Taking the number from the element being replaced rather than picking a
+large one is what preserves `.frost-orb` (9000) and `.frost-mute-btn` (9001),
+both of which would otherwise have floated on top of the command centre. That
+regression was found by listing every `z-index >= 90` in `style.css` rather
+than by reasoning about the elements that came to mind.
+
+**What §C looks like now**
+
+| spec | built |
+|---|---|
+| 253-258 centre: conversation, transcript, response | the real `.frost-panel`, reparented — not a second chat UI |
+| 260-262 left rail: service status from existing health mechanisms | `/api/health` status + uptime, `/api/version` build, `/api/ai/models` LocalAI reachability + model count, `navigator.onLine`, live value of the real model `<select>` |
+| 264-266 right rail: OpenClaw activity, only when genuine | still empty, still hidden — no integration exists, so any content would be invented |
+| 268-272 header: voice state, connection, measured latency, assistant state | state pill, mic capturing/idle, WebSocket `readyState`, and two measured spans |
+| 277-278 responsive, mobile focused on conversation | rails stack at 900px, disappear at 560px |
+
+**The rails are not symmetrical, and that is the point.** I had applied line
+280 — *hide empty panels instead of filling them with fake content* — to both
+rails, and used it to justify shipping neither. It justifies the right one:
+there is an openclaw container on the NAS but no integration in `server.js`,
+so any activity feed would be fabricated. It does not justify the left one.
+Line 262 asks for status *"only using data already available through existing
+health mechanisms"* and those mechanisms exist. **"No fake content" is not a
+licence to ship no content when real content is available.**
+
+**Latency is measured or it is absent.** Spec 271 says measured; 279 forbids
+fabricated metrics. What is measurable is bounded by the seam: `stateFromFlags`
+collapses four VoiceController booleans and can only ever emit
+`listening | speaking | thinking | arming | idle` — there is **no
+`transcribing` flag**, so a separate STT figure is not observable from here.
+So there is no STT figure. Two spans are honestly measurable and both are
+reported: microphone-close to first audible word, and the duration of
+`thinking` inside it. Every meter renders **nothing at all** until it has a
+value — not `--`, not `0 ms`, because a dash reads as "measured, zero" to
+anyone who did not write it.
+
+### 12.6 A fabricated health readout that was never a readout
+
+`app.js:4256` emitted this into the panel, and `Frost.js` asserted it back in
+two more places after every turn and every error:
+
+```
+<div class="frost-header-status">Online — LocalAI</div>
+```
+
+It is not a stale instrument. **It is not an instrument.** It is a string
+literal in an HTML concatenation, shaped like telemetry, never derived from
+anything — LocalAI could be stopped, the container down, the backend
+unreachable, and this still said Online. It was in the owner's screenshot
+while I was writing a section about honest system health, and step 2 of the
+repair would have reparented it into the one surface whose spec section is
+about exactly that.
+
+Spec 279 forbids fabricating system health; 309 names fake telemetry outright.
+Pre-existing describes its origin and is not a defence of carrying it forward.
+The health claim is gone; `LocalAI` remains because the provider is a real
+configuration fact. The left rail carries the reachability, probed.
+
+**The probe has a deadline, and the deadline is the point.** `/api/ai/models`
+proxies LocalAI's `/v1/models`, and that server-side `fetch` has no timeout of
+its own. A LocalAI that hangs rather than refuses would hold the request open
+and leave the rail displaying its last good value with a request still in
+flight — a stalled instrument that still looks like a working one, which is
+the entire subject of section 14. An `AbortController` at 4s renders
+"unreachable" instead.
+
+---
+
 ## 13. Deliverables
 
 | # | item | status |
@@ -767,7 +899,7 @@ from fail — let a broken gate reach CI. It is recorded here rather than
 quietly fixed, because the lesson generalises: read the exit code.
 
 That turned out not to be an isolated mistake but the night's dominant failure
-mode, hit seven times across seven unrelated tools, by two independent sessions.
+mode, hit eight times across eight unrelated tools, by two independent sessions.
 Every instance produced the same thing: **a success-shaped null.**
 
 | # | instrument | what it returned | why it lied |
@@ -779,6 +911,16 @@ Every instance produced the same thing: **a success-shaped null.**
 | 5 | `ssh "…; echo X=$?"` | `X=True` | PowerShell expanded `$?` locally; bash never emits `True` |
 | 6 | `tar -tzf … \| grep -c '^data/'` | `0` | entries are `./`-prefixed; reads as "backup omits the content" |
 | 7 | `Select-String 'FAIL'` on a test log | 90 matching lines | case-insensitive by default; matched every test *named* "fails" |
+| 8 | `node --check bad.js \| Select-Object -First 1` | `EXIT=0` on a file with a syntax error | `Select-Object` short-circuits the pipeline; the exit code is the *selector's* |
+
+The eighth is the worst of them, because it is the third entry in this same
+table. `Select-Object -First N` terminates the pipeline early and reports its
+own exit status, exactly as `Select-String` did in #3 — and I committed it
+while a note in this very document warned against it. It was caught only
+because the syntax checker was run against a deliberately broken file first;
+without that control I would have taken `EXIT=0` as proof that two files I had
+just rewritten by hand still parsed. **Never route an exit code through a
+pipeline. Redirect to a file, read `$LASTEXITCODE`, then grep the file.**
 
 The fifth is the most instructive and the most alarming, because the deploy it
 was checking **had genuinely succeeded**. A broken instrument agreed with

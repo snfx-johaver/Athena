@@ -94,6 +94,20 @@ async function setupVoice() {
   }
 
   const statusEl = panel.querySelector('.frost-header-status');
+
+  // The resting label for the panel's status line.
+  //
+  // It read "Online — LocalAI", asserted from this file in two places and
+  // baked into app.js's markup as a third. It was never derived from
+  // anything: LocalAI could be stopped, the container down, the whole
+  // backend unreachable, and this still said Online. A string shaped like
+  // telemetry that is not connected to an instrument.
+  //
+  // Spec 279 forbids fabricating system health and 309 names fake telemetry
+  // outright, so the health claim is gone. The provider name stays because it
+  // is a real configuration fact. The command centre's left rail carries the
+  // actual reachability, probed.
+  const IDLE_STATUS_TEXT = 'LocalAI';
   const micBtn = panel.querySelector('.frost-mic-btn');
   const inputEl = panel.querySelector('.frost-input');
   const sendBtn = panel.querySelector('.frost-send-btn');
@@ -142,6 +156,22 @@ async function setupVoice() {
   // that could interact with app.js. So with the flag off this function does
   // not run and the page has exactly the node count 4.24.0 had -- which is the
   // property the flag-off gate actually tests.
+  // A monotonic clock for the latency readouts. `performance.now()` is immune
+  // to the wall clock being stepped mid-turn, which `Date.now()` is not -- and
+  // a clock adjustment during an NTP sync would otherwise produce a negative
+  // or absurd "response time" that looks exactly like a measurement.
+  const nowMs = () => (
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now()
+  );
+
+  // Assigned after the controller is constructed below. A plain `let` rather
+  // than reaching for the `const` directly, because the readouts are wired up
+  // here but read later, and touching a `const` before its initialiser throws
+  // rather than returning undefined.
+  let voiceControllerRef = null;
+
   function buildCommandCenterSurface() {
     if (!commandCenterEnabled || !document.body) return null;
     if (document.querySelector('.frost-cc-surface')) return null;
@@ -163,6 +193,10 @@ async function setupVoice() {
     const main = document.createElement('div');
     main.className = 'frost-cc-main';
 
+    // ---- Header: what Frost is doing, and how fast ----------------------
+    const header = document.createElement('header');
+    header.className = 'frost-cc-header';
+
     const state = document.createElement('div');
     state.className = 'frost-cc-state';
     state.setAttribute('data-state', 'idle');
@@ -172,45 +206,385 @@ async function setupVoice() {
     state.setAttribute('aria-live', 'polite');
     state.textContent = 'Idle';
 
-    main.appendChild(state);
+    const meters = document.createElement('div');
+    meters.className = 'frost-cc-meters';
 
-    // The rail is created EMPTY and stays empty. `.frost-cc-rail:empty` hides
-    // it and collapses the grid to a single column, so it costs nothing until
-    // something real fills it.
+    // Every meter starts hidden and is revealed by its first real value.
     //
-    // Nothing does yet, and that is deliberate rather than unfinished: there
-    // is an openclaw container on the NAS but server.js has no integration
-    // with it, so any "recent activity" shown here would be invented. An empty
-    // panel with a heading reads as broken; an absent one reads as absent.
-    const rail = document.createElement('div');
-    rail.className = 'frost-cc-rail';
+    // This is the whole discipline of this header. A field that renders "--"
+    // or "0 ms" before anything has been measured is indistinguishable from a
+    // field reporting a real zero, and the reader cannot tell which they are
+    // looking at. Absent means not measured; present means measured.
+    function meter(key, label) {
+      const el = document.createElement('div');
+      el.className = 'frost-cc-meter';
+      el.setAttribute('data-meter', key);
+      el.hidden = true;
 
+      const k = document.createElement('span');
+      k.className = 'frost-cc-meter-k';
+      k.textContent = label;
+
+      const v = document.createElement('span');
+      v.className = 'frost-cc-meter-v';
+
+      el.appendChild(k);
+      el.appendChild(v);
+      meters.appendChild(el);
+
+      return {
+        set(text) {
+          if (text === null || text === undefined || text === '') {
+            el.hidden = true;
+            v.textContent = '';
+            return;
+          }
+          v.textContent = String(text);
+          el.hidden = false;
+        },
+      };
+    }
+
+    // Spec 269 and 272 list voice state and assistant state as separate
+    // fields, and they are genuinely two different facts even though both
+    // come from one flags object: the microphone is either capturing or it is
+    // not, independently of what Frost is doing with what it already heard.
+    // The pill carries the assistant state; this carries the microphone.
+    const micMeter = meter('mic', 'Mic');
+    // Spec 270. Read straight off the WebSocket's own readyState -- the
+    // socket is the authority on whether it is connected, and anything we
+    // cached alongside it would be a second, staler answer to the same
+    // question.
+    const linkMeter = meter('link', 'Realtime');
+    // Spec 271: measured, and only ever measured. See recordLatency below.
+    const replyMeter = meter('reply', 'Response');
+    const thinkMeter = meter('think', 'Processing');
+
+    header.appendChild(state);
+    header.appendChild(meters);
+    main.appendChild(header);
+
+    // The chat panel becomes the command centre's content.
+    //
+    // It is not a new interface. Everything the owner uses -- streaming,
+    // TTS, wake word, model selection, the orb canvas -- already works in
+    // `.frost-panel`, and a second implementation would regress all of it to
+    // gain a layout. So the surface hosts the real panel instead of imitating
+    // it. That is spec line 276 read literally: reuse the same components.
+    //
+    // Moving a node preserves its listeners and its canvas contexts, so the
+    // handlers app.js bound before this runs survive the move. Nothing depends
+    // on where the panel sits: every rule in style.css is `.frost-panel ...`
+    // with no ancestor requirement, and app.js appends it to body exactly once.
+    //
+    // This is also why the panel was invisible rather than replaced: it is
+    // already `position: fixed; inset: 0; z-index: 9001`, so it was covering
+    // this surface at z-index 100 rather than losing to it. Two full-screen
+    // overlays, the wrong one on top. The CSS takes the panel out of fixed
+    // positioning once it lives here, and the grid does the layout.
+    if (panel && panel.parentNode !== main) {
+      main.appendChild(panel);
+    }
+
+    // ---- Left rail: service status (spec 260-262) ------------------------
+    //
+    // "Only using data already available through existing health mechanisms."
+    // Every row below is read from something that already existed before this
+    // release: /api/health, /api/version, the browser's own network flag, and
+    // the real model <select> the owner picks from. Nothing here is computed,
+    // inferred or assumed, and a failed fetch renders "unreachable" -- which
+    // is a fact about the service, not a placeholder standing in for one.
+    const railLeft = document.createElement('aside');
+    railLeft.className = 'frost-cc-rail frost-cc-rail-left';
+    railLeft.setAttribute('aria-label', 'Service status');
+
+    const svcPanel = document.createElement('section');
+    svcPanel.className = 'frost-cc-panel';
+
+    const svcTitle = document.createElement('h2');
+    svcTitle.className = 'frost-cc-title';
+    svcTitle.textContent = 'Service';
+    svcPanel.appendChild(svcTitle);
+
+    const kv = document.createElement('dl');
+    kv.className = 'frost-cc-kv';
+    svcPanel.appendChild(kv);
+
+    function row(label) {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = '';
+      kv.appendChild(dt);
+      kv.appendChild(dd);
+      return {
+        set(text, bad) {
+          dd.textContent = text === null || text === undefined ? '' : String(text);
+          if (bad) dd.setAttribute('data-bad', 'true');
+          else dd.removeAttribute('data-bad');
+        },
+      };
+    }
+
+    const rows = {
+      status: row('Status'),
+      uptime: row('Uptime'),
+      build: row('Build'),
+      localai: row('LocalAI'),
+      network: row('Network'),
+      model: row('Model'),
+    };
+
+    railLeft.appendChild(svcPanel);
+
+    // ---- Right rail: OpenClaw activity (spec 264-266) --------------------
+    //
+    // Created EMPTY and it stays empty. `.frost-cc-rail:empty` hides it, so
+    // it costs nothing until something real fills it.
+    //
+    // That is deliberate rather than unfinished: there is an openclaw
+    // container on the NAS but server.js has no integration with it, so any
+    // "recent activity" here would be invented, and line 266 admits this rail
+    // "only when genuine activity information exists". An empty panel with a
+    // heading reads as broken; an absent one reads as absent.
+    //
+    // Note this reasoning applies to THIS rail and not to the left one. Line
+    // 280 forbids filling a panel with fake content; it does not license
+    // shipping no content when real content is available, and for service
+    // status it is.
+    const railRight = document.createElement('aside');
+    railRight.className = 'frost-cc-rail frost-cc-rail-right';
+
+    surface.appendChild(railLeft);
     surface.appendChild(main);
-    surface.appendChild(rail);
+    surface.appendChild(railRight);
+
+    // The grid tracks are driven by explicit classes rather than by `:has()`
+    // alone, so the column count is decided by the code that knows whether it
+    // filled a rail instead of being re-derived from the DOM. `:empty` still
+    // hides an empty rail visually; this stops it leaving a blank column
+    // behind when it does.
+    if (railLeft.childElementCount > 0) surface.classList.add('frost-cc-with-left');
+    if (railRight.childElementCount > 0) surface.classList.add('frost-cc-with-right');
+
     document.body.appendChild(scrim);
     document.body.appendChild(surface);
 
-    return { surface, scrim, state };
+    return {
+      surface, scrim, state,
+      micMeter, linkMeter, replyMeter, thinkMeter,
+      rows,
+    };
   }
 
   const surfaceEls = buildCommandCenterSurface();
+
+  // -------------------------------------------------------------------------
+  // Measured latency (spec 271)
+  // -------------------------------------------------------------------------
+  //
+  // Measured means measured: two observed events and the wall-clock gap
+  // between them. Nothing here is modelled, sampled from a typical value or
+  // carried over from a previous session, and when no turn has completed the
+  // fields do not render at all.
+  //
+  // What is measurable is constrained by the seam. `stateFromFlags` collapses
+  // VoiceController's four booleans, and those booleans can only ever produce
+  // listening / speaking / thinking / arming / idle -- there is no
+  // `transcribing` flag, so a separate STT figure is NOT observable from here
+  // and is therefore not reported. Splitting `thinking` into STT, model and
+  // TTS would require timing instrumentation inside VoiceController, and a
+  // guessed split presented next to two real numbers would be the worst of
+  // both worlds.
+  //
+  // So two honest figures:
+  //   Response   -- microphone closed to first audible word. The number the
+  //                 owner actually feels when he says Frost is slow.
+  //   Processing -- how long the `thinking` flag was up inside that.
+  let lastStateName = null;
+  let lastStateAt = nowMs();
+  let listeningEndedAt = null;
+
+  function recordLatency(name) {
+    if (name === lastStateName) return;
+    const at = nowMs();
+
+    if (lastStateName === 'listening') listeningEndedAt = at;
+
+    if (lastStateName === 'thinking' && surfaceEls) {
+      surfaceEls.thinkMeter.set(`${Math.round(at - lastStateAt)} ms`);
+    }
+
+    if (name === 'speaking' && listeningEndedAt !== null) {
+      if (surfaceEls) {
+        surfaceEls.replyMeter.set(`${Math.round(at - listeningEndedAt)} ms`);
+      }
+      listeningEndedAt = null;
+    }
+
+    // A turn that ends without Frost speaking -- an empty transcript, a
+    // cancelled turn, an error -- has no response time. Dropping the pending
+    // mark here stops the NEXT turn's first word being measured from THIS
+    // turn's microphone, which would silently report a number several times
+    // too large and look like a performance regression.
+    if (name === 'idle') listeningEndedAt = null;
+
+    lastStateName = name;
+    lastStateAt = at;
+  }
 
   function reportVoiceState(state) {
     if (!stateFromFlags) return;
     const name = stateFromFlags(state);
     modes.setVoiceState(name);
+    recordLatency(name);
     if (surfaceEls) {
       surfaceEls.state.setAttribute('data-state', name);
       surfaceEls.state.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+      surfaceEls.micMeter.set(state && state.isRecording ? 'capturing' : 'idle');
+      surfaceEls.linkMeter.set(realtimeLinkState());
+    }
+  }
+
+  // The socket's own readyState, mapped to words. Returns 'off' when no socket
+  // exists, which is a real answer -- realtime is optional and not being
+  // connected is different from being disconnected.
+  function realtimeLinkState() {
+    const ws = voiceControllerRef && voiceControllerRef.realtimeWs;
+    if (!ws) return 'off';
+    if (typeof WebSocket === 'undefined') return 'off';
+    if (ws.readyState === WebSocket.CONNECTING) return 'connecting';
+    if (ws.readyState === WebSocket.OPEN) return 'open';
+    if (ws.readyState === WebSocket.CLOSING) return 'closing';
+    return 'closed';
+  }
+
+  // -------------------------------------------------------------------------
+  // Service status (spec 260-262)
+  // -------------------------------------------------------------------------
+
+  function formatUptime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return null;
+    const s = Math.floor(seconds);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m`;
+    return `${s}s`;
+  }
+
+  // Every network read in this rail goes through one deadline.
+  //
+  // `/api/ai/models` proxies LocalAI's own `/v1/models` and that server-side
+  // fetch has no timeout of its own, so a LocalAI that hangs rather than
+  // refuses will hold the request open indefinitely. Without a client-side
+  // deadline the rail would sit on its previous value with a request in
+  // flight -- a stalled instrument that still looks like a working one, which
+  // is the exact failure this rail exists to make visible. A hung backend
+  // must arrive here as "unreachable", not as silence.
+  async function fetchWithDeadline(url, ms) {
+    if (typeof AbortController === 'undefined') {
+      return fetch(url, { cache: 'no-store' });
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), ms);
+    try {
+      return await fetch(url, { cache: 'no-store', signal: ctl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function refreshServiceStatus() {
+    if (!surfaceEls) return;
+    const rows = surfaceEls.rows;
+
+    // The browser's own opinion first, because it needs no network and it
+    // explains a failed fetch below instead of leaving it unexplained.
+    rows.network.set(navigator.onLine ? 'online' : 'offline', !navigator.onLine);
+
+    // The live value of the real <select>, not a copy of it. If the owner
+    // changes model in the panel this row is right on the next poll without
+    // anything having to tell it.
+    const modelSelect = document.querySelector('.frost-model-select');
+    rows.model.set(modelSelect && modelSelect.value ? modelSelect.value : null);
+
+    try {
+      const res = await fetchWithDeadline('/api/health', 5000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const health = await res.json();
+      rows.status.set(health.status || 'unknown', health.status !== 'ok');
+      rows.uptime.set(formatUptime(health.uptime));
+    } catch (err) {
+      // "unreachable" is information about the service. It is the one string
+      // in this rail that is not read from a response, and it is reporting the
+      // absence of that response rather than standing in for it.
+      rows.status.set('unreachable', true);
+      rows.uptime.set(null);
+    }
+
+    try {
+      const res = await fetchWithDeadline('/api/version', 5000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const info = await res.json();
+      rows.build.set(info.version || null);
+    } catch (err) {
+      rows.build.set(null);
+    }
+
+    // LocalAI reachability, and the only honest source for it.
+    //
+    // NOTE THE PATH. `/api/ai/models` proxies LocalAI and answers 502 when it
+    // cannot be reached. `/api/models` -- same shape, one segment shorter --
+    // returns the site's 3D meshes, and would have this rail cheerfully
+    // reporting nineteen healthy "models" while LocalAI was stone dead. Both
+    // return 200 and a JSON array of names; only the contents differ.
+    //
+    // The count is free and real: a 200 carries the actual list, so the number
+    // is read rather than asserted.
+    try {
+      const res = await fetchWithDeadline('/api/ai/models', 4000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = await res.json();
+      const list = payload && Array.isArray(payload.data) ? payload.data : null;
+      rows.localai.set(list ? `reachable, ${list.length} models` : 'reachable');
+    } catch (err) {
+      rows.localai.set('unreachable', true);
     }
   }
 
   if (surfaceEls) {
+    // Polling runs only while the command centre is actually on screen.
+    //
+    // A timer that outlives the surface is a background request every 30s for
+    // the lifetime of the tab, to update rows nobody is looking at. Starting
+    // and stopping it with the mode keeps the cost proportional to the use.
+    let statusTimer = null;
+
+    const startStatus = () => {
+      if (statusTimer !== null) return;
+      refreshServiceStatus();
+      statusTimer = setInterval(refreshServiceStatus, 30000);
+    };
+    const stopStatus = () => {
+      if (statusTimer === null) return;
+      clearInterval(statusTimer);
+      statusTimer = null;
+    };
+
     modes.onChange((mode) => {
-      surfaceEls.surface.setAttribute(
-        'aria-hidden', mode === 'command-center' ? 'false' : 'true'
-      );
+      const active = mode === 'command-center';
+      surfaceEls.surface.setAttribute('aria-hidden', active ? 'false' : 'true');
+      if (active) startStatus();
+      else stopStatus();
     });
+
+    // Reflect a connection change immediately rather than up to 30s later.
+    // These are the two events where a stale reading is most misleading.
+    window.addEventListener('online', refreshServiceStatus);
+    window.addEventListener('offline', refreshServiceStatus);
   }
 
   const voiceController = new VoiceController(VOICE_CONFIG, {
@@ -245,7 +619,7 @@ async function setupVoice() {
         statusEl.textContent = '⏳ Waiting for Frost...';
         if (mic) mic.classList.add('active');
       } else {
-        statusEl.textContent = 'Online — LocalAI';
+        statusEl.textContent = IDLE_STATUS_TEXT;
         if (mic) mic.classList.remove('active');
         if (micIcon) micIcon.textContent = '🎙️';
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
@@ -287,7 +661,7 @@ async function setupVoice() {
       console.warn('[Frost]', msg);
       if (statusEl) {
         statusEl.textContent = '⚠️ ' + msg;
-        setTimeout(() => { statusEl.textContent = 'Online — LocalAI'; }, 5000);
+        setTimeout(() => { statusEl.textContent = IDLE_STATUS_TEXT; }, 5000);
       }
       voiceController.conversationActive = false;
       const mic = panel.querySelector('.frost-mic-btn');
@@ -310,6 +684,12 @@ async function setupVoice() {
       if (window._frostSetAudioLevel) window._frostSetAudioLevel(level);
     },
   });
+
+  // Hand the controller to the readouts declared above. They were defined
+  // before this point because they are wired into `reportVoiceState`, which
+  // the controller's own callbacks invoke -- so the reference has to be a
+  // mutable binding filled in here rather than the `const` read directly.
+  voiceControllerRef = voiceController;
 
   // When panel mic is clicked, start continuous conversation mode
   if (micBtn) {
@@ -358,7 +738,22 @@ async function setupVoice() {
   // The observer is cheap: one node, one attribute, and the handler exits
   // immediately when the derived mode has not changed.
   if (typeof MutationObserver === 'function') {
-    const syncPanel = () => modes.setPanelOpen(panel.classList.contains('open'));
+    const syncPanel = () => {
+      const open = panel.classList.contains('open');
+      modes.setPanelOpen(open);
+      // Opening Frost IS opening the command centre, once the flag is on.
+      //
+      // Until 5.0.10 nothing ever passed `true` here: the surface was built,
+      // the modes derived, the CSS written, and the only call site was the
+      // dismissal below. The feature was unreachable except from a console.
+      // The dismissal was written against an opener that did not exist.
+      //
+      // Deriving it from the panel rather than adding a separate button is the
+      // same argument as the observer itself -- the owner has one Frost, and
+      // asking him to open it twice, once for chat and once for the command
+      // centre, would be an interface describing its own implementation.
+      if (open) modes.setCommandCenterRequested(true);
+    };
     new MutationObserver(syncPanel).observe(panel, {
       attributes: true,
       attributeFilter: ['class'],

@@ -88,9 +88,23 @@
 .frost-cc-surface {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  /* 9001, which is `.frost-panel`'s own value in style.css:2773.
+     -------------------------------------------------------------
+     Not an arbitrary "on top" number. The panel now lives inside this
+     element, so the surface has to occupy the stacking position the panel
+     used to occupy or the panel's neighbours change places around it. At the
+     original 100 this surface sat UNDER `.frost-orb` (9000) and
+     `.frost-mute-btn` (9001), so both would have floated over the command
+     centre -- found by listing every z-index >= 90 in style.css rather than
+     by reasoning about the two elements that came to mind.
+
+     Matching 9001 exactly means the hosted panel keeps precisely the
+     relationships it has today, including staying under `#nav .nav-controls`
+     (9999) and the lightbox (10000), which is existing behaviour rather than
+     something this release gets to decide. */
+  z-index: 9001;
   display: grid;
-  grid-template-columns: 1fr var(--frost-cc-rail-w);
+  grid-template-columns: 1fr;
   gap: var(--frost-cc-gutter);
   padding: var(--frost-cc-gutter);
   background: var(--bg);
@@ -102,6 +116,15 @@
   transition:
     opacity var(--frost-cc-dur) var(--frost-cc-ease),
     visibility 0s linear var(--frost-cc-dur);
+}
+
+/* Track count is decided by the code that knows whether it filled a rail,
+   not re-derived from the DOM. `:empty` below still hides a rail that has
+   nothing in it; these stop a hidden rail leaving a blank column behind. */
+.frost-cc-surface.frost-cc-with-left  { grid-template-columns: var(--frost-cc-rail-w) 1fr; }
+.frost-cc-surface.frost-cc-with-right { grid-template-columns: 1fr var(--frost-cc-rail-w); }
+.frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
+  grid-template-columns: var(--frost-cc-rail-w) 1fr var(--frost-cc-rail-w);
 }
 
 .frost-cc-active.frost-cc-mode-command-center .frost-cc-surface {
@@ -120,6 +143,79 @@
                      grid column instead of wrapping */
   min-height: 0;  /* and without this the transcript scrolls the page instead
                      of itself */
+  gap: 12px;
+}
+
+/* --------------------------------------------------------------------------
+   The hosted chat panel.
+
+   `.frost-panel` is `position: fixed; inset: 0; z-index: 9001` in style.css --
+   it has always been a full-screen overlay in its own right. That is why
+   enabling the flag appeared to do nothing: the surface below was rendering
+   correctly at z-index 100 and the panel was simply sitting on top of it,
+   opaque and blurred. Two full-screen overlays, the wrong one in front.
+
+   Taking it out of fixed positioning is what lets the grid above own the
+   layout, so the rail can appear beside the conversation the day it has
+   something to show. The panel keeps its own internal flex column, its
+   handlers, and its canvas.
+
+   Scoped to `> .frost-panel` so it applies only where the panel has actually
+   been reparented. If the move ever fails, the panel keeps its original
+   full-screen behaviour rather than being left half-styled -- broken in the
+   direction of the interface that works.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-active .frost-cc-main > .frost-panel {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  padding-top: 0;
+  /* The surface already paints `var(--bg)`. A second opaque background here
+     would hide it, and a second 40px backdrop-filter would blur the first
+     one's output for no benefit. */
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* NOT NEUTRALISED, DELIBERATELY: `transform` and `transition`.
+   -----------------------------------------------------------
+   The panel opens with `transform: scale(1.05)` -> `scale(1)` over 0.5s
+   (style.css:2782-2789). This block outranks both of those rules, so a
+   `transform: none` here would not soften that animation -- it would delete
+   it, in the release whose whole subject is motion.
+
+   The subtler half: the panel has carried a transform for its entire
+   existence, and a transformed element is the containing block for its
+   `position: fixed` descendants and its own stacking context. Every child has
+   been laid out inside that. Keeping the transform preserves today's
+   behaviour exactly; removing it is the change, however conservative
+   `none` looks written down. A transform on a `position: relative` grid child
+   is harmless -- it paints, it does not participate in track sizing. */
+
+/* --------------------------------------------------------------------------
+   Safety net.
+
+   The panel is the owner's working chat. Hosting it inside an element that can
+   be hidden means a fault in the mode machinery could take the chat away
+   entirely -- a far worse outcome than the command centre never opening.
+
+   So: if the panel is open, the surface containing it is visible, whatever
+   mode was derived. `visibility` could be forced back on from the child, but
+   `opacity` cannot -- an ancestor at `opacity: 0` hides its subtree no matter
+   what the child asks for -- so this has to live on the ancestor.
+
+   For this to hide the chat, both the mode logic and this rule must fail.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-active .frost-cc-surface:has(.frost-panel.open) {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .frost-cc-rail {
@@ -128,25 +224,32 @@
   gap: 12px;
   min-height: 0;
   overflow-y: auto;
-  border-left: 1px solid var(--border);
   padding-left: var(--frost-cc-gutter);
+  border-left: 1px solid var(--border);
 }
 
-/* The rail is hidden when it has nothing genuine to show.
+/* The left rail's divider belongs on its inner edge, not its outer one. */
+.frost-cc-rail-left {
+  border-left: none;
+  border-right: 1px solid var(--border);
+  padding-left: 0;
+  padding-right: var(--frost-cc-gutter);
+}
 
-   There is no activity feed wired to anything real yet -- the openclaw
-   container on the NAS has no integration in server.js, so any "recent
-   activity" here would be invented. An empty panel with a heading is worse
-   than no panel: it looks like a feature that is broken rather than one that
-   is absent. `:empty` makes that automatic, so the rail appears by itself the
-   day something starts filling it. */
+/* A rail is hidden when it has nothing genuine to show.
+
+   The RIGHT rail is empty today: the openclaw container on the NAS has no
+   integration in server.js, so any "recent activity" there would be invented,
+   and spec line 266 admits that rail "only when genuine activity information
+   exists". An empty panel with a heading is worse than no panel -- it looks
+   like a feature that is broken rather than one that is absent. `:empty` makes
+   that automatic, so the rail appears by itself the day something fills it.
+
+   That reasoning is about THIS rail. Spec line 280 forbids filling a panel
+   with fake content; it does not license shipping no content when real
+   content is available, which for service status (260-262) it is. */
 .frost-cc-rail:empty {
   display: none;
-}
-
-.frost-cc-rail:empty + .frost-cc-main,
-.frost-cc-surface:has(.frost-cc-rail:empty) {
-  grid-template-columns: 1fr;
 }
 
 .frost-cc-panel {
@@ -163,6 +266,91 @@
   text-transform: uppercase;
   color: var(--muted);
   margin: 0 0 8px;
+}
+
+/* --------------------------------------------------------------------------
+   Header (spec 268-272): voice state, realtime connection, measured latency,
+   assistant state.
+
+   One row, because it is a status line and not a dashboard. It sits above the
+   conversation rather than below it so it does not compete with the composer,
+   which is where the owner's attention is.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.frost-cc-meters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.frost-cc-meter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.75rem;
+}
+
+/* A meter with no measurement does not render.
+   `[hidden]` is a UA `display: none`, and the rule above would otherwise
+   outrank it and show an empty field -- which reads as a broken readout
+   rather than an absent one. */
+.frost-cc-meter[hidden] {
+  display: none;
+}
+
+.frost-cc-meter-k {
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.68rem;
+}
+
+.frost-cc-meter-v {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;  /* so a changing figure does not jitter
+                                          the fields to its right */
+}
+
+/* --------------------------------------------------------------------------
+   Service rows (spec 260-262).
+   -------------------------------------------------------------------------- */
+
+.frost-cc-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.frost-cc-kv dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.frost-cc-kv dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;  /* a model id is long and unbroken */
+}
+
+/* Something is wrong, and the rail says so in the same place it says
+   everything else. Colour is not the only carrier -- the value itself reads
+   "unreachable" or "offline" -- so this stays legible without it. */
+.frost-cc-kv dd[data-bad] {
+  color: var(--danger);
 }
 
 /* --------------------------------------------------------------------------
@@ -223,25 +411,57 @@
 }
 
 /* --------------------------------------------------------------------------
-   Narrow screens.
+   Narrow screens (spec 277-278).
 
-   The rail goes below rather than beside. It is supplementary by definition --
-   if it were essential it would not be allowed to be empty.
+   Two steps, because "collapse responsively" and "keep mobile focused on
+   conversation" are different instructions and one breakpoint cannot serve
+   both.
+
+   Below 900px the rails stop being columns and go under the conversation,
+   capped so they cannot push the composer off screen. Below 560px they are
+   gone: on a phone the command centre is a conversation, and a service
+   readout below the keyboard is something nobody scrolls to. The rails are
+   supplementary by definition -- if they were essential they would not be
+   allowed to be empty.
    -------------------------------------------------------------------------- */
 
 @media (max-width: 900px) {
-  .frost-cc-surface {
+  .frost-cc-surface,
+  .frost-cc-surface.frost-cc-with-left,
+  .frost-cc-surface.frost-cc-with-right,
+  .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr auto;
   }
 
+  /* The conversation stays first. Source order puts the left rail before
+     `.frost-cc-main`, which is right for a three-column desktop layout and
+     wrong once they stack. */
+  .frost-cc-main { order: 0; }
+  .frost-cc-rail { order: 1; }
+
   .frost-cc-rail {
     border-left: none;
+    border-right: none;
     border-top: 1px solid var(--border);
     padding-left: 0;
+    padding-right: 0;
     padding-top: 16px;
     max-height: 38vh;
   }
+
+  .frost-cc-rail-left {
+    border-right: none;
+    padding-right: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .frost-cc-rail { display: none; }
+
+  /* The header wraps to two lines on a phone rather than squeezing the state
+     pill, which is the field that has to stay readable. */
+  .frost-cc-header { align-items: flex-start; }
 }
 
 /* --------------------------------------------------------------------------

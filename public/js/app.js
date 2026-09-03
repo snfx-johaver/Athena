@@ -4253,7 +4253,7 @@
           '</div>' +
         '</div>' +
         '<div class="frost-panel-mid">' +
-          '<div class="frost-header-status">Online — LocalAI</div>' +
+          '<div class="frost-header-status">LocalAI</div>' +
           '<div class="frost-messages">' +
             '<div class="frost-msg frost-msg-assistant">Hey 👋 Ask me anything. Say <strong>"Hey Frost"</strong> to wake me.</div>' +
           '</div>' +
