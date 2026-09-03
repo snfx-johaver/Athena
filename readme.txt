@@ -979,6 +979,9 @@ snfx-online/
     worklet-error-attribution.js  A failed worklet script must not be reported as a broken
                              microphone; same AbortError, different origin, different answer
     worklet-error-attribution.mutations.js  Mutation harness for the above; 7 defects, all caught
+    timeout-error-attribution.js  A backend deadline is not a broken microphone, and is not
+                             the user's doing; four AbortError producers, one of them ours
+    timeout-error-attribution.mutations.js  Mutation harness for the above; 12 defects, all caught
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

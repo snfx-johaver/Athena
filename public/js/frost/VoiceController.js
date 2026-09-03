@@ -1,5 +1,6 @@
 import { VOICE_CONFIG } from './config.js?v=3';
 import { WakeWordDetector } from './WakeWordDetector.js?v=8';
+import { fetchWithDeadline } from './errors.js?v=1';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -286,10 +287,17 @@ export class VoiceController {
     this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false, micPermission: this.micPermission });
   }
 
+  // The deadline lives in errors.js so that its expiry carries OUR name.
+  //
+  // Until 5.4.10 this called `controller.abort()` with no argument, which
+  // makes the browser reject with `AbortError` -- a name shared with
+  // getUserMedia and with `audioWorklet.addModule()`. Nothing carried a
+  // timeout from here to `micPermissionFromDeviceError`, so it was safe; but
+  // it was safe by call-graph separation rather than by design, and the
+  // message it produced ("The user aborted a request") was a false statement
+  // about causation in every log line it appeared in.
   _fetchWithTimeout(url, options, timeoutMs = 30000) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+    return fetchWithDeadline(fetch, url, options, timeoutMs);
   }
 
   async _fetchWithRetry(url, options, { timeoutMs = 30000, maxRetries = 2, baseDelayMs = 500 } = {}) {

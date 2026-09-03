@@ -1,5 +1,6 @@
-import { VoiceController } from './VoiceController.js?v=17';
+import { VoiceController } from './VoiceController.js?v=18';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
+import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -751,17 +752,15 @@ async function setupVoice() {
   // flight -- a stalled instrument that still looks like a working one, which
   // is the exact failure this rail exists to make visible. A hung backend
   // must arrive here as "unreachable", not as silence.
+  //
+  // The deadline itself moved to errors.js in 5.4.10 so that its expiry is
+  // named `FrostTimeoutError` rather than `AbortError`. This rail never fed a
+  // permission classifier, so that is not a bug fix here -- it is the same
+  // deadline reporting the truth about who aborted the request. The shared
+  // helper keeps the `typeof AbortController === 'undefined'` fallback this
+  // function already had.
   async function fetchWithDeadline(url, ms) {
-    if (typeof AbortController === 'undefined') {
-      return fetch(url, { cache: 'no-store' });
-    }
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), ms);
-    try {
-      return await fetch(url, { cache: 'no-store', signal: ctl.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    return sharedFetchWithDeadline(fetch, url, { cache: 'no-store' }, ms);
   }
 
   async function refreshServiceStatus() {
