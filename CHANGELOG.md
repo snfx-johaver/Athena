@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.16](https://github.com/snfx-johaver/snfx-online/compare/v5.4.15...v5.4.16) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** guard the detector reference the `needs https` fix reads through ([#90](https://github.com/snfx-johaver/snfx-online/issues/90)) ([2997413](https://github.com/snfx-johaver/snfx-online/commit/29974139eff975d76db25cd8ba0158c387b95180))
+
 ## [5.4.15](https://github.com/snfx-johaver/snfx-online/compare/v5.4.14...v5.4.15) (2026-09-03)
 
 
