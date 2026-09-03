@@ -3,6 +3,27 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.24.3](https://github.com/snfx-johaver/snfx-online/compare/v4.24.2...v4.24.3) (2026-09-03)
+
+
+### Documentation
+
+* **blog:** correct stale storage claims and record the /api/posts shape ([#67](https://github.com/snfx-johaver/snfx-online/issues/67)) ([78ed60b](https://github.com/snfx-johaver/snfx-online/commit/78ed60bff6f5dfa257dc00b42a015322190de3d5))
+
+## [4.24.2](https://github.com/snfx-johaver/snfx-online/compare/v4.24.1...v4.24.2) (2026-09-03)
+
+
+### Documentation
+
+* **deploy:** record the NAS release procedure in readme.txt ([#66](https://github.com/snfx-johaver/snfx-online/issues/66)) ([d3517e9](https://github.com/snfx-johaver/snfx-online/commit/d3517e907bc5c55332881dbea8415587de17a3f0))
+
+## [4.24.1](https://github.com/snfx-johaver/snfx-online/compare/v4.24.0...v4.24.1) (2026-09-02)
+
+
+### Documentation
+
+* **deploy:** record the uploads mount's host-ownership requirement ([#65](https://github.com/snfx-johaver/snfx-online/issues/65)) ([59e5c56](https://github.com/snfx-johaver/snfx-online/commit/59e5c5652c5712a401302d89f7c106e0b7fcacde))
+
 ## [4.24.0](https://github.com/snfx-johaver/snfx-online/compare/v4.23.0...v4.24.0) (2026-09-02)
 
 

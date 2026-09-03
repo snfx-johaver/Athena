@@ -332,11 +332,30 @@ Module files:
 
 E. BLOG SYSTEM
 --------------
-- Dual-storage: PostgreSQL (primary) + JSON (fallback)
+- PostgreSQL only. blog_posts is the sole store: migrate/dal.js `posts` issues
+  SQL directly with no JSON fallback branch. The dual-write path and its
+  DAL_DUAL_WRITE / DAL_PREFER_PG switches were removed in 1.1.0; data/posts.json
+  survives only as an input to the one-time importer in migrate/run.js.
 - Draft/publish toggle
 - Quill WYSIWYG editing (100KB content limit)
 - LinkedIn URL validation for cross-posting
 - Public listing on homepage
+- Inline image gallery in the reader. Stored as metadata.gallery, an ordered
+  [{src, caption}] validated by lib/postGallery.js. Purely additive and
+  site-only: `content` stays plain text, and the LinkedIn cross-post path never
+  reads the gallery, so an illustrated post produces byte-identical LinkedIn
+  output to an unillustrated one. Blog CARDS show the cover image only.
+
+  GET /api/posts RESPONSE SHAPE. The API does NOT expose the metadata jsonb
+  column. dal.mapPostRow FLATTENS it, so a list entry is exactly:
+
+    id, title, content, excerpt, date, image, gallery, linkedInUrl,
+    position, published
+
+  There is no `metadata` object and no `slug`. Probing `post.metadata.gallery`
+  therefore returns undefined on a post whose gallery is perfectly intact --
+  which reads exactly like data loss and has already caused one false alarm.
+  Read `post.gallery`.
 
 F. 3D SCENE (public/js/scene.js)
 ---------------------------------------------
@@ -623,6 +642,64 @@ BUILD & DEPLOY
   What it does NOT give you is production runtime state: ./data and .env are
   the checkout's own. Deploy first, then build there.
 
+SHIPPING A RELEASE TO THE NAS
+-----------------------------
+  The deploy target is NOT a git checkout, so a release is shipped as a tar of
+  a merged commit. Build the archive with this exact line:
+
+    git -c core.autocrlf=false -c core.eol=lf archive <SHA> \
+      -- ':(exclude)data' ':(exclude)public/uploads' \
+         ':(exclude)public/models' ':(exclude)public/audio' \
+         ':(exclude)public/models-alternative' '.'
+
+  Three details in that line are load-bearing, each one learned from a failure:
+
+  core.autocrlf=false / core.eol=lf. `git archive` honours the checkout's line
+  ending config, so running it from a Windows clone silently produces a CRLF
+  tarball. Every file then differs from the commit it claims to be. This is
+  invisible until you compare hashes -- see VERIFYING below.
+
+  ':(exclude)data'. data/content.json, data/settings.json and
+  data/social-settings.json are TRACKED, and their committed contents are stale
+  defaults, not production state. Extracting them over the deploy directory
+  replaces the live site's sections and links with empty placeholders, and
+  (because tar restores ownership) leaves them root-owned, which the container's
+  non-root user cannot write -- the app then crash-loops on EACCES at startup.
+  Excluding at ARCHIVE time rather than at extract time is deliberate: the
+  hazardous files never enter the tarball, so a careless `tar -x` months later
+  cannot reintroduce them.
+
+  ':(exclude)public/uploads'. Only .gitkeep is tracked here, so the uploaded
+  FILES are never at risk -- but the archive still carries a public/uploads/
+  DIRECTORY entry, and tar restores directory metadata. Extracting it resets the
+  ownership the bind mount depends on (see docker-compose.yml). If the directory
+  ever does get extracted, re-apply `chown <container-uid>:<gid> public/uploads`
+  or every upload fails with EACCES while existing images keep serving normally.
+
+  The model/audio exclusions are size, not safety: they take the archive from
+  ~633 MB to ~23 MB.
+
+VERIFYING A DEPLOY
+------------------
+  Compare git blob hashes on both sides. Do NOT compare file contents through a
+  shell that re-encodes them -- PowerShell adds BOM/CRLF and reports mismatches
+  that are artefacts of the comparison rather than of the deploy.
+
+  The NAS has no git and no python3, so compute the blob hash from first
+  principles:
+
+    sz=$(wc -c < "$f"); { printf 'blob %d\0' "$sz"; cat "$f"; } | sha1sum
+
+  and compare each against `git rev-parse <SHA>:<path>` locally. Anything that
+  differs means the transfer altered the file.
+
+  Then confirm the container can actually write what it owns:
+
+    docker exec snfx-online sh -c 'test -w /app/data && test -w /app/public/uploads && echo OK'
+
+  Back up before extracting. The convention is .deploy-backup/<label>-<stamp>/
+  beside the application root.
+
 
 ================================================================================
 ENVIRONMENT VARIABLES
@@ -650,8 +727,6 @@ PG_PORT                   9999                 PostgreSQL port
 PG_DATABASE               snfx                 Database name
 PG_USER                   homeadmin            PostgreSQL user
 PG_PASSWORD               (from .env)          PostgreSQL password
-DAL_PREFER_PG             true                 Use PostgreSQL for reads
-DAL_DUAL_WRITE            false                Write to both JSON + PG
 LOCALAI_BASE_URL          (from settings)      LocalAI chat API endpoint
 LOCALAI_API_KEY           (from settings)      LocalAI auth key
 SEARXNG_BASE_URL          (from settings)      Meta-search engine URL
