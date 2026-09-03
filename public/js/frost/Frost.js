@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=10';
+import { VoiceController } from './VoiceController.js?v=12';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -902,18 +902,50 @@ async function setupVoice() {
     syncPanel();
   }
 
-  // When the chat panel closes, end conversation but keep wake word alive
+  // Closing Frost must end the turn AND release the microphone.
+  //
+  // app.js's own close handler removes the `open` class, restores the orb, and
+  // returns. Until 5.4.1 this handler was the only teardown, and a peer
+  // measured what it actually left behind on production: tracks `live` before
+  // close, `live` after, still `live` three seconds later, an in-flight answer
+  // still speaking into the closed panel, and `frost-mic-btn active` on a
+  // dismissed interface.
+  //
+  // Capture phase, matching the mic button above, so this runs before the
+  // legacy handler and does not require editing 4,700 lines of app.js. The
+  // teardown is wrapped because a failure in here must never leave the user
+  // unable to dismiss the panel: the visual close still has to happen.
+  //
+  // The microphone release itself lives in VoiceController.dismiss(), which
+  // documents why it suspends the wake word rather than stopping it. Note that
+  // no check here can prove the device closed -- the hub only stops it when
+  // the last claim goes, so the proof is `MediaStreamTrack.readyState`, not
+  // any call made below.
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
-      voiceController.conversationActive = false;
-      voiceController.endRealtimeSession();
-      voiceController.stopRecording();
-      voiceController.resumeListening();
+      try {
+        voiceController.dismiss();
+      } catch (e) {
+        console.warn('[Frost] Dismiss failed:', e && e.message);
+      }
+      // Let the panel observer's next open re-arm from scratch. Without this
+      // a re-open would see `voiceArmed` still true and skip re-acquisition,
+      // leaving a closed panel's silence looking exactly like an open one's.
+      disarmVoiceForPanel();
+      // The button's own appearance is part of the claim. Leaving `active` on
+      // a mic button inside a closed panel is a control disagreeing with what
+      // it measures, which is the defect this release keeps finding.
+      if (micBtn) {
+        micBtn.classList.remove('active');
+        const micIcon = micBtn.querySelector('.frost-mic-icon');
+        if (micIcon) micIcon.textContent = '🎙️';
+      }
+      if (statusEl) statusEl.textContent = IDLE_STATUS_TEXT;
       // Leaving the command centre is an explicit dismissal. Without this the
       // request flag survives the close and the next wake word reopens into a
       // full-screen view the user just dismissed.
       modes.setCommandCenterRequested(false);
-    });
+    }, true);
   }
 
   // Listen for completed chat responses (dispatched by app.js after streaming finishes)
@@ -1008,10 +1040,68 @@ async function setupVoice() {
   }
 
   voiceController.muted = startMuted;
-  if (!startMuted) {
-    await startVoice();
-  } else {
+
+  // The microphone opens when the command centre opens -- NOT at page load.
+  //
+  // Until 5.4.1 an unmuted preference meant `await startVoice()` ran here, on
+  // every page load, with no user gesture. A peer instrumented getUserMedia
+  // before any page script and measured `gum_before_any_click: 1`. The
+  // microphone was live for the lifetime of the TAB, and the close button did
+  // not release it.
+  //
+  // That reframed two earlier findings rather than adding a third: the Google
+  // Home heard at three metres, and a sentence spoken at a browser tab nobody
+  // was looking at, were not captures during a voice turn. They were captures
+  // by a microphone that had been open since the page loaded.
+  //
+  // The owner's decision is that the microphone's life is the command centre's
+  // life. Opening the panel arms it; closing releases it. `frost:muted` still
+  // gates everything, so a muted user reaches none of this.
+  //
+  // Deliberately NOT gated on a further user gesture. Opening the panel IS the
+  // gesture -- requiring a second click before the wake word can arm inside a
+  // panel the user just opened would be over-correcting a scope problem into a
+  // usability one, and the owner said so explicitly.
+  if (startMuted) {
     console.log('[Frost] Muted by default — microphone idle until enabled');
+  }
+
+  let voiceArmed = false;
+  async function armVoiceForPanel() {
+    if (voiceController.muted || voiceArmed) return;
+    voiceArmed = true;
+    // Cheap path first: a detector that was suspended by dismiss() still has
+    // its three ONNX sessions loaded, so re-arming is a stream acquire and a
+    // worklet attach rather than a model compile.
+    if (await voiceController.rearm()) return;
+    if (!await startVoice()) voiceArmed = false;
+  }
+
+  function disarmVoiceForPanel() {
+    voiceArmed = false;
+  }
+
+  // Its own observer, deliberately not folded into the modes observer above.
+  //
+  // Two reasons. The modes observer runs `syncPanel()` immediately at wiring
+  // time, before `voiceArmed` is initialised -- reaching it from there would
+  // be a temporal dead zone throw on every page load. And the concerns are
+  // genuinely separate: one derives a visual mode, the other owns a hardware
+  // device. Coupling them would mean a future change to mode derivation could
+  // silently change when the microphone opens.
+  if (typeof MutationObserver === 'function') {
+    let wasOpen = panel.classList.contains('open');
+    new MutationObserver(() => {
+      const open = panel.classList.contains('open');
+      if (open === wasOpen) return;
+      wasOpen = open;
+      if (open) armVoiceForPanel();
+      else disarmVoiceForPanel();
+    }).observe(panel, { attributes: true, attributeFilter: ['class'] });
+
+    // If the panel is somehow already open at wiring time, arm to match it
+    // rather than waiting for a transition that has already happened.
+    if (wasOpen) armVoiceForPanel();
   }
 
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice };

@@ -1,5 +1,5 @@
 import { VOICE_CONFIG } from './config.js?v=3';
-import { WakeWordDetector } from './WakeWordDetector.js?v=5';
+import { WakeWordDetector } from './WakeWordDetector.js?v=6';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -214,7 +214,12 @@ export class VoiceController {
     try {
       if (this.wakeWordDetector && this.wakeWordDetector.modelsLoaded) {
         this.wakeWordDetector.resume();
-        this._setState('isListening', true);
+        // Read what the detector IS, not what we just asked it to be.
+        // resume() refuses on a suspended detector (dismiss() suspends, and
+        // _endConversation() reaches here), so asserting `true` because the
+        // call was made would light the listening indicator over a released
+        // microphone. `running` is the detector's own account of itself.
+        this._setState('isListening', this.wakeWordDetector.running === true);
       } else {
         await this.initialize();
       }
@@ -564,6 +569,115 @@ export class VoiceController {
     this._setState('isRecording', false);
     this._setState('isProcessing', false);
     this.resumeListening();
+  }
+
+  /**
+   * The user closed Frost. End the turn AND release the microphone.
+   *
+   * WHY THIS EXISTS
+   *
+   * The close button was cosmetic. It removed the `open` class, restored the
+   * orb, and returned. An active recording kept recording, queued speech kept
+   * arriving, the conversation stayed open, and the microphone track stayed
+   * live -- so the interface said "closed" while the system was still
+   * listening and still talking. That is the same defect as a status row
+   * reporting health it never measured, except the thing being misreported is
+   * a microphone.
+   *
+   * A peer measured it directly: tracks `live` before close, `live` after
+   * close, still `live` three seconds later, and `frost-mic-btn active` on a
+   * dismissed panel.
+   *
+   * THE DECISION THIS ENCODES, AND THE ARGUMENT IT OVERRULED
+   *
+   * The first version of this method deliberately did NOT release the
+   * microphone. The reasoning was that Frost is a wake-word assistant, that an
+   * open microphone is how "Hey Frost" works at all, and that releasing on
+   * close would silently break it until reload.
+   *
+   * The owner decided otherwise, and his reason is better: the scope was never
+   * a voice turn, it was the whole lifetime of the tab. A microphone held from
+   * page load reaches into rooms and conversations that have nothing to do
+   * with the assistant -- which is how a Google Home three metres away, and a
+   * sentence spoken at a browser tab nobody was looking at, both ended up in
+   * the pipeline. Availability of a convenience feature does not outrank that.
+   *
+   * So the wake word now lives for exactly as long as the command centre is
+   * open. Closing it ends the turn AND the device.
+   *
+   * WHY suspend() AND NOT stop()
+   *
+   * The hub stops the device when the LAST consumer releases, so the wake
+   * word's claim has to go too. `stop()` would do that but also throws away
+   * three loaded ONNX sessions, making every re-open pay a model load. On a
+   * page already criticised for a visible pop while assets load, that trades
+   * one complaint for another. `suspend()` releases the claim and keeps the
+   * models.
+   *
+   * WHAT THIS METHOD CANNOT PROVE
+   *
+   * Nothing here can assert the microphone is off. The hub only stops the
+   * device when no claim remains, which is the correct contract but means a
+   * caller cannot reason from "I released" to "it ended". Only
+   * `MediaStreamTrack.readyState` can say that, which is why the test for this
+   * asserts on the track object and not on these calls.
+   */
+  dismiss() {
+    // Order matters. Stop capturing before ending the conversation, or the
+    // recorder's onstop fires into a conversation that has already been
+    // reset and re-arms it.
+    this._stopRecorder();
+
+    // Abandon anything queued or mid-synthesis. Pausing the current clip is
+    // not enough now that a whole answer can be in flight: the next chunk
+    // would arrive and start speaking into a panel the user has closed.
+    if (this._activeSpeech) {
+      this._activeSpeech.stop();
+      this._activeSpeech = null;
+    }
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio = null;
+    }
+    this._setState('isSpeaking', false);
+
+    // The realtime session is per-conversation, so it goes with the turn.
+    this.endRealtimeSession();
+
+    // Releases the RECORDER claim.
+    this._cleanupRecording();
+
+    // ...and the WAKE WORD claim, which is the one that actually holds the
+    // device open between turns. Without this the track stays live and the
+    // close button is back to being cosmetic in the only way that matters.
+    if (this.wakeWordDetector && typeof this.wakeWordDetector.suspend === 'function') {
+      this.wakeWordDetector.suspend();
+    }
+
+    this._turnAcoustics = null;
+    this._endConversation();
+    console.log('[Frost] Dismissed — turn ended, microphone released');
+  }
+
+  /**
+   * Re-arm after a dismiss(): the command centre is open again.
+   *
+   * Returns false when the detector could not be re-armed, so the caller can
+   * fall back to a full initialize() instead of assuming it worked. A wake
+   * word that silently fails to come back is indistinguishable from the
+   * unreliability this release was asked to fix.
+   */
+  async rearm() {
+    if (!this.wakeWordDetector) return false;
+    if (typeof this.wakeWordDetector.resumeFromSuspend !== 'function') return false;
+    try {
+      const ok = await this.wakeWordDetector.resumeFromSuspend();
+      if (ok) this._setState('isListening', true);
+      return ok;
+    } catch (e) {
+      console.warn('[Frost] Re-arm failed:', e && e.message);
+      return false;
+    }
   }
 
   // ---- HTTP Fallback: Record + Transcribe ----

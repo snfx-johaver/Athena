@@ -969,6 +969,7 @@ snfx-online/
     voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate
     mic-constraints.js        Every recording path opens the mic the same way; AGC is off
     turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it
+    voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

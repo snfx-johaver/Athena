@@ -1810,3 +1810,327 @@ rather than deleting it, and survives; rather than contriving an assertion about
 prose quality, that check was renamed to what it can actually do — assert an
 explanation **exists**. A check named for more than it verifies is the same
 defect as a status label named for more than it measured.
+
+#### 24. Prose can also make a correct check FAIL — the same root cause, opposite sign
+
+Entry 23 is one half. The peer session hit the other half in the same hour, and
+the pair is more instructive than either alone.
+
+Auditing whether any recording path still asked for a bare `{ audio: true }`,
+the peer counted **1** and this project counted **0**. The peer's match was
+inside the explanatory comment at `app.js:4745-4756` — the comment that exists
+to say *why bare constraints must never come back*.
+
+|  | entry 23 | entry 24 |
+|---|---|---|
+| what prose did | made a check **pass** wrongly | made a check **fail** wrongly |
+| symptom | silent — green, broken code | loud — a phantom defect to chase |
+| cost if unnoticed | a broken guard nobody knows about | wasted work, and a false report to the owner |
+| which is worse | **this one** | the noisy one is survivable |
+
+Same root cause: **a search over source treats explanation and instruction as
+the same text.** Same mitigation: strip comments before asserting. But the
+severities are opposite, and that matters for prioritisation — a false pass is
+strictly more dangerous than a false fail, because only one of them announces
+itself.
+
+There is a second-order lesson in how the disagreement resolved. Two engineers
+got different counts for the same question, and the reconciliation — not the
+counting — found the defect in both directions at once. Neither number was
+trustworthy alone; the *disagreement* was the instrument.
+
+#### 25. A control whose resolution is coarser than the observation window cannot fail
+
+Contributed by the peer session, and it belongs beside entry 14.
+
+Proving the status rail genuinely re-polled rather than rendering a cached
+value, the peer used the `Uptime` row as a freshness control. It read `3m`
+before and `3m` after. That looks like a passing control.
+
+It was not a control at all. **Uptime renders in whole minutes and the
+observation window was 36 seconds.** It could only have changed by straddling a
+boundary. Extended to four cycles it went `3m -> 4m -> 5m -> 6m` and became real
+evidence.
+
+Entry 14 is a control on the *wrong property*. This is a control on the *right
+property, sampled too coarsely*. Both are true readings that certify nothing,
+and they generalise to a single question that should be asked of every control
+before it is trusted:
+
+> **Under what circumstance would this control have failed?** If there is no
+> such circumstance, it is decoration.
+
+The same test retroactively condemns this project's own `matrix(1,0,0,1,0,0)`
+reading of the open animation. The identity matrix is what an element with *no*
+transform reports, so that check could not have distinguished "the scale-in
+finished" from "there was never a scale-in". It was later measured properly and
+there is no scale-in — it is a fade. Three instances of the same shape, found by
+two engineers in different artefacts within a day.
+
+#### 26. A status code is not an outcome — learned from both sides simultaneously
+
+This release added `describeProbeFailure`, whose whole point is that a `2xx`
+reaching the failure path means *"bad response"*, not *"reachable"* — an HTTP
+status describes transport, not meaning.
+
+Within the same hour, the peer was caught by the mirror image. Re-authenticating
+against production, three endpoints were tried:
+
+```
+POST /api/login        403
+POST /api/auth/login   404
+POST /login            200   <- accepted as success by `if (r.ok()) break`
+```
+
+`/login` returned **200 and did not log anyone in** — it served the SPA's HTML
+to a POST. The status rail then correctly displayed `sign in to check` across two
+poll cycles, which reads exactly like *"the rail latches on error and never
+recovers"*: a fresh defect in brand-new code, half an hour after shipping it.
+
+What prevented the false report was an independent proof of the actual state --
+`/api/ai/models` was **still 401** after the "successful" login. The rail was
+right; the probe was broken.
+
+This is recorded as one lesson rather than two because it is one lesson. Both
+engineers learned it the same day, in the same system, from opposite directions:
+**server-side, a 200 must not be reported as reachability; client-side, a 200
+must not be believed as success.** The fix in both cases is to verify the
+*consequence* you actually care about, not the transport that carried it.
+
+#### 27. The exposure window was never the one either of us was reasoning about
+
+The sharpest finding of the release, and it reframed two earlier ones.
+
+Every threshold discussion, every far-field measurement, every argument about
+what the microphone might pick up, was implicitly scoped to **the duration of a
+voice turn**. The peer instrumented `getUserMedia` via `addInitScript` — before
+any page script runs, which is the only hook that could have seen this — and
+measured:
+
+```
+gum_before_any_click          1        <- before ANY click
+gum_after_open_no_mic_click   1        <- opening the CC adds none
+user_gesture_made             false
+mic_btn_class                 "frost-mic-btn active"
+stack: AudioHub.acquire -> _ensureStream -> AudioHub.js:233 -> getUserMedia
+```
+
+The microphone is acquired **at page load**, and the close button did not
+release it. The real window is **the duration of the tab**.
+
+Two earlier findings change meaning as a result. The fabricated `"Thank you very
+much."` was not a capture during a turn. The Google Home heard at three metres
+was not a far-field capture during a turn. Both were captures by a microphone
+that had been live since the page loaded. Neither conclusion was wrong; both were
+**scoped wrongly**, which is a subtler kind of wrong and much harder to notice,
+because the evidence looked complete.
+
+**The response is deliberately not the obvious one.** Releasing the microphone on
+close would satisfy the measurement and break the product: Frost is a wake-word
+assistant, the greeting says `Say "Hey Frost" to wake me`, and an open microphone
+is how that works. Stopping the tracks on close means the wake word silently
+stops functioning the first time the panel is dismissed — a regression wearing a
+privacy fix as a disguise. It is also not an accident that the microphone opens
+at load: `frost:muted` persists, the default is muted, and reaching this code at
+all requires having previously unmuted.
+
+So the defect was named precisely: **the interface disagreed with the system.**
+An in-flight answer kept speaking into a closed panel, the recorder kept its
+claim on the shared stream, and the mic button kept its `active` class on a
+dismissed interface. That is the third instance this release of *a control whose
+appearance disagrees with what it measures* — after `Online — LocalAI` and
+`401 -> unreachable` — and this one is about a microphone.
+
+`dismiss()` therefore tears down everything belonging to the turn and
+deliberately leaves the wake word listening, and `tests/voice-dismiss-teardown.js`
+enforces **both halves**. The prohibitions are the load-bearing part: two of its
+mutations are the tempting fix (`wakeWordDetector.stop()` and
+`getTracks().forEach(t => t.stop())`), each of which passes every teardown check
+and breaks the product. A suite that only tested teardown would have waved them
+through. 15/15 mutations caught.
+
+**What is not claimed:** the peer's `clearPermissions()` did not take effect --
+`navigator.permissions.query` still returned `granted`, so both arms of that
+experiment ran in the same state. **Behaviour without microphone permission is
+unmeasured.** It is tempting to read `perm_state: granted` beside `gum_calls: 1`
+as "this only affects users who granted permission"; that is the conclusion the
+experiment was designed to test and therefore exactly the one it cannot support.
+
+#### 28. A control can be written against the wrong property by its own author
+
+Recorded because it happened while writing the suite for entry 27, in a file
+whose entire subject is control quality — which is the point.
+
+`tests/voice-dismiss-teardown.js` strips comments before reading source, and per
+entry 23 the stripper needs its own control. The control asserted that stripping
+*reduced the file's length*. It failed against a working stripper.
+
+The stripper blanks comment bodies **to spaces**, preserving length by design so
+that line numbers survive. Length was never going to change. The control was
+measuring a property the implementation deliberately holds constant — the same
+mistake as reading `animationName` to certify `background-color`, made by the
+author of the file, one screen below a comment explaining that exact hazard.
+
+Corrected to count non-whitespace characters, and left in the file with its
+history in the comment rather than quietly fixed. Knowing the shape is not
+protection against it. Only running the control in a state where it must fail is.
+
+#### 29. A recipe carries its preconditions, and mine were not checked
+
+The deploy and merge recipes in this document are terse on purpose. One of them
+is:
+
+```
+after a squash merge, `git merge --ff-only origin/main` fails -> `git fetch && git reset --hard origin/main`
+```
+
+That is correct, and it silently assumes a **clean working tree** — which it had,
+every previous time, because syncing came immediately after committing.
+
+This time it did not. `reset --hard` was run with an entire feature's worth of
+uncommitted work in the tree: the `dismiss()` method, the rewritten close
+handler, two documentation corrections, the test enrolment and the asset version
+bumps. All of it was destroyed in one command. Only the new test file survived,
+and only because untracked files are not reset — which is luck, not design.
+
+Everything was recoverable from context and was redone in minutes, so the cost
+was small. The lesson is not.
+
+**A written recipe is a compressed argument, and compression drops the
+preconditions first.** The reasoning was "this is the sync step, and the sync
+step is `reset --hard`" — the note recorded the *action* and not the *condition
+under which the action is safe*. It is the same failure as a status label
+carrying a claim wider than its measurement: the artefact asserts more than it
+verified.
+
+Two fixes, both applied to this document. The recipe now reads:
+
+```
+after a squash merge: `git status --short` MUST be empty, THEN
+`git fetch && git reset --hard origin/main`
+```
+
+And more generally: **every destructive recipe in this file should state its
+precondition in the same breath as its command**, because the moment it is most
+likely to be reached for is the moment least likely to involve re-deriving why
+it was safe.
+#### 30. A null result and a signal can be the same reading
+
+The peer instrumented `getUserMedia` and got back `APPLIED: { ERROR: "no track
+captured" }`. They filed it as an instrument failure — "my patch missed it,
+re-run" — which was correct.
+
+It was also the finding. The hook was installed after page load; it missed
+because **the microphone had already been acquired before any page script the
+harness could hook.** Re-running with `addInitScript` produced
+`gum_before_any_click: 1` and the whole mic-lifecycle defect.
+
+The generalisation: **when a probe misses its target because the target already
+happened, the timing of the miss is data.** A null gets filed under "unmeasured,
+retry" and the *shape* of the failure is discarded along with the failure. The
+question to ask of every null is not only "why did this not measure?" but "what
+would have to be true for it to miss in exactly this way?"
+
+#### 31. Nothing that measures the microphone can measure the listener
+
+This one arrived as a review of the *verification*, not the fix, and it is the
+sharpest instance of the M8 argument turned back on its author.
+
+I asked the peer to confirm three readings after a dismiss: `gum_calls` still 1,
+tracks still `live`, `frost-mic-btn` no longer `active` — and claimed the second
+distinguished my fix from the tempting one. It does not. `pause()` on the
+detector produces:
+
+```
+gum_calls          1        <- passes
+tracks             live     <- passes
+frost-mic-btn      inactive <- passes
+wake word          DEAD
+```
+
+Three green readings over an open microphone with nothing listening — **strictly
+worse than the mutation I was defending against**, because M8 at least released
+the device. The peer then checked the obvious second instrument and found it no
+better: `pause()` never calls `release()`, so `AudioHub.consumerCount` stays
+`active` too.
+
+**Both intuitive instruments are downstream of RESOURCE HOLDING; the failure is
+in WORK BEING DONE.** They cannot see it, and there are five `pause()` call
+sites in the served `VoiceController.js` for it to arrive from.
+
+The honest instrument is evidence of work: `_chunkCount` sampled twice across a
+window and required to *increase*, since the worklet handler returns early
+unless `running` is true. A rising count proves delivery and inference both.
+`running === true` is a boolean anyone can set — including, as it turned out,
+by my own first draft of `resumeFromSuspend()`, which set it unconditionally
+after an `_attachWorklet()` that returns early in a non-secure context. The
+review found the bug before the runtime did.
+
+**And the control that instrument needs:** sample `_chunkCount` *before* the
+dismiss too, and require it was already climbing. An always-zero counter —
+models never loaded, worklet never added — otherwise reads as a clean pass on a
+detector that was never alive. Empty-slice hazard, one extra line.
+
+#### 32. Grep the prefix, not the assembled name
+
+The peer grepped all five served files for `frost-cc-active`, a class they had
+just measured on `document.body`, and got **zero matches**. The source never
+spells it:
+
+```js
+const CLASS_PREFIX = 'frost-cc';
+const ROOT_CLASS = CLASS_PREFIX + '-active';
+```
+
+This is a third species of the comment traps. Those were about **a match that
+should not count**. This is about **an identifier that cannot match at all** —
+and unlike a false positive, it has no symptom. The search looks perfectly
+healthy while returning nothing, and the natural next step is to go hunting in
+the stylesheet for a class that was never there.
+
+Rule: when a grep for a name you have *observed at runtime* returns zero,
+that is not evidence of absence, it is evidence the name is assembled. Grep the
+prefix.
+
+#### 33. Mutation-testing a prohibition proves it is enforced, not that it is right
+
+`tests/voice-dismiss-teardown.js` shipped with a prohibition group: *dismiss()
+must NOT release the wake-word claim*. It was reasoned about carefully,
+documented at length, and mutation-tested to 15/15 — including two mutations
+written specifically to defend it.
+
+The owner reversed the decision within the hour. The scope was never a voice
+turn; it was the lifetime of the tab, which is how a Google Home three metres
+away and a sentence spoken at an unattended browser tab both reached the
+pipeline.
+
+**Every one of those fifteen mutations was caught, and the thing being defended
+was wrong.** A mutation score measures the distance between a suite and its
+own specification. It says nothing whatever about the distance between that
+specification and the truth, and a high score reads like confidence in both.
+
+The suite has been inverted rather than rewritten from scratch, and the original
+argument is preserved in its header, because the failure mode is worth more than
+the code. The practical form: **a prohibition deserves a named owner of the
+decision it encodes, and a re-check date** — otherwise it becomes a very
+well-tested fossil.
+
+#### 34. An equivalent mutation is not a gap, and closing it is fabrication
+
+Re-running the inverted harness gave 16/17 with one survivor: moving
+`this._turnAcoustics = null` to *after* `this._endConversation()`.
+
+The reflex was to add an ordering check and get to 17/17. `_endConversation()`
+does not read `_turnAcoustics`, so the mutation changes nothing observable —
+it is an **equivalent mutation**, and a check written to catch it would enforce
+an arbitrary statement order purely to make a number in this document look
+better. Deleting the record entirely *is* a real defect, and is caught (M16).
+
+So the mutation was removed, the reason recorded in the harness, and a genuinely
+untested property — that `suspend()` records `this.suspended = true`, without
+which `resume()` never refuses and `resumeFromSuspend()` never re-attaches —
+took its place. 17/17, honestly.
+
+**A mutation score is a measurement, and padding it is the same act as a status
+row claiming health it never checked.** This document would otherwise contain a
+fabricated number in the section about fabricated numbers.

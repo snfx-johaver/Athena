@@ -60,6 +60,42 @@ untidy. This one conflates **a prompt with silence**, which loses information th
 user needs in order to act, and it should lead any summary of section 2.
 The addendum gives each of those a different behaviour.
 
+### Update — this section is now a record of a fixed defect, not a live one
+
+**Everything above describes 5.1.x and is stale.** It is kept because the
+reasoning is worth keeping, but anyone citing the 7/3 figures as the current
+state of the product is arguing against a version that no longer exists — and
+arguing *against this project's own fix*, which is worse than merely being out
+of date.
+
+Re-measured live at 5.2.1 and after, by the same method (set each `data-state`,
+diff computed styles of the element and its `::before`, with settle time):
+
+| | 5.1.x, as documented above | live now |
+|---|---|---|
+| distinct visual outcomes | 7 | **11** |
+| properties that vary | 3 | **5** |
+
+Every collision listed above is gone. `frost-cc-tick`, `frost-cc-breathe` and
+`frost-cc-ring` split the `transcribing` / `thinking` / `executing` triptych into
+three distinguishable behaviours, and `confirming` — the pair this document
+called the most damaging, because it rendered a request for approval identically
+to silence — is now amber, `rgb(255, 176, 32)`.
+
+Two things are worth extracting from that:
+
+**The correction came from outside.** This document's figures were wrong twice:
+first too generous to itself (4 and 1, read out of the stylesheet), then too
+harsh (7 and 3, correct at the time, left to rot). Both errors were found by
+someone else measuring rather than reading. A document that reports on a moving
+system needs re-measurement as a maintenance task, not a one-time act.
+
+**Staleness is the same failure this whole release is about.** A gap document
+claiming eleven states collapse into seven, when they no longer do, is a status
+report describing something it has not looked at recently — exactly like a rail
+reading `Online` from a variable nobody refreshed. The mechanism is identical;
+only the artefact differs.
+
 ---
 
 ## 1. Background world (addendum 111-129)
@@ -271,6 +307,35 @@ was not neutralised but does **not** prove the 0.5 s curve visibly plays. And
 no microphone in that browser. Not failures; untested, and recorded as untested
 rather than covered by a green tick.
 
+**Update — all three have since been exercised, and one of them was not what
+this document called it.**
+
+`mic arming` and the close button were driven in a real browser with a real
+permission grant; both are now captured rather than assumed. The third is a
+correction:
+
+> **There is no animated scale-in.** Sampling the open transition gives opacity
+> `0.41 → 0.75 → 0.91 → 0.98 → 1` over ~300 ms with **`transform: none` at every
+> single sample**. It is a fade.
+
+This document named it a "scale-in" three times on the strength of
+`matrix(1,0,0,1,0,0)` being present at rest — which is the identity matrix, i.e.
+exactly what an element with no transform reports. **The end state of a scale-in
+and the resting state of an element that never scaled are the same reading**, and
+this document could not tell them apart because it only ever sampled the end.
+
+That is the shape the peer session hit reading `animationName` to certify a
+`background-color` transition, and it is the shape this project's own test suite
+hit when a comment satisfied the check meant to enforce the code: *a true
+reading that certifies nothing, because the thing it distinguishes is not the
+thing in question.* Here the flaw was temporal rather than positional — one
+sample cannot describe a curve. The fix is the same in all three cases: sample
+the property you are actually claiming, across the interval you are actually
+claiming it over.
+
+So if the addendum's motion section intends a scale-in, it is **unimplemented**,
+not subtle — and this document previously reported it as present.
+
 ### The design verdict
 
 **It works and it does not look finished.** Measured at 1920×1080, not described:
@@ -322,3 +387,67 @@ two documents, and 84 screenshots at 6 resolutions × 14 states.
 **This is days, not hours.** It will not be compressed into one night, and saying
 otherwise would be the same species of comfortable answer this release has spent
 its whole length removing from the interface.
+
+## Microphone lifecycle — resolved in 5.4.1
+
+The fourth instance of "a control whose appearance disagrees with what it
+measures", after `Online — LocalAI`, `401 → unreachable`, and the mic button's
+`active` class. This one is the device itself.
+
+**Measured on production 5.3.1** with a `getUserMedia` hook installed via
+`addInitScript`, before any page script:
+
+```
+gum_before_any_click             1        <- no user gesture whatsoever
+user_gesture_made                false
+mic_btn_class                    "frost-mic-btn active"
+tracks_before_close              ["live"]
+tracks_after_close               ["live"]
+tracks_3s_later                  ["live"]
+CONTROL_gum_calls                1        <- acquired once, held for the tab
+```
+
+Stack: `AudioHub.acquire → AudioHub._ensureStream → AudioHub.js:233`.
+
+**This reframes two earlier findings rather than adding a third.** The Google
+Home heard at three metres, and the sentence spoken at a browser tab nobody was
+looking at, were not far-field captures *during a voice turn*. They were
+captures by a microphone that had been open since the page loaded. Every
+threshold discussion in this document assumed the smaller window.
+
+**Owner's decision:** the microphone's life is the command centre's life.
+Opening the panel arms it; closing releases it; the wake word stays available
+while the panel is open. Chosen explicitly *over* gating on an extra user
+gesture, so opening the panel is the gesture.
+
+**Shipped:**
+
+| change | file |
+|---|---|
+| acquisition moved from page load to the panel `open` transition | `Frost.js` |
+| `dismiss()` releases the wake-word claim via `suspend()` | `VoiceController.js` |
+| `suspend()` / `resumeFromSuspend()` — release the claim, keep the ONNX models | `WakeWordDetector.js` |
+| `resume()` refuses while suspended | `WakeWordDetector.js` |
+| `isListening` derived from `detector.running`, not from having called `resume()` | `VoiceController.js` |
+
+**The proof is `MediaStreamTrack.readyState === "ended"` on the same track
+object that was handed out, with a control that it was `live` immediately
+before** — a `stop()` called on the wrong stream object leaves `live` behind
+while the source reads correct, and a test that never acquired anything passes
+for the wrong reason.
+
+**And a second assertion is required, which no microphone measurement can
+supply.** A `dismiss()` that reached `wakeWordDetector.pause()` would show
+`gum_calls: 1`, tracks `live`, mic button inactive — three green readings over a
+dead listener holding an open microphone. Track state and hub refcount are both
+downstream of resource holding; that failure is in work being done. After a
+re-open, assert **`_chunkCount` is climbing**, with a pre-dismiss sample proving
+it was already climbing. See lesson 31.
+
+### Still unmeasured
+
+**Behaviour without microphone permission.** The peer's `clearPermissions()`
+did not take — `navigator.permissions.query` still returned `granted` and both
+arms of the experiment ran in the same state. Nobody should infer "this only
+affects users who granted permission" from that run. It is a null, and per
+lesson 30 the shape of the null is worth checking before it is dismissed.
