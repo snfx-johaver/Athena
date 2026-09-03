@@ -1385,6 +1385,53 @@ the **entire** message `innerHTML` on **every streamed token**.
 
 ---
 
+### 5.4.14 — `needs https` made reachable, muted wake meter painted
+
+PR #88, merged `32b2f35`, released `0749035`, deployed and verified.
+
+Two peer-measured refutations of claims I made reviewing 5.4.12. Both fixes
+are in section 14, lessons 67 and 68. What is recorded here is the deploy
+evidence.
+
+```
+/api/version   {"version":"5.4.14","frostCommandCenterEnabled":true}
+index.html     Frost.js?v=27
+served         Frost.js?v=27          200   61,742 B
+               VoiceController.js?v=20 200   74,889 B
+               WakeWordDetector.js?v=10 200  29,499 B
+```
+
+Verified against the **served bytes**, not the repo copies:
+
+```
+WWD  isSecureContext sites = 2 (exactly)   recorder idx 7,086 < hub.acquire idx 12,088
+WWD  recording site returns = False        <- load-bearing; see lesson 67
+VC   unsupported -> setupFailed -> muted -> null guard   (comment-stripped)
+F    surfaceEls.wakeMeter.set('muted') present
+     ZZZ_NO_SUCH_SYMBOL in WWD = 0         <- control
+```
+
+All three served files are content-identical (LF-normalised) to the repo
+files the suite graded — `492E882B5C7D`, `BC9C1F4F1F3F`, `EFEEEFC0E157` —
+with a negative control proving the comparison discriminates. **Production
+runs exactly the code that 71 checks and 24 mutants were run against.**
+
+The uploads permission check added in 5.4.13 printed `ok container can write
+/app/public/uploads` again, unprompted, in a second real deploy.
+
+Two probe defects caught during this verification, both mine, both the same
+shape as the ones in section 14:
+
+- My ordering probe searched for `wakeWordSetupFailed) return 'unsupported'`.
+  It returns `'unavailable'`. The string never matched, the check reported
+  `ordered=False`, and **the code was correct the whole time**. A probe that
+  cannot match reports a failure indistinguishable from a real one.
+- My payload gate counted `^public/models/wakeword/.*\.onnx$` and got 3 where
+  my 5.4.13 note said 5. Neither number was the file count: the directory
+  holds **4** files and `frost.onnx.data` does not end in `.onnx`. Resolved by
+  comparing the payload against `git ls-tree` for that path — 4 and 4,
+  identical names. **Compare against the source of truth, not against a
+  number you wrote down last time.**
 ## 14. Honest summary
 
 The release shipped, it is disabled, and production behaves exactly as 4.24.3
