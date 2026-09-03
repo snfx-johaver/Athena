@@ -274,6 +274,24 @@ check('suspend() tears the audio graph down',
 check('suspend() records that it suspended',
   /this\.suspended\s*=\s*true/.test(suspendBody));
 
+// A full teardown is not a suspension. `stop()` discards the ONNX sessions, so
+// after it the detector is empty rather than suspended -- and if `suspended`
+// survives, `resume()` refuses at its guard forever. The object would sit
+// re-initialised, models loaded, and permanently deaf, with nothing reporting
+// an error because `isListening` correctly derives from `running`.
+//
+// This is the same defect class the guard was added to prevent, wearing the
+// guard itself. Not hypothetical: suspend -> stop -> initialize -> resume is a
+// reachable order, and it was live until a peer asked why the brace on the
+// first line of stop() was formatted oddly.
+const stopBody = methodBody(wwd, '\n  stop()');
+check('CONTROL: stop() was located and is a real teardown',
+  stopBody.length > 200 && /this\.modelsLoaded\s*=\s*false/.test(stopBody));
+
+check('stop() clears suspended -- a teardown leaves the object empty, not suspended',
+  /this\.suspended\s*=\s*false/.test(stopBody),
+  'without it, resume() refuses forever after a stop()');
+
 // ---------------------------------------------------------------------------
 // Group 3 -- the prohibitions that still hold.
 //

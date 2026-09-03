@@ -1,5 +1,5 @@
 import { VOICE_CONFIG } from './config.js?v=3';
-import { WakeWordDetector } from './WakeWordDetector.js?v=6';
+import { WakeWordDetector } from './WakeWordDetector.js?v=7';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -116,8 +116,19 @@ export class VoiceController {
     this.isListening = false;
     this.isRecording = false;
     this.isProcessing = false;
+    this.isTranscribing = false;
     this.isSpeaking = false;
     this.conversationActive = false;
+
+    // Microphone availability, as distinct from microphone activity.
+    //
+    // 'unknown' until something actually tries. It is NOT initialised to
+    // 'granted': assuming the happy path is how the Mic meter came to report
+    // `idle` under a denied permission in the first place. An unknown that
+    // reads as unknown is worth more than a guess that reads as a measurement.
+    //
+    // Values: 'unknown' | 'granted' | 'denied' | 'unavailable'.
+    this.micPermission = 'unknown';
 
     // Bookkeeping for the conversation-mode bounds declared above.
     // `_unusableTurns` counts consecutive recordings that produced nothing the
@@ -161,6 +172,10 @@ export class VoiceController {
       isTranscribing: this.isTranscribing,
       isSpeaking: this.isSpeaking,
       conversationActive: this.conversationActive,
+      // Device capability, not turn state. Broadcast so the header's Mic meter
+      // can answer "can we listen at all" instead of inferring it from
+      // isRecording, which only answers "are we listening right now".
+      micPermission: this.micPermission,
     });
   }
 
@@ -170,7 +185,14 @@ export class VoiceController {
     this.isProcessing = false;
     this.isTranscribing = false;
     this.isSpeaking = false;
-    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false });
+    // micPermission is DELIBERATELY not reset here.
+    //
+    // _resetState ends a turn. Permission is a property of the device and the
+    // browser profile, and it does not become unknown because a turn finished.
+    // Clearing it would make the Mic meter fall back to `idle` on the next
+    // broadcast -- silently restoring the exact false-healthy reading this
+    // field was added to remove, one turn after it was correct.
+    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false, micPermission: this.micPermission });
   }
 
   _fetchWithTimeout(url, options, timeoutMs = 30000) {
@@ -209,6 +231,13 @@ export class VoiceController {
       console.log('[Frost] Voice ready — listening for wake word');
     } catch (err) {
       console.warn('[Frost] Wake word unavailable:', err.message);
+      // This is the FIRST place a denial is observable -- the wake word arms on
+      // panel open, well before any mic-button click. Recording it here is what
+      // lets the header report `denied` immediately rather than waiting for the
+      // user to click a button that cannot work.
+      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+        this._setState('micPermission', 'denied');
+      }
       this._setState('isListening', false);
     }
   }
@@ -700,6 +729,12 @@ export class VoiceController {
       // what used to leave the browser's recording indicator lit afterwards.
       const hub = getAudioHub();
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
+      // A successful acquisition is the only proof of permission that does not
+      // require a second API. It must be recorded, or a user who denies once
+      // and then grants stays labelled `denied` for the life of the tab -- a
+      // stale claim, which is the same defect as the one this field fixes,
+      // pointing the other way.
+      this._setState('micPermission', 'granted');
       this._audioHub = hub;
       this.mediaStream = claim.stream;
       this.audioContext = claim.context;
@@ -859,6 +894,24 @@ export class VoiceController {
       this.maxTimer = setTimeout(() => this._stopRecorder(), 10000);
     } catch (err) {
       console.error('[Frost] Mic error:', err.name, err.message);
+      // Record WHY, not just that we stopped.
+      //
+      // `micPermission` exists because the header's Mic meter was reporting
+      // `idle` while permission was denied and two getUserMedia calls had just
+      // been rejected. `idle` was derived from `isRecording === false` -- an
+      // answer to "are we recording right now" presented as an answer to "can
+      // we record at all". A claim wider than its measurement, in the surface
+      // built specifically to report this one thing.
+      //
+      // Only NotAllowedError/SecurityError mean denied. A device that is busy,
+      // absent or broken is a different failure and must not be labelled a
+      // permission problem -- that would send the user to a settings page that
+      // is already correct.
+      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+        this._setState('micPermission', 'denied');
+      } else {
+        this._setState('micPermission', 'unavailable');
+      }
       this.onError('Mic access denied — check browser permissions.');
       this._cleanupRecording();
       this.resumeListening();

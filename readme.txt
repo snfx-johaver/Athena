@@ -972,6 +972,7 @@ snfx-online/
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     state-tiers-agree.js     CSS, STATES and stateFromFlags must reconcile; unreachable states are named
     state-tiers-agree.mutations.js  Mutation harness for the above; 13 defects, all caught
+    mic-denied-surfaces.js   A denied microphone must be reported as denied, not idle
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

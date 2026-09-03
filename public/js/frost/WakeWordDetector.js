@@ -485,7 +485,28 @@ export class WakeWordDetector {
   /**
    * Stop detection completely and release all resources.
    */
-  stop() {    this.running = false;
+  stop() {
+    this.running = false;
+
+    // A full teardown is not a suspension, and this line is why.
+    //
+    // `suspend()` sets `suspended = true` so that `resume()` refuses -- correct,
+    // because a suspended detector has no worklet and arming it would produce a
+    // flag claiming to listen with nothing attached. But `stop()` discards the
+    // ONNX sessions too, so after it the object is not suspended, it is EMPTY.
+    //
+    // Without this reset the flag outlives the state it describes: suspend()
+    // then stop() then a fresh initialize() leaves `suspended` true, `resume()`
+    // returns at its guard, and the detector sits fully loaded and permanently
+    // deaf. Nothing reports an error -- `resumeListening()` derives `isListening`
+    // from `running`, so the UI stays honest and merely never arms.
+    //
+    // That is this release's own recurring defect wearing the guard I added to
+    // prevent it. Found because a peer noticed the brace on the line below was
+    // formatted oddly and asked whether an edit had swallowed something. It had
+    // not; it had failed to add something.
+    this.suspended = false;
+
     this._resetState();
 
     if (this.workletNode) {

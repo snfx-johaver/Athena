@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=13';
+import { VoiceController } from './VoiceController.js?v=14';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -52,6 +52,21 @@ function checkAuth() {
 }
 
 // Helper: append a full message to the chat panel
+// Helper: remove the greeting's wake-word instruction.
+//
+// Targeted by attribute (`data-frost-wake-promise`), not by matching the
+// sentence. A text match would be a false negative with no symptom the moment
+// anyone rewords the greeting -- the search looks healthy and returns nothing.
+// The attribute is authored in the same markup as the sentence, so the two move
+// together or the miss is visible in a diff.
+//
+// Idempotent: the mic can be denied several times per session, and this must
+// not depend on being called once.
+function retractWakeWordPromise(panel) {
+  const promise = panel.querySelector('[data-frost-wake-promise]');
+  if (promise) promise.remove();
+}
+
 function appendMessageToChat(panel, role, text) {
   const messagesEl = panel.querySelector('.frost-messages');
   if (!messagesEl) return;
@@ -542,9 +557,33 @@ async function setupVoice() {
     if (surfaceEls) {
       surfaceEls.state.setAttribute('data-state', name);
       surfaceEls.state.textContent = name.charAt(0).toUpperCase() + name.slice(1);
-      surfaceEls.micMeter.set(state && state.isRecording ? 'capturing' : 'idle');
+      surfaceEls.micMeter.set(micMeterValue(state));
       surfaceEls.linkMeter.set(realtimeLinkState());
     }
+  }
+
+  /**
+   * What the Mic meter should say.
+   *
+   * This used to be `state.isRecording ? 'capturing' : 'idle'`. A peer session
+   * measured the denied-permission path in production and found the meter
+   * reading `idle` at the moment two getUserMedia calls had just been rejected.
+   *
+   * `idle` is not a neutral word here. Silence would have been ambiguous in the
+   * user's favour -- they would click again and investigate. `idle` POSITIVELY
+   * ASSERTS a healthy resting state, in the one surface built to report exactly
+   * this. It is the same defect as `Online - LocalAI` over an unprobed service:
+   * an answer to a narrow question ("are we recording right now") presented as
+   * an answer to a wider one ("can we record at all").
+   *
+   * Availability is therefore checked BEFORE activity. A denied microphone is
+   * not idle; it is denied, and it cannot become capturing.
+   */
+  function micMeterValue(state) {
+    const s = state || {};
+    if (s.micPermission === 'denied') return 'denied';
+    if (s.micPermission === 'unavailable') return 'unavailable';
+    return s.isRecording ? 'capturing' : 'idle';
   }
 
   // The socket's own readyState, mapped to words. Returns 'off' when no socket
@@ -797,10 +836,46 @@ async function setupVoice() {
 
     onError: (msg) => {
       console.warn('[Frost]', msg);
+
+      // The message area, not just the header.
+      //
+      // `statusEl` is the CLASSIC panel's header line. In command-centre mode
+      // the surface renders its own condensed header and that node is not
+      // visible, so every error written here reached the DOM and was seen by
+      // nobody. Measured on 5.4.1 with the microphone denied: three correct
+      // console lines, including the exact sentence the user needs -- "Mic
+      // access denied - check browser permissions." -- and no visible change
+      // anywhere in the interface.
+      //
+      // That is the inverse of this release's other defects. They claimed more
+      // than was measured; this one measured correctly, diagnosed correctly,
+      // worded it correctly, and delivered it to the one audience that is not
+      // the user. A correct diagnosis routed to the wrong audience is
+      // indistinguishable from no diagnosis at all.
+      //
+      // `.frost-messages` is the surface with the most evidence of actually
+      // rendering -- it has been observed under three separate conditions by a
+      // peer driving a real browser. No new `data-state` was invented for this:
+      // five styled states are already unreachable, and a sixth would make the
+      // stylesheet less honest rather than more.
+      appendMessageToChat(panel, 'assistant', msg);
+
       if (statusEl) {
         statusEl.textContent = '⚠️ ' + msg;
         setTimeout(() => { statusEl.textContent = IDLE_STATUS_TEXT; }, 5000);
       }
+
+      // Stop instructing an action the runtime has already determined is
+      // impossible.
+      //
+      // The greeting says 'Say "Hey Frost" to wake me'. When the microphone is
+      // denied, the wake word cannot arm -- the app knows this in the same tick,
+      // in the same component. Leaving the promise up means the user says it,
+      // nothing happens, and they conclude Frost is unreliable. That is the
+      // complaint this whole release exists to remove, manufactured by the app
+      // while it holds the correct explanation in its hand.
+      if (/mic|microphone|permission/i.test(msg)) retractWakeWordPromise(panel);
+
       voiceController.conversationActive = false;
       const mic = panel.querySelector('.frost-mic-btn');
       const micIcon = panel.querySelector('.frost-mic-icon');
