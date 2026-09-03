@@ -566,6 +566,73 @@ export class VoiceController {
     this.resumeListening();
   }
 
+  /**
+   * The user closed Frost. End the turn; do not deafen the wake word.
+   *
+   * WHY THIS EXISTS
+   *
+   * The close button was cosmetic. It removed the `open` class, restored the
+   * orb, and returned. An active recording kept recording, queued speech kept
+   * arriving, the conversation stayed open, and the microphone track stayed
+   * live -- so the interface said "closed" while the system was still
+   * listening and still talking. That is the same defect as a status row
+   * reporting health it never measured, except the thing being misreported is
+   * a microphone.
+   *
+   * WHAT IT DELIBERATELY DOES NOT DO
+   *
+   * It does not stop the wake word detector, and it does not release the
+   * wake-word claim on the shared stream. Frost is a wake-word assistant: the
+   * greeting says `Say "Hey Frost" to wake me`, and the microphone being open
+   * is how that works at all. Releasing it here would mean the wake word stops
+   * functioning the first time the panel is closed, which is a regression
+   * dressed as a privacy fix.
+   *
+   * The honest position is that the exposure window is the lifetime of the
+   * TAB, not the lifetime of a turn, and that this is a product decision the
+   * owner has already made by unmuting -- `frost:muted` persists, and the
+   * default is muted precisely so a first-time visitor never reaches this
+   * code. What was wrong was not the open microphone. It was the interface
+   * claiming otherwise.
+   *
+   * So: everything belonging to the turn is torn down, the state machine goes
+   * back to waiting for the wake word, and the mute control remains the single
+   * honest place to actually close the microphone.
+   */
+  dismiss() {
+    // Order matters. Stop capturing before ending the conversation, or the
+    // recorder's onstop fires into a conversation that has already been
+    // reset and re-arms it.
+    this._stopRecorder();
+
+    // Abandon anything queued or mid-synthesis. Pausing the current clip is
+    // not enough now that a whole answer can be in flight: the next chunk
+    // would arrive and start speaking into a panel the user has closed.
+    if (this._activeSpeech) {
+      this._activeSpeech.stop();
+      this._activeSpeech = null;
+    }
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio = null;
+    }
+    this._setState('isSpeaking', false);
+
+    // The realtime session is per-conversation, so it goes with the turn. Its
+    // claim is a different consumer id from the wake word's, so releasing it
+    // does not touch the detector's stream.
+    this.endRealtimeSession();
+
+    // Releases the RECORDER claim only -- see _cleanupRecording, which is
+    // explicit that stopping the tracks here would silently deafen the wake
+    // word detector sharing the same stream.
+    this._cleanupRecording();
+
+    this._turnAcoustics = null;
+    this._endConversation();
+    console.log('[Frost] Dismissed — turn ended, wake word still listening');
+  }
+
   // ---- HTTP Fallback: Record + Transcribe ----
 
   async startRecording() {

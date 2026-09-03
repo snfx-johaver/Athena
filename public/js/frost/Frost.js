@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=10';
+import { VoiceController } from './VoiceController.js?v=11';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -902,18 +902,46 @@ async function setupVoice() {
     syncPanel();
   }
 
-  // When the chat panel closes, end conversation but keep wake word alive
+  // Closing Frost must end the turn, not just hide it.
+  //
+  // app.js's own close handler removes the `open` class, restores the orb, and
+  // returns. Until 5.4.1 this handler was the only teardown, and it was
+  // incomplete in three ways that a peer measured live in production:
+  // in-flight and queued speech kept arriving and speaking into a closed
+  // panel, the recorder's claim on the shared microphone was never released,
+  // and the mic button kept its `active` class -- so the interface said closed
+  // while it was still listening and still talking.
+  //
+  // Capture phase, matching the mic button above, so this runs before the
+  // legacy handler and does not require editing 4,700 lines of app.js. The
+  // teardown is wrapped because a failure in here must never leave the user
+  // unable to dismiss the panel: the visual close still has to happen.
+  //
+  // What this deliberately does NOT do is stop the wake word. See
+  // VoiceController.dismiss() for the reasoning -- the short version is that
+  // Frost is a wake-word assistant, the greeting says so, and closing the
+  // panel is not consent to stop answering to your own name.
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
-      voiceController.conversationActive = false;
-      voiceController.endRealtimeSession();
-      voiceController.stopRecording();
-      voiceController.resumeListening();
+      try {
+        voiceController.dismiss();
+      } catch (e) {
+        console.warn('[Frost] Dismiss failed:', e && e.message);
+      }
+      // The button's own appearance is part of the claim. Leaving `active` on
+      // a mic button inside a closed panel is a control disagreeing with what
+      // it measures, which is the defect this release keeps finding.
+      if (micBtn) {
+        micBtn.classList.remove('active');
+        const micIcon = micBtn.querySelector('.frost-mic-icon');
+        if (micIcon) micIcon.textContent = '🎙️';
+      }
+      if (statusEl) statusEl.textContent = IDLE_STATUS_TEXT;
       // Leaving the command centre is an explicit dismissal. Without this the
       // request flag survives the close and the next wake word reopens into a
       // full-screen view the user just dismissed.
       modes.setCommandCenterRequested(false);
-    });
+    }, true);
   }
 
   // Listen for completed chat responses (dispatched by app.js after streaming finishes)

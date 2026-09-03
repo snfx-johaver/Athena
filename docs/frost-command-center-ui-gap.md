@@ -60,6 +60,42 @@ untidy. This one conflates **a prompt with silence**, which loses information th
 user needs in order to act, and it should lead any summary of section 2.
 The addendum gives each of those a different behaviour.
 
+### Update — this section is now a record of a fixed defect, not a live one
+
+**Everything above describes 5.1.x and is stale.** It is kept because the
+reasoning is worth keeping, but anyone citing the 7/3 figures as the current
+state of the product is arguing against a version that no longer exists — and
+arguing *against this project's own fix*, which is worse than merely being out
+of date.
+
+Re-measured live at 5.2.1 and after, by the same method (set each `data-state`,
+diff computed styles of the element and its `::before`, with settle time):
+
+| | 5.1.x, as documented above | live now |
+|---|---|---|
+| distinct visual outcomes | 7 | **11** |
+| properties that vary | 3 | **5** |
+
+Every collision listed above is gone. `frost-cc-tick`, `frost-cc-breathe` and
+`frost-cc-ring` split the `transcribing` / `thinking` / `executing` triptych into
+three distinguishable behaviours, and `confirming` — the pair this document
+called the most damaging, because it rendered a request for approval identically
+to silence — is now amber, `rgb(255, 176, 32)`.
+
+Two things are worth extracting from that:
+
+**The correction came from outside.** This document's figures were wrong twice:
+first too generous to itself (4 and 1, read out of the stylesheet), then too
+harsh (7 and 3, correct at the time, left to rot). Both errors were found by
+someone else measuring rather than reading. A document that reports on a moving
+system needs re-measurement as a maintenance task, not a one-time act.
+
+**Staleness is the same failure this whole release is about.** A gap document
+claiming eleven states collapse into seven, when they no longer do, is a status
+report describing something it has not looked at recently — exactly like a rail
+reading `Online` from a variable nobody refreshed. The mechanism is identical;
+only the artefact differs.
+
 ---
 
 ## 1. Background world (addendum 111-129)
@@ -270,6 +306,35 @@ was not neutralised but does **not** prove the 0.5 s curve visibly plays. And
 **mic arming, the close button and the animated scale-in were not exercised** —
 no microphone in that browser. Not failures; untested, and recorded as untested
 rather than covered by a green tick.
+
+**Update — all three have since been exercised, and one of them was not what
+this document called it.**
+
+`mic arming` and the close button were driven in a real browser with a real
+permission grant; both are now captured rather than assumed. The third is a
+correction:
+
+> **There is no animated scale-in.** Sampling the open transition gives opacity
+> `0.41 → 0.75 → 0.91 → 0.98 → 1` over ~300 ms with **`transform: none` at every
+> single sample**. It is a fade.
+
+This document named it a "scale-in" three times on the strength of
+`matrix(1,0,0,1,0,0)` being present at rest — which is the identity matrix, i.e.
+exactly what an element with no transform reports. **The end state of a scale-in
+and the resting state of an element that never scaled are the same reading**, and
+this document could not tell them apart because it only ever sampled the end.
+
+That is the shape the peer session hit reading `animationName` to certify a
+`background-color` transition, and it is the shape this project's own test suite
+hit when a comment satisfied the check meant to enforce the code: *a true
+reading that certifies nothing, because the thing it distinguishes is not the
+thing in question.* Here the flaw was temporal rather than positional — one
+sample cannot describe a curve. The fix is the same in all three cases: sample
+the property you are actually claiming, across the interval you are actually
+claiming it over.
+
+So if the addendum's motion section intends a scale-in, it is **unimplemented**,
+not subtle — and this document previously reported it as present.
 
 ### The design verdict
 
