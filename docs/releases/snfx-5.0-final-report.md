@@ -364,6 +364,10 @@ and executed on every page view by every visitor, flag on or off. What the
 flag guarantees is that none of it *renders*. It does not guarantee that none
 of it *runs*, and the difference turned out to matter (see below).
 
+**And a second, sharper caveat on that same zero: as measured at 5.0.2 it was
+substantially weaker evidence than it appears.** See 12.2. The table is left
+unedited so the two readings can be compared honestly.
+
 The stylesheet still loads with the flag off. That is deliberate: it avoids a
 flash of unstyled content at the moment the flag is enabled, and it costs
 nothing because the rules match no elements.
@@ -462,6 +466,38 @@ files for `^const api` still returns a match, and that match is **not** a
 defect: the bodies are un-indented inside their wrappers, so the declaration
 sits at column 0 while being function-scoped. Anyone verifying this by pattern
 will get a false positive. Execute the files; do not grep them.
+
+### 12.2 The same number, twice, meaning different things
+
+The most uncomfortable consequence of 12.1 is not the defect. It is what the
+defect did to the *evidence* in section 12.
+
+At 5.0.2 this report recorded **0 `frost-cc-*` elements in the served HTML** and
+presented it as confirmation that the flag-off DOM guarantee held. That number
+was true. But three of the scripts capable of building those elements never
+executed, so part of that zero was not a guarantee being honoured — it was a
+guarantee that was never put to the test. A surface that is never built by code
+that never ran is indistinguishable, from the outside, from a surface correctly
+suppressed by a flag.
+
+At 5.0.4 the same measurement reads **0 elements with 7/7 globals present**. The
+scripts demonstrably ran, the mode system was demonstrably constructed, and it
+demonstrably produced no surface. Identical number, entirely different
+evidential weight — and only the second one is worth anything.
+
+The general form is worth stating plainly, because it applies to most of the
+checks in this document: **an absence is only evidence if you have independently
+shown the thing that produces the presence was working.** Otherwise a dead
+instrument and a passing test look the same. That is the same discipline as the
+`expectedCount >= 4` control in the scope guard and the known-positive globals
+in the peer's browser probe, arriving from a third direction.
+
+A related lesson from the guard's own mutation testing, recorded because it
+generalises past this file: **expectations derived from the artifact under test
+are self-referential.** Deriving the expected globals from each file's own
+`window.X =` lines covers new exports for free, but deleting an export deletes
+its expectation, so the check can only ever exonerate. Derive for breadth, pin
+a floor for what must not disappear.
 
 ---
 
