@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.0.7](https://github.com/snfx-johaver/snfx-online/compare/v5.0.6...v5.0.7) (2026-09-03)
+
+
+### Documentation
+
+* **release:** record the docs-only deploy question as the owner's to settle ([ccc6530](https://github.com/snfx-johaver/snfx-online/commit/ccc6530948b9268c6413899f732ff5543ed6707d))
+
 ## [5.0.6](https://github.com/snfx-johaver/snfx-online/compare/v5.0.5...v5.0.6) (2026-09-03)
 
 
