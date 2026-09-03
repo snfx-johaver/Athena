@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.24](https://github.com/snfx-johaver/snfx-online/compare/v5.4.23...v5.4.24) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** lower speech gate below the ceiling of its own input ([#98](https://github.com/snfx-johaver/snfx-online/issues/98)) ([e6f9dae](https://github.com/snfx-johaver/snfx-online/commit/e6f9dae4b02760627a0922d8ca99c671f57a2739))
+
 ## [5.4.23](https://github.com/snfx-johaver/snfx-online/compare/v5.4.22...v5.4.23) (2026-09-03)
 
 
