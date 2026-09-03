@@ -44,23 +44,33 @@ function extract(fnName) {
   return null;
 }
 
-const parts = ['escapeChatHtml', 'safeChatUrl', 'formatMarkdown'].map(extract);
+const NAMES = ['escapeChatHtml', 'safeChatUrl', 'formatMarkdown', 'renderSearchResults'];
+const parts = NAMES.map(extract);
 check(
-  'all three rendering functions were found in app.js',
+  'all four rendering functions were found in app.js',
   parts.every(Boolean),
   'the slice failed, so nothing below is actually testing the shipped code'
 );
 if (!parts.every(Boolean)) { process.exit(1); }
 
 let formatMarkdown;
+let renderSearchResults;
 try {
   // eslint-disable-next-line no-new-func
-  formatMarkdown = new Function(`${parts.join('\n')}\nreturn formatMarkdown;`)();
+  const api = new Function(
+    `${parts.join('\n')}\nreturn { formatMarkdown, renderSearchResults };`
+  )();
+  formatMarkdown = api.formatMarkdown;
+  renderSearchResults = api.renderSearchResults;
 } catch (err) {
   check('the extracted functions evaluate', false, String(err));
   process.exit(1);
 }
-check('the extracted functions evaluate', typeof formatMarkdown === 'function');
+check(
+  'the extracted functions evaluate',
+  typeof formatMarkdown === 'function' && typeof renderSearchResults === 'function'
+);
+if (typeof renderSearchResults !== 'function') { process.exit(1); }
 
 // --- the control, first -----------------------------------------------------
 //
@@ -170,5 +180,71 @@ check(
   `got: ${s4}`
 );
 
+
+// --- the search-result renderer ---------------------------------------------
+//
+// This path is SHORTER than the assistant bubble: SearXNG returns third-party
+// page titles and URLs, and they went straight into innerHTML with no model in
+// the loop to maybe-echo them. Whatever a page puts in its <title> was rendered
+// unconditionally. Found only because a colleague asked whether the fix covered
+// the sites or the property.
+const hostile = renderSearchResults([
+  { title: '<img src=x onerror=alert(1)>', url: 'https://ok.example/a' },
+  { title: 'javascript link',              url: 'javascript:alert(1)' },
+  { title: 'quote" onmouseover=alert(1) x', url: 'https://ok.example/b' },
+]);
+
+check(
+  'CONTROL: the search renderer still renders results',
+  hostile.includes('Web results') && (hostile.match(/<a /g) || []).length === 3,
+  `all three assertions below would pass for a renderer that returned ''.\n      got: ${hostile}`
+);
+check(
+  'a hostile search-result title cannot inject an element',
+  !/<img/i.test(hostile),
+  `a page's <title> reaches this unconditionally.\n      got: ${hostile}`
+);
+check(
+  'a javascript: search-result URL is neutralised',
+  !/href="javascript:/i.test(hostile),
+  `got: ${hostile}`
+);
+check(
+  'a quote in a search-result title cannot break out of the anchor',
+  !(hostile.match(/<a\s[^>]*>/g) || []).some((tag) => /\son[a-z]+\s*=/i.test(tag)),
+  'the check is attribute position, not string presence. An escaped\n'
+  + '      `onmouseover=` sitting in the anchor TEXT is inert, and an earlier\n'
+  + '      version of this assertion failed on exactly that -- the same\n'
+  + '      "string is present, defect is absent" mistake this release keeps\n'
+  + `      recording.\n      got: ${hostile}`
+);
+
+// --- the property, not the site ---------------------------------------------
+//
+// Every assertion above names a function that was found. The defect was defined
+// by a property -- remote data reaching innerHTML unescaped -- and the first fix
+// named the two sites it had found and missed a third. This pins the property
+// across the whole chat region, so a fourth site cannot be added silently.
+const chat = src.slice(src.indexOf('function appendMessage'), src.indexOf('function frostVoice'));
+const rawSinks = chat
+  .split('\n')
+  .map((line, i) => ({ line: line.trim(), n: i }))
+  .filter(({ line }) => /\.innerHTML\s*=/.test(line))
+  .filter(({ line }) => !/innerHTML\s*=\s*(formatMarkdown|renderSearchResults)\(/.test(line))
+  .filter(({ line }) => !/innerHTML\s*=\s*['"`]/.test(line));
+
+check(
+  'no unreviewed innerHTML sink exists in the chat region',
+  rawSinks.length === 0,
+  'every innerHTML assignment between appendMessage and frostVoice must be a\n'
+  + '      static literal or go through an escaping renderer. Found:\n'
+  + rawSinks.map((s) => `        ${s.line}`).join('\n')
+);
+check(
+  'CONTROL: the chat region was actually located',
+  chat.length > 2000 && chat.includes('formatMarkdown'),
+  `the slice is ${chat.length} chars; an empty slice would pass the check above `
+  + 'for the wrong reason'
+);
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail === 0 ? 0 : 1);

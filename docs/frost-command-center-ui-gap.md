@@ -156,6 +156,13 @@ performance defect and the reason the fix had to be in `formatMarkdown` itself.
 Missing: streaming typography, message grouping, and any distinct treatment for
 tool output versus prose.
 
+**A third injection site was found here after 5.1.2 shipped.** The search-result
+renderer wrote SearXNG's `r.title` and `r.url` **raw** into `innerHTML` — a
+*shorter* path than the assistant bubble, because no model has to echo anything.
+Fixed in 5.1.3, extracted into `renderSearchResults()` so a test can execute it,
+and pinned by a property-level assertion that no unreviewed `innerHTML` sink may
+exist in the chat region at all. Full account in the final report, §12.7.
+
 ## 6. Command bar (addendum 265-285)
 
 **Missing.** There is an input in the panel; there is no command bar in the
@@ -199,27 +206,67 @@ thumb-reachability work.
 
 ---
 
-## The blocker, stated plainly
+## The blocker, stated plainly — **resolved, and the verdict is in**
 
 Addendum 451-477 requires screenshots of **the running application** at six
 resolutions across fourteen states, and line 477 forbids hand-made mockups as
-final evidence.
+final evidence. For the whole of 5.0 and 5.1 this was unmeetable: the command
+centre is behind `checkAuth()` at `Frost.js:31`, and neither engineering session
+could authenticate.
 
-The entire command centre is behind `checkAuth()` at `Frost.js:31`.
-**Neither engineering session working on this release can authenticate.** One has
-a browser and no credentials; the other has credentials for nothing and no
-browser. As written, **the acceptance criteria cannot be met by either of us** —
-not for want of effort, but because the evidence is defined as something only a
-logged-in browser can produce.
+**Joris supplied credentials during 5.1.2.** The command centre has now been
+observed running, by a colleague, in an authenticated browser against production.
+This is the first time anyone has seen it. What follows is *their* measurement,
+not my inference:
 
-A single test login unblocks all 84 captures, every future visual check, and
-would have prevented the empty-shell defect that started this work — that defect
-shipped and was signed off precisely because nobody could look at it.
+```
+body class      frost-cc-active frost-cc-mode-command-center
+panel parent    frost-cc-main                    <- the reparent works
+panel position  relative, z-index auto           <- neutralisation applied
+panel transform matrix(1,0,0,1,0,0)              <- scale(1), NOT none
+orb canvas      .frost-panel-orb 600x600, rendering  <- survived the DOM move
+left rail       LocalAI reachable, 3 models / Build 5.1.1 / Uptime 14m
+right rail      display: none
+grid            320px 1518px
+anonymous DOM   0 frost elements                 <- blast radius still zero
+CONTROL         nav links 9
+```
 
-Until that exists, this document commits to the following and will not drift from
-it: **the logged-in experience is not claimed to work.** Everything above is
-measured from source and from anonymous production responses. Nothing here is a
-report of something seen.
+Streaming was **exercised, not inferred**: a real message produced a real LocalAI
+reply, `Idle → Speaking → Idle`, three messages in `.frost-messages`. The move
+preserved listeners, the composer, the SSE path and the state machine.
+
+Two honest limits on that evidence, both stated by the person who gathered it:
+`matrix(1,0,0,1,0,0)` is the animation's **end state**, so it proves `transform`
+was not neutralised but does **not** prove the 0.5 s curve visibly plays. And
+**mic arming, the close button and the animated scale-in were not exercised** —
+no microphone in that browser. Not failures; untested, and recorded as untested
+rather than covered by a green tick.
+
+### The design verdict
+
+**It works and it does not look finished.** Measured at 1920×1080, not described:
+
+- `grid-template-columns: 320px 1518px`; the messages region is 496 px inside a
+  1032 px main. **Roughly half the viewport height is empty** between the last
+  message and the composer.
+- The left rail is one card at the top of a 320 px column with ~850 px of nothing
+  beneath it.
+- The centre column is 1518 px wide and the bubbles use a fraction of it, so
+  addendum 442 (*"effective use of a widescreen display"*) is **not met — not
+  close**.
+- The emptiness is *correct* — an empty conversation is empty — but it is an
+  **undesigned** empty state, which addendum 441 names directly.
+
+That is the gap this document exists to size, now with numbers instead of
+adjectives. It is not a defect in what shipped: 5.1.x deliberately built the
+shell the addendum needs and deliberately did not claim section C complete.
+
+**What is still unclaimed:** the animated open, mic arming, the close button, and
+every one of the 84 required captures. Those are now *obtainable* — the same
+colleague can drive a real browser at six resolutions and reach states through
+real interactions rather than mocking them. They were impossible yesterday.
+
 
 ## Honest scale
 

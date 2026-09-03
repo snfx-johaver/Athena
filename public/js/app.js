@@ -4901,6 +4901,20 @@
         return /^(?:https?:|mailto:)/i.test(String(u).trim()) ? u : '#';
       }
 
+      // Rendered as its own function rather than inline so that it can be
+      // executed by a test against real hostile payloads. An inline forEach can
+      // only be grep-asserted, and this release has already recorded what a
+      // grep-asserted security property is worth.
+      function renderSearchResults(results) {
+        var html = '🔍 <strong>Web results:</strong><br>';
+        results.forEach(function(r, i) {
+          html += (i + 1) + '. <a href="' + escapeChatHtml(safeChatUrl(r.url))
+            + '" target="_blank" rel="noopener">' + escapeChatHtml(r.title) + '</a><br>';
+        });
+        return html;
+      }
+
+
       function formatMarkdown(text) {
         // Basic markdown: bold, italic, code blocks, inline code, links
         return escapeChatHtml(text)
@@ -4933,12 +4947,14 @@
         .then(function(r) { return r.json(); })
         .then(function(data) {
           if (data.results && data.results.length > 0) {
-            // Show search results
-            var html = '🔍 <strong>Web results:</strong><br>';
-            data.results.forEach(function(r, i) {
-              html += (i + 1) + '. <a href="' + r.url + '" target="_blank" rel="noopener">' + r.title + '</a><br>';
-            });
-            searchDiv.innerHTML = html;
+            // Show search results.
+            //
+            // SECURITY: r.title and r.url come from SearXNG, i.e. from arbitrary
+            // third-party web pages, and they land in innerHTML. This is a
+            // SHORTER path than the assistant bubble: there is no model in the
+            // loop to maybe-echo the payload -- whatever a page puts in its
+            // <title> is rendered here unconditionally.
+            searchDiv.innerHTML = renderSearchResults(data.results);
             // Inject search context into chat
             var searchContext = 'Web search results for "' + query + '":\n';
             data.results.forEach(function(r, i) {

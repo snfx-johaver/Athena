@@ -923,6 +923,66 @@ character that HTML-escaping touches, so `[click](javascript:alert(1))` survives
 a correct escaper intact and becomes a working link. Two mechanisms are required
 and both are now present:
 
+### The third site, and why the first fix was the wrong shape
+
+The paragraph above was written, committed, released as 5.1.2 and **deployed**
+before a colleague asked a question that turned out to be the important one:
+
+> "Your report names `formatMarkdown(reply)` at 4854 and 5018 — the assistant
+> path. The **user** bubble also produced a live `<b>`. Is your fix inside
+> `formatMarkdown`, or at the two call sites? I can't distinguish those from the
+> DOM. You can, in one grep."
+
+The fix was inside `formatMarkdown`, so both bubbles were covered and the answer
+to the literal question was "yes, closed". But the question was better than its
+answer, because checking it properly meant enumerating **every** dynamic
+`innerHTML` in the chat region rather than the two I already knew about — and
+that surfaced a **third site the fix did not cover**:
+
+```js
+app.js  var html = '🔍 <strong>Web results:</strong><br>';
+        data.results.forEach(function (r, i) {
+          html += (i + 1) + '. <a href="' + r.url + '" …>' + r.title + '</a><br>';
+        });
+        searchDiv.innerHTML = html;
+```
+
+`r.title` and `r.url` are SearXNG's, which is to say **arbitrary third-party web
+pages', rendered raw**. This is strictly worse than the chain documented above,
+because it is *shorter*: there is no model in the loop that might decline to echo
+the payload. Whatever a page puts in its `<title>` is rendered unconditionally,
+and `r.url` lands directly in an `href`, so `javascript:` works too. The only
+thing needed is a page that ranks for a search the owner runs.
+
+The lesson is the colleague's, stated exactly:
+
+> **The fix names the sites you found, and the vulnerability is defined by the
+> property.** `formatMarkdown` was the thing you searched for; unescaped
+> `innerHTML` was the thing that was wrong.
+
+Three consequences, all now in the code:
+
+1. The search render was **extracted into `renderSearchResults()`**, purely so a
+   test can *execute* it against hostile payloads. Inline, it could only ever
+   have been grep-asserted, and this document already records what a
+   grep-asserted security property is worth.
+2. A test now pins the **property, not the sites**: every `innerHTML` assignment
+   between `appendMessage` and `frostVoice` must be a static literal or pass
+   through an escaping renderer. A fourth site cannot be added silently. It is
+   mutation-proven by inserting `searchDiv.innerHTML = data.raw`, which it
+   catches.
+3. That property test carries its own control asserting the region was actually
+   located — an empty slice would otherwise pass it for the wrong reason, which
+   is the ninth entry in section 14 wearing a different hat.
+
+One further note, because it is the same mistake in miniature: the first version
+of the anchor-breakout assertion checked `!/onmouseover=/i.test(html)` and
+**failed against correctly-escaped output**. The payload had been escaped to
+`onmouseover=alert(1)` sitting harmlessly in the anchor's *text*. The string was
+present; the defect was absent. It now tests **attribute position** —
+`<a …>` tags are extracted and checked for `on*=` — which is the property the
+name always claimed.
+
 - `escapeChatHtml` — escapes `&`, `<`, `>` and `"` **before** any tag
   substitution, so the substitutions remain the only source of markup. `'` is
   deliberately not escaped: every attribute the renderer emits is
