@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.4](https://github.com/snfx-johaver/snfx-online/compare/v5.4.3...v5.4.4) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** resolve the state machine per call and narrow the report guard ([#78](https://github.com/snfx-johaver/snfx-online/issues/78)) ([4d93903](https://github.com/snfx-johaver/snfx-online/commit/4d9390361a59a918276e85708e49e8bf973a0b34))
+
 ## [5.4.3](https://github.com/snfx-johaver/snfx-online/compare/v5.4.2...v5.4.3) (2026-09-03)
 
 
