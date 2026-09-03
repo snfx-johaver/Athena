@@ -47,6 +47,11 @@
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
   <link rel="stylesheet" href="/css/style.css?v=22" />
+  <!-- Every rule inside is scoped under .frost-cc-active, which is only ever
+       written when the server-side flag is on. Loading it unconditionally is
+       deliberate: injecting the link at enable time would make turning the
+       feature on a network round trip into an unstyled interface. -->
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=1" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=1" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -665,8 +670,10 @@
   <!-- Loaded as classic scripts so they are available to the module below and
        to Node's test suite from the same file. See speechChunker.js. -->
   <script src="/js/frost/speechChunker.js?v=1"></script>
-<script src="/js/frost/speechPipeline.js?v=1"></script>
-<script src="/js/frost/AudioHub.js?v=1"></script>
-  <script type="module" src="/js/frost/Frost.js?v=6"></script>
+  <script src="/js/frost/speechPipeline.js?v=1"></script>
+  <script src="/js/frost/AudioHub.js?v=1"></script>
+  <script src="/js/frost/FrostState.js?v=2"></script>
+  <script src="/js/frost/FrostModes.js?v=1"></script>
+  <script type="module" src="/js/frost/Frost.js?v=7"></script>
 </body>
 </html>

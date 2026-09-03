@@ -788,6 +788,7 @@ snfx-online/
         speechChunker.js      Splits a streaming answer into speakable sentences
         speechPipeline.js     Overlaps TTS synthesis with playback, in order
         AudioHub.js           Single shared microphone and AudioContext pool
+        FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
@@ -865,6 +866,8 @@ snfx-online/
     audio-hub.js              One microphone, reference counted
     audio-hub-wiring.js       Every audio path goes through the hub
     wakeword-models-tracked.js  The ONNX graphs live in git, not just the NAS
+    frost-modes.js            Mode is derived from the flag, never assigned
+    frost-command-center-modes-wiring.js  The 5.0 surface stays wired and stays off
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

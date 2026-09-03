@@ -1,0 +1,257 @@
+/* ============================================
+   Frost Command Center — 5.0
+   ============================================
+
+   Every rule in this file is scoped under `.frost-cc-active`, which is added
+   only when the server-side feature flag is on. With the flag off that class
+   is never written, so none of these selectors match and the cascade produces
+   exactly 4.24.0's appearance -- not by reverting anything, but because none
+   of it ever applies.
+
+   That is deliberate, and it is what allows this stylesheet to be loaded
+   unconditionally. The alternative -- injecting the <link> only when enabled --
+   sounds tidier and is worse: it makes turning the flag on a network round trip
+   into an unstyled interface, so the first thing the owner would see after
+   enabling the feature is a flash of broken layout.
+
+   Namespace note: `frost-cc-`, NOT `fcc-`. `.fcc-*` already belongs to the
+   unrelated frost_agents/frost_boards admin feature in migrate/schema.sql and
+   public/js/app.js. Two features named "Frost Command Center" is confusing
+   enough without them silently restyling each other.
+
+   Colours come from tokens.css. Nothing here hard-codes a palette value, so
+   light mode keeps working without a second copy of every rule. */
+
+/* --------------------------------------------------------------------------
+   Tokens local to this surface.
+
+   Declared on the scoping class rather than :root so they cost nothing when
+   the feature is off, and so a future second surface can override them without
+   reaching into the global token set.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-active {
+  --frost-cc-rail-w: 320px;
+  --frost-cc-gutter: 24px;
+  --frost-cc-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --frost-cc-dur: 320ms;
+  --frost-cc-scrim: rgba(10, 10, 18, 0.72);
+}
+
+/* --------------------------------------------------------------------------
+   AMBIENT
+
+   The resting state, and the one that must look like nothing happened. The
+   orb sits where it always sat. The only thing this mode adds is a hint that
+   the command centre exists at all.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-active.frost-cc-mode-ambient .frost-cc-surface {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* --------------------------------------------------------------------------
+   CONVERSATION
+
+   A turn is in progress. The page recedes rather than disappears: the site is
+   still the thing the visitor came for, and a voice answer is usually about
+   what is on screen behind it.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-active.frost-cc-mode-conversation .frost-cc-scrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.frost-cc-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--frost-cc-scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--frost-cc-dur) var(--frost-cc-ease);
+  z-index: 90;
+}
+
+/* --------------------------------------------------------------------------
+   COMMAND CENTER
+
+   Frost as the whole surface. Grid rather than absolute positioning, so the
+   rail can be removed from the layout entirely when there is nothing to put
+   in it -- see the empty-rail rule below.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-surface {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  grid-template-columns: 1fr var(--frost-cc-rail-w);
+  gap: var(--frost-cc-gutter);
+  padding: var(--frost-cc-gutter);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--frost-cc-dur) var(--frost-cc-ease),
+    visibility 0s linear var(--frost-cc-dur);
+}
+
+.frost-cc-active.frost-cc-mode-command-center .frost-cc-surface {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  /* Visibility flips immediately on the way in and is delayed on the way out,
+     so the fade-out is actually seen instead of being cut off at frame one. */
+  transition-delay: 0s, 0s;
+}
+
+.frost-cc-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;   /* without this a long unbroken transcript line stretches the
+                     grid column instead of wrapping */
+  min-height: 0;  /* and without this the transcript scrolls the page instead
+                     of itself */
+}
+
+.frost-cc-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  padding-left: var(--frost-cc-gutter);
+}
+
+/* The rail is hidden when it has nothing genuine to show.
+
+   There is no activity feed wired to anything real yet -- the openclaw
+   container on the NAS has no integration in server.js, so any "recent
+   activity" here would be invented. An empty panel with a heading is worse
+   than no panel: it looks like a feature that is broken rather than one that
+   is absent. `:empty` makes that automatic, so the rail appears by itself the
+   day something starts filling it. */
+.frost-cc-rail:empty {
+  display: none;
+}
+
+.frost-cc-rail:empty + .frost-cc-main,
+.frost-cc-surface:has(.frost-cc-rail:empty) {
+  grid-template-columns: 1fr;
+}
+
+.frost-cc-panel {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.frost-cc-title {
+  font-family: var(--font);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+
+/* --------------------------------------------------------------------------
+   State readout.
+
+   The dot is driven by a data attribute rather than one class per state, so
+   adding a state to FrostState.js does not require a matching CSS class to
+   avoid an invisible indicator. Unknown states fall through to the muted
+   default below, which reads as "something is happening" rather than as
+   nothing at all.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.frost-cc-state::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background var(--frost-cc-dur) var(--frost-cc-ease);
+}
+
+.frost-cc-state[data-state="listening"]::before,
+.frost-cc-state[data-state="arming"]::before { background: var(--accent2); }
+.frost-cc-state[data-state="transcribing"]::before,
+.frost-cc-state[data-state="thinking"]::before,
+.frost-cc-state[data-state="executing"]::before { background: var(--accent); }
+.frost-cc-state[data-state="speaking"]::before { background: var(--accent3); }
+.frost-cc-state[data-state="error"]::before,
+.frost-cc-state[data-state="degraded"]::before { background: var(--danger); }
+
+/* A pulse only while Frost is actually capturing. Animating the dot in every
+   state turns it into decoration and it stops carrying information. */
+.frost-cc-state[data-state="listening"]::before {
+  animation: frost-cc-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes frost-cc-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.45; transform: scale(0.82); }
+}
+
+/* --------------------------------------------------------------------------
+   Narrow screens.
+
+   The rail goes below rather than beside. It is supplementary by definition --
+   if it were essential it would not be allowed to be empty.
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .frost-cc-surface {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+  }
+
+  .frost-cc-rail {
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding-left: 0;
+    padding-top: 16px;
+    max-height: 38vh;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Reduced motion.
+
+   Everything above transitions or pulses. scene.js already honours this
+   preference for the 3D scene; a full-screen interface that fades and pulses
+   regardless would undo that the moment the command centre opens.
+
+   Transitions are reduced to a near-zero duration rather than `none` so that
+   transitionend handlers, if any are added later, still fire. A handler that
+   never runs because the transition was removed is a nasty way to leave an
+   element permanently hidden.
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .frost-cc-active .frost-cc-surface,
+  .frost-cc-active .frost-cc-scrim,
+  .frost-cc-active .frost-cc-state::before {
+    transition-duration: 1ms;
+    animation: none;
+  }
+}

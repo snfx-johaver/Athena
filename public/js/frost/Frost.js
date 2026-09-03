@@ -5,6 +5,28 @@ import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
 // Frost chat panel built by app.js.
 
+// ---- 5.0 Command Center ----
+//
+// Read once, at setup, from the same public settings endpoint everything else
+// uses. Not per-interaction: the flag is a deployment decision, and re-reading
+// it mid-turn would let the interface change shape underneath someone who is
+// mid-sentence.
+//
+// Any failure resolves to false. A settings endpoint that 500s, a network
+// blip, a JSON parse error -- all of them mean "old behaviour", because the
+// only safe interpretation of "I could not find out" is the one the owner has
+// already been running for months.
+async function loadCommandCenterFlag() {
+  try {
+    const res = await fetch('/api/settings/public');
+    if (!res.ok) return false;
+    const data = await res.json();
+    return !!(data && data.frostCommandCenter && data.frostCommandCenter.enabled);
+  } catch (_) {
+    return false;
+  }
+}
+
 (async function initFrostVoice() {
   const isAuthenticated = await checkAuth();
 
@@ -91,8 +113,113 @@ async function setupVoice() {
   // Track whether the current response was triggered by voice (so we know to speak it)
   let voiceTriggered = false;
 
+  // ---- 5.0 mode controller ----
+  //
+  // Constructed regardless of the flag, and disabled by default. A controller
+  // that exists but derives ambient for every input is far easier to reason
+  // about than a `modes && modes.setVoiceState(...)` guard at each of the four
+  // call sites below -- one of which would eventually be forgotten.
+  const commandCenterEnabled = await loadCommandCenterFlag();
+  const ModesCtor = (typeof window !== 'undefined' && window.FrostModes) || null;
+  const stateFromFlags = (typeof window !== 'undefined'
+    && window.FrostStateMachine
+    && window.FrostStateMachine.stateFromFlags) || null;
+
+  const modes = ModesCtor
+    ? new ModesCtor({ enabled: commandCenterEnabled, root: document.body })
+    : { setVoiceState() {}, setPanelOpen() {}, setCommandCenterRequested() {}, apply() {} };
+
+  // Write the initial classes. Without this the body carries no mode class
+  // until the first state change, so the very first transition animates from
+  // an unstyled baseline.
+  modes.apply();
+
+  // The command centre's DOM is built only when the flag is on.
+  //
+  // The stylesheet loads unconditionally because CSS that matches nothing is
+  // free and avoids a flash of unstyled interface at enable time. DOM is not
+  // free: it is nodes in the tree, it is queryable, and it is one more thing
+  // that could interact with app.js. So with the flag off this function does
+  // not run and the page has exactly the node count 4.24.0 had -- which is the
+  // property the flag-off gate actually tests.
+  function buildCommandCenterSurface() {
+    if (!commandCenterEnabled || !document.body) return null;
+    if (document.querySelector('.frost-cc-surface')) return null;
+
+    const scrim = document.createElement('div');
+    scrim.className = 'frost-cc-scrim';
+
+    const surface = document.createElement('div');
+    surface.className = 'frost-cc-surface';
+    surface.setAttribute('role', 'region');
+    surface.setAttribute('aria-label', 'Frost command centre');
+    // Hidden from assistive tech until it is actually the active mode. The CSS
+    // uses visibility, which already removes it from the accessibility tree,
+    // but aria-hidden is what a screen reader honours if the stylesheet fails
+    // to load -- and a stylesheet failing is exactly when you do not want a
+    // full invisible interface announced over the real page.
+    surface.setAttribute('aria-hidden', 'true');
+
+    const main = document.createElement('div');
+    main.className = 'frost-cc-main';
+
+    const state = document.createElement('div');
+    state.className = 'frost-cc-state';
+    state.setAttribute('data-state', 'idle');
+    // Polite, not assertive: this narrates Frost's own status. Assertive would
+    // interrupt a screen reader mid-sentence every time the state changed,
+    // several times per turn.
+    state.setAttribute('aria-live', 'polite');
+    state.textContent = 'Idle';
+
+    main.appendChild(state);
+
+    // The rail is created EMPTY and stays empty. `.frost-cc-rail:empty` hides
+    // it and collapses the grid to a single column, so it costs nothing until
+    // something real fills it.
+    //
+    // Nothing does yet, and that is deliberate rather than unfinished: there
+    // is an openclaw container on the NAS but server.js has no integration
+    // with it, so any "recent activity" shown here would be invented. An empty
+    // panel with a heading reads as broken; an absent one reads as absent.
+    const rail = document.createElement('div');
+    rail.className = 'frost-cc-rail';
+
+    surface.appendChild(main);
+    surface.appendChild(rail);
+    document.body.appendChild(scrim);
+    document.body.appendChild(surface);
+
+    return { surface, scrim, state };
+  }
+
+  const surfaceEls = buildCommandCenterSurface();
+
+  function reportVoiceState(state) {
+    if (!stateFromFlags) return;
+    const name = stateFromFlags(state);
+    modes.setVoiceState(name);
+    if (surfaceEls) {
+      surfaceEls.state.setAttribute('data-state', name);
+      surfaceEls.state.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+    }
+  }
+
+  if (surfaceEls) {
+    modes.onChange((mode) => {
+      surfaceEls.surface.setAttribute(
+        'aria-hidden', mode === 'command-center' ? 'false' : 'true'
+      );
+    });
+  }
+
   const voiceController = new VoiceController(VOICE_CONFIG, {
     onStateChange: (state) => {
+      // Mode first, and outside the statusEl guard. The status element is
+      // optional; the mode is not, and hanging it off `if (!statusEl) return`
+      // would mean a missing element silently disables the whole 5.0 surface.
+      reportVoiceState(state);
+
       if (!statusEl) return;
       const mic = panel.querySelector('.frost-mic-btn');
       const micIcon = panel.querySelector('.frost-mic-icon');
@@ -218,6 +345,27 @@ async function setupVoice() {
     }, true); // useCapture to fire before app.js handler
   }
 
+  // Keep the mode in step with the panel, whoever opens it.
+  //
+  // The `open` class is toggled from at least two places -- onWakeWord below,
+  // and the orb click handler inside app.js, which is 4,700 lines of legacy
+  // that this release has no business rewriting. Threading a callback through
+  // it would mean finding every toggle and trusting that no future one is
+  // added without the callback. Observing the class instead makes the mode a
+  // consequence of the panel's actual state rather than of remembering to
+  // report it, which is the same reason deriveMode() is a pure function.
+  //
+  // The observer is cheap: one node, one attribute, and the handler exits
+  // immediately when the derived mode has not changed.
+  if (typeof MutationObserver === 'function') {
+    const syncPanel = () => modes.setPanelOpen(panel.classList.contains('open'));
+    new MutationObserver(syncPanel).observe(panel, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    syncPanel();
+  }
+
   // When the chat panel closes, end conversation but keep wake word alive
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
@@ -225,6 +373,10 @@ async function setupVoice() {
       voiceController.endRealtimeSession();
       voiceController.stopRecording();
       voiceController.resumeListening();
+      // Leaving the command centre is an explicit dismissal. Without this the
+      // request flag survives the close and the next wake word reopens into a
+      // full-screen view the user just dismissed.
+      modes.setCommandCenterRequested(false);
     });
   }
 

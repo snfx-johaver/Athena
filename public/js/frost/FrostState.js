@@ -273,6 +273,44 @@ class FrostState {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Bridge from the old boolean world
+// ---------------------------------------------------------------------------
+
+/**
+ * Collapse VoiceController's flags into a single state name.
+ *
+ * VoiceController still reports `{ isSpeaking, isProcessing, isRecording,
+ * conversationActive }` to its host, and rewriting that contract would mean
+ * touching every consumer at once -- including the parts of app.js that light
+ * up the orb. This release does not need that risk. What it needs is one
+ * authoritative name for "what is Frost doing", and this produces it.
+ *
+ * ORDER IS THE WHOLE POINT. The flags are not mutually exclusive: during a
+ * barge-in `isSpeaking` and `isRecording` are both true for a moment, and
+ * `conversationActive` is true for the entire turn regardless. Reading them in
+ * a different order silently yields a different answer, so the order here is
+ * most-specific-first and must stay that way:
+ *
+ *   recording beats speaking, because if the user is talking that is the more
+ *   interesting fact and it is what the interface should reflect;
+ *   speaking beats processing, because playback has visibly begun;
+ *   processing beats merely being in a conversation;
+ *   and conversationActive on its own is the gap between turns.
+ *
+ * Returns a member of STATES, never undefined. An interface that has to cope
+ * with `undefined` grows a default branch, and default branches are where
+ * "stuck showing the wrong thing" comes from.
+ */
+function stateFromFlags(flags) {
+  const f = flags || {};
+  if (f.isRecording) return STATES.LISTENING;
+  if (f.isSpeaking) return STATES.SPEAKING;
+  if (f.isProcessing) return STATES.THINKING;
+  if (f.conversationActive) return STATES.ARMING;
+  return STATES.IDLE;
+}
+
 const api = {
   STATES,
   ALL_STATES,
@@ -281,6 +319,7 @@ const api = {
   WAKE_WORD_MUST_BE_OFF,
   INTERRUPTIBLE_STATES,
   canTransition,
+  stateFromFlags,
   FrostState,
 };
 
