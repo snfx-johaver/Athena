@@ -15,6 +15,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 
 let passed = 0;
 let failed = 0;
+let skipped = 0;
 
 function check(name, condition, detail) {
   if (condition) {
@@ -204,8 +205,15 @@ if (bash.status === 0) {
   }
 } else {
   // Not having bash locally must not silently skip a real check, so say so.
-  console.log('  (bash unavailable -- syntax check skipped, CI will run it)');
-  passed += 2;
+  //
+  // It used to say so and then do `passed += 2`, which is the thing this whole
+  // catalogue is about: a check that could not run was added to the same total
+  // as a check that ran and held. The printed line was honest and the number was
+  // not, and the number is what anyone actually reads. Counted separately now,
+  // and surfaced in the summary so a run with skips cannot be mistaken for a
+  // clean one.
+  console.log('  (bash unavailable -- 2 syntax checks SKIPPED, not passed; CI will run them)');
+  skipped += 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -468,5 +476,69 @@ check('an unreadable causal state is a warning, not an env-var fallback',
 check('CONTROL: the deploy script really is the text being searched',
   /FROST_COMMAND_CENTER_ENABLED/.test(deploy) && deploy.length > 2000,
   'guards the three checks above against matching an empty string');
-console.log(`passed ${passed}   failed ${failed}`);
+
+// ---------------------------------------------------------------------------
+// The database restore path must be a path you can paste
+//
+// The summary block prints where the database dump went. That string is read
+// exactly once, by someone restoring a database in an emergency, which is the
+// worst possible moment to hand them a filename that does not exist.
+//
+// It shipped wrong. The line was built as:
+//
+//     ${DB_BACKUP_OK:+${DB_BACKUP}}${DB_BACKUP_OK:-*** NONE TAKEN ***}
+//
+// which reads like a ternary and is not one. When DB_BACKUP_OK is set, the
+// second expansion yields DB_BACKUP_OK's own VALUE, not the fallback. The value
+// is 1, so every SUCCESSFUL deploy printed the real path with a "1" welded on.
+// The failure branch was correct. The loud case worked; the quiet case lied.
+//
+// This is checked BEHAVIOURALLY -- the block is extracted from the shipped file
+// and executed -- because the shape of a shell expansion is exactly the thing I
+// misread in the first place. A regex asserting "there is an if statement here"
+// would be me grading my own reading of the construct that fooled me. Run it and
+// look at the bytes it emits instead.
+// ---------------------------------------------------------------------------
+
+if (bash.status === 0) {
+  const condMatch = deploy.match(/if \[ -n "\$\{DB_BACKUP_OK\}" \][\s\S]*?\nfi\n/);
+  const lineMatch = deploy.match(/^\s*database\s+(\S.*)$/m);
+
+  check('the summary block still prints a database line', Boolean(lineMatch));
+
+  if (lineMatch) {
+    const runIt = (okValue) => {
+      const program = [
+        'DB_BACKUP=/backups/example.sql.gz',
+        `DB_BACKUP_OK=${okValue}`,
+        condMatch ? condMatch[0] : '',
+        `printf '%s' "${lineMatch[1].replace(/"/g, '\\"')}"`,
+      ].join('\n');
+      const r = spawnSync('bash', ['-c', program], { encoding: 'utf8' });
+      return (r.stdout || '').trim();
+    };
+
+    const taken = runIt('1');
+    const missing = runIt('""');
+
+    check('a taken backup prints the path and nothing else',
+      taken === '/backups/example.sql.gz',
+      `got "${taken}" -- a trailing flag value here is the pseudo-ternary bug`);
+
+    check('a missing backup prints the warning, not a path',
+      /NONE TAKEN/.test(missing) && !/example\.sql\.gz/.test(missing),
+      `got "${missing}"`);
+
+    // Without this the two checks above would both pass on a program that
+    // printed nothing at all, which is the failure mode this suite exists for.
+    check('CONTROL: the extracted program produces output for both branches',
+      taken.length > 0 && missing.length > 0,
+      'an empty result would satisfy "no path leaked" for the wrong reason');
+  }
+} else {
+  console.log('  (bash unavailable -- 4 database-path checks SKIPPED, not passed)');
+  skipped += 4;
+}
+
+console.log(`passed ${passed}   failed ${failed}${skipped ? `   SKIPPED ${skipped}` : ''}`);
 process.exit(failed ? 1 : 0);

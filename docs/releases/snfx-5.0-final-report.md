@@ -1741,10 +1741,155 @@ through three TTS requests with XTTS liveness OK and zero real errors. The gate
 was built against exactly this adversary and had never met it until now.
 
 The same log carried the defect recorded as lesson 82 — every one of those six
-rejections logged `client: null`, discarding the room measurement that would have
-said what they were. Fixed in 5.4.22; the evidence from these six is gone.
+rejections logged `client: null`. Fixed in 5.4.22, and the evidence from these
+six is gone either way.
+
+**Corrected after the fact:** this section first said each of the six "threw away
+a real measured room floor." Neither of us could have known that. The chat
+microphone posts to the same route with no analyser at all, so a `client: null`
+row may never have had a measurement to discard (§13.12). What the evidence
+supports is narrower: the six arrived interleaved with TTS requests and with no
+manual clicks between them, which matches Frost's auto-resume loop rather than a
+button pressed once per turn. That is circumstantial, and it is now labelled as
+such. From 5.4.23 the `source` field settles it outright.
+
+### 13.11 5.4.22 --- the causal flag gate runs for the first time
+
+PR #95 changed the deploy gate to read the endpoint the surface actually
+consults, but it touched only `docs/`, `scripts/` and `tests/` --- no runtime
+file --- so production went 5.4.20 → 5.4.22 and the new gate's **first real
+execution was the 5.4.22 deploy**. The peer made this point before I did. A gate
+that has never run is a gate nobody has seen fail.
+
+It ran, and it printed what it was designed to print:
+
+```
+ok   running version 5.4.22
+ok   command centre is true (from /api/settings/public, the endpoint the surface reads)
+ok     from env FROST_COMMAND_CENTER_ENABLED=<unset>, plus data/settings.json
+ok     /api/version agrees (true), so the two call sites are still in step
+ok   host uploads dir holds 18 files
+ok   no uploads were only present inside the image
+```
+
+The headline is attributed to the causal reader; `/api/version` appears as a
+cross-check that can only ever say *the two call sites are in step*, never as the
+answer. `FROST_COMMAND_CENTER_ENABLED=<unset>` is printed **beside** a `true`
+verdict, which is the whole point --- the old gate would have read that unset env
+var and reported the feature off while the site served it on.
+
+Served bytes, resolved from the file that references each, `curl.exe -o` and
+`Get-FileHash` throughout, never `curl | Out-String`:
+
+```
+index.html -> Frost.js?v=30              61,742 B  9e3181cd216c   identical to local
+Frost.js   -> VoiceController.js?v=23    80,533 B  f075b56aee0c   identical to local
+VC.js      -> WakeWordDetector.js?v=10   29,499 B  efeeefc0e157   identical to local, unchanged
+negative control: Frost.js vs VC.js hashes differ (the instrument discriminates)
+```
+
+And the fix verified in the shipped bytes rather than in the repo:
+
+```
+VC:1100  this._turnAcoustics = acoustics.polls > 0 ? {
+VC:1101  peak: acoustics.peak,          <- unconditional
+VC:1108  loudFrames: acoustics.frames,  <- unconditional
+VC:1177  acoustics.polls += 1
+poll increment at offset 458, loudness guard at 707 -- increment first
+acoustics.frames += 1 still inside the guard, so the averaging argument is intact
+```
+
+That last pair is the property everything hangs on, checked over the bytes a
+browser receives. Mutants 5 and 6 of the acoustics harness are exactly the two
+ways it breaks.
+
+### 13.12 `client: null` had a second producer, and I had written it down myself
+
+The peer found it: **`/api/ai/transcribe` has two callers and one route-level log
+line.**
+
+```
+public/js/frost/VoiceController.js   Frost's voice loop -- measures acoustics, sends them
+public/js/app.js:4785                the site chat microphone button -- no analyser at all
+```
+
+The chat mic posts `{ audio, model }` and no `acoustics`, so
+`sanitiseAcoustics(undefined)` returns `null` and the row reads `client: null`
+--- byte-identical to the row a *broken Frost analyser* produces. Two causes, one
+value, in the field 5.4.22 had just been released to disambiguate. I verified
+every claim at source before acting, and ran the census neither of us had run:
+two callers in the whole repo, no third.
+
+**The concrete cost was a falsification test I had published.** I told the peer:
+*"`client: null` on a dropped turn after 5.4.22 means the fix is wrong or didn't
+land, and mutants 5/6 are the first place to look."* On a chat-mic turn that
+criterion fires, and it accuses a file the turn never entered. I handed someone a
+red flag that a healthy system raises.
+
+The corrected form: **`source: "frost-voice"` and `client: null` together** mean
+the fix is wrong or did not land. The source field is now what makes the
+criterion sound.
+
+**The fix.** Each caller names itself; the server sanitises against a closed set
+and logs it on both the turn row and the drop row.
+
+```js
+const KNOWN_TURN_SOURCES = Object.freeze(['frost-voice', 'chat-mic']);
+sanitiseTurnSource(undefined)        -> 'unidentified'   // said nothing (cached old client)
+sanitiseTurnSource('something-else') -> 'unrecognised'   // said something unknown (bug or probe)
+```
+
+Three decisions worth recording, all mine to make under the standing instruction:
+
+1. **Not `model`.** It already distinguishes the two callers *today*, and the
+   peer flagged the risk correctly: `model` is configurable from settings, so the
+   day both callers point at one Whisper model the discriminator silently stops
+   discriminating and no test fails. A field whose job is to identify the caller
+   must mean nothing else.
+2. **A closed set, not an echo.** Every value returned is one of five literals,
+   so a newline or escape sequence in a browser-supplied string cannot reach the
+   log *at all* --- injection is impossible by construction rather than filtered.
+   The cost is that an unlisted caller logs `unrecognised` instead of its name;
+   that cost is paid by the census test below, at CI time, which is a better
+   place to find it than in log forensics.
+3. **Two failure words, not one.** `unidentified` and `unrecognised` have
+   different causes and different responses --- one resolves itself as caches
+   expire, the other is a bug or a probe. Collapsing them would have repeated the
+   exact mistake being fixed.
+
+**`tests/transcribe-source-census.js` (26 checks)** is the part that survives me.
+It walks `public/`, finds every fetch-like call to the route (literal or via
+`WHISPER_ENDPOINT`), and requires each to name itself with a source the server
+knows --- plus the reverse, that every declared source is actually sent by some
+caller. Both directions matter: the forward one catches a new caller, the reverse
+catches a stale entry that makes the corpus look like it has a producer it does
+not.
+
+The extractor has three positive controls, because a census that finds nothing
+passes every check about what it found: it must report a missing `source` as
+missing, read a present one, and **not** satisfy a missing one by borrowing the
+next call site's. Two mutants, predicted to fail 2 checks each and observed to
+fail exactly 2 each: removing `source` from `app.js`, and a typo in a source
+name.
+
+**What I actually got wrong here is worse than not knowing.** `VoiceController.js`
+line 1347 --- my own comment, in the file I was reasoning about --- says the
+server-side gate *"also covers app.js's microphone button, which had no filter at
+all."* I documented the second producer while justifying moving the gate to the
+server, and then wrote a one-producer falsification criterion anyway. The census
+I failed to perform, I had already performed, for a different purpose, and never
+re-read. See lesson 85.
+
+**The peer's own retraction is worth recording** because it is the same failure
+in the other direction: they told me the six dropped turns "each carry a real
+measured room floor that was thrown away", which they could not have known ---
+if any came from the chat mic there was no room floor to throw away. They had a
+mechanism true of one producer and applied it to a population they had not
+checked had one producer. Those six are **not** retroactively resolvable, which
+is the strongest argument for this fix: had `source` been logged, they would be.
 
 ## 14. Honest summary
+
 
 ~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
 did~~ — the first clause was true when written and the second no longer is. The
@@ -4796,9 +4941,14 @@ hoist's purpose from where they were standing.
 It cost real evidence. The first time anyone spoke to Frost in production, seven
 turns were captured. Six were Whisper silence fabrications — `"Thank you."` and
 `"Thank you for watching."`, the YouTube-subtitle residue Whisper emits on quiet
-audio — and all six logged `client: null`. Each one threw away a real measurement
-of the room that would have said whether it was digital silence, a quiet room, or
-a television across it. That is not recoverable.
+audio — and all six logged `client: null`. That is not recoverable.
+
+What those six would have told us is **less certain than I first wrote here.** I
+originally said each threw away a real measurement of the room. That claim
+requires knowing all six came from Frost's analyser, and at the time nothing in
+the corpus said which client produced a turn — the chat microphone posts to the
+same route and has no analyser to throw away (§13.12, lesson 85). Had `source`
+been logged, these six would be resolvable now. They are not.
 
 **The general rule: when a value is deliberately placed outside a guard, the guard
 it escaped is not the only one that can capture it.** A wrapper downstream can
@@ -4856,4 +5006,88 @@ time; my instrument for reading it was not.** Same shape as 78 — the search
 reported *did I run*, not *did I find* — and the same shape as this release's
 recurring lesson that a green-looking result and an unmeasured one are the same
 pixels.
+
+#### 85. Knowledge you have written down is not knowledge you have used
+
+I published a falsification criterion --- *"`client: null` on a dropped turn means
+the acoustics fix did not land"* --- that a healthy system trips, because
+`/api/ai/transcribe` has a second caller with no analyser. The peer found it.
+
+The part worth keeping is not that I missed a producer. It is that **I had
+already found it, written it down, and shipped the note.**
+`VoiceController.js:1347`, my own comment, in the file I was reasoning about:
+
+> The discriminating signal is `no_speech_prob` / `avg_logprob` … Filtering there
+> also covers **app.js's microphone button, which had no filter at all**.
+
+I enumerated the second producer while arguing for moving the silence gate to the
+server, and then reasoned about `client: null` as though one producer existed.
+The census I failed to perform, I had performed --- months of edits earlier, for a
+different purpose, and never re-read against the new claim.
+
+This is the same shape as the peer's obligation from the flag investigation:
+*re-read the raw data against your own claims, deliberately, as a scheduled act,
+not the conclusions you drew from it.* Their version was about the other side of
+a division of labour. This is the version that applies to one person: **a claim
+about a population requires enumerating that population at the time of the
+claim.** Enumeration done earlier, for another purpose, is a fact in the
+repository, not a fact in the argument.
+
+The cheap remedy is mechanical and I have applied it:
+`tests/transcribe-source-census.js` performs the census on every CI run, in both
+directions, so the enumeration is re-done rather than remembered.
+
+#### 86. A skipped check must never be added to the passed count
+
+`tests/deploy-rollback-scripts.js` guarded two `bash -n` syntax checks behind an
+availability test, and when bash was missing it printed an honest line saying so
+--- and then did `passed += 2`.
+
+Both halves are visible in the same five lines. The prose was true, the number
+was false, and **the number is what anyone actually reads** --- especially in a
+90-file suite where the per-file summaries scroll past. A run with two checks
+that could not execute was indistinguishable, in the total, from a run where both
+executed and held.
+
+This is the catalogue's own thesis landing inside the catalogue's own harness: a
+measurement that did not happen presented in the shape of one that did. Now
+counted separately and surfaced as `SKIPPED n` in the summary line, so a run with
+skips cannot be read as clean.
+
+The general form: **any code path that increments a success counter without
+running the check is a lie with a comment next to it.** The comment does not
+help. Give the third state its own name and put it where the eye goes.
+
+#### 87. A shell expansion that reads like a ternary and is not one
+
+The deploy summary printed the database dump's location:
+
+```sh
+database  ${DB_BACKUP_OK:+${DB_BACKUP}}${DB_BACKUP_OK:-*** NONE TAKEN ***}
+```
+
+It reads as *"if OK then the path, else the warning."* It is not. When
+`DB_BACKUP_OK` is set, the second expansion yields **`DB_BACKUP_OK`'s own value**,
+not the fallback. The value is `1`. Every successful deploy printed the real path
+with a `1` welded onto the end --- a filename that does not exist.
+
+Three things make this worth a number rather than a commit message:
+
+1. **The failure branch was correct.** When no backup was taken, the warning
+   printed perfectly. The alarming path worked; the reassuring path lied. Bugs
+   that only occur on success are invisible to anyone watching for trouble.
+2. **Nothing downstream reads the string.** It has exactly one consumer: a human
+   restoring a database in an emergency. The only way to discover it was to use
+   it for its stated purpose, and you only do that on the worst day of the year.
+3. **I verified it behaviourally, not by reading.** The test extracts the block
+   from the shipped script and *executes* it under both values. A regex asserting
+   "there is an `if` here" would have been me re-grading my own reading of the
+   construct that fooled me in the first place. Mutating the script back to the
+   pseudo-ternary fails exactly one check, and the diagnostic prints
+   `/backups/example.sql.gz1` --- the bug itself, in the failure message.
+
+The generalisation is 79 again from a new angle: **an output nobody consumes is
+not tested by being produced.** Every deploy printed this line, hundreds of times,
+and every one of them was wrong.
+
 

@@ -1307,6 +1307,15 @@ export class VoiceController {
           audio: base64,
           model: this.config.WHISPER_MODEL,
           language: this.config.WHISPER_LANGUAGE || 'en',
+          // Names the caller, because this route has two of them.
+          //
+          // app.js's chat microphone posts to the same endpoint and the server's
+          // turn log is route-level, so without this a chat-mic turn -- which
+          // has no analyser and therefore no acoustics -- is indistinguishable
+          // in the corpus from a Frost turn whose analyser failed. Both read
+          // `client: null`. Not derived from `model`: that is configurable, so
+          // it stops discriminating the moment both callers use one model.
+          source: 'frost-voice',
           // Sent so the far-field measurement survives the browser console.
           //
           // The Google Home case is an ACCEPTED turn -- it really is speech, so
