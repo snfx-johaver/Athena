@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.6](https://github.com/snfx-johaver/snfx-online/compare/v5.4.5...v5.4.6) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** split the mic classifier so a failed model download is not a mic verdict ([#80](https://github.com/snfx-johaver/snfx-online/issues/80)) ([e64510e](https://github.com/snfx-johaver/snfx-online/commit/e64510e271d12549ef07c2c0776c7427cd7ce800))
+
 ## [5.4.5](https://github.com/snfx-johaver/snfx-online/compare/v5.4.4...v5.4.5) (2026-09-03)
 
 ## [5.4.4](https://github.com/snfx-johaver/snfx-online/compare/v5.4.3...v5.4.4) (2026-09-03)
