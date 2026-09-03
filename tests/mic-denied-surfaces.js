@@ -814,5 +814,78 @@ check('the mixed-origin catch does NOT use the total classifier',
 check('the mixed-origin catch records only when the classifier answers',
   /if \(permission\)/.test(armBody));
 
+// ---------------------------------------------------------------------------
+// 10. Doc comments asserted by LOCATION, not by wording (lesson 58)
+// ---------------------------------------------------------------------------
+// Verifying the 5.4.6 deploy I checked that the protective comment had shipped
+// by grepping for `Do NOT consolidate`. It read false. The comment was there;
+// it says "consolidating it would". I had written that prose hours earlier and
+// still misremembered its wording, so the check tested my memory rather than
+// the file.
+//
+// DOMAIN, stated so this is not mistaken for more than it is: these checks
+// assert that a doc comment is ATTACHED to each classifier. They cannot and do
+// not assert that it says anything useful. An identifier has one spelling and
+// can be matched; an idea in English has unbounded surface forms and cannot.
+// If you rewrite these comments, that is fine — but keep them, because the
+// asymmetry between the two classifiers is deliberate and invisible without an
+// explanation (see lesson 56).
+function hasDocCommentBefore(src, declaration) {
+  const at = src.indexOf(declaration);
+  if (at < 0) return null;                 // null = could not measure, not false
+  const before = src.slice(0, at).replace(/[ \t\r\n]+$/, '');
+  if (!before.endsWith('*/')) return false;
+  const open = before.lastIndexOf('/**');
+  if (open < 0) return false;
+  // The block must terminate exactly at the end of `before`, i.e. its first
+  // closing marker is its last one. Otherwise we found an earlier comment with
+  // unrelated code in between.
+  const block = before.slice(open);
+  return block.indexOf('*/') === block.length - 2;
+}
+
+function docCommentFor(src, declaration) {
+  if (hasDocCommentBefore(src, declaration) !== true) return '';
+  const before = src.slice(0, src.indexOf(declaration)).replace(/[ \t\r\n]+$/, '');
+  return before.slice(before.lastIndexOf('/**'));
+}
+
+// Self-test the locator on synthetic input, so a broken helper cannot report
+// success. This is the presence/absence pairing from lesson 57 applied to the
+// instrument itself rather than to the subject.
+check('CONTROL: the doc-comment locator finds a comment that is present',
+  hasDocCommentBefore('/** hi */\nexport function f(a)', 'export function f(a)') === true);
+
+check('CONTROL: the doc-comment locator reports absence when there is none',
+  hasDocCommentBefore('const x = 1;\nexport function f(a)', 'export function f(a)') === false);
+
+check('CONTROL: the doc-comment locator reports null when the symbol is missing',
+  hasDocCommentBefore('const x = 1;', 'export function f(a)') === null);
+
+// vcRaw, not vc: this is the one section that must see comments.
+check('micPermissionFromDeviceError carries a doc comment',
+  hasDocCommentBefore(vcRaw, 'export function micPermissionFromDeviceError(err)') === true);
+
+check('micPermissionFromError carries a doc comment',
+  hasDocCommentBefore(vcRaw, 'export function micPermissionFromError(err)') === true);
+
+// Each comment must name the OTHER classifier. This is still a wording-free
+// assertion — an identifier is canonical — but it is strong enough to catch the
+// realistic regression, which is copying one comment over the other and
+// leaving both describing the same function.
+const dDoc = docCommentFor(vcRaw, 'export function micPermissionFromDeviceError(err)');
+const tDoc = docCommentFor(vcRaw, 'export function micPermissionFromError(err)');
+check('CONTROL: both doc comments were extracted and are non-trivial',
+  dDoc.length > 80 && tDoc.length > 80);
+
+check("the declining classifier's comment names the total one",
+  dDoc.includes('micPermissionFromError'));
+
+check("the total classifier's comment names the declining one",
+  tDoc.includes('micPermissionFromDeviceError'));
+
+check('the two doc comments are not copies of each other',
+  dDoc !== tDoc);
+
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);

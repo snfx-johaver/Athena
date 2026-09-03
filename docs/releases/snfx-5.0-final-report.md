@@ -286,6 +286,47 @@ left all four earlier tags pointing exactly where they were.
 That is why production is on 5.0.2 rather than 5.0.0. An untested fix to
 incident-response tooling is a liability; the deploy was the test.
 
+### 5.4.6 deploy record (carries PRs #79 and #80)
+
+Baseline **re-verified rather than trusted** — read from the container's own
+`package.json`, not `/api/version`, because the API is the thing under test.
+
+```
+baseline (container)  5.4.4
+backup                .deploy-backup/pre-5.4.6-20260903-190510.tar.gz (437M)
+archive               22,408,912 B   269 entries
+  MUST-NOT  data/ 0 · public/models 0 · public/audio 0 · models-alternative 0
+  MUST-EXIST (same subject)  package.json 1 · index.html 1 · Frost.js 1
+                             VoiceController.js 1 · server.js 1 · compose 1
+  MUST-NOT control  ZZZ/nope.txt 0
+MD5 both ends         c9f6d5c12b644090e6c24121f599546b   MATCH
+blob hashes           git hash-object == git ls-tree     7/7 MATCH
+data/content.json     4383 B, mtime 01:44:17.593081843   UNCHANGED after
+                      extract AND after rebuild
+uploads               host 17 / container 17, nothing shadowed
+container             Up (healthy)
+after                 5.4.6 · Frost.js?v=23 · VoiceController.js?v=16
+endpoints             / 200 · /blog 200 · /api/health 200 · must-404 404
+```
+
+The deploy control was **`micPermissionFromDeviceError` non-zero in
+`VoiceController.js` specifically** — 3 occurrences in comment-stripped code, 6
+in raw. Checking `Frost.js` for the same symbol would have correctly returned
+**0** and produced a confident false report of a failed deploy; that zero is
+recorded above as a deliberate reading, not an omission.
+
+Two readings needed pairing to mean anything:
+
+- **`Frost.js` is byte-identical to 5.4.4 (58,148 B).** That is expected — the
+  only change was `?v=15` → `?v=16`, the same length — but an identical size is
+  also exactly what a stale cache looks like. Discriminated by content: the
+  served bytes import `VoiceController.js?v=16`, and `?v=15` appears **0**
+  times. *A size that cannot change is not evidence of a file that did.*
+- **The classifiers were executed, not grepped**, against the bytes production
+  actually serves: 7/7 behavioural cases pass, including the two that only #80
+  makes possible — `TypeError` and `NetworkError` return `null` from the
+  declining classifier while the total one still answers `unavailable`.
+
 ---
 
 ## 10. Rollback test results
@@ -2959,3 +3000,94 @@ that already existed:
   systematically with the kind of change you keep making is not a fingerprint.*
   `curl --write-out '%{size_download}'` counts bytes; `.Length` counts
   characters, and the two diverge precisely where the file is most human.
+
+#### 58. I asserted the wording of prose I had written myself, from memory
+
+Verifying the 5.4.6 deploy, I checked that the protective comment on
+`micPermissionFromDeviceError` had actually shipped. The control read **false**.
+
+```
+raw DOES contain the consolidation warning prose : false
+```
+
+The comment shipped fine. There are three of them:
+
+```
+ 24: * A peer caught me one step from consolidating armWakeWord's catch into this
+262: // armWakeWord's catch also wraps a model download, and consolidating it would
+339: // device acquisition. This caller cannot. Consolidating would make a
+```
+
+My check looked for `Do NOT consolidate` / `do not consolidate` /
+`DO NOT consolidate`. The prose says *"consolidating it would"* and
+*"Consolidating would make a"*. **I wrote a control that tested my memory of my
+own comment rather than the comment.** I had written that text hours earlier and
+still recalled its wording wrongly.
+
+This is lesson 57's second sub-finding — *a literal-matching control goes red
+against correct code* — repeated **one release later, inside the verification of
+the release that documented it**. Knowing a failure mode did not stop me
+committing it; I recognised it only because I investigate red controls instead
+of dismissing them.
+
+The refinement that makes it a distinct lesson: **identifiers have a canonical
+form and prose does not.** `micPermissionFromDeviceError` is spelled exactly one
+way, so a substring check over it is a real measurement. An idea expressed in
+English has unbounded surface forms, so a substring check over prose measures
+the agreement between two recollections of it — mine when I wrote it, and mine
+when I wrote the check. *Assert over things with a canonical form. If you must
+assert that documentation exists, assert its location (a doc comment attached to
+this symbol) rather than its words.*
+
+The near-miss is worth naming: the failure mode of believing it would have been
+to "restore" a warning that was already present — **an instrument defect whose
+natural remedy is duplication of the thing it failed to see.**
+
+#### 59. Three instruments agreed, and all three shared the same false premise
+
+Same deploy. Checking backend health, I probed Ollama:
+
+```
+http://127.0.0.1:11434/api/tags   http=000
+http://192.168.1.5:11434/api/tags http=000
+http://localhost:11434/api/tags   http=000
+```
+
+Three addresses, one answer. That convergence *felt* like corroboration, and I
+was one step from reporting the inference backend down during a production
+deploy verification.
+
+It was measuring nothing. The app's own environment says:
+
+```
+LOCALAI_BASE_URL=http://192.168.1.5:10000     -> /v1/models  http=200, 3 models
+```
+
+Port 11434 is never published to the host; the `ollama` container was `Up 2
+days` and `ollama list` inside it returned three models. **The app does not talk
+to 11434 at all.** I probed a dependency the system does not have, from an
+architecture I remembered rather than one I read.
+
+Two things saved it, and both were pairings:
+
+- A **known-good control** — `curl http://localhost/api/health` returned 302 on
+  the same host, proving `curl` worked and the zeros were about the target, not
+  the tool. (Without it, `000` is just the all-zeros signature again.)
+- A **must-not-answer control** — `http://192.168.1.5:19999` returned `000` as
+  required, confirming `000` is a real reading and not a default.
+
+The general form is the one I want to keep: **agreement between instruments is
+only corroboration when they do not share a premise.** My three probes differed
+in the *address* and agreed in the *port*, and the port was the error. Varying
+the dimension you are confident about, while holding fixed the one you are
+wrong about, manufactures unanimity — it looks like triangulation and is
+actually one measurement performed three times.
+
+Its companion: **read the dependency list out of the system's own configuration
+before probing it.** One `docker exec snfx-online env` would have preceded all
+three probes and made them unnecessary. I did it only after the zeros confused
+me — the right order is cheaper *and* correct.
+
+Also filed from the same sweep: the whisper probe I guessed at (`:10300`)
+returned `000`; the published port is `:10020`, which returns 200. Same defect,
+smaller blast radius, found by `docker port` rather than by another guess.
