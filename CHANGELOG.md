@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [4.24.2](https://github.com/snfx-johaver/snfx-online/compare/v4.24.1...v4.24.2) (2026-09-03)
+
+
+### Documentation
+
+* **deploy:** record the NAS release procedure in readme.txt ([#66](https://github.com/snfx-johaver/snfx-online/issues/66)) ([d3517e9](https://github.com/snfx-johaver/snfx-online/commit/d3517e907bc5c55332881dbea8415587de17a3f0))
+
 ## [4.24.1](https://github.com/snfx-johaver/snfx-online/compare/v4.24.0...v4.24.1) (2026-09-02)
 
 
