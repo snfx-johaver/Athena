@@ -3,7 +3,7 @@
 There are two levels. They answer different questions, and picking the wrong
 one wastes time in an outage.
 
-| | Level 1 — turn it off | Level 2 — restore 4.24.0 |
+| | Level 1 — turn it off | Level 2 — restore 4.24.3 |
 | --- | --- | --- |
 | Time | seconds | minutes |
 | Changes | one env var, one restart | the running image |
@@ -47,10 +47,10 @@ Verify:
 curl -s https://snfx.nl/api/settings/public | grep -o '"frostCommandCenter":[^,}]*'
 ```
 
-It should report the feature disabled. The site is now behaving as 4.24.0 did
+It should report the feature disabled. The site is now behaving as 4.24.3 did
 in every respect the flag controls.
 
-## Level 2 — restore the 4.24.0 image
+## Level 2 — restore the 4.24.3 image
 
 ```bash
 ssh -p 2201 root@192.168.1.5
@@ -60,7 +60,7 @@ bash /mnt/user/appdata/snfx-online/scripts/rollback-snfx-5.0.sh
 The script refuses to start if the preserved image is missing, checks that
 *before* touching the running container, captures the broken container's logs
 first, restarts with `--no-build`, and then verifies that the container
-actually reports `4.24.0` rather than assuming the retag worked.
+actually reports `4.24.3` rather than assuming the retag worked.
 
 ### What it does not touch
 
@@ -74,11 +74,20 @@ actually reports `4.24.0` rather than assuming the retag worked.
 ### Never delete these
 
 ```
-image  snfx-rollback:pre-snfx-5.0
-tag    pre-snfx-5.0                 (commit cb48676)
+image  snfx-rollback:pre-snfx-5.0-4.24.3   the rollback target
+tag    pre-snfx-5.0-4.24.3                 (commit 083a450, version 4.24.3)
+
+image  snfx-rollback:pre-snfx-5.0          superseded, kept anyway
+tag    pre-snfx-5.0                        (commit cb48676, version 4.24.0)
 ```
 
-They *are* the rollback. Without them, going back to 4.24.0 means checking out
+Production moved from 4.24.0 to 4.24.3 while 5.0 was being built, so the
+original pair is no longer the state production was in — rolling back to it
+would silently revert three shipped releases along with 5.0. It is kept rather
+than deleted, and `ROLLBACK_IMAGE=snfx-rollback:pre-snfx-5.0` selects it if it
+is ever genuinely wanted.
+
+They *are* the rollback. Without them, going back to 4.24.3 means checking out
 the tag and rebuilding from source — minutes instead of seconds, and it needs a
 working build at a moment when something is already wrong.
 
@@ -86,9 +95,9 @@ working build at a moment when something is already wrong.
 
 ```bash
 cd /mnt/user/appdata/snfx-online
-docker tag snfx-rollback:pre-snfx-5.0 snfx-online:latest
+docker tag snfx-rollback:pre-snfx-5.0-4.24.3 snfx-online:latest
 docker compose up -d --no-build --force-recreate snfx-online
-docker exec snfx-online node -p "require('/app/package.json').version"   # expect 4.24.0
+docker exec snfx-online node -p "require('/app/package.json').version"   # expect 4.24.3
 ```
 
 `--no-build` is the important part. A rebuild would compile the 5.0 source
@@ -99,7 +108,7 @@ still sitting in the deploy directory — precisely the code being rolled back.
 ```bash
 cd /mnt/user/appdata/snfx-online
 git fetch --tags
-git checkout pre-snfx-5.0
+git checkout pre-snfx-5.0-4.24.3
 docker compose up -d --build snfx-online
 ```
 

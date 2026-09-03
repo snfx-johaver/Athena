@@ -58,6 +58,12 @@ word here and are not used interchangeably.
 
 ## 0. Verified production baseline
 
+Recorded twice, because production moved during development. The second row set
+is the one that matters for rollback; the first is kept because the tag and
+image from it still exist and must not be deleted.
+
+**Baseline as audited (superseded)**
+
 | Item | Value |
 | --- | --- |
 | Version | 4.24.0 |
@@ -68,9 +74,29 @@ word here and are not used interchangeably.
 | Image built | 2026-09-03 01:40:22 +0200, 1.71 GB |
 | Preserved as | `snfx-rollback:pre-snfx-5.0` (same digest) |
 | Recoverable tag | `pre-snfx-5.0` (pushed to origin) |
+
+**Baseline immediately before 5.0 (the rollback target)**
+
+| Item | Value |
+| --- | --- |
+| Version | 4.24.3 |
+| Commit | `083a450` |
+| Image digest | `sha256:bf1ac56436ba129ed6d49bb70397d7777f737320d4d3241f0427f7a58875c8a5` |
+| Preserved as | `snfx-rollback:pre-snfx-5.0-4.24.3` (same digest) |
+| Recoverable tag | `pre-snfx-5.0-4.24.3` (pushed to origin) |
+| Re-verified | health 200, homepage 200, `{"status":"ok"}`, container healthy |
+
+**Common to both**
+
+| Item | Value |
+| --- | --- |
 | Deploy directory | `/mnt/user/appdata/snfx-online` on the UNRAID host |
 | Compose | `docker-compose.yml` at the deploy root, `build: .` |
 | Container | `snfx-online`, healthy, port `${BIND_ADDR}:9900 -> 3000` |
+
+Note on verifying health from the NAS shell: the port is published to
+`192.168.1.5:9900`, not `0.0.0.0`, so `curl localhost:9900` returns nothing and
+looks like an outage. Use `curl http://192.168.1.5:9900/api/health`.
 
 **How the commit was verified.** The deploy directory is not a git checkout, so
 "which commit is running" cannot be read directly. Instead `git hash-object` was
@@ -678,3 +704,34 @@ made, and why.
     cannot do. Spec line 376 forbids fabricating one, and a plausible-looking
     number would have been worse than none.
 
+
+21. **The rollback baseline is 4.24.3, not the `pre-snfx-5.0` tag.** Production
+    moved while 5.0 was being built: 4.24.1 and 4.24.2 (docs/chore) and 4.24.3
+    (the `/api/posts` shape correction) all shipped after the tag was cut. The
+    tag and its image were preserved as instructed and are *not* deleted, but
+    they stopped being the thing production was running, so rolling back to
+    them would have silently reverted three shipped releases along with 5.0 —
+    a rollback that causes a second incident. Added `pre-snfx-5.0-4.24.3`
+    (commit `083a450`) and preserved `snfx-rollback:pre-snfx-5.0-4.24.3`
+    (`sha256:bf1ac56436ba`) as the real target. The rollback script now reads
+    `ROLLBACK_IMAGE`, `BASELINE_TAG` and `BASELINE_VERSION` from the
+    environment with the 4.24.3 pair as defaults, so the next baseline move is
+    an argument rather than an edit.
+
+22. **The release gates were mutation-tested rather than trusted.** Six of the
+    first-run failures were the test's fault, not the code's, and fixing a
+    failing assertion by relaxing it is how a suite ends up guarding nothing.
+    After making them pass, three real regressions were injected — an unscoped
+    CSS selector, a `return` placed above the flag guard, and one voice state
+    dropped from the engaged set — and each was caught. The flag-guard mutation
+    is caught twice, with the exhaustive sweep reporting 22 of 44 combinations
+    escaping ambient.
+
+23. **A vocabulary join is now asserted that no language enforces.**
+    `FrostModes` decides what counts as an engaged voice state by comparing
+    string names that `FrostState` produces, and nothing connects the two. A
+    rename would leave every voice turn stuck in ambient, silently, with no
+    error anywhere. The gate derives the emittable set from `stateFromFlags`
+    and asserts each member leaves ambient. Found by accident — a draft gate
+    guessed `recording`/`processing` when the real names are
+    `listening`/`thinking` — but the failure mode it exposes is real.

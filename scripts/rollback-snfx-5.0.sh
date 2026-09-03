@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Roll snfx-online back from 5.0.0 to the preserved 4.24.0 baseline.
+# Roll snfx-online back from 5.0.0 to the preserved pre-5.0 baseline.
 #
 # Run this ON THE NAS (UNRAID, 192.168.1.5, ssh port 2201):
 #
@@ -15,11 +15,19 @@
 #            already false -- so if the site is misbehaving, the command centre
 #            is probably not the reason.
 #
-#   LEVEL 2  Go back to the 4.24.0 image.  This script. Minutes. Use it when the
+#   LEVEL 2  Go back to the pre-5.0 image.  This script. Minutes. Use it when the
 #            problem is present with the flag OFF, which means it is in the
 #            shared code paths -- the audio hub, the endpointing change, the
 #            loader gating, the streaming speech pipeline -- and not in anything
 #            the flag guards.
+#
+# WHICH BASELINE
+#
+#   Production moved from 4.24.0 to 4.24.3 while 5.0 was being built, so the
+#   original pre-snfx-5.0 tag is no longer the state production was in. Rolling
+#   back to it would silently revert three shipped releases. The default target
+#   is therefore the 4.24.3 image; the 4.24.0 one is kept, not deleted, and can
+#   be selected with ROLLBACK_IMAGE=... if it is ever genuinely wanted.
 #
 # WHAT THIS SCRIPT WILL NOT TOUCH
 #
@@ -28,7 +36,7 @@
 #                     Restoring it from an archive silently destroys the
 #                     owner's site content. Nothing here writes to it.
 #   public/uploads/   Also bind-mounted, also the only copy. Same reasoning.
-#   The pre-snfx-5.0 tag and the snfx-rollback:pre-snfx-5.0 image.
+#   The pre-snfx-5.0* tags and the snfx-rollback:* images.
 #                     These ARE the rollback. Deleting them removes the ability
 #                     to do this again.
 #
@@ -36,9 +44,9 @@ set -uo pipefail
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
-ROLLBACK_IMAGE="snfx-rollback:pre-snfx-5.0"
-BASELINE_TAG="pre-snfx-5.0"
-BASELINE_VERSION="4.24.0"
+ROLLBACK_IMAGE="${ROLLBACK_IMAGE:-snfx-rollback:pre-snfx-5.0-4.24.3}"
+BASELINE_TAG="${BASELINE_TAG:-pre-snfx-5.0-4.24.3}"
+BASELINE_VERSION="${BASELINE_VERSION:-4.24.3}"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
@@ -64,7 +72,7 @@ command -v docker >/dev/null 2>&1 || die "docker is not on PATH"
 # the current container is still up and serving, rather than after stopping it.
 if ! docker image inspect "$ROLLBACK_IMAGE" >/dev/null 2>&1; then
   die "the preserved image $ROLLBACK_IMAGE is gone.
-    Without it this script cannot restore 4.24.0 quickly.
+    Without it this script cannot restore ${BASELINE_VERSION} quickly.
     Fall back to: git checkout ${BASELINE_TAG} and rebuild from source."
 fi
 ok "preserved image $ROLLBACK_IMAGE is present"
