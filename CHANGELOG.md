@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.12](https://github.com/snfx-johaver/snfx-online/compare/v5.4.11...v5.4.12) (2026-09-03)
+
+
+### Fixed
+
+* a dead wake word must not look like a healthy one ([#86](https://github.com/snfx-johaver/snfx-online/issues/86)) ([f6b395d](https://github.com/snfx-johaver/snfx-online/commit/f6b395d3e1e9446a34d8d1fe166827f1c64816d0))
+
 ## [5.4.11](https://github.com/snfx-johaver/snfx-online/compare/v5.4.10...v5.4.11) (2026-09-03)
 
 
