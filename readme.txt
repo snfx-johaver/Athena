@@ -811,6 +811,13 @@ snfx-online/
     deploy-snfx-5.0.sh        Deploys to the NAS, refusing payloads that would eat live data
     rollback-snfx-5.0.sh      Restores the preserved 4.24.0 image
 
+  docs/
+    frost-command-center.md   How the three modes work, and how "off" is enforced
+    frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
+    releases/
+      snfx-5.0.md             5.0.0 release notes, including what could not be verified
+      snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
+
   social/
     index.js                  Social module init
     router.js                 Social API routes (auth-gated)
