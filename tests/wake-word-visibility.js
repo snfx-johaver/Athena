@@ -361,11 +361,111 @@ check('an insecure context is recorded, not merely warned about',
 check('a failed model download is recorded', (wwdCode.match(/this\.modelsFailed = true/g) || []).length >= 2);
 check('both fields are initialised in the constructor, so they read as booleans not undefined',
   /this\.unsupported = null/.test(wwdCode) && /this\.modelsFailed = false/.test(wwdCode));
+// There are now TWO `if (!window.isSecureContext)` sites and they have opposite
+// obligations, so neither may be graded by "the first match".
+//
+// The previous version of this check anchored on the string and took whichever
+// occurrence came first. When the early recorder was added to `initialize()`,
+// that anchor silently started grading a different block than the one it names
+// -- it did not fail loudly, it just changed subject. An anchor that matches
+// more than one site is not an anchor, and this is the same ambiguous-anchor
+// defect that produced a NO-OP mutant survivor in this suite's sibling.
+//
+// Both are located explicitly, and the test asserts they are DISTINCT before
+// asserting anything about either.
+const secureSites = (() => {
+  const out = [];
+  let i = wwdCode.indexOf('if (!window.isSecureContext)');
+  while (i >= 0) { out.push(i); i = wwdCode.indexOf('if (!window.isSecureContext)', i + 1); }
+  return out;
+})();
+check('there are exactly two secure-context sites: one records, one acts',
+  secureSites.length === 2);
+
+// Site 1 -- in initialize(), BEFORE the device is touched.
+//
+// A peer measured this on a plain-HTTP LAN origin in Chrome: in an insecure
+// context `navigator.mediaDevices` is undefined, so `hub.acquire()` throws and
+// the guard that used to be the ONLY writer of `unsupported` was never reached.
+// `httpsWarn` printed 0 times while `modelsLoaded` read 1 -- the path ran in
+// full and never got there. The state was unreachable and `needs https` could
+// never render.
+check('the insecure context is RECORDED before the device is acquired',
+  (() => {
+    if (secureSites.length !== 2) return false;
+    const b = bodyAfter(wwdCode, 'if (!window.isSecureContext)', secureSites[0]);
+    if (b === null || !/this\.unsupported = 'insecure-context'/.test(b)) return false;
+    const acquireAt = wwdCode.indexOf('hub.acquire(AUDIO_CONSUMER_ID)');
+    return acquireAt > 0 && secureSites[0] < acquireAt;
+  })());
+
+// ...and it must NOT return. Returning would buy reachability on Chromium at
+// the cost of the analyser fallback on engines that expose mediaDevices in an
+// insecure context, where the acquire below genuinely succeeds.
+check('the recording site does not return, so permissive engines still fall back',
+  (() => {
+    if (secureSites.length !== 2) return false;
+    const b = bodyAfter(wwdCode, 'if (!window.isSecureContext)', secureSites[0]);
+    return b !== null && !/\breturn\b/.test(b);
+  })());
+
+// Site 2 -- the secondary guard inside _attachWorklet, which still owns the
+// fallback and still returns.
 check('the insecure branch still falls back to analyser-only mic level',
   (() => {
-    const b = bodyAfter(wwdCode, 'if (!window.isSecureContext)');
+    if (secureSites.length !== 2) return false;
+    const b = bodyAfter(wwdCode, 'if (!window.isSecureContext)', secureSites[1]);
     return b !== null && /createAnalyser\(\)/.test(b) && /return;/.test(b);
   })());
+
+// The root cause must outrank the symptom it produces. On Chromium the insecure
+// context makes hub.acquire throw, which sets wakeWordSetupFailed -- so if that
+// were tested first the actionable answer would be masked by its own effect.
+check('unsupported is checked before the setup failure it causes',
+  (() => {
+    // Measured on the COMMENT-STRIPPED body. The rationale comment I just wrote
+    // above `_wakeWordStatus()` names both identifiers in prose, and on the raw
+    // source the first `.unsupported` found would be a word in a sentence.
+    // That is lesson 62 -- my own explanation breaking my own grep control --
+    // and it would have passed here for the wrong reason.
+    const body = bodyAfter(vcCode, '_wakeWordStatus()');
+    if (body === null) return false;
+    const uns = body.indexOf('.unsupported');
+    const fail = body.indexOf('this.wakeWordSetupFailed');
+    return uns >= 0 && fail >= 0 && uns < fail;
+  })());
+check('an insecure context renders as the actionable cause, not as unavailable',
+  wakeMeterValue({ wakeWord: status({
+    muted: false,
+    wakeWordSetupFailed: true,
+    wakeWordDetector: detector({ unsupported: 'insecure-context', modelsLoaded: false, running: false }),
+  }) }) === 'needs https');
+
+// --- 12. a default-quiet state must PAINT, not just be derivable -------------
+//
+// A peer ran a default first visit and found every meter blank -- mic, wake and
+// link all `''`. I had assumed the cause was the ordering inside
+// `_wakeWordStatus()` and told them a blank `muted` row would mean the ordering
+// was wrong. It was not. The meters are painted only from `onStateChange`, and
+// a muted Frost never initialises the controller, never emits, and therefore
+// never paints at all. `_wakeWordStatus()` was never CALLED on that page.
+//
+// So a derivation test can never catch this: the function under test returns
+// 'muted' perfectly well, and the row is still empty. The guarantee is about
+// the paint, not the value.
+console.log('  -- a state nobody asked for is still a state worth showing --');
+check('the muted default paints the wake meter instead of leaving it blank',
+  /if \(startMuted\)[\s\S]{0,1400}?wakeMeter\.set\('muted'\)/.test(stripComments(frost)));
+check('CONTROL: that pattern is not satisfied by an arbitrary meter name',
+  !/if \(startMuted\)[\s\S]{0,1400}?wakeMeter\.set\('ZZZ_NO_SUCH_VALUE'\)/.test(stripComments(frost)));
+// Only the wake row. Blank means NOT MEASURED, and on a muted page the mic and
+// the socket genuinely have not been. Painting them would invent a healthy
+// reading out of an absence -- the exact defect micMeterValue was rewritten to
+// stop -- so their absence here is the honest answer and is asserted as such.
+check('the muted paint does not invent a mic reading',
+  !/if \(startMuted\)[\s\S]{0,1400}?micMeter\.set/.test(stripComments(frost)));
+check('the muted paint does not invent a link reading',
+  !/if \(startMuted\)[\s\S]{0,1400}?linkMeter\.set/.test(stripComments(frost)));
 
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);
