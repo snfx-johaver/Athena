@@ -3,6 +3,41 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.0.0](https://github.com/snfx-johaver/snfx-online/compare/v4.24.3...v5.0.0) (2026-09-03)
+
+
+### Added
+
+* **frost:** add the 5.0 feature flag, state machine and version endpoint ([b4d139b](https://github.com/snfx-johaver/snfx-online/commit/b4d139b8b9505b5bb532df570be1e3017c253762))
+* **frost:** the three modes, derived rather than assigned ([f74419c](https://github.com/snfx-johaver/snfx-online/commit/f74419cee4db2e03384995574904ac1122ecaca4))
+
+
+### Fixed
+
+* **frost:** one microphone instead of four ([22524ea](https://github.com/snfx-johaver/snfx-online/commit/22524eacd96e85a4cc8c9323f9daaa1495e54a4d))
+* **release:** roll back to the baseline production is actually on ([bad1109](https://github.com/snfx-johaver/snfx-online/commit/bad1109920a6baa41da6f8aa5ee7cb161036adb6))
+* **scene:** gate the loader on the fox actually loading ([d23c208](https://github.com/snfx-johaver/snfx-online/commit/d23c20840c7d94cb0f19659ed6048a94fbbb99cb))
+* **wakeword:** commit the models the detector actually loads ([16cea2a](https://github.com/snfx-johaver/snfx-online/commit/16cea2a9659f56308143f384c22372666d111f29))
+* **wakeword:** make the training pipeline measure something real ([f2bf5e3](https://github.com/snfx-johaver/snfx-online/commit/f2bf5e3509366d3ca34cf56cb571b79464983793))
+
+
+### Performance
+
+* **frost:** speak the answer while it is still being generated ([4dc05b7](https://github.com/snfx-johaver/snfx-online/commit/4dc05b73e0ee7aac982c8ea44d0d509c2d13764e))
+* **frost:** stop generating ~1.9s of unheard reasoning per voice turn ([285cbb0](https://github.com/snfx-johaver/snfx-online/commit/285cbb0e97db3d5703d179d3d226563372ef730d))
+* **frost:** stop waiting two seconds after every sentence ([3149e78](https://github.com/snfx-johaver/snfx-online/commit/3149e781bfcab9c99b3e0520012a22cb31285c79))
+
+
+### Documentation
+
+* **frost:** bring the plan up to date with what was actually built ([5792c53](https://github.com/snfx-johaver/snfx-online/commit/5792c5344efae57e759dcc075d01631e7de74656))
+* **frost:** document the command centre, the release and both rollbacks ([04f327d](https://github.com/snfx-johaver/snfx-online/commit/04f327da0c8a894089a8fb9e8535d52e8d09cbad))
+
+
+### Maintenance
+
+* **release:** deploy and rollback scripts, and an LF policy ([21e3f28](https://github.com/snfx-johaver/snfx-online/commit/21e3f2891855e59bd29cf3c3b0f3894fb00a12bc))
+
 ## [4.24.3](https://github.com/snfx-johaver/snfx-online/compare/v4.24.2...v4.24.3) (2026-09-03)
 
 
