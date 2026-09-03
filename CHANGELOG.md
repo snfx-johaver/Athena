@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.1.2](https://github.com/snfx-johaver/snfx-online/compare/v5.1.1...v5.1.2) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** escape chat markdown and allow-list link schemes ([3c79365](https://github.com/snfx-johaver/snfx-online/commit/3c793654b308a2734973e9b310d30209648cc036))
+
 ## [5.1.1](https://github.com/snfx-johaver/snfx-online/compare/v5.1.0...v5.1.1) (2026-09-03)
 
 
