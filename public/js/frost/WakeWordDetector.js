@@ -114,6 +114,21 @@ export class WakeWordDetector {
     this.running = false;
     this.modelsLoaded = false;
     this.listeningSince = 0;
+
+    // WHY THESE TWO EXIST, when `modelsLoaded` and `running` already do.
+    //
+    // Both of the paths below leave the detector alive, silent, and NOT
+    // throwing -- so `initialize()` resolves, no catch runs, and every existing
+    // flag reads exactly as it does on a healthy page. A peer measured the
+    // consequence in production: a dead wake word and a command centre showing
+    // a clean board, indistinguishable from a working one in every meter.
+    //
+    // `modelsLoaded === false` cannot tell the difference between "the 2.9 MB
+    // of ONNX is still downloading" (~32s cold) and "the download failed and
+    // never will". Those are a progress report and a fault. One field cannot
+    // be both, so the fault gets its own.
+    this.unsupported = null;   // 'insecure-context' when AudioWorklet is unavailable
+    this.modelsFailed = false; // the download was attempted and did not succeed
   }
 
   /**
@@ -125,6 +140,12 @@ export class WakeWordDetector {
     const ort = globalThis.ort;
     if (!ort) {
       console.warn('[WakeWord] onnxruntime-web not loaded — wake word disabled, mic level still active');
+      // A blocked CDN is a fault, not a slow download. Without this the
+      // detector sits at modelsLoaded=false forever and the surface would
+      // report "loading" for the rest of the session -- a progress bar that
+      // never arrives is a worse lie than an error, because it asks the user
+      // to keep waiting.
+      this.modelsFailed = true;
     }
 
     // Load all three ONNX models in parallel
@@ -167,6 +188,12 @@ export class WakeWordDetector {
         console.log('[WakeWord] frost inputs:', this.frostSession.inputNames, 'outputs:', this.frostSession.outputNames);
       } catch (err) {
         console.warn('[WakeWord] Models failed to load — wake word disabled, mic level still active:', err);
+        // Recorded, not rethrown. The no-rethrow is deliberate and documented
+        // in VoiceController's catch: mic level survives a failed download, so
+        // this is not fatal. But it IS a fault, and until 5.4.11 it left no
+        // trace any surface could read -- the detector went on to acquire the
+        // device and every flag matched a healthy page.
+        this.modelsFailed = true;
       }
     }
 
@@ -205,6 +232,11 @@ export class WakeWordDetector {
     // Register the AudioWorklet processor (requires HTTPS)
     if (!window.isSecureContext) {
       console.warn('[WakeWord] HTTPS required for AudioWorklet — wake word detection unavailable');
+      // Recorded so a surface can say so. This branch returns normally, so
+      // `initialize()` resolves, no catch runs, and `running` stays false --
+      // which is correct but INVISIBLE. Every flag on this path reads the same
+      // as a healthy detector that happens to be paused.
+      this.unsupported = 'insecure-context';
       // Fall back to analyser-only mode for mic level
       this.analyser = this.audioContext.createAnalyser();
       source.connect(this.analyser);

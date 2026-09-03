@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=18';
+import { VoiceController } from './VoiceController.js?v=19';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 
@@ -357,6 +357,17 @@ async function setupVoice() {
     // not, independently of what Frost is doing with what it already heard.
     // The pill carries the assistant state; this carries the microphone.
     const micMeter = meter('mic', 'Mic');
+    // "Is Frost listening for its name" -- a NARROWER question than the Mic
+    // meter's "can we record at all", and the reason it gets its own row.
+    //
+    // A peer measured the alternative in production: after 5.4.9 stopped the
+    // Mic meter reporting `unavailable` for a failed AudioWorklet, a page with
+    // a dead wake word rendered IDENTICALLY to a healthy one in every meter
+    // here. Correct, and silent. Widening Mic's value set again would answer
+    // this question at the cost of the next one, which is how that bug was
+    // made; the honest value for a dead wake word is `idle`, and `idle` is
+    // already what health looks like.
+    const wakeMeter = meter('wake', 'Wake word');
     // Spec 270. Read straight off the WebSocket's own readyState -- the
     // socket is the authority on whether it is connected, and anything we
     // cached alongside it would be a second, staler answer to the same
@@ -567,7 +578,7 @@ async function setupVoice() {
 
     return {
       surface, scrim, state,
-      micMeter, linkMeter, replyMeter, thinkMeter,
+      micMeter, wakeMeter, linkMeter, replyMeter, thinkMeter,
       rows,
     };
   }
@@ -655,6 +666,10 @@ async function setupVoice() {
       // is knowable without the state machine, and it is the one reading the
       // user most needs when things are already going wrong.
       surfaceEls.micMeter.set(micMeterValue(state));
+      // Same rationale, and same placement: whether Frost is listening for its
+      // name does not depend on the state machine either, and it is precisely
+      // the reading the user needs when Frost has stopped answering.
+      surfaceEls.wakeMeter.set(wakeMeterValue(state));
       surfaceEls.linkMeter.set(realtimeLinkState());
     }
   }
@@ -681,6 +696,30 @@ async function setupVoice() {
     if (s.micPermission === 'denied') return 'denied';
     if (s.micPermission === 'unavailable') return 'unavailable';
     return s.isRecording ? 'capturing' : 'idle';
+  }
+
+  /**
+   * What the Wake word meter should say.
+   *
+   * Passes VoiceController's own verdict through, unchanged, with one
+   * translation: 'unsupported' becomes 'needs https', because "unsupported"
+   * describes the browser and the actual cause is the URL scheme -- the one
+   * part of this the user can do something about.
+   *
+   * Returns '' for a null verdict. That is not a failure to report; it is the
+   * absence of a measurement, and the meter is constructed empty for exactly
+   * this reason. An empty row and a row saying `idle` are very different
+   * claims, and conflating them is what made the Mic meter lie twice.
+   *
+   * NOT defaulted to any live value. A default that is also a valid reading
+   * destroys the discriminator -- the lesson that runs through this whole
+   * release, applied here to the product rather than to a test harness.
+   */
+  function wakeMeterValue(state) {
+    const v = (state || {}).wakeWord;
+    if (!v) return '';
+    if (v === 'unsupported') return 'needs https';
+    return v;
   }
 
   // The socket's own readyState, mapped to words. Returns 'off' when no socket

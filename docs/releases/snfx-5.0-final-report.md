@@ -3431,3 +3431,78 @@ touches it, and each firing is an invitation to weaken the test rather than
 read it. The tell is that the check's own description --- *"every status fetch
 has a deadline"* --- was still true when the assertion failed. **When a check's
 prose and its predicate disagree, the predicate is the thing that is wrong.**
+
+#### 64. Removing a false alarm can leave silence, and silence renders identically to health
+
+5.4.9 fixed a real lie. A failed `audioWorklet.addModule()` was classified as a
+microphone fault, so the header read `Mic: unavailable` two lines after the
+microphone had been opened successfully. The peer verified the fix in production
+with paired arms, and the fix is correct.
+
+Then they ran the control **I had not run** --- a healthy page:
+
+```
+                 Mic     Realtime  Response  Processing  data-state
+HEALTHY          idle    off       ""        ""          idle
+WAKE WORD DEAD   idle    off       ""        ""          idle
+```
+
+Every meter identical. The only field that differed was `isListening`, which
+`VoiceController` maintains **eleven times** and `Frost.js` consumes **zero**
+times; they read it from the console, which the user does not have.
+
+```
+Before 5.4.9:  Mic: unavailable   -- wrong, and visible.
+After  5.4.9:  Mic: idle          -- correct, and silent.
+```
+
+The failure did not become correct. It became **invisible**. That is a strictly
+better bug and still a bug: the end state is a user saying *"Frost doesn't
+answer when I say Frost"* while the panel built to report voice state shows a
+clean board.
+
+Two things generalise.
+
+**First, the test I did not write.** Every check in `worklet-error-attribution.js`
+was built against the failure. Not one compared the failure to health. A suite
+constructed entirely from failure arms cannot see that the fix ends in the same
+place health does --- and "the same place health does" is precisely what a
+green suite also looks like. **The fix for a lying instrument must be checked
+against a healthy control, not only against the failure it was built for.** That
+is now the headline check of `wake-word-visibility.js`, run for every failure
+mode rather than for one, and asserted on the *rendered string* rather than the
+internal field, because a distinction the user cannot see is the bug itself.
+
+**Second, the fix I was tempted by.** The obvious move was another `Mic` value.
+That is exactly how this bug was made. My own comment at `VoiceController:1014`
+says `micPermission` exists because the meter reported `idle` while permission
+was denied --- *"an answer to 'are we recording right now' presented as an
+answer to 'can we record at all'"*. Post-5.4.9 the same meter reported `idle`
+while the wake word was dead: **an answer to "can we record at all" presented as
+an answer to "is Frost listening"**. Same defect, one question wider, in the same
+meter, introduced by the fix for the previous one.
+
+**Widening a meter's value set answers the question you were asked last time.**
+It does not answer the next narrower one, and the honest value for the new
+failure collides with the healthy value. This is lesson 50 --- *a default that is
+also a valid live value destroys the discriminator* --- pointed at the product
+instead of the test harness. Users read dashboards the way I read `data-state`.
+
+So: two questions, two meters. `Mic` answers *"can we record at all"*. A new
+`Wake word` row answers *"is Frost listening for its name"*, and it must
+distinguish **three** things rather than two, because muted is a legitimate quiet
+state and Frost is muted by default --- collapse it into either health or failure
+and the meter either cries wolf at every first-time visitor or goes silent again
+for anyone who muted.
+
+**The coda, and it is the part I would have missed.** Building the fix surfaced
+a live defect of the same family: `VoiceController.initialize()` set
+`isListening` to an unconditional `true` after `wakeWordDetector.initialize()`
+resolved. `_attachWorklet` returns early in a non-secure context **before** its
+`try`, so nothing throws, `initialize()` resolves normally, and `running` stays
+`false`. **Over plain HTTP the panel therefore claimed Frost was listening while
+the wake word was dead.** The correct discipline --- *read what the detector IS,
+not what we asked it to be* --- was already applied sixty lines later in
+`resumeListening()`, with a comment explaining why. It was simply missing at the
+other call site. A discipline documented in one place and not applied in the
+other is not a discipline; it is a coincidence that held once.

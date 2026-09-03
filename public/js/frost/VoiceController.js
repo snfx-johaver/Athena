@@ -1,5 +1,5 @@
 import { VOICE_CONFIG } from './config.js?v=3';
-import { WakeWordDetector } from './WakeWordDetector.js?v=8';
+import { WakeWordDetector } from './WakeWordDetector.js?v=9';
 import { fetchWithDeadline } from './errors.js?v=1';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -188,6 +188,11 @@ export class VoiceController {
 
     this.chatHistory = [];
     this.wakeWordDetector = null;
+    // Sticky across the detector's own lifetime: initialize()'s catch tears the
+    // detector down, so by the time anything asks "why is the wake word dead"
+    // the object that knew is gone. Cleared at the top of initialize() so a
+    // retry is not judged by the previous attempt.
+    this.wakeWordSetupFailed = false;
     this.muted = false; // When true, resumeListening() is suppressed
     this.mediaStream = null;
     this.mediaRecorder = null;
@@ -225,7 +230,70 @@ export class VoiceController {
       // can answer "can we listen at all" instead of inferring it from
       // isRecording, which only answers "are we listening right now".
       micPermission: this.micPermission,
+      // Whether Frost is listening for its NAME -- a different question from
+      // "can we record at all", which micPermission answers. See
+      // _wakeWordStatus() for why the two cannot share a meter.
+      wakeWord: this._wakeWordStatus(),
     });
+  }
+
+  /**
+   * What the wake word is actually doing, derived from the detector rather than
+   * stored alongside it.
+   *
+   * WHY A SEPARATE FIELD, AND NOT A WIDER MIC METER.
+   *
+   * 5.4.9 fixed a lie: a failed AudioWorklet download was reported as
+   * `Mic: unavailable` two lines after the microphone was successfully opened.
+   * The fix was correct and a peer verified it in production. Then they ran the
+   * control I had not run -- a HEALTHY page -- and found this:
+   *
+   *     Mic   Realtime  Response  Processing  data-state
+   *     idle  off       ""        ""          idle        <- healthy
+   *     idle  off       ""        ""          idle        <- wake word DEAD
+   *
+   * Every meter identical. The only field that differed was `isListening`,
+   * which is maintained eleven times in this file and consumed nowhere; they
+   * read it from the console, which the user does not have. So the failure did
+   * not become correct, it became INVISIBLE -- a user saying "Frost doesn't
+   * answer when I say Frost" while the panel built to report voice state shows
+   * a clean board.
+   *
+   * The tempting fix is to widen the Mic meter again. That is what created this
+   * bug: widening a meter's value set answers the question you were asked last
+   * time, and the honest value for the new failure (`idle`) collides with the
+   * healthy value. Mic answers "can we record at all". This answers "is Frost
+   * listening for its name". Two questions, two meters.
+   *
+   * Derived at broadcast time, not assigned at each transition, so it cannot go
+   * stale against the detector it describes -- the same reason
+   * realtimeLinkState() reads the socket directly.
+   *
+   * The order below is by evidence strength: a recorded fault outranks a
+   * missing capability, which outranks a state we can only infer.
+   */
+  _wakeWordStatus() {
+    // Setup threw. Recorded here because the detector is torn down on failure
+    // and cannot be asked afterwards.
+    if (this.wakeWordSetupFailed) return 'unavailable';
+    // Checked BEFORE the detector exists, not after. Frost is muted by default,
+    // so a first-time visitor has no detector at all -- ordered below the null
+    // guard, 'muted' would be unreachable on exactly the page where it is the
+    // whole explanation for the silence.
+    if (this.muted) return 'muted';
+    const d = this.wakeWordDetector;
+    // Never attempted, and not muted. Say nothing rather than guess -- an empty
+    // meter is honest about a measurement that was not taken.
+    if (!d) return null;
+    if (d.unsupported) return 'unsupported';
+    // Distinct from 'loading' on purpose. 2.9 MB of ONNX takes ~32s cold, and a
+    // progress report that never completes is a worse lie than an error.
+    if (d.modelsFailed) return 'no model';
+    if (!d.modelsLoaded) return 'loading';
+    if (d.running === true) return 'listening';
+    // Detector alive, models in memory, deliberately silent -- the wake word is
+    // paused during a conversation so it cannot trigger on Frost's own voice.
+    return 'paused';
   }
 
   // Record what we learned about the microphone, from anywhere -- including the
@@ -284,7 +352,11 @@ export class VoiceController {
     // Clearing it would make the Mic meter fall back to `idle` on the next
     // broadcast -- silently restoring the exact false-healthy reading this
     // field was added to remove, one turn after it was correct.
-    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false, micPermission: this.micPermission });
+    // Same reasoning applies to wakeWord, which is derived from the detector
+    // rather than stored -- a finished turn does not change what the detector
+    // is doing, and _wakeWordStatus() will report 'paused' or 'listening' from
+    // the detector itself.
+    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false, micPermission: this.micPermission, wakeWord: this._wakeWordStatus() });
   }
 
   // The deadline lives in errors.js so that its expiry carries OUR name.
@@ -316,6 +388,8 @@ export class VoiceController {
   // ---- Wake Word ----
 
   async initialize() {
+    // A retry must not be judged by the previous attempt's failure.
+    this.wakeWordSetupFailed = false;
     try {
       this.wakeWordDetector = new WakeWordDetector({
         threshold: this.config.WAKE_WORD_THRESHOLD,
@@ -326,7 +400,15 @@ export class VoiceController {
         onAudioLevel: this.onAudioLevel,
       });
       await this.wakeWordDetector.initialize();
-      this._setState('isListening', true);
+      // Read what the detector IS, not what we asked it to be.
+      //
+      // Until 5.4.11 this was an unconditional `true`. `_attachWorklet` returns
+      // early in a non-secure context -- BEFORE its try, so nothing throws,
+      // `initialize()` resolves normally, and `running` stays false. Over plain
+      // HTTP the panel therefore claimed Frost was listening while the wake
+      // word was dead. The same discipline is applied in resumeListening()
+      // below, with a comment explaining why; it was simply missing here.
+      this._setState('isListening', this.wakeWordDetector.running === true);
       console.log('[Frost] Voice ready — listening for wake word');
     } catch (err) {
       console.warn('[Frost] Wake word unavailable:', err.message);
@@ -375,6 +457,12 @@ export class VoiceController {
       if (permission) {
         this._setState('micPermission', permission);
       }
+      // Record the setup failure BEFORE the broadcast, so the wakeWord field
+      // computed inside _setState already reflects it. Set after the classifier
+      // above so the two questions stay independent: a worklet failure marks
+      // the wake word unavailable while leaving the microphone's own verdict
+      // untouched, which is the whole point of 5.4.9.
+      this.wakeWordSetupFailed = true;
       this._setState('isListening', false);
     }
   }

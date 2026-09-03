@@ -128,6 +128,21 @@ const EXCLUDED = {
     'demanded it, and without which half the design would have shipped ' +
     'untested while looking covered. Run it by hand when errors.js or ' +
     'micPermissionFromDeviceError changes: npm run test:timeout-mutations',
+  'wake-word-visibility.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'four above: it writes defects into three tracked files -- ' +
+    'VoiceController.js, Frost.js and WakeWordDetector.js -- and reverts ' +
+    'them, which CI must not do on every push. It measures whether ' +
+    'wake-word-visibility.js is worth anything (21/21 killed). It earned its ' +
+    'keep immediately: one mutant reordered the `unsupported` and `running` ' +
+    'checks in _wakeWordStatus and SURVIVED with all 60 checks green, because ' +
+    'the two facts never conflict in a real detector -- _attachWorklet returns ' +
+    'before `running` is set. The ordering was therefore correct only by an ' +
+    'invariant living in another file, exactly the "safe by call-graph ' +
+    'separation, not by design" shape a peer flagged for AbortError. A ' +
+    'scenario that cannot occur today was added so the ordering is asserted ' +
+    'rather than inherited. Run it by hand when the meter, _wakeWordStatus, ' +
+    'or the detector flags change: npm run test:wake-visibility-mutations',
 };
 
 // ---------------------------------------------------------------------------
