@@ -1634,3 +1634,50 @@ thirty-nine assertions could not find in principle. The fixtures in
 `tests/speech-evidence.js` are now measurements rather than inventions, and the
 section carries a control that fails if a future change makes the corpus stop
 demonstrating why the simple gate is insufficient.
+---
+
+### The proof, run against the deployed build rather than a fixture
+
+5.2.1 was deployed and then the gate was exercised **through the deployed
+`lib/speechEvidence.js` inside the running container**, fed with live responses
+from the production Whisper. Not the test suite. Not a mock.
+
+```
+                    no_speech   avg_logprob   verdict                text
+NEG pink seed=1        0.8110      -0.9189    DROP filler-weak-speech  "You"
+NEG pink seed=6        0.8057      -0.9980    DROP filler-weak-speech  "Thank you."
+POS music  30s         0.3591      -1.1384    KEEP speech              "Thanks for watching!"
+POS music  75s         0.5571      -0.5635    KEEP speech              "O-O-O-O-O-..."
+POS music 120s         0.4792      -0.3803    KEEP speech              "I'm feeling, feeling for you"
+POS speech TTS-1       0.0217      -0.3779    KEEP speech              "Thank you very much."
+POS speech TTS-2       0.0296      -0.3206    KEEP speech              "Frost, what is on my calendar tomorrow?"
+```
+
+Two fabrications dropped, five real clips kept.
+
+**The decisive pair is rows 2 and 6.** Both are `"Thank you"` — one conjured
+from pink noise, one genuinely spoken. They are textually identical, and no text
+rule can ever separate them. Their acoustics differ by **37x**: 0.8057 against
+0.0217. That single comparison is the entire justification for the design, and
+it is now a test that fails if a future change makes both verdicts agree.
+
+**Row 3 is the counter-example to the obvious fix.** Its `avg_logprob` is
+−1.1384, past the −1.0 threshold, and it is real audio that must be kept. Anyone
+"solving" the fabrications by lowering that threshold alone would discard this
+clip and every one like it — silently, with no error, experienced by the owner
+as Frost ignoring him.
+
+Two corrections to the earlier account, both against my own favour:
+
+- **`anoisesrc` is randomly seeded, so the original corpus rows are single draws
+  and cannot be re-run.** The claim "reproduced the defect exactly" was true of
+  one particular draw and I wrote it as though it were deterministic. The two
+  seeded rows now in the fixtures carry their seed and can be regenerated.
+- **Only 2 of 8 seeds fabricate at this amplitude.** The other six return no
+  segments at all. The defect is intermittent, roughly a quarter of silences at
+  room-tone level — which is exactly why it survived casual testing, and why an
+  informal "I tried it and it was fine" would have been honest and wrong.
+
+The synthesised positives close the largest gap in the earlier corpus, which had
+no human speech in it at all. They are still not the owner's voice at his own
+microphone, and the far-field smart-speaker case remains ungated.

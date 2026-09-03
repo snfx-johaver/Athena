@@ -346,6 +346,31 @@ const MEASURED = [
   ['real audio, 3s window',      0.5596,     -0.6298, 'Oh jungle, my heart is',         true],
   ['real audio, 3s window',      0.8022,     -0.7996, 'Oh, jungle, my heart is',        true],
   ['real audio, 3s window',      0.8159,     -0.5255, 'Oh, oh, oh, oh, oh, oh',         true],
+
+  // Deterministic reproducers. `anoisesrc` is randomly seeded, so the rows
+  // above are single draws and cannot be re-run. These two carry their seed and
+  // can be regenerated exactly:
+  //   ffmpeg -f lavfi -i "anoisesrc=d=4:c=pink:a=0.0015:seed=N" -ar 16000 -ac 1 out.wav
+  // Only 2 of 8 seeds fabricate at this amplitude; the other 6 return no
+  // segments at all and are caught by the `empty` path.
+  ['pink noise seed=1',          0.8110,     -0.9189, 'You',                            false],
+  ['pink noise seed=6',          0.8057,     -0.9980, 'Thank you.',                     false],
+
+  // THE CONTROL THAT MATTERS. Genuine speech, synthesised by the stack's own
+  // Kokoro TTS and transcribed by the same production Whisper. The first row is
+  // TEXTUALLY IDENTICAL to the fabrication two rows above -- and scores 0.0217
+  // against 0.8057, a 37x separation on the acoustics alone.
+  //
+  // This is the whole argument for the design in one pair: no text rule can
+  // separate these, and no single threshold has to, because the acoustics
+  // separate them by more than an order of magnitude.
+  ['spoken (TTS) pleasantry',    0.0217,     -0.3779, 'Thank you very much.',           true],
+  ['spoken (TTS) command',       0.0296,     -0.3206, 'Frost, what is on my calendar tomorrow?', true],
+
+  // A real clip whose avg_logprob is BELOW -1.0 and which must still be kept.
+  // It is the counter-example to "just lower the logprob threshold": doing that
+  // would discard this and every clip like it, silently.
+  ['real audio, weak logprob',   0.3591,     -1.1384, 'Thanks for watching!',           true],
 ];
 
 for (const [label, ns, al, text, expected] of MEASURED) {
@@ -382,13 +407,56 @@ check('a real pleasantry with confident acoustics is NOT dropped', function () {
   // The whole objection to the old blocklist, stated as a test. "Thank you very
   // much" spoken into the microphone must survive, because the acoustic half of
   // the rule is what distinguishes it from the same words conjured from noise.
-  const r = assessTranscription({
+  //
+  // These are no longer numbers I chose. 0.0217 / -0.3779 was measured by
+  // synthesising the phrase with the stack's own TTS and transcribing it with
+  // the production Whisper, and 0.8057 / -0.9980 is a seeded noise clip that
+  // produced the same words.
+  const spoken = assessTranscription({
     text: 'Thank you very much.',
-    segments: [{ no_speech_prob: 0.05, avg_logprob: -0.30, text: 'Thank you very much.' }],
+    segments: [{ no_speech_prob: 0.0217, avg_logprob: -0.3779, text: 'Thank you very much.' }],
   });
-  assert.strictEqual(r.keep, true,
+  const conjured = assessTranscription({
+    text: 'Thank you.',
+    segments: [{ no_speech_prob: 0.8057, avg_logprob: -0.9980, text: 'Thank you.' }],
+  });
+  assert.strictEqual(spoken.keep, true,
     'the owner said it, the model heard it clearly, and it was discarded ' +
     'anyway -- which is the failure mode a text filter always had');
+  assert.strictEqual(conjured.keep, false,
+    'silence produced the same words and was rendered as his speech');
+});
+
+check('the decisive pair: same words, opposite verdicts', function () {
+  // If this ever fails, the design has collapsed back into something a text
+  // rule could do -- either both are kept (the fabrication returns) or both are
+  // dropped (real pleasantries are being eaten). Neither is acceptable, and the
+  // difference between them is carried entirely by the acoustics.
+  const text = 'Thank you very much.';
+  const spoken = assessTranscription({
+    text, segments: [{ no_speech_prob: 0.0217, avg_logprob: -0.3779, text }],
+  });
+  const conjured = assessTranscription({
+    text, segments: [{ no_speech_prob: 0.8057, avg_logprob: -0.9980, text }],
+  });
+  assert.notStrictEqual(spoken.keep, conjured.keep,
+    'identical text now gets an identical verdict, so the rule has stopped ' +
+    'using the only signal that can tell these apart');
+  assert.strictEqual(spoken.keep, true, 'the spoken one must be the kept one');
+});
+
+check('a real clip below the logprob threshold is still kept', function () {
+  // Measured: 0.3591 / -1.1384 -> "Thanks for watching!" from real audio. The
+  // logprob is past -1.0, so anyone "fixing" the fabrications by lowering that
+  // threshold alone would discard this clip and every one like it, silently and
+  // with no error the owner could see.
+  const r = assessTranscription({
+    text: 'Thanks for watching!',
+    segments: [{ no_speech_prob: 0.3591, avg_logprob: -1.1384, text: 'Thanks for watching!' }],
+  });
+  assert.strictEqual(r.keep, true,
+    'confident no_speech_prob must outrank a weak logprob, or real speech in ' +
+    'a noisy room becomes unreachable');
 });
 
 check('weak acoustics alone do not drop a real sentence', function () {
