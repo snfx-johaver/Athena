@@ -299,14 +299,24 @@ snfx-rollback:pre-snfx-5.0-4.24.0    aff60e73b714   → 4.24.0
 
 There is no browser, no microphone and no audio output here. Consequently:
 
-- **Nothing has been seen.** No screenshot exists of any mode. Deliverable 13
-  is met with visual *tests* — every state is asserted producible, styled and
-  scoped — which is the spec's stated alternative, but it is not the same as a
-  human looking at the screen. **No visual confirmation is claimed.**
+- **I have seen nothing myself.** No screenshot was taken by me of any mode.
+  Deliverable 13 is met with visual *tests* — every state is asserted
+  producible, styled and scoped — which is the spec's stated alternative, but it
+  is not the same as a human looking at the screen.
 - **No audio has been heard.** Streaming TTS is reasoned from code.
 - **No wake word has been spoken.** The detector was not exercised by voice.
 - **The streaming speech path and `AudioHub` are the highest-risk changes in
   the release** precisely because they are the least verifiable here.
+
+**Partial exception, added after the fact and worth stating precisely.** A
+browser-equipped peer session did observe the live site in real Chrome and
+reported specific measurements: the homepage rendering correctly with no
+command center UI, 0 `frost-cc-*` elements, and the console error counts and
+global-presence tables reproduced in 12.1. That evidence is real, and it found
+a defect no test here could reach. It is second-hand to this report — I am
+relaying it, not claiming it — but it is measurement, not assertion, and it was
+reproducible in both directions via a negative control. **Everything visual in
+this document that is not attributed to that session remains unobserved.**
 
 ### No wake-word accuracy number
 
@@ -326,6 +336,35 @@ pipeline can now produce an honest one; it has not yet been asked to.
 - **1 moderate `npm audit` advisory**, pre-existing.
 - The flag has never been enabled in production. Everything about the flag-on
   experience is tested but not observed.
+
+### Open decision for the owner: docs-only releases
+
+**Two sessions working this repository on the same night adopted opposite
+conventions, and neither should settle it unilaterally.**
+
+`release.yml` cuts a patch release on every push to `main`, so a
+documentation-only commit produces a version bump with no runtime change. That
+leaves a choice:
+
+| position | reasoning |
+|---|---|
+| **Deploy it** | Keeps `main` and production on the same version. Drift makes later verification ambiguous — "is production behind because of a deliberate call, or because a deploy was missed?" is a question you do not want during an incident. |
+| **Do not deploy it** (what happened here) | Recreating a healthy container for a version-string bump is risk with no benefit. The runtime delta is empty, so the deploy can only introduce failure modes, not remove them. |
+
+Production is on **5.0.4**; `main` reached **5.0.6** via two docs-only
+releases. The gap is deliberate. It was verified as a genuine absence of
+runtime change rather than assumed: a `git diff` across `5.0.4...5.0.6` returns
+only `CHANGELOG.md`, this report, and the `version` line of `package.json`,
+and the same filter run across the known-runtime range `5.0.3...5.0.4` returns
+seven runtime files — so the filter demonstrably detects runtime changes when
+they exist.
+
+Both positions are defensible and the repository should pick one. **This is
+recorded rather than decided.** Worth noting the second position implies a rule
+worth writing down either way: if a docs-only release is not deployed, the
+version gap must be *stated*, or it becomes indistinguishable from a missed
+deploy — which is the same "absence needs a working instrument" problem as
+12.2, wearing operational clothes.
 
 ---
 
