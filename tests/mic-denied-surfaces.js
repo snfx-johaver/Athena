@@ -91,6 +91,7 @@ const path = require('path');
 
 const FROST_PATH = path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js');
 const APP_PATH = path.join(__dirname, '..', 'public', 'js', 'app.js');
+const INDEX_PATH = path.join(__dirname, '..', 'public', 'index.html');
 const VC_PATH = path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js');
 
 const frostRaw = fs.readFileSync(FROST_PATH, 'utf8');
@@ -599,6 +600,75 @@ check('CONTROL: the surface build site was located',
 const buildStmt = frostRaw.split('\n')[surfaceBuildLine] || '';
 check('the command-centre surface is built eagerly, not on panel open',
   /^\s{0,4}const surfaceEls = buildCommandCenterSurface\(\);\s*$/.test(buildStmt));
+
+// ---------------------------------------------------------------------------
+// 7. The state-machine lookup, and the guarantee that used to live in HTML
+//
+// A peer traced this class one file further out. reportVoiceState() was gated
+// on a `const stateFromFlags` captured on the line after an await on a network
+// fetch. If window.FrostStateMachine were absent at that instant it was null
+// FOREVER: every broadcast returned silently, no error, no symptom. With the
+// dedupe guard above, one dropped denial broadcast is permanent.
+//
+// It was safe only because index.html loads FrostState.js as a CLASSIC,
+// parser-blocking script while Frost.js is a module and therefore deferred.
+// The guarantee for a guard in one file was enforced by an attribute in
+// another -- and adding type="module" to that tag would read as tidying.
+// ---------------------------------------------------------------------------
+
+check('the state-machine lookup is resolved per call, not snapshotted',
+  /const resolveStateFromFlags = \(\) =>/.test(frost) &&
+  !/const stateFromFlags = \(typeof window/.test(frost));
+
+const reportBody = bodyAfter(frost, 'function reportVoiceState');
+check('CONTROL: reportVoiceState body was located',
+  reportBody.length > 100);
+
+check('reportVoiceState resolves the lookup at call time',
+  reportBody.includes('resolveStateFromFlags()'));
+
+// The guard's scope used to be wider than its reason: a missing state machine
+// blanked the Mic meter, which does not use it.
+check('a missing state machine no longer aborts the whole report',
+  !/if \(!stateFromFlags\) return;/.test(reportBody));
+
+// The whole point of the narrowing: the meter must sit in the surface block but
+// OUTSIDE the name block. Asserting only "after `if (surfaceEls)`" is satisfied
+// by a meter nested one level deeper, which is the exact regression.
+const surfaceBlock = bodyAfter(reportBody, 'if (surfaceEls)');
+const nameBlock = bodyAfter(surfaceBlock, 'if (name)');
+
+check('CONTROL: both nested blocks were located',
+  surfaceBlock.includes('micMeter') && nameBlock.includes('setAttribute'));
+
+check('the mic meter renders without the state machine',
+  surfaceBlock.includes('surfaceEls.micMeter.set(micMeterValue(state))') &&
+  !nameBlock.includes('micMeter'));
+
+check('the realtime meter is in the same block, so one broadcast writes both',
+  surfaceBlock.includes('surfaceEls.linkMeter.set') && !nameBlock.includes('linkMeter'));
+
+// The cross-file agreement itself. FrostState.js must stay classic, or it stops
+// preceding the deferred module that reads it.
+const indexHtml = fs.readFileSync(INDEX_PATH, 'utf8');
+const stateTag = (indexHtml.match(/<script[^>]*FrostState\.js[^>]*>/) || [''])[0];
+const frostTag = (indexHtml.match(/<script[^>]*frost\/Frost\.js[^>]*>/) || [''])[0];
+
+check('CONTROL: both script tags were located',
+  stateTag.length > 0 && frostTag.length > 0);
+
+check('FrostState.js is a classic script, so it runs before the module',
+  stateTag.length > 0 && !stateTag.includes('type="module"'));
+
+check('CONTROL: Frost.js is the module that depends on that ordering',
+  frostTag.includes('type="module"'));
+
+check('FrostState.js is not deferred by any other means',
+  stateTag.length > 0 && !/\bdefer\b/.test(stateTag) && !/\basync\b/.test(stateTag));
+
+check('FrostState.js still precedes Frost.js in document order',
+  indexHtml.indexOf('FrostState.js') > 0 &&
+  indexHtml.indexOf('FrostState.js') < indexHtml.indexOf('frost/Frost.js'));
 
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed === 0 ? 0 : 1);

@@ -2714,3 +2714,68 @@ So the suite now asserts the surface is built eagerly, at wiring time, rather
 than inside an open handler. **When correctness depends on two distant
 decisions agreeing, assert the agreement, not either decision** — neither site
 can see the other, and the failure appears at neither.
+
+#### 54. The guarantee for a guard in one language was enforced by an attribute in another file
+
+The peer pointed lesson 53's own rule one file further out than I had, and found
+a sturdier example of it than the one I wrote it for.
+
+`reportVoiceState` opened with `if (!stateFromFlags) return;`, and
+`stateFromFlags` was a **`const` snapshot** captured on the line immediately
+after `await loadCommandCenterFlag()` — an await on a network fetch. If
+`window.FrostStateMachine` were absent at that instant, the const was `null`
+**forever**: every state broadcast returned silently, with no error, no console
+warning, and no symptom other than surfaces that never updated. Combined with
+lesson 53's dedupe, one dropped denial broadcast is permanent.
+
+It was safe. But the reason it was safe is not in the JavaScript:
+
+```
+index.html:675   <script src="/js/frost/FrostState.js?v=4">          classic, parser-blocking
+index.html:677   <script type="module" src="/js/frost/Frost.js?v=22">  modules defer
+```
+
+Module scripts defer, classic scripts don't, so `FrostState.js` always finished
+before `Frost.js` began. **The correctness of a guard written in one language was
+enforced by an attribute in a different file, in another.** Adding
+`type="module"` to that one tag — routine modernisation, and it would read as
+tidying, since the neighbouring frost scripts are classic too — would blank
+every meter permanently, with the JavaScript unchanged and every JS test green.
+
+Two things make it worse than an ordinary implicit dependency:
+
+- **The `await` is what usually saves you.** The network fetch on line 218 buys
+  the parser time to finish the classic script. So a **cache hit narrows the
+  margin**. The fast path is the dangerous one, which inverts the usual
+  intuition that latency is what exposes races.
+- **Nothing in either file mentions the other.** The HTML has no comment saying
+  "must stay classic"; the JS had no comment saying "depends on load order". The
+  agreement existed only in the behaviour of two correct-looking lines.
+
+Fixed in two parts, because there were two defects and only one of them was the
+one being reported:
+
+1. **The snapshot became a per-call lookup.** One property access per broadcast,
+   and the ordering dependency is gone outright rather than documented.
+2. **The guard's scope was wider than its reason.** The early return skipped
+   *everything*, including `micMeter.set(micMeterValue(state))` — which derives
+   from `state` and never touches `stateFromFlags` at all. A missing state
+   machine was blanking the permission readout for a reason unrelated to
+   permissions. Each consumer is now gated on what it actually needs. **A
+   dependency should disable what depends on it, not everything that shares a
+   function with it** — and an early return at the top of a function silently
+   claims that everything below it shares that dependency.
+
+The suite now asserts the cross-file agreement directly: `FrostState.js` is a
+classic script, carries neither `defer` nor `async`, and precedes `Frost.js` in
+document order. Mutating the tag to `type="module"` — the change a future
+tidy-up would make — now fails a JavaScript test, which is the only place the
+person making that change would ever look.
+
+**And my first version of the meter check was too weak.** It asserted the meter
+appears *after* `if (surfaceEls)`, which is satisfied just as well by a meter
+nested one level deeper inside the `if (name)` block — the exact regression.
+The mutant survived. Extracting the nested block with the brace-matcher and
+asserting the meter is in the outer one but **not** the inner one kills it.
+Lesson 24 again: *a test that passes against the mutant is measuring adjacency,
+not the property.* "After X" is a position; "outside Y" is the invariant.
