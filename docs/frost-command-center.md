@@ -1,0 +1,173 @@
+# The Frost Command Center
+
+The full-screen personal AI interface added in 5.0. It reuses the wake word,
+the voice pipeline and the chat panel that already existed, and adds a mode
+layer on top of them.
+
+It ships **disabled**. Everything below describes what happens when it is
+turned on; with `FROST_COMMAND_CENTER_ENABLED=false` the site behaves exactly
+as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
+
+> **Name collision.** There is an older, unrelated feature also called "Frost
+> Command Center" — the board ingest behind `FROST_INGEST_TOKEN`, with CSS
+> under `.fcc-*`. It has nothing to do with this. This feature namespaces
+> everything under `frost-cc-` specifically so the two cannot restyle each
+> other by accident.
+
+## The three modes
+
+```mermaid
+stateDiagram-v2
+    direction LR
+
+    [*] --> Ambient
+
+    Ambient: Ambient
+    Ambient: the site, as it has always looked
+    Conversation: Conversation
+    Conversation: panel open, Frost is listening or talking
+    Command: Command centre
+    Command: full screen, deliberately entered
+
+    Ambient --> Conversation: wake word heard<br/>or panel opened
+    Conversation --> Ambient: panel closed<br/>and voice went idle
+
+    Conversation --> Command: user asks for it
+    Command --> Conversation: user leaves it
+    Command --> Ambient: panel closed
+
+    note right of Ambient
+        Every unknown, degraded or
+        error state derives here.
+        A failure should retreat,
+        not take over the screen.
+    end note
+```
+
+The mode is **derived, never assigned**. `deriveMode()` in
+`public/js/frost/FrostModes.js` is a pure function of four inputs — the flag,
+whether the panel is open, the voice state, and whether the user explicitly
+asked for the command centre — and there is no other code path that can set a
+mode.
+
+That is not tidiness. This codebase has produced the alternative twice already:
+six independent voice booleans (which `FrostState.js` replaced) and an audio
+level reported from two different places (which `AudioHub.js` turned up). A
+`currentMode` assigned from four handlers would be the same bug a third time,
+and its symptom is the interface stuck full-screen after a turn ends — painful
+to reproduce, trivial to prevent.
+
+## How a voice turn moves through it
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User
+    participant D as WakeWordDetector
+    participant H as AudioHub
+    participant V as VoiceController
+    participant M as FrostModes
+    participant S as Server
+
+    Note over H: one microphone,<br/>reference counted
+
+    D->>H: acquire('wakeword')
+    U-->>D: "Frost"
+    D->>V: wake word
+    V->>H: acquire('recorder')
+    Note over H: same stream, no second<br/>getUserMedia prompt
+
+    V->>M: state = recording
+    M->>M: derive -> conversation
+
+    U-->>V: speaks
+    Note over V: 900ms of silence ends the turn<br/>(2500ms if nothing was said yet)
+
+    V->>S: POST audio
+    S-->>V: transcript
+    V->>S: chat, streaming
+    S-->>V: first sentence
+    V->>V: speak it while the rest generates
+    S-->>V: remaining sentences
+
+    V->>H: release('recorder')
+    V->>M: state = idle
+    M->>M: derive -> ambient or conversation
+```
+
+Three things in that diagram are 5.0 changes rather than existing behaviour:
+
+**One microphone.** Before, four separate paths each called `getUserMedia`.
+`AudioHub` reference-counts a single stream and context pool instead. The
+subtle part is release: a consumer calling `stream.getTracks().forEach(t =>
+t.stop())` was harmless when it owned the stream, but with a shared one it
+silently deafens the wake word detector, which keeps running against dead
+tracks and simply never fires again — no error, no clue.
+
+**Speaking before the answer is finished.** The pipeline used to generate the
+whole response, then synthesise it, then play it. Now the first sentence is
+spoken while the rest is still being generated.
+
+**900ms, not 2000ms.** The old end-of-utterance rule waited a flat two seconds
+of silence whether or not the user had said anything yet. Those are different
+situations: before speech a pause means the user is still assembling a
+sentence and deserves *more* patience (2500ms), while after real speech a pause
+is a strong end signal (900ms). See `SILENCE_AFTER_SPEECH_MS` in
+`VoiceController.js` — it is the number here most likely to want tuning against
+a real voice.
+
+## Staying off
+
+Three independent layers, so no single mistake exposes the feature.
+
+| Layer | Mechanism | Effect when off |
+| --- | --- | --- |
+| JavaScript | the flag is the first check in `deriveMode()` and returns unconditionally | every input combination derives ambient |
+| CSS | every rule is scoped under `.frost-cc-active`, a class only written when enabled | the stylesheet matches nothing |
+| DOM | `buildCommandCenterSurface()` returns early | the page has 4.24.0's node count |
+
+The flag is read **on the server** at boot and published as a boolean on
+`/api/settings/public`. The browser is told whether the feature is on; it
+cannot turn it on for itself.
+
+`tests/frost-modes.js` drives every combination of the other three inputs
+against the flag and asserts none escapes ambient. Exhaustive rather than
+spot-checked, because "it ships disabled" is the claim the whole release rests
+on.
+
+## Turning it on
+
+```bash
+# on the NAS
+sed -i 's/^FROST_COMMAND_CENTER_ENABLED=.*/FROST_COMMAND_CENTER_ENABLED=true/' \
+  /mnt/user/appdata/snfx-online/.env
+docker compose up -d snfx-online
+```
+
+No rebuild — it is read from the environment at boot. Setting it back to
+`false` is the level 1 rollback described in
+[the rollback runbook](releases/snfx-5.0-rollback.md).
+
+## What is deliberately not here
+
+**The right rail is empty.** It is created, and `.frost-cc-rail:empty` hides
+it, collapsing the grid to a single column. There is an `openclaw` container on
+the NAS but `server.js` has no integration with it, so any "recent activity"
+shown here would be invented. An empty panel with a heading reads as broken;
+an absent one reads as absent. It will appear on its own the day something real
+feeds it.
+
+**No new services, ports or dependencies.** The feature is CSS, three small
+browser modules and one environment variable. Nothing new listens on anything.
+
+## Files
+
+| Path | Role |
+| --- | --- |
+| `public/js/frost/FrostModes.js` | `deriveMode()` and the DOM application of a mode |
+| `public/js/frost/FrostState.js` | voice state names, and `stateFromFlags()` |
+| `public/js/frost/AudioHub.js` | one microphone and context pool, reference counted |
+| `public/ui/styles/frost-command-center.css` | every rule scoped under `.frost-cc-active` |
+| `lib/frostCommandCenter.js` | reads the flag, builds the public payload |
+| `tests/frost-modes.js` | the derivation, exhaustively |
+| `tests/frost-command-center-modes-wiring.js` | that it is wired, and stays off |

@@ -1,0 +1,134 @@
+'use strict';
+
+// Guards the fix for the "fox pops in" defect.
+//
+// The site has a loader screen -- #loader, the fox glyph, the progress bar --
+// and it exists precisely because the 3D assets are large. But it was never
+// connected to asset loading. `hideLoader()` ran on a bare `setTimeout(..., 400)`
+// while `GLTFLoader.load()` and `TextureLoader.load()` were un-awaited
+// callbacks, and the live model (fox.glb) is 8.5 MB. So the loader dismissed
+// itself about 400 ms in, on top of a page that was still downloading the thing
+// the loader was there to cover, and the fox appeared abruptly afterwards.
+// 'MODEL READY' was reported at construction time and was simply false.
+//
+// scene.js is a browser ES module that imports Three.js from a CDN, so this
+// suite cannot execute it. These are structural assertions in the same spirit
+// as tests/uploads-volume.js reading docker-compose.yml: blunt, but they fail
+// loudly on the exact regression that matters.
+//
+// Run: node tests/scene-loader-gating.js
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const scenePath = path.join(__dirname, '..', 'public', 'js', 'scene.js');
+const src = fs.readFileSync(scenePath, 'utf8');
+
+function test(name, fn) {
+  try { fn(); console.log('  \u2713 ' + name); }
+  catch (err) { console.log('  \u2717 ' + name); console.log('      ' + err.message); process.exitCode = 1; }
+}
+
+console.log('scene-loader-gating');
+
+test('the loader is no longer hidden on a bare timer', () => {
+  assert.doesNotMatch(
+    src,
+    /setTimeout\(\(\)\s*=>\s*\{\s*hideLoader\(\);/,
+    'hideLoader() must not be scheduled on a fixed timeout; that was the defect',
+  );
+});
+
+test('model loading reports real readiness', () => {
+  assert.match(src, /this\.ready = new Promise\(/,
+    'loadModel must expose a promise that resolves when the model has loaded');
+  assert.match(src, /loadModel\(filename\)/, 'loadModel must still exist');
+});
+
+test('texture loading reports real readiness', () => {
+  assert.match(src, /this\.textureReady = new Promise\(/,
+    'applyTexture must expose a promise that resolves when the texture is applied');
+});
+
+test('asset readiness never rejects', () => {
+  // A rejected promise here would strand the loader on screen forever, which is
+  // a worse user outcome than the pop this fix removes. Both error paths must
+  // resolve, not reject.
+  const loadModelStart = src.indexOf('loadModel(filename)');
+  const loadModelEnd = src.indexOf('applyLoadedModel(model)', loadModelStart);
+  const loadModel = src.slice(loadModelStart, loadModelEnd);
+  assert.ok(loadModelStart !== -1 && loadModelEnd > loadModelStart, 'could not delimit loadModel');
+  assert.doesNotMatch(loadModel, /reject\(/,
+    'a failed model load must resolve, so the loader is still dismissed');
+
+  const texStart = src.indexOf('applyTexture(texturePath)');
+  const texEnd = src.indexOf('_setTextureOnModel()', texStart);
+  const applyTexture = src.slice(texStart, texEnd);
+  assert.ok(texStart !== -1 && texEnd > texStart, 'could not delimit applyTexture');
+  assert.doesNotMatch(applyTexture, /reject\(/,
+    'a failed texture load must resolve, so the loader is still dismissed');
+});
+
+test('the loader waits on the real assets', () => {
+  assert.match(src, /function whenCriticalAssetsReady\(/,
+    'there must be a single place that decides when the page is presentable');
+  assert.match(src, /\[fox\.ready, fox\.textureReady\]/,
+    'the gate must wait on the model and its texture');
+  assert.match(src, /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*\n\s*hideLoader\(\);/,
+    'hideLoader must be called from the asset gate');
+});
+
+test('the wait is bounded so the loader can never trap the user', () => {
+  assert.match(src, /CRITICAL_ASSET_TIMEOUT_MS/, 'there must be a timeout constant');
+  assert.match(src, /Promise\.race\(\[settled, timeout\]\)/,
+    'the wait must race the assets against a timeout');
+
+  const m = src.match(/const CRITICAL_ASSET_TIMEOUT_MS = (\d+)/);
+  assert.ok(m, 'the timeout must be a plain literal so it is auditable');
+  const timeout = Number(m[1]);
+  assert.ok(timeout >= 3000, 'too short a timeout reintroduces the pop on slow links');
+  assert.ok(timeout <= 15000, 'too long a timeout is indistinguishable from a hang');
+});
+
+test('a minimum visible time avoids a flash on a warm cache', () => {
+  assert.match(src, /LOADER_MIN_VISIBLE_MS/, 'there must be a floor constant');
+  const m = src.match(/const LOADER_MIN_VISIBLE_MS = (\d+)/);
+  assert.ok(m, 'the floor must be a plain literal');
+  assert.ok(Number(m[1]) > 0, 'the floor must be positive');
+});
+
+test('reduced motion renders its one frame after the model arrives', () => {
+  // These users get exactly one rendered frame and no animation loop. Rendering
+  // it before the model loaded meant the only frame they ever saw had no fox in
+  // it -- a worse bug than the pop, and invisible to everyone else.
+  const start = src.indexOf('if (prefersReducedMotion)');
+  assert.ok(start !== -1, 'the reduced-motion branch must still exist');
+  const branch = src.slice(start, start + 500);
+  assert.match(branch, /whenCriticalAssetsReady/,
+    'the reduced-motion frame must also wait for the assets');
+  assert.match(branch, /composer\.render\(\)/,
+    'the reduced-motion branch must still render its single frame');
+});
+
+test('MODEL READY is reported when the model is ready', () => {
+  assert.match(src, /fox\.ready\.then\(\(\)\s*=>\s*updateLoader\('MODEL READY'\)\)/,
+    "'MODEL READY' must be tied to the load completing, not to construction");
+});
+
+test('the progress bar step count matches the steps actually reported', () => {
+  const m = src.match(/const totalSteps = (\d+);/);
+  assert.ok(m, 'totalSteps must be declared');
+  // Counting is approximate by nature; this only catches the bar being wildly
+  // out of step with reality, which is what makes a progress bar dishonest.
+  const declared = Number(m[1]);
+  const calls = (src.match(/updateLoader\(/g) || []).length - 1; // minus the definition
+  assert.ok(declared >= 6 && declared <= calls + 2,
+    `totalSteps (${declared}) is not plausible against ${calls} updateLoader calls`);
+});
+
+if (process.exitCode) {
+  console.log('\nscene-loader-gating: FAILED');
+} else {
+  console.log('\nscene-loader-gating: all checks passed');
+}

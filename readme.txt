@@ -815,6 +815,9 @@ snfx-online/
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
+    aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
+    modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
+    frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     linkedinFormatter.js      LinkedIn post formatting
@@ -856,6 +859,11 @@ snfx-online/
       scene.js                Three.js 3D scene
       frost/
         config.js             AI config loader
+        FrostState.js         Voice state machine (idle/listening/thinking/speaking/...)
+        speechChunker.js      Splits a streaming answer into speakable sentences
+        speechPipeline.js     Overlaps TTS synthesis with playback, in order
+        AudioHub.js           Single shared microphone and AudioContext pool
+        FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
@@ -874,6 +882,16 @@ snfx-online/
 
   scripts/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
+    release-as.js             prebump hook: honours a Release-As commit footer
+    deploy-snfx-5.0.sh        Deploys to the NAS, refusing payloads that would eat live data
+    rollback-snfx-5.0.sh      Restores the preserved 4.24.0 image
+
+  docs/
+    frost-command-center.md   How the three modes work, and how "off" is enforced
+    frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
+    releases/
+      snfx-5.0.md             5.0.0 release notes, including what could not be verified
+      snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
 
   social/
     index.js                  Social module init
@@ -919,6 +937,26 @@ snfx-online/
     blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
     blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
     uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
+    ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
+    model-warmer.js           Warm-ups stay harmless when the model server is down
+    frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
+    scene-loader-gating.js    Loader waits for the fox instead of a 400ms guess
+    frost-command-center-flag.js  Feature flag: default OFF, stored false wins
+    frost-state.js            Frost voice state machine transitions
+    frost-command-center-wiring.js  The flag stays wired; /api/version exists
+    speech-chunker.js         Sentence splitting: decimals, abbreviations, streaming
+    speech-pipeline.js        TTS ordering, overlap and interruption
+    frost-streaming-speech-wiring.js  Streaming speech stays wired in VoiceController
+    wakeword-training-integrity.js  Training split, labels and loss stay correct
+    audio-hub.js              One microphone, reference counted
+    audio-hub-wiring.js       Every audio path goes through the hub
+    wakeword-models-tracked.js  The ONNX graphs live in git, not just the NAS
+    frost-modes.js            Mode is derived from the flag, never assigned
+    frost-command-center-modes-wiring.js  The 5.0 surface stays wired and stays off
+    release-as-hook.js        Release-As footers reach the version bump, not just the changelog
+    voice-endpointing.js      End-of-utterance windows and a poller that survives a hidden tab
+    deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
+    snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

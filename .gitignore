@@ -55,8 +55,13 @@ Thumbs.db
 wakeword/data/
 wakeword/models/
 
-# ONNX models (large, track via releases or LFS if needed)
-public/models/wakeword/*.onnx
+# The wake word ONNX graphs are tracked deliberately. They are 2.4 MB in
+# total, which is small, and they are the difference between a working wake
+# word and a silent one. They were ignored until 5.0, which meant the only
+# copies in existence lived on the NAS -- they survived deploys purely because
+# `tar -x` does not delete files it has no opinion about. A fresh clone built
+# a container with no models in it and the wake word simply never fired, with
+# nothing in any log to say why. Do not re-add an ignore rule here.
 
 # Temp / uploads managed at runtime
 public/uploads/*

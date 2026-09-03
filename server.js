@@ -37,6 +37,19 @@ const {
   createXttsHealthChecker,
 } = require('./lib/ttsProvider');
 const {
+  REASONING_EFFORTS,
+  resolveReasoningEffort,
+  buildLocalChatBody,
+  stripReasoningEffort,
+} = require('./lib/aiChatOptions');
+const { createModelWarmer } = require('./lib/modelWarmer');
+const {
+  FLAG_SETTING: FROST_CC_SETTING,
+  isCommandCenterEnabled,
+  publicFlagPayload,
+  normaliseFlagForStorage,
+} = require('./lib/frostCommandCenter');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -231,6 +244,7 @@ function defaultIntegrations(settings = {}) {
     localaiKey: process.env.LOCALAI_API_KEY || '',
     searxngUrl: process.env.SEARXNG_BASE_URL || '',
     localaiChatModel: '',
+    localaiReasoningEffort: '',
     localaiWhisperModel: '',
     localaiTtsModel: '',
     localaiTtsVoice: '',
@@ -1288,6 +1302,10 @@ app.get('/api/settings/public', (req, res) => {
     spineModel: settings.spineModel != null ? settings.spineModel : '',
     glowingEyes: settings.glowingEyes !== false,
     modelTexture: settings.modelTexture || '',
+    // The Frost Command Center flag. Server-decided and read-only here: there
+    // is deliberately no query-parameter override, so this response is the
+    // single answer to "what is this visitor seeing?".
+    frostCommandCenter: publicFlagPayload(settings),
     defaults: defaults,
   });
 });
@@ -1591,7 +1609,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
-    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture'];
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING];
   const normalizedResult = normalizeSettingsStore(current);
   const updated = { ...normalizedResult.settings };
   // Keys the caller sent that this route refuses to persist. The allowlist is a
@@ -1644,6 +1662,20 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
   // Sanitize modelTexture — must be a filename only
   if ('modelTexture' in req.body) {
     updated.modelTexture = req.body.modelTexture ? path.basename(String(req.body.modelTexture)).slice(0, 100) : '';
+  }
+  // The Frost Command Center flag. This is the owner's live kill switch for the
+  // whole 5.0 surface, so an uninterpretable value must not be stored: doing so
+  // would leave a toggle that appears to work and silently does nothing, with
+  // the feature stuck on whatever the default is. Delete the key instead, which
+  // falls back to the env var and then to OFF.
+  if (FROST_CC_SETTING in req.body) {
+    const flag = normaliseFlagForStorage(req.body[FROST_CC_SETTING]);
+    if (flag === undefined) {
+      delete updated[FROST_CC_SETTING];
+      ignoredKeys.push(FROST_CC_SETTING);
+    } else {
+      updated[FROST_CC_SETTING] = flag;
+    }
   }
   writeJSON('settings.json', updated);
   dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
@@ -2258,6 +2290,12 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     }
   }
   if ('localaiChatModel' in body) updated.localaiChatModel = String(body.localaiChatModel || '').slice(0, 200).trim();
+  // Not free text: an unrecognised value is dropped to '' so it falls through
+  // to the safe default rather than being forwarded to the model server.
+  if ('localaiReasoningEffort' in body) {
+    const requested = String(body.localaiReasoningEffort || '').trim().toLowerCase();
+    updated.localaiReasoningEffort = REASONING_EFFORTS.includes(requested) ? requested : '';
+  }
   if ('localaiWhisperModel' in body) updated.localaiWhisperModel = String(body.localaiWhisperModel || '').slice(0, 200).trim();
   if ('localaiTtsModel' in body) updated.localaiTtsModel = String(body.localaiTtsModel || '').slice(0, 200).trim();
   if ('localaiTtsVoice' in body) updated.localaiTtsVoice = String(body.localaiTtsVoice || '').slice(0, 100).trim();
@@ -2437,10 +2475,38 @@ function getFrostEnabled() {
   const configured = settings.integrations ? settings.integrations.frostEnabled : undefined;
   return resolveFrostEnabled(configured, process.env.FROST_ENABLED);
 }
+// How hard the local chat model is allowed to "think" before answering.
+// Defaults to 'none' for a measured reason: the configured model is a reasoning
+// model, its chain-of-thought is returned in a `reasoning` field that no client
+// in this codebase reads, and generating it cost ~1.9s of silence before the
+// first spoken word (23-29ms with it off). Same tri-state care as
+// getFrostEnabled above -- 'none' is a real, meaningful value, so an empty
+// settings field must fall through to the default rather than be forwarded.
+// See lib/aiChatOptions.js for the measurements.
+function getReasoningEffort() {
+  const settings = readJSON('settings.json');
+  const configured = settings.integrations ? settings.integrations.localaiReasoningEffort : undefined;
+  return resolveReasoningEffort(configured, process.env.LOCALAI_REASONING_EFFORT);
+}
 // One process-wide checker so the 5s cache is actually shared between requests.
 const checkXttsHealth = createXttsHealthChecker({
   onResult: ({ url, healthy, detail }) => {
     console.log(`[TTS] XTTS liveness ${healthy ? 'OK' : 'DOWN'} via ${url} (${detail})`);
+  },
+});
+// Keeps the local chat model resident so the first interaction of a session
+// does not pay a cold start. Reads its configuration lazily on every tick, so
+// an admin changing the model or URL takes effect without a restart.
+const modelWarmer = createModelWarmer({
+  getBaseUrl: getLocalAIBase,
+  getModel: () => {
+    const settings = readJSON('settings.json');
+    return (settings.integrations && settings.integrations.localaiChatModel) || 'qwen3:8b';
+  },
+  getApiKey: getLocalAIKey,
+  onResult: (r) => {
+    if (!r.ok) return; // a down model server is the next real request's problem
+    console.log(`[AI] chat model warm (${r.ms}ms)`);
   },
 });
 function getCloudProvider() {
@@ -2476,8 +2542,16 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     vadModel: int.localaiVadModel || 'silero-vad-ggml',
     ttsVoice: int.localaiTtsVoice || 'frost',
     speechSpeed: parseFloat(int.localaiSpeechSpeed) || 1.0,
-    wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.5,
-    sttUrl: int.sttUrl || 'http://192.168.1.5:10020',
+    // 0.85, not 0.5. The old default was reached whenever the settings field
+    // was left empty (`parseFloat('') || 0.5`), and it silently overwrote the
+    // client's own 0.85 default via loadVoiceConfig() -- so the shipped
+    // threshold was far looser than the one the client was written for, which
+    // shows up to a user as the wake word firing at random.
+    wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.85,
+    // `sttUrl` deliberately removed. It served an internal LAN address to the
+    // browser, and no client code has ever read it. Transcription is proxied
+    // through /api/ai/transcribe, so the address stays server-side in
+    // getSttBase(). Do not reintroduce it here.
     cloudProvider: int.cloudProvider || 'local',
   });
 });
@@ -2643,14 +2717,34 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const LOCALAI_BASE = getLocalAIBase();
       const LOCALAI_API_KEY = getLocalAIKey();
       const localModel = model || 'qwen3:8b';
-      const resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+      // Reasoning is disabled by default. See lib/aiChatOptions.js for the
+      // measurements: it costs ~1.9 s of silence before the first spoken word
+      // and produces text that no client in this codebase ever reads.
+      const chatBody = buildLocalChatBody({
+        model: localModel,
+        messages: clean,
+        stream: true,
+        reasoningEffort: getReasoningEffort(),
+      });
+      const localInit = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
         },
-        body: JSON.stringify({ model: localModel, messages: clean, stream: true }),
-      });
+        body: JSON.stringify(chatBody),
+      };
+      let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', localInit);
+      // Ollama builds older than 0.33 do not know `reasoning_effort`. They
+      // should ignore an unknown field, but if one is strict enough to reject
+      // the call outright we would be trading the whole chat feature for a
+      // latency optimisation. Retry once without it instead of failing.
+      if (resp.status === 400) {
+        resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+          ...localInit,
+          body: JSON.stringify(stripReasoningEffort(chatBody)),
+        });
+      }
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] LocalAI error:', resp.status, err.slice(0, 200));
@@ -2934,6 +3028,30 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
 });
 
+// Deployment observability.
+//
+// Until 5.0 there was no way to ask a running instance what it was, so
+// confirming a deploy meant `docker exec` into the container to read
+// package.json. That is fine when you are already at a shell and useless when
+// you are checking from a phone, and it makes automated post-deploy
+// verification awkward.
+//
+// It also reports the Command Center flag, which is the thing most worth
+// knowing about this particular release: 5.0 ships with the feature OFF, and
+// "did it actually ship disabled?" should be answerable with one HTTP request
+// rather than inferred from the absence of a UI.
+//
+// Public and unauthenticated, like /api/health, so it carries only the version
+// and the flag -- no paths, no hostnames, no dependency versions. The version
+// of a public website is not a secret; its internal topology is.
+app.get('/api/version', (req, res) => {
+  const settings = readJSON('settings.json');
+  res.status(200).json({
+    version: pkg.version,
+    frostCommandCenterEnabled: isCommandCenterEnabled(settings),
+  });
+});
+
 // Unmatched API routes must 404 as JSON. Without this they fall through to the
 // SPA fallback below and return 200 + index.html, so a typo'd or removed
 // endpoint looks like a success to any client checking res.ok. Mounted as a
@@ -3173,5 +3291,11 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
+    // Ollama evicts an idle model; the first request afterwards was measured at
+    // 2307ms before its first token, against 45ms warm. Warm once at boot so
+    // the very first visitor does not pay it, then on a slow timer.
+    // Failures are intentionally silent -- see lib/modelWarmer.js.
+    modelWarmer.warmOnce();
+    modelWarmer.start();
   });
 });
