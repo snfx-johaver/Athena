@@ -243,23 +243,55 @@ gate('rollback', 'level 1 is turning the flag off',
   /FROST_COMMAND_CENTER_ENABLED/.test(rollback));
 gate('rollback', 'level 2 restores the preserved image',
   /snfx-rollback:pre-snfx-5\.0/.test(rollback));
-gate('rollback', 'the baseline version is asserted, not assumed',
-  /BASELINE_VERSION="4\.24\.0"/.test(rollback));
+// The baseline is a moving target -- production shipped 4.24.1, 4.24.2 and
+// 4.24.3 while 5.0 was being built. Hard-coding the version here just moves the
+// staleness into the test, so assert AGREEMENT instead: the script, the tag it
+// names and the runbook must all describe the same baseline. That catches the
+// real failure, which is updating one of the three and not the others.
+const baselineVersion = (rollback.match(/BASELINE_VERSION="\$\{BASELINE_VERSION:-([^}"]+)\}"/)
+  || rollback.match(/BASELINE_VERSION="([^"]+)"/) || [])[1];
+const baselineTag = (rollback.match(/BASELINE_TAG="\$\{BASELINE_TAG:-([^}"]+)\}"/)
+  || rollback.match(/BASELINE_TAG="([^"]+)"/) || [])[1];
+const rollbackImage = (rollback.match(/ROLLBACK_IMAGE="\$\{ROLLBACK_IMAGE:-([^}"]+)\}"/)
+  || rollback.match(/ROLLBACK_IMAGE="([^"]+)"/) || [])[1];
+
+gate('rollback', 'the script declares a baseline version',
+  /^\d+\.\d+\.\d+$/.test(baselineVersion || ''), String(baselineVersion));
+gate('rollback', 'the script declares a baseline tag and image',
+  Boolean(baselineTag) && Boolean(rollbackImage));
+gate('rollback', 'the tag and image name the same baseline',
+  Boolean(rollbackImage) && rollbackImage.includes(baselineTag),
+  `${rollbackImage} vs ${baselineTag}`);
+
+const runbook = read('docs/releases/snfx-5.0-rollback.md');
+gate('rollback', 'the runbook names the same baseline version as the script',
+  runbook.includes(baselineVersion),
+  `script says ${baselineVersion}, runbook does not mention it`);
+gate('rollback', 'the runbook names the same image as the script',
+  runbook.includes(rollbackImage),
+  `script restores ${rollbackImage}, runbook does not mention it`);
+
 gate('rollback', 'nothing in the rollback extracts an archive',
   !/tar -x/.test(rollback),
   'restoring data/ from an archive would destroy live content');
 
-// The tag is one half of the rollback capability. If it is gone, the fallback
-// path in the runbook does not exist either.
+// The tags are one half of the rollback capability. If one is gone, the
+// fallback path in the runbook does not exist either. Both are checked: the
+// superseded 4.24.0 pair is kept deliberately and deleting it is still a loss.
 let tags = '';
 try {
-  tags = execFileSync('git', ['tag', '--list', 'pre-snfx-5.0'], {
+  tags = execFileSync('git', ['tag', '--list', 'pre-snfx-5.0*'], {
     cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();
 } catch { tags = ''; }
-gate('rollback', 'the pre-snfx-5.0 tag still exists',
-  tags === 'pre-snfx-5.0',
-  'this tag is the source-level path back to 4.24.0 and must never be deleted');
+const tagList = tags.split('\n').map((t) => t.trim()).filter(Boolean);
+
+gate('rollback', 'the original pre-snfx-5.0 tag still exists',
+  tagList.includes('pre-snfx-5.0'),
+  'superseded but preserved on instruction -- must never be deleted');
+gate('rollback', 'the tag the script names still exists',
+  tagList.includes(baselineTag),
+  `${baselineTag} is the source-level path back and must never be deleted`);
 
 // ===========================================================================
 // GATE 4 — security
