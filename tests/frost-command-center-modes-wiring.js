@@ -117,12 +117,43 @@ check(
   'setupVoice can run again on a later auth event'
 );
 
+// The 5.0 form of this check was `!/railRight\.appendChild/` -- the rail was
+// created empty and NOTHING was allowed to fill it, because no real activity
+// source existed. That encoded the reason rather than the principle, and the
+// reason expired: addendum 439 asks for real tool activity, and the AI pipeline
+// is real tool activity that was already being performed. `/api/ai/search`
+// sends a query and gets results; `/api/ai/chat` runs a model to completion.
+// Both are now timed where they happen and reported here.
+//
+// The principle the old check was really protecting is unchanged and is what
+// this one asserts: the rail must not exist until something true has happened.
+// So the panel may be attached, but only from inside `addActivity`, and only on
+// a real event -- never at build time.
 check(
-  'the right rail is created empty and nothing fills it',
-  /railRight\.className\s*=\s*['"]frost-cc-rail frost-cc-rail-right['"]/.test(frost)
-    && !/railRight\.appendChild/.test(frost),
-  'no openclaw integration exists in server.js; inventing activity would be '
-  + 'worse than absence (spec 266, 280)'
+  'the right rail is empty at build time and filled only by a real event',
+  (() => {
+    const appends = frost.match(/railRight\.appendChild\(/g) || [];
+    if (appends.length !== 1) return false;
+    // The single append must live inside addActivity, behind the
+    // not-yet-connected guard, rather than in the builder's straight-line body.
+    const start = frost.indexOf('function addActivity');
+    if (start < 0) return false;
+    const end = frost.indexOf("window.addEventListener('frost:activity'", start);
+    if (end <= start) return false;
+    const body = frost.slice(start, end);
+    return /if \(!actPanel\.isConnected\)/.test(body)
+      && /railRight\.appendChild\(/.test(body);
+  })(),
+  'the rail may only appear once a real tool call has happened. An empty panel '
+  + 'with a heading reads as broken; an absent one reads as absent (spec 266, 280)'
+);
+
+check(
+  'the right rail reserves no grid column before it has content',
+  !/if \(railRight\.childElementCount > 0\) surface\.classList\.add/.test(frost),
+  'the rail is empty at build time by design, so a build-time child count can '
+  + 'only ever be false -- and if it somehow were not, it would reserve a '
+  + 'column for content that has not arrived'
 );
 
 check(

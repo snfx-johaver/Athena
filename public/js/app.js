@@ -4865,10 +4865,23 @@
         messagesEl.appendChild(div);
         messagesEl.scrollTop = messagesEl.scrollHeight;
         window._frostSetSpeaking(true);
-        // Simulate audio level for typing animation
+        // A deterministic waiting cadence, not simulated audio.
+        //
+        // This was `0.2 + Math.random() * 0.4` under the comment "simulate audio
+        // level for typing animation", and it is the harder of the two random
+        // amplitudes to remove honestly: during typing NOTHING has arrived yet,
+        // so unlike the streaming pulse below there is no real rate to measure.
+        // The answer is not a better fake -- it is to stop claiming to be a
+        // level meter. A smooth 1.4 s sine reads as *waiting*, while random
+        // jitter reads as *reacting to sound that is not there*. Same amount of
+        // motion, no longer an assertion. Addendum 352 objects to arbitrary
+        // motion presented as signal, and this is now visibly a cadence rather
+        // than a measurement.
+        var typingStart = performance.now();
         var typingPulse = setInterval(function() {
           if (!document.getElementById('frostTyping')) { clearInterval(typingPulse); return; }
-          window._frostSetAudioLevel(0.2 + Math.random() * 0.4);
+          var t = (performance.now() - typingStart) / 1400;
+          window._frostSetAudioLevel(0.28 + 0.12 * Math.sin(t * Math.PI * 2));
         }, 100);
       }
 
@@ -4943,6 +4956,43 @@
         return 'Sorry, I couldn\'t reach the server. Check your connection and try again.';
       }
 
+      // The activity rail's data source.
+      //
+      // Addendum 439 wants "real tool activity" in the rail. The obvious
+      // candidate was OpenClaw, and it is not available: there is a container
+      // on the NAS but server.js has no integration with it, so anything shown
+      // from it would be invented -- which 440 forbids outright.
+      //
+      // The AI pipeline is real tool activity and it is already here. A web
+      // search is a tool call by any definition: a query goes out, results come
+      // back, and the whole thing has a measured duration. So does a chat
+      // completion. Both are reported from the same place they actually happen,
+      // with numbers taken from `performance.now()` around the real request
+      // rather than estimated.
+      //
+      // Dispatched as a DOM event rather than written to a shared global on
+      // purpose. app.js is one of five classic scripts sharing a single global
+      // scope, and this release has already had to rename `escapeChatHtml` to
+      // get out of a collision there. An event has no name to collide with, and
+      // the rail is a listener that may simply not exist -- when the command
+      // centre is off, nothing is listening and this costs one no-op dispatch.
+      function recordActivity(kind, label, detail, ms, ok) {
+        try {
+          window.dispatchEvent(new CustomEvent('frost:activity', {
+            detail: {
+              kind: kind,
+              label: label,
+              detail: detail,
+              ms: typeof ms === 'number' && isFinite(ms) ? Math.round(ms) : null,
+              ok: ok !== false,
+              at: Date.now(),
+            },
+          }));
+        } catch (e) {
+          // Instrumentation must never break the feature it observes.
+        }
+      }
+
       function formatMarkdown(text) {
         // Basic markdown: bold, italic, code blocks, inline code, links
         return escapeChatHtml(text)
@@ -4967,6 +5017,7 @@
         messagesEl.appendChild(searchDiv);
         messagesEl.scrollTop = messagesEl.scrollHeight;
 
+        var searchStarted = performance.now();
         fetch('/api/ai/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -4974,6 +5025,10 @@
         })
         .then(function(r) { return r.json(); })
         .then(function(data) {
+          var searchMs = performance.now() - searchStarted;
+          var found = data.results ? data.results.length : 0;
+          recordActivity('search', 'Search', query, searchMs, true);
+          recordActivity('result', 'Results', found + (found === 1 ? ' result' : ' results'), null, found > 0);
           if (data.results && data.results.length > 0) {
             // Show search results.
             //
@@ -4995,6 +5050,7 @@
           doChat();
         })
         .catch(function() {
+          recordActivity('search', 'Search', query, performance.now() - searchStarted, false);
           searchDiv.innerHTML = '🔍 Search failed — answering without web context.';
           doChat();
         });
@@ -5011,6 +5067,7 @@
           ? 'dolphin-2.6-mistral-7b'
           : currentModel;
 
+        var chatStarted = performance.now();
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -5028,14 +5085,36 @@
           }
           // Keep speaking state active during streaming (snowflake stays red)
           window._frostSetSpeaking(true);
+
+          // The orb's amplitude during streaming, driven by real token arrival.
+          //
+          // This used to be `0.15 + Math.random() * 0.35`, and the comment above
+          // it said "simulate audio level for typing animation". Addendum 352
+          // forbids arbitrary looping UI motion, and the orb is Frost's state
+          // indicator -- driving it from a random number makes it read as
+          // voice-reactive while nothing is being spoken.
+          //
+          // Deleting the fake makes the animation *better*, not sparser, which
+          // is the same shape as replacing the hardcoded "Online" badge with a
+          // real probe. Token arrival rate is measured, free, and carries
+          // information the user does not otherwise have: the orb pulses hard
+          // while generation is fast and visibly stalls when the model stalls.
+          // `Math.random()` conveys nothing and averages to a constant.
+          var tokensSinceTick = 0;
           var streamPulse = setInterval(function() {
             if (!isStreaming) { clearInterval(streamPulse); return; }
-            window._frostSetAudioLevel(0.15 + Math.random() * 0.35);
+            // Normalised against a brisk-but-ordinary rate. Ten deltas in an
+            // 80 ms window reads as full amplitude; the cap keeps a burst from
+            // pinning it rather than inventing headroom that is never used.
+            var level = Math.min(1, tokensSinceTick / 10);
+            tokensSinceTick = 0;
+            window._frostSetAudioLevel(level);
           }, 80);
 
           var reader = response.body.getReader();
           var decoder = new TextDecoder();
           var assistantText = '';
+          var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '');
 
           function read() {
@@ -5044,6 +5123,13 @@
                 chatHistory.push({ role: 'assistant', content: assistantText });
                 isStreaming = false;
                 sendBtn.disabled = false;
+                recordActivity(
+                  'model',
+                  chatModel,
+                  tokenCount + (tokenCount === 1 ? ' token' : ' tokens'),
+                  performance.now() - chatStarted,
+                  true
+                );
                 // Keep red/speaking for a moment after response finishes so user sees it
                 setTimeout(function() {
                   window._frostSetSpeaking(false);
@@ -5064,6 +5150,8 @@
                     var delta = json.choices && json.choices[0] && json.choices[0].delta;
                     if (delta && delta.content) {
                       assistantText += delta.content;
+                      tokensSinceTick++;
+                      tokenCount++;
                       msgDiv.innerHTML = formatMarkdown(assistantText);
                       messagesEl.scrollTop = messagesEl.scrollHeight;
                     }
@@ -5080,6 +5168,17 @@
         })
         .catch(function(err) {
           hideTyping();
+          // The rail records the failure with the status that caused it, for
+          // the same reason `chatFailureMessage` takes one: "model call failed"
+          // and "session expired" are different events and collapsing them is
+          // the defect this release already fixed once.
+          recordActivity(
+            'model',
+            chatModel,
+            err && err.status ? 'failed, HTTP ' + err.status : 'failed, no response',
+            performance.now() - chatStarted,
+            false
+          );
           appendMessage('assistant', chatFailureMessage(err && err.status));
           isStreaming = false;
           sendBtn.disabled = false;

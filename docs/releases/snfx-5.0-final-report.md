@@ -1087,6 +1087,8 @@ sessions. Every instance produced the same thing: **a success-shaped null.**
 | 12 | `curl http://127.0.0.1:3000/api/version \|\| echo UNREACHABLE` | `UNREACHABLE` | the container was healthy and serving. The bind is `192.168.1.5:9900->3000/tcp`; 3000 is the *inside* port. The `\|\| echo` collapses "service down" and "wrong address" into one word |
 | 13 | `grep -c "…"` inside an SSH here-doc with escaped quotes | *blank* | the pattern was split into filenames, grep errored, and the count was never produced. Printed next to the words `<- MUST be 0`, an empty string is visually indistinguishable from a zero |
 | 14 | `getComputedStyle` read synchronously after setting `data-state` | every state's dot `rgb(102,102,102)` | a **transitioning** property returns its in-flight value. The recalculation had happened; `background-color` had not finished moving. Read as "the entire state colour system is dead in production" |
+| 15 | `Uptime` row used as a freshness control across a 36-second observation | `3m` before, `3m` after | uptime renders in **whole minutes**. Over 36 seconds the control could only have changed by straddling a boundary. It did not pass — it was **incapable of failing** |
+| 16 | `POST /login` → `200`, taken as "logged in" | `200` | the route served the SPA's HTML to a POST. The session was never established, and the status rail correctly showed `sign in to check` for two poll cycles — which read exactly like "the rail latches on error and never recovers" |
 
 The ninth was caught only by its author's control: alongside the empty array they
 printed `CONTROL_total_rules: 41` and `CONTROL_found_known_rule: false`, against a
@@ -1262,6 +1264,70 @@ thought. Fourteen is a question that meant exactly what its author thought,
 asked **too early** — the instrument was correct, the target was correct, and
 only the moment was wrong. Timing is a third axis, and nothing else in this
 release exercised it.
+
+### Fifteen: a control with no resolution
+
+Entry 15 arrived a day later and belongs beside fourteen, because it is the same
+lesson approached from the opposite side.
+
+Re-running the 401 experiment on 5.1.4, a colleague needed to prove the status
+rail had genuinely re-polled rather than rendering a stale value — otherwise a
+flipped string could just be a cached one. They used the `Uptime` row as the
+freshness control. It read `3m` before and `3m` after, and they were about to
+record *"control unchanged, fine"*.
+
+**Uptime renders in whole minutes, and the observation window was 36 seconds.**
+The control could only have changed by straddling a minute boundary. It had not
+passed; it was **incapable of failing**. Extended to four cycles it went
+`3m → 4m → 5m → 6m`, which is a real freshness proof.
+
+Fourteen is a control that measured the wrong *property*. Fifteen is a control
+that measured the right property at the wrong *granularity*. Both are true
+readings that certify nothing, and both come from the same omission:
+
+> **Before trusting a control, establish that it was capable of failing.** A
+> control whose resolution is coarser than the observation window is decoration.
+
+That question — *what would this have shown if the thing were broken?* — is
+cheap, and it is the one neither of us asked.
+
+### Sixteen: a status code is not an outcome, and we learned it twice in an hour
+
+Entry 16 is worth recording as a **convergence** rather than as another miss,
+because the same distinction appeared independently on both sides of the wire
+within the same hour.
+
+Server side, `describeProbeFailure` has a branch that looks redundant at first
+reading: a 2xx that reaches the failure path is reported as `bad response`
+rather than as `unreachable`. A success status arriving in an error handler
+means the transport worked and the *content* did not, and collapsing that into
+"unreachable" would blame the network for a parse failure.
+
+Client side, in the same hour, a colleague re-authenticating without a reload
+posted credentials to three candidate endpoints and took the first `200` as
+success. `POST /login` returned 200 — and served the SPA's HTML. No session was
+established. The rail then correctly showed `sign in to check` across two poll
+cycles, which reads precisely like **"the rail latches on error and never
+recovers"**: a fresh defect in code shipped thirty minutes earlier.
+
+What stopped that report was an independent auth check: `/api/ai/models` was
+still 401 after the "successful" login. The rail was right; the login was
+broken.
+
+> **A 200 is a fact about transport, not about meaning.** `if (r.ok) break` is
+> the client-side twin of `catch { return 'unreachable' }` — both let a status
+> code stand in for an outcome nobody verified.
+
+The bidirectional re-run also answered a question neither of us had asked. The
+one-way experiment (`200 → 401`) proves a classifier fires; it cannot
+distinguish a correct classification from a value that latched. Running it back
+(`401 → 200 → reachable, 3 models`, same page instance, never reloaded) proves
+the rail **recovers on the next poll**. A latching status rail would have been a
+real defect hiding behind a correct classifier, and only the round trip could
+see it.
+
+> **A one-way flip proves a transition. Only the round trip proves the absence
+> of a latch.**
 
 ### Two true observations, one false conclusion
 
