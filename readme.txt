@@ -976,6 +976,9 @@ snfx-online/
     wake-word-secure-context.js  _attachWorklet's non-HTTPS branch, executed: no worklet means
                              running stays false, so the flag cannot claim we are listening
     wake-word-secure-context.mutations.js  Mutation harness for the above; 7 defects, all caught
+    worklet-error-attribution.js  A failed worklet script must not be reported as a broken
+                             microphone; same AbortError, different origin, different answer
+    worklet-error-attribution.mutations.js  Mutation harness for the above; 7 defects, all caught
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config

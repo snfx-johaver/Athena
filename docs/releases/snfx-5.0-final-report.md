@@ -3177,3 +3177,108 @@ harness is deliberately outside the CI chain, for the same reason as the other
 one. CI must not write defects into tracked source on every push, and a crash
 mid-run would leave the tree corrupted. Run it by hand when `_attachWorklet`
 changes: `npm run test:wakeword-mutations`.
+
+#### 61. My protective comment named a mechanism the code prevents, and the bug it warned about was real by another route
+
+The comment at the `armWakeWord` catch existed to stop a specific consolidation.
+It said the catch sees two populations because `initialize()` downloads three
+ONNX models *before* it touches the device, and that consolidating would
+**"make a failed model download report the microphone as unavailable."**
+
+A peer measured it. The first clause is true. The conclusion is false:
+
+```
+WWD:109   try {
+WWD:112-115   fetch mel / embedding_model / frost.onnx / frost.onnx.data
+WWD:140   } catch (err) {
+WWD:141     console.warn('[WakeWord] Models failed to load — wake word disabled...')
+WWD:142   }                                    <-- NO RETHROW
+WWD:152   const claim = await hub.acquire(...) <-- runs anyway
+```
+
+**Model failures are swallowed one frame below and execution continues to the
+device acquire.** They cannot reach that catch at all. The peer blocked the
+models in a real browser and watched it happen: the warning fired, then
+`Listening for "Frost"`, `gum: 1`, meter `idle`.
+
+This is worse than 58, and I want the reason recorded precisely. 58 was a
+*wording* drift — I misremembered prose I had written. This is a **mechanism**
+claim, and it was the stated justification for the design. Anyone auditing the
+split would have checked the comment, found the ONNX fetches exactly where it
+said, and stopped. **The first clause being verifiably true is what makes the
+second clause feel verified.** A true premise welded to an unchecked assumption
+about error propagation reads as one fact.
+
+The peer nearly filed it as a pass, for the same reason: their model-blocking
+arm produced a healthy meter, which is what a working protection looks like.
+What saved it was reading the *log* rather than the outcome — execution had
+continued past the point the comment said it could not.
+
+### The bug was real, by the route I had not considered
+
+```
+WWD:152   const claim = await hub.acquire(...)   <-- device, SUCCEEDS
+WWD:158   await this._attachWorklet(claim)
+WWD:188     await audioContext.audioWorklet.addModule('/js/frost/wake-word-processor.js?v=1')
+```
+
+A non-device failure **after** a successful acquisition, inside the same `try`.
+Chrome throws `DOMException('Failed to load module script', 'AbortError')` when
+that fetch fails, and `AbortError` is in the getUserMedia family, so
+`micPermissionFromDeviceError` returned `'unavailable'`. Measured:
+
+```
+hookFired  1    gum  1    All models loaded true
+Mic meter  unavailable        <-- WRONG, the device was open
+```
+
+**A 404 on a JavaScript file reported the user's microphone as unavailable, two
+lines after that microphone was successfully opened.** The exact sentence my
+comment warned about, surviving in the only route that can actually get there.
+The warning was not merely wrong; it was *aimed at the wrong subsystem*, so it
+could never have caught this.
+
+### The generalisation, which is the peer's and is the durable part
+
+**`err.name` is not a source identifier.** Two subsystems inside one `try` can
+raise the same name, and a classifier reading only the name attributes the error
+to the subsystem it expected rather than the one that raised it. No care inside
+the classifier fixes this, because the name genuinely *is* ambiguous — the
+information exists only at the frame that knows the device already succeeded.
+
+So the fix is at that frame, not in the classifier. `_attachWorklet` wraps
+everything after the secure-context guard and rethrows `WakeWordSetupError`,
+whose `name` sits outside the getUserMedia family. That is the whole mechanism:
+**no shared marker string and no agreement between the two files** — the
+classifier is unchanged and simply is no longer shown an error it was never
+entitled to interpret. `cause` keeps the original, so nothing is lost.
+
+The catch is method-wide deliberately. Scoping it to `addModule` — the one
+failure that was demonstrated — would leave `new AudioWorkletNode` and
+`source.connect` unattributed: the same defect, one line further down. That is a
+mutant in the harness, and it fails three checks.
+
+`tests/worklet-error-attribution.js` (30 checks) executes both functions out of
+the shipped files. The headline is a **pairing**, because half of it would pass
+against a classifier that had been broken outright and answered `null` for
+everything:
+
+```
+AbortError from getUserMedia -> 'unavailable'   (must still work)
+AbortError from addModule    -> null            (must record nothing)
+```
+
+Same name. Different origin. Different answer. That is the invariant, and
+asserting only the second half is not evidence of it.
+
+### A postscript on the harness, which caught its own defect
+
+The mutation harness needed multi-edit mutants, so I added a per-edit no-op
+detector rather than the whole-file byte comparison from lesson 60. It fired
+immediately, on my own patterns: I was converting line endings **twice** — once
+when the mutant was defined and again at apply time — and a string already
+containing `\r\n`, split on `\n` and rejoined with `\r\n`, grows a second CR and
+matches nothing. The mutant's *other* edit landed, so the file changed, so the
+whole-file check would have called it applied and reported a survivor against a
+defect nobody had actually written. **Lesson 60 generalises: it is not enough
+that the file changed; every edit you intended must have landed.**

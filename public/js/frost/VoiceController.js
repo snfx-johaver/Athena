@@ -1,5 +1,5 @@
 import { VOICE_CONFIG } from './config.js?v=3';
-import { WakeWordDetector } from './WakeWordDetector.js?v=7';
+import { WakeWordDetector } from './WakeWordDetector.js?v=8';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -331,24 +331,38 @@ export class VoiceController {
       // much it looks like the same classification with the shared helper
       // forgotten. A peer caught me about to do exactly that.
       //
-      // The try above wraps `wakeWordDetector.initialize()`, which downloads
-      // three ONNX models over the network BEFORE it touches the device. So this
-      // catch sees two unrelated populations of error. micPermissionFromError is
-      // total -- every unrecognised error becomes 'unavailable' -- which is
-      // correct only where the caller can vouch that the error came from a
-      // device acquisition. This caller cannot. Consolidating would make a
-      // FAILED MODEL DOWNLOAD REPORT THE MICROPHONE AS UNAVAILABLE, sending the
-      // user to check hardware that is fine.
+      // The try above wraps `wakeWordDetector.initialize()`, which does more
+      // than acquire the microphone, so this catch sees more than one population
+      // of error. micPermissionFromError is total -- every unrecognised error
+      // becomes 'unavailable' -- which is correct only where the caller can
+      // vouch that the error came from a device acquisition. This caller cannot.
+      // Consolidating would make a failure that never touched the microphone
+      // report that microphone as unavailable, sending the user to check
+      // hardware that is fine.
+      //
+      // WHICH population, precisely, because an earlier version of this comment
+      // named the wrong one and a peer measured it. It claimed the ONNX model
+      // downloads were the second population. They are not: WakeWordDetector
+      // catches its own model failures, warns, and continues to the device
+      // acquire without rethrowing, so a failed download cannot reach this line
+      // at all. The real second population is everything the detector does AFTER
+      // a successful acquire -- building the audio graph -- and that one is
+      // reachable: a 404 on the worklet script made Chrome throw AbortError,
+      // which is also a getUserMedia error, and the microphone was reported
+      // unavailable with `gum: 1` in the same trace. Exactly the sentence this
+      // comment used to warn about, surviving in the only route that could
+      // actually get here. It is fixed at the boundary that knows the answer --
+      // see WakeWordSetupError in WakeWordDetector.js -- not here.
       //
       // micPermissionFromDeviceError returns null for anything outside the
-      // getUserMedia error family, so a network failure records nothing and the
-      // meter keeps whatever it legitimately knew. Same shared understanding of
-      // what a NotAllowedError means; different, and deliberate, answer for what
-      // an unknown error means.
+      // getUserMedia error family, so a non-device failure records nothing and
+      // the meter keeps whatever it legitimately knew. Same shared understanding
+      // of what a NotAllowedError means; different, and deliberate, answer for
+      // what an unknown error means.
       //
       // It also closes a real gap the peer found: NotReadableError on this path
       // used to record nothing at all, leaving the meter blank after a failure
-      // that HAD reached the device.
+      // that HAD reached the device. They have since measured that fix live.
       const permission = micPermissionFromDeviceError(err);
       if (permission) {
         this._setState('micPermission', permission);
