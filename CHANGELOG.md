@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.2.0](https://github.com/snfx-johaver/snfx-online/compare/v5.1.4...v5.2.0) (2026-09-03)
+
+
+### Added
+
+* **frost:** fill the rail from real tool calls, and stop the orb faking a level ([5f2c241](https://github.com/snfx-johaver/snfx-online/commit/5f2c2413695ca62d43a5f9662ba8d2ddc8c9a67c))
+
+
+### Fixed
+
+* **voice:** stop silence becoming a user turn, and bound the open microphone ([99d6a84](https://github.com/snfx-johaver/snfx-online/commit/99d6a84ce868f0d98046e95ef539b3be3d323c78))
+
 ## [5.1.4](https://github.com/snfx-johaver/snfx-online/compare/v5.1.3...v5.1.4) (2026-09-03)
 
 
