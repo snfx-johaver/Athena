@@ -63,6 +63,39 @@ if (fs.existsSync(attributesPath)) {
   }
 }
 
+// The policy above is necessary but not sufficient: `.gitattributes` normalises
+// on `git add`, so a file committed before it existed keeps its CRLF in the
+// index forever, and `git archive` will faithfully ship those CRs to the Linux
+// host. That is not hypothetical -- this very file carried 198 of them through
+// a whole release, while every assertion above passed, because they check the
+// policy rather than the bytes it is supposed to govern. The file's own comment
+// says "Remembering is not a control." Neither is a policy nobody audits.
+//
+// `git ls-files --eol` reports the index form directly, so this reads the
+// stored blobs rather than the working tree.
+const eol = spawnSync('git', ['ls-files', '--eol'], {
+  cwd: repoRoot, encoding: 'utf8',
+});
+const eolLines = (eol.stdout || '').split('\n').filter(Boolean);
+
+// A floor, because a git that failed returns an empty list, and an empty list
+// contains no offenders -- which is indistinguishable from a clean repository.
+check('the line-ending audit actually read the index', eolLines.length >= 200,
+  `only ${eolLines.length} entries; an empty list would pass every check below`);
+
+const crlfInIndex = eolLines.filter((line) => /^i\/(crlf|mixed)/.test(line));
+check('no tracked file is stored with CRLF in the index',
+  crlfInIndex.length === 0,
+  `${crlfInIndex.length} file(s) would be exported with CRs: ` +
+  crlfInIndex.slice(0, 5).map((l) => l.split('\t').pop()).join(', '));
+
+// The detector must be able to see the thing it reports absent -- the same
+// known-positive control the deploy script uses on admin_users.
+check('the CRLF detector recognises the shapes it is looking for',
+  /^i\/(crlf|mixed)/.test('i/crlf  w/crlf  attr/text=auto eol=lf \tx.js') &&
+  /^i\/(crlf|mixed)/.test('i/mixed w/crlf  attr/ \ty.js') &&
+  !/^i\/(crlf|mixed)/.test('i/lf    w/lf    attr/text=auto eol=lf \tz.js'));
+
 // ---------------------------------------------------------------------------
 // the deploy guards
 // ---------------------------------------------------------------------------
@@ -250,5 +283,93 @@ check('deploy refuses to move an existing preserve tag to another image',
   /EXISTING.*!=.*CURRENT_IMAGE/s.test(deploy) && /already exists and points at a different image/.test(deploy));
 check('the preserved image is proved retrievable, not assumed',
   /docker image inspect "\$PRESERVE_TAG"/.test(deploy));
+
+// ---------------------------------------------------------------------------
+// the database backup
+//
+// The site's posts are rows in blog_posts in the snfx-postgres container. For
+// eight deploys the backup tarball contained no database data at all, and
+// looked complete because it carries a data/ directory holding a posts.json --
+// a file stale since May that yields five posts against a live site with ten.
+// server.js applies DDL to that database on every boot, so a deploy is exactly
+// when the gap matters.
+// ---------------------------------------------------------------------------
+
+check('the deploy takes a database dump',
+  /docker exec "\$PG_CONTAINER" pg_dump -U "\$PG_USER" -d "\$PG_DB"/.test(deploy),
+  'the posts are in postgres, not in the tarball');
+check('the dump is written next to the tarball it belongs with',
+  /DB_BACKUP="\$\{BACKUP_DIR\}/.test(deploy));
+
+// A dump that fails halfway still exits 0 through a pipe, still gzips, and
+// still looks like a backup. The only honest check is to count what is in it.
+check('the dump is verified by counting rows inside it, not by exit code',
+  /dump_rows\(\)/.test(deploy) && /COPY public/.test(deploy),
+  'an exit code cannot tell a full dump from a truncated one');
+check('the dump is verified as a valid gzip stream',
+  /gzip -t "\$DB_BACKUP"/.test(deploy));
+check('the counted row total is compared against the live table',
+  /select count\(1\) from blog_posts/.test(deploy) && /"\$POSTS" != "\$LIVE"/.test(deploy));
+
+// These two must be bound to the actual assignment, not merely to the names
+// appearing somewhere in the file. The first draft of these checks matched
+// `pg_dump`, `admin_users` and `CONTROL` anywhere in the script -- including
+// inside the comments and warning strings that describe them -- so mutations
+// replacing the real invocation with a hardcoded value passed. A check that
+// matches a comment about the thing is not a check on the thing.
+check('the blog_posts count is read out of the dump, not hardcoded',
+  /POSTS="\$\(dump_rows "\$DB_BACKUP" blog_posts\)"/.test(deploy),
+  'a literal count would verify nothing while looking identical');
+check('the row counter has a known-positive control',
+  /CONTROL="\$\(dump_rows "\$DB_BACKUP" admin_users\)"/.test(deploy),
+  'a broken counter and an empty database both return 0');
+
+// The counter must anchor on the table name followed by a space. Without the
+// trailing space, `blog_posts` also matches `COPY public.blog_posts_tags`, and
+// the counter silently sums both tables. Verified behaviourally rather than by
+// eye: the pattern is lifted out of the script and exercised.
+const awkMatch = deploy.match(/\$0 ~ "(\^COPY public\\\\\.)" t (" ")/);
+check('the row counter anchors on the table name plus a space',
+  awkMatch !== null,
+  'without the trailing space the counter swallows prefix-colliding tables');
+if (awkMatch) {
+  // awk's "^COPY public\\." is the regex ^COPY public\. once the string
+  // literal is parsed; rebuild the same regex here and exercise it.
+  const built = new RegExp('^COPY public\\.' + 'blog_posts' + ' ');
+  check('the counter matches its own table',
+    built.test('COPY public.blog_posts (id, title) FROM stdin;'));
+  check('the counter does not match a prefix-colliding table',
+    !built.test('COPY public.blog_posts_tags (post_id, tag) FROM stdin;'),
+    'blog_posts_tags would be counted as blog_posts rows');
+}
+
+// A missing database backup must not block an urgent deploy -- but it must not
+// be quiet either, so the failure is repeated in the closing summary where it
+// cannot scroll past.
+check('a failed database backup warns rather than aborting the deploy',
+  !/die "pg_dump/.test(deploy) && /warn "pg_dump failed/.test(deploy),
+  'refusing an urgent fix over a backup hiccup trades a certain cost for a hypothetical one');
+check('the closing summary states when no database backup was taken',
+  /NONE TAKEN/.test(deploy));
+
+// The rollback restores the application and leaves the database alone. That is
+// usually right, but the tarball's data/posts.json makes it look as though the
+// posts travel with the application, so the script has to say otherwise.
+check('the rollback states that it does not restore the database',
+  /WHAT THIS DID NOT RESTORE/.test(rollback));
+check('the rollback points at the dumps it did not use',
+  /\.sql\.gz/.test(rollback) && /psql -U/.test(rollback));
+
+// The summary block is the last thing the rollback prints, after the container
+// is already back up. Under `set -u` an undefined name there would abort during
+// an incident, in the one place nobody is reading carefully.
+for (const name of ['PG_CONTAINER', 'PG_USER', 'PG_DB']) {
+  const referenced = new RegExp('\\$\\{' + name + '\\}').test(rollback);
+  const defined = new RegExp('^' + name + '=', 'm').test(rollback);
+  check(`the rollback defines ${name} before referencing it`,
+    !referenced || defined,
+    'set -u would abort the summary after a successful rollback');
+}
+
 console.log(`passed ${passed}   failed ${failed}`);
-process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : 0);

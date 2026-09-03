@@ -360,6 +360,27 @@ pipeline can now produce an honest one; it has not yet been asked to.
 - The flag has never been enabled in production. Everything about the flag-on
   experience is tested but not observed.
 
+### Left for the owner: database backup schedule and retention
+
+5.0.9 makes the deploy script take a verified `pg_dump` before it replaces the
+container, which closes the gap in 12.4 for the case the gap was found in. It
+deliberately does **not** decide the broader policy.
+
+- **There is still no scheduled backup.** The database is protected at deploy
+  time and at no other time. A deploy is not the likeliest way to lose data —
+  it is simply the moment this project controls. Anything else that damages
+  Postgres between deploys is covered only as far back as the last deploy.
+- **Nothing prunes the dumps.** They are ~172 KB each against 32 MB tarballs,
+  and the tarballs have no retention either, so this adds 0.5% to an existing
+  unbounded growth rather than a new problem. Deliberate: untested code whose
+  job is to *delete backups* is a worse risk than disk usage, and a retention
+  policy is a judgement about how far back the owner wants to be able to go.
+- **The backup does not block a deploy when it fails.** It warns, twice,
+  including in the closing summary. A deploy has no known path to data loss, so
+  refusing to ship an urgent fix because Postgres hiccuped trades a certain
+  cost against a hypothetical one. If the owner would rather never deploy
+  unbacked, that is a one-line change from `warn` to `die`.
+
 ### Settled by the owner: docs-only releases are deployed
 
 **This was recorded here as an open decision; the owner has since settled it.
@@ -561,37 +582,144 @@ are self-referential.** Deriving the expected globals from each file's own
 its expectation, so the check can only ever exonerate. Derive for breadth, pin
 a floor for what must not disappear.
 
-### 12.3 Three ways to measure this host wrongly
+### 12.3 Four ways to measure this host wrongly
 
 Every one of these produced a wrong answer during real verification, and all
-three are instrument artefacts rather than faults. They are recorded because
+four are instrument artefacts rather than faults. They are recorded because
 the next person will reach for the same obvious check.
 
 **1. `content.json` does not contain the posts, and looking for them there
 fails in the exact shape of data loss.** The obvious integrity probe — check
 the live `content.json` for posts and gallery entries — returns `posts: 0,
 gallery items: 0` against a completely healthy, byte-identical 4383-byte file.
-Its top-level keys are `hero`, `sections` and `socials`; there is no `posts`
+Its top-level keys are exactly two, `hero` and `sections`; there is no `posts`
 key and never was. Posts live in Postgres and are read through `/api/posts`.
 So the wrong check reports catastrophe, loudly, on a perfectly intact file.
 **Verify content with `/api/posts` (count `"title"`), not with `content.json`.**
 
-**2. `curl localhost:9900` on the NAS measures a different server.** Port 9900
+An earlier draft of this paragraph listed more top-level keys than that, and
+the way it got them is itself the lesson. The keys were read with a grep for
+`"[a-zA-Z]*":`, which is **depth-blind** — it matches a key at any nesting
+level, so names living inside the eight-element `sections` array were promoted
+to the top level by the instrument rather than by the file. A peer session
+caught the wrong list and attributed it to reading the stale 2931-byte repo
+copy instead of the live one. That diagnosis was wrong: the md5 was
+`2057fb6b`, the live file, identical to theirs. **Both sides had the right
+conclusion and the wrong reason** — the file genuinely holds no posts, but
+neither of us had actually parsed it. `node -p "Object.keys(...)"` settles it
+in one line and grep cannot.
+
+**2. `data/posts.json` is the same trap, and strictly worse.** It exists on
+the host, is 16,882 bytes, parses cleanly, and has not been written since 27
+May. It yields **five posts, none with galleries**, against a live site with
+ten posts and one seven-caption gallery. Nothing reads it; it predates the
+Postgres migration.
+
+The danger is that it fails *plausibly*. `content.json`'s `posts: 0` is absurd
+enough to make a careful reader suspicious. `posts: 5, galleries: 0` looks
+exactly like a partial data regression that ate half the content and the
+gallery feature — a conclusion that gets acted on, at speed, during an
+incident. **The source of truth is Postgres**: container `snfx-postgres`,
+database `snfx`, table **`blog_posts`** — not `posts`. Querying `posts` returns
+`relation "posts" does not exist`, which is true, unhelpful, and easily read as
+"the posts aren't in Postgres either."
+
+**3. `curl localhost:9900` on the NAS measures a different server.** Port 9900
 is published to `192.168.1.5`, not `0.0.0.0`, so a loopback probe misses the
 app entirely — it returns `000`, or worse, UNRAID's own webUI redirect, which
 is a real HTTP response from the wrong service. It reads as an outage while the
 site is perfectly healthy. **Always probe `http://192.168.1.5:9900`.**
 
-**3. The uploads count is 17 or 18 depending on how you count.** `ls -1` says
+**4. The uploads count is 17 or 18 depending on how you count.** `ls -1` says
 17, `find -type f` says 18; the difference is a single `.gitkeep` dotfile that
 `ls` hides. Both numbers are correct and neither indicates drift. The deploy
 script uses `find`, older notes in this repository say 17, and comparing the
 two will look like a regression that never happened.
 
-The common thread with 12.2 is worth naming: **in all three, the instrument
+The common thread with 12.2 is worth naming: **in all four, the instrument
 returns a confident, well-formed, wrong answer.** None errors. A probe that
 crashes is a good day; a probe that answers fluently in the shape you expected
 is how a healthy system gets declared broken, or a broken one healthy.
+
+### 12.4 The backups did not contain the site's content
+
+Found by a peer session while checking 12.3, and it is the most consequential
+defect in this document after 12.1 — with the difference that this one was
+never triggered.
+
+**For eight deploys, no backup contained the posts.** The deploy script's
+tarball is scoped to `/mnt/user/appdata/snfx-online`. The site's ten posts are
+rows in the `blog_posts` table in the `snfx-postgres` container, one directory
+over, and nothing in `.deploy-backup/` held a copy of them. Verified by listing
+the newest backup's contents: 305 entries, `data/` present with 17 entries
+including `content.json`, and **zero** `.sql`/`.dump` data files. The two
+`.sql` files inside are `migrate/schema.sql` and `002_auth_audit.sql` — schema,
+not data.
+
+**Why it looked complete.** The tarball *does* contain a `data/` directory
+holding a `posts.json`, so the backup appears to carry the site's posts. It
+does not. `data/posts.json` has not been written since 27 May; it parses
+cleanly and yields five posts with no galleries, against a live site with ten
+posts and a seven-caption gallery. It is a leftover from before the Postgres
+migration, and nothing reads it.
+
+**Why a deploy is exactly when it matters.** The initial reasoning was that
+deploys do not touch Postgres, making this a theoretical gap. That is wrong.
+`server.js` applies DDL to the database *on every boot* — the auth/audit
+migration at line 3100 and the Frost Command Center schema block at line 3111,
+the latter added by this release. Both are idempotent today, and both only
+`warn` on failure. "Idempotent today" is the entire point: **the safety of a
+migration is a property of the SQL currently in the image, not a property of
+the backup.** A deploy ships a new image and then runs its DDL against the
+owner's only copy of the content. The gap was introduced by 5.0 and closed by
+5.0.9.
+
+The Frost block was audited in the course of this: 9 `IF NOT EXISTS`, an
+`ON CONFLICT (key) DO NOTHING` seed, and zero `DROP`/`TRUNCATE`/`DELETE`/
+`UPDATE` statements. It is safe. That is a fact about this release, not a
+guarantee about the next one, which is why the backup now exists rather than
+the audit being treated as sufficient.
+
+**What was changed** (`scripts/deploy-snfx-5.0.sh`):
+
+- A `pg_dump` runs before the container is replaced, written next to the
+  tarball it belongs with as `<label>-<stamp>.sql.gz`.
+- **The dump is verified by counting rows inside it**, not by trusting an exit
+  code. A dump that fails halfway still exits 0 through a pipe, still gzips,
+  and still looks like a backup — the fourth variation tonight on the same
+  theme. The count is read out of the `COPY public.blog_posts` block and
+  compared against a live `select count(1)`; a mismatch warns that the backup
+  is incomplete.
+- A known-positive control on `admin_users`, because a zero from a broken
+  counter and a zero from an empty table are the same zero, and they read as
+  "backup fine, site empty" — the wrong half to believe.
+- It **warns rather than aborting.** A deploy has no known path to data loss,
+  so refusing to ship an urgent fix because postgres hiccuped would trade a
+  certain cost against a hypothetical one. The failure is repeated in the
+  closing summary so it cannot scroll past.
+
+`scripts/rollback-snfx-5.0.sh` now states plainly that it does **not** restore
+the database, and points at the dumps for the case where the database is what
+is actually wrong. That sentence exists precisely because `data/posts.json` in
+the tarball implies otherwise.
+
+Retention is deliberately not implemented. The tarballs have none either, and
+172 KB per deploy against 32 MB tarballs is not the problem worth solving with
+untested code that deletes backups. Schedule and retention are the owner's
+call; this closes the gap without inventing policy.
+
+**A note on how the tests for this were written, because the first version was
+wrong in the night's characteristic way.** The initial assertions searched the
+script for `pg_dump`, `admin_users` and `CONTROL`. All three strings also
+appear in the *comments and warning messages describing them*, so mutations
+that replaced the real `pg_dump` invocation with `true`, and the real row
+counts with hardcoded literals, **passed**. Three of eight mutations survived.
+The checks were matching a comment about the thing rather than the thing —
+the same error as grepping `^const api` in 12.1 and finding it in correctly
+wrapped files. Rebound to the exact assignments (`POSTS="$(dump_rows …)"`), the
+suite catches **9 of 9**, including a synthetic prefix-collision case proving
+the row counter anchors on `blog_posts ` with the trailing space and does not
+silently swallow a `blog_posts_tags` table.
 
 ---
 
@@ -639,7 +767,7 @@ from fail — let a broken gate reach CI. It is recorded here rather than
 quietly fixed, because the lesson generalises: read the exit code.
 
 That turned out not to be an isolated mistake but the night's dominant failure
-mode, hit five times across five unrelated tools, by two independent sessions.
+mode, hit seven times across seven unrelated tools, by two independent sessions.
 Every instance produced the same thing: **a success-shaped null.**
 
 | # | instrument | what it returned | why it lied |
@@ -649,6 +777,8 @@ Every instance produced the same thing: **a success-shaped null.**
 | 3 | `npm test \| Select-String '✗'` | `EXIT=0` | the exit code came from the *filter*, not npm |
 | 4 | `git diff` with an empty revision | `none — docs-only CONFIRMED` | the `fatal:` sat three lines above the conclusion |
 | 5 | `ssh "…; echo X=$?"` | `X=True` | PowerShell expanded `$?` locally; bash never emits `True` |
+| 6 | `tar -tzf … \| grep -c '^data/'` | `0` | entries are `./`-prefixed; reads as "backup omits the content" |
+| 7 | `Select-String 'FAIL'` on a test log | 90 matching lines | case-insensitive by default; matched every test *named* "fails" |
 
 The fifth is the most instructive and the most alarming, because the deploy it
 was checking **had genuinely succeeded**. A broken instrument agreed with
@@ -659,8 +789,32 @@ the case this class is most dangerous in, and the reason the guard written in
 12.1 pins a floor rather than trusting only derived expectations: a check that
 can only ever exonerate will exonerate a corpse.
 
+The sixth was caught only by an accident of style. The `.sql` search a few
+lines earlier had *printed its matches* rather than counting them, so the
+`./migrate/…` prefix was already on screen when the `0` appeared. Had both been
+counts, the conclusion would have been "the backups contain no content at all"
+— false, and false in the alarming direction, during an investigation into
+backups. **Print matches; a count cannot show you a prefix.**
+
+The seventh is the mildest and the most likely to recur: it produced noise
+rather than a false all-clear, and noise gets noticed. It is listed because the
+fix generalises — every pattern in that check was afterwards proven against a
+known-bad line (`passed 3   failed 2`) before its silence was believed.
+
+**A sub-class deserves its own name, because it cost three surviving mutations
+in 12.4: a static check can match the word it is looking for in a comment or a
+string rather than in executable code.** Assertions that a deploy script calls
+`pg_dump`, counts `admin_users` and keeps a `CONTROL` all passed against a
+script where every one of those had been disabled — because the words survived
+in the comments *explaining* them. It is the same error as grepping `^const
+api` and finding it inside a correctly wrapped file: the pattern matched, in a
+context that did not mean what it appeared to mean. **Bind assertions to the
+executable form** — `POSTS="$(dump_rows …)"`, not `dump_rows` — and prove it by
+mutation, because a test suite is itself an instrument and inherits every flaw
+on this list.
+
 The recurring shape is worth stating plainly, because it is the same idea as
-12.2 and 12.3 approached from three directions: **a tool that fails by
+12.2, 12.3 and 12.4 approached from four directions: **a tool that fails by
 returning nothing is indistinguishable from a tool that ran and found
 nothing.** The only defence is a known-positive control — prove the instrument
 can detect the thing before believing it when it reports the thing is absent.

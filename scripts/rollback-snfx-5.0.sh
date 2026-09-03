@@ -48,6 +48,14 @@ ROLLBACK_IMAGE="${ROLLBACK_IMAGE:-snfx-rollback:pre-snfx-5.0-4.24.3}"
 BASELINE_TAG="${BASELINE_TAG:-pre-snfx-5.0-4.24.3}"
 BASELINE_VERSION="${BASELINE_VERSION:-4.24.3}"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
+
+# Referenced only by the closing summary, but they must exist: this script runs
+# under `set -u`, so an undefined name here would abort at the very last cat --
+# after a successful rollback, during an incident, in the one place nobody is
+# reading carefully.
+PG_CONTAINER="${PG_CONTAINER:-snfx-postgres}"
+PG_USER="${PG_USER:-homeadmin}"
+PG_DB="${PG_DB:-snfx}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
 say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -199,6 +207,22 @@ cat <<EOF
 
     The 5.0 SOURCE is still in ${DEPLOY_DIR}; only the running image changed.
     That is deliberate -- it keeps a redeploy cheap once the fault is fixed.
+
+    WHAT THIS DID NOT RESTORE: the database.
+    This script rolls back the application. The site's posts are rows in
+    blog_posts in the ${PG_CONTAINER} container, which is untouched -- both
+    by the fault and by this rollback. That is usually what you want, and it
+    is stated here because the backup tarball contains a data/ directory
+    holding a posts.json, which makes it look as though the posts travel with
+    the application. They do not. data/posts.json has been stale since May and
+    is not what the site reads.
+
+    If the database is what is actually wrong, this script will not help and
+    restoring the wrong thing will cost time you do not have. Dumps taken
+    before each deploy live alongside the tarballs:
+      ls -1t ${BACKUP_DIR}/*.sql.gz 2>/dev/null | head -3
+    Restore one deliberately, never as part of a reflex rollback:
+      zcat <dump>.sql.gz | docker exec -i ${PG_CONTAINER} psql -U ${PG_USER} -d ${PG_DB}
 
     Do not delete:
       image  ${ROLLBACK_IMAGE}

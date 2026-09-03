@@ -126,6 +126,75 @@ tar -czf "$BACKUP" \
 [ -f "$BACKUP" ] || die "backup was not created; refusing to deploy without one"
 ok "backup $(du -h "$BACKUP" | cut -f1) at $BACKUP"
 
+# The database. This is NOT in the tarball above, and its absence was a real
+# gap rather than a theoretical one.
+#
+# The site's posts do not live in data/. data/posts.json is there, parses
+# cleanly, and has been stale since May: it yields five posts against a live
+# site with ten and reports no galleries at all. That is the most dangerous
+# shape a wrong answer can take, because it is plausible -- "0 posts" makes a
+# careful reader suspicious, "5 posts, 0 galleries" reads like a partial data
+# regression and gets acted on. The ten real posts are rows in blog_posts in
+# the snfx-postgres container, one directory over, and nothing here held a
+# copy of them.
+#
+# It matters on a deploy specifically, because server.js applies DDL to this
+# database every time it boots -- the auth/audit migration and the Frost
+# Command Center block are both executed on start-up. Both are idempotent
+# today, and "today" is the whole point: the safety of a migration is a
+# property of the SQL currently in the image, not a property of the backup. A
+# deploy ships a new image and then runs its DDL against the owner's only copy
+# of the content.
+#
+# This warns rather than stops. A deploy has no known path to data loss, so
+# refusing to ship an urgent fix because postgres hiccuped would trade a
+# certain cost against a hypothetical one. The warning is repeated in the
+# closing summary so it cannot scroll past.
+PG_CONTAINER="${PG_CONTAINER:-snfx-postgres}"
+PG_USER="${PG_USER:-homeadmin}"
+PG_DB="${PG_DB:-snfx}"
+DB_BACKUP="${BACKUP_DIR}/${LABEL}-${STAMP}.sql.gz"
+DB_BACKUP_OK=""
+
+# Count the data rows pg_dump wrote for one table, by reading its COPY block
+# rather than believing an exit code. A dump that failed halfway still exits 0
+# through a pipe, still gzips, and still looks like a backup.
+dump_rows() {
+  zcat "$1" 2>/dev/null | awk -v t="$2" '
+    $0 ~ "^COPY public\\." t " " { inblock = 1; next }
+    inblock && $0 == "\\."       { inblock = 0 }
+    inblock                      { n++ }
+    END                          { print n + 0 }'
+}
+
+if ! docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+  warn "$PG_CONTAINER is not running -- NO DATABASE BACKUP TAKEN"
+elif ! docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" 2>/dev/null | gzip -c > "$DB_BACKUP"; then
+  rm -f "$DB_BACKUP"
+  warn "pg_dump failed -- NO DATABASE BACKUP TAKEN"
+elif ! gzip -t "$DB_BACKUP" 2>/dev/null; then
+  warn "the database dump is not a valid gzip stream -- NOT A USABLE BACKUP"
+else
+  # blog_posts is the payload; admin_users is a known-non-empty positive
+  # control. Without it, a zero from a broken counter is indistinguishable
+  # from a zero from an empty table, and both read as "backup fine, site
+  # empty" -- which is the wrong half to believe.
+  POSTS="$(dump_rows "$DB_BACKUP" blog_posts)"
+  CONTROL="$(dump_rows "$DB_BACKUP" admin_users)"
+  if [ "$CONTROL" -lt 1 ] 2>/dev/null; then
+    warn "dump verification is unreliable: the admin_users control found 0 rows.
+    Treat the blog_posts count below as unverified."
+  fi
+  LIVE="$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" -tAc 'select count(1) from blog_posts' 2>/dev/null | tr -d '[:space:]')"
+  if [ -n "$LIVE" ] && [ "$POSTS" != "$LIVE" ]; then
+    warn "the dump holds $POSTS blog_posts rows but the database has $LIVE.
+    The backup is incomplete; do not rely on it."
+  else
+    DB_BACKUP_OK=1
+    ok "database $(du -h "$DB_BACKUP" | cut -f1) at $DB_BACKUP ($POSTS blog_posts rows counted inside it)"
+  fi
+fi
+
 # Preserve the currently-running image before we replace it. This is what makes
 # a fast rollback possible at all; rebuilding from source takes minutes and
 # needs a working build.
@@ -263,6 +332,7 @@ say "Deployed ${VERSION}"
 cat <<EOF
 
     backup    ${BACKUP}
+    database  ${DB_BACKUP_OK:+${DB_BACKUP}}${DB_BACKUP_OK:-*** NONE TAKEN -- the posts are NOT backed up ***}
     rollback  bash ${DEPLOY_DIR}/scripts/rollback-snfx-5.0.sh
 
 EOF
