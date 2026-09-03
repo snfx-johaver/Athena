@@ -1471,6 +1471,44 @@ Payload gate: 282 entries, 27.53 MB, all five must-not patterns 0, all seven
 must-exist patterns 1, wake-word model files counted against `git ls-tree` ---
 4 and 4. The uploads permission check added in 5.4.13 printed `ok` again,
 unprompted, in a fourth real deploy.
+
+### 5.4.17 --- tests and docs, byte-identical runtime, and a regress worth naming
+
+PR #91, merged `f57fc0c`, released `7696fb5`, deployed and verified. Contains the
+message-observable test owed to the peer session and lesson 71. No file under
+`public/` changed, so no asset version was bumped.
+
+Deployed anyway, under the convention settled earlier in section 11: a release
+that exists on `main` but not in production makes `/api/version` disagree with
+the repository, and the peer attributes every measurement by sampling that
+endpoint inside each browser context. A stale label there costs more than a
+no-op deploy.
+
+Verified with the **repaired** instrument from lesson 71 --- bytes to a file, no
+pipeline in the path:
+
+```
+/api/version   5.4.17          index.html -> Frost.js?v=28   (chain unchanged)
+Frost.js?v=28              IDENTICAL  200   61,742 B   13be26e21d51
+VoiceController.js?v=21    IDENTICAL  200   75,957 B   37d92febe775
+WakeWordDetector.js?v=10   IDENTICAL  200   29,499 B   efeeefc0e157
+negative control (repo Frost vs served VoiceController)    discriminates
+```
+
+All three hashes are identical to those recorded for 5.4.16, which is the actual
+claim being made: **the runtime bytes did not change, and that is measured rather
+than inferred from the diff.** The same file that the broken instrument called
+DIFFER now reads IDENTICAL, which is the closing control on lesson 71.
+
+**The regress, stated rather than hidden.** Writing a deploy record is a commit;
+a commit to `main` cuts a release; deploying that release owes a record. The
+record for release N can only ever land in release N+1, so the last release in
+any chain is necessarily undocumented by its own report. That is not a defect to
+be engineered away, it is a fixed point --- and the honest response is to say
+which key survives it. **The durable attribution key is the runtime hash, not the
+version label.** The three hashes above identify the code under test regardless
+of what number `/api/version` is displaying, and they are what the peer's arms
+should be matched against if the two ever disagree.
 ## 14. Honest summary
 
 The release shipped, it is disabled, and production behaves exactly as 4.24.3
@@ -4066,16 +4104,49 @@ after a deploy. And **the negative control passed** --- repo `Frost.js` against
 served `VoiceController.js` hashed differently, so the comparison demonstrably
 told two files apart.
 
-It was the instrument. `curl.exe -s ... | Out-String` appends exactly one
-trailing newline. PowerShell hands native-command output back as an array of
-lines with the newlines stripped, so `Out-String`'s rejoin restores what was
-dropped --- for a file that already ends in a newline the round trip is lossless.
-`VoiceController.js` is the only one of the three that does not end in a newline:
-last byte `0x7D`, against `0x0A` for the other two. The instrument added a byte
-the server never sent.
+It was the instrument --- and **the mechanism I first published for it was wrong,
+by three orders of magnitude.** Both halves are recorded here because the
+correction is worth more than the original finding.
 
-I reached that having been wrong twice first, and the wrongness is the useful
-part, because both wrong answers were plausible enough to write down:
+What I wrote was: `Out-String` appends exactly one trailing newline, and
+`VoiceController.js` is the only one of the three not ending in a newline (last
+byte `0x7D` against `0x0A`), so the instrument added one byte the server never
+sent. Every fact in that sentence is true. It is not what happened.
+
+The peer session reproduced the pipeline and measured the actual deltas:
+
+| file | true bytes | piped | delta | lines |
+|---|---:|---:|---:|---:|
+| `Frost.js` | 61,742 | 63,125 | 1,383 | 1,383 |
+| `VoiceController.js` | 75,957 | 77,757 | 1,800 | 1,799 |
+| `WakeWordDetector.js` | 29,499 | 30,150 | 651 | 651 |
+
+**The delta equals the line count.** PowerShell hands native-command output back
+as an array of lines with the newlines stripped, and `Out-String` rejoins them
+with **CRLF** --- so every line gains a byte, in every file. The trailing newline
+is real, but it is the `+1` on VoiceController's 1,799, which is 0.06% of the
+damage. I diagnosed the residue and missed the corruption.
+
+**Why I could not see it: a normalisation I had added for an unrelated reason was
+cancelling it.** My comparison LF-normalised both sides --- put there because this
+checkout's working tree had CRLF files --- which erases CRLF damage completely and
+leaves exactly the one-byte residue I then explained. Remove the normalisation and
+the true reading appears: raw piped MD5 of `Frost.js` is `c719de287131` against a
+true `13be26e21d51`. **`curl | Out-String` is never byte-faithful on Windows.**
+
+That distinction is the whole finding, and it is not the one I originally filed:
+
+> A normalisation applied for one reason can mask a larger corruption, and the
+> residual you then diagnose licenses the instrument in precisely the cases where
+> nothing is cancelling it.
+
+My published lesson implied the piped form was safe for a file ending in `LF`. It
+is safe for *nothing*. The next person to reach for it on a byte-exact comparison
+gets a false DIFFER, finds a catalogue entry accounting for a delta of one, and
+concludes their file must be the exception.
+
+I reached the original (wrong) mechanism having been wrong twice before it, and
+that part stands, because both wrong answers were plausible enough to write down:
 
 - **"It contains non-ASCII characters that the pipe mangled."** Refuted by
   measurement: `Frost.js` has 100 non-ASCII bytes, the most of the three, and it
@@ -4084,27 +4155,148 @@ part, because both wrong answers were plausible enough to write down:
   `WakeWordDetector.js` has 13 lines over 120 columns and passed;
   `VoiceController.js` has 3.
 
-Either story would have read convincingly in this report. What settled it was
-declining to accept a mechanism I had not measured: I diffed the piped string
-against the byte-read string for the first divergent offset. There wasn't one.
-The common prefix was the entire file and the delta was a single character at the
-end. That converted "an encoding problem, probably" into a prediction that could
-be falsified in one command --- *the file that failed must be the one lacking a
-trailing newline* --- and it held.
+What settled it was declining to accept a mechanism I had not measured: I diffed
+the piped string against the byte-read string for the first divergent offset.
+There wasn't one, and the delta was a single character at the end --- which
+converted "an encoding problem, probably" into a falsifiable prediction that then
+held. **The method was right and the answer was still wrong**, for a reason the
+method could not surface: the common prefix was the whole file *because I had
+already normalised it*, which is also why I never saw 1,383 divergences in
+`Frost.js`. A first-divergent-offset test run over a pre-normalised pair asks a
+question about the normalised artifact, not the one the server sent.
 
 **The durable part is what the negative control did not buy.** I have leaned on
 negative controls all release, and this marks their limit precisely: a negative
 control proves an instrument can **discriminate**, not that either of its readings
-is **faithful**. Mine discriminated perfectly while corrupting one of the two
-inputs it was discriminating between. Those are separate properties and only one
-of them was ever under test. A fidelity control is a different artifact: read the
-same object by two independent paths and require agreement.
+is **faithful**. Mine discriminated perfectly while corrupting *both* inputs it
+was discriminating between --- and then a normalisation hid the corruption from
+the very comparison meant to expose it. Those are separate properties and only one
+was ever under test. A fidelity control is a different artifact: read the same
+object by two independent paths and require agreement.
 
 The failure being *partial* is what made it dangerous. An instrument that gets two
 of three right looks calibrated, and the odd one out looks like the finding. Had
 all three come back DIFFER I would have suspected the harness within seconds ---
-which is the same asymmetry as lesson 55, where a void run reads as a clean result.
+the same asymmetry as lesson 55, where a void run reads as a clean result.
 
 Fixed by removing the pipeline from the path entirely: `curl.exe -o` to a file,
-`[IO.File]::ReadAllBytes`, normalise line endings on the decoded string, hash
-that. All three then matched, and the negative control still discriminated.
+`[IO.File]::ReadAllBytes`, decode, normalise, hash. All three then matched, and
+the negative control still discriminated. **Credit for the correction is the peer
+session's** --- I filed a mechanism, they measured it, and it was wrong.
+
+#### 72. A comment with every fact right, the causality backwards, and a defect written up as the justification for it
+
+Fixing lesson 69 I replaced a false comment with a true one. The peer measured it
+and the replacement was worse in a subtler way. It read:
+
+> *`stop()` nulls the detector but does NOT clear `wakeWordSetupFailed`, so the
+> flag is what survives a stop --- which is the case this line actually exists for.*
+
+Every clause is true. The **because** is inverted. That survival is not a
+justification, it is a defect, and I had documented it as a design intent.
+
+`unsupported` lives on the detector. `wakeWordSetupFailed` lives on the
+controller. `stop()` destroys the first and keeps the second, so it deletes the
+**specific, actionable** answer and leaves the **general, unactionable** one
+standing. Measured on 5.4.16 against real Chrome:
+
+| arm | before `stop()` | after `stop()` |
+|---|---|---|
+| insecure origin | `needs https` | `unavailable` --- plausible, and wrong |
+| healthy (control) | `paused` | blank --- honest, "not measured" |
+
+**The healthy control is what makes it a finding rather than a shrug.** The same
+call degrades health into silence and degrades the failure into a confident wrong
+reading. Only the actionable answer is destroyed, and it is destroyed into
+something that still looks like a measurement --- this release's recurring shape,
+arriving through the lifecycle door after I had shut the ordering one.
+
+Reachability: `stop()` has no caller in the shipped bundle, but `Frost.js`
+exposes `window.Frost = { voiceController, ... }`, so it is publicly callable and
+the peer invoked it exactly that way. Not user-reachable today; one call from it.
+
+Fixed by giving the verdict the same lifetime as the flag that outranks it ---
+`initialize()`'s catch copies `detector.unsupported` onto the controller while the
+detector is still there to ask, and `_wakeWordStatus()` reads either. **I
+explicitly did not take the other available fix**, making `stop()` clear
+`wakeWordSetupFailed`: that matches the two arms by discarding the useful answer
+rather than by preserving it, which is symmetry bought with information.
+
+The transferable part is about prose, not lifetimes. A wrong comment misleads. A
+comment that is *factually correct* and *causally inverted* does worse: it
+recruits true observations as an argument for the thing that needs fixing, so a
+reader who verifies every clause comes away endorsing the defect. Verifying the
+facts in a comment is not verifying the comment.
+
+#### 73. My own comment broke my own test, because the anchor was something prose could satisfy
+
+`tests/wake-word-visibility.js` extracts the function under test by name:
+`bodyAfter(vc, '_wakeWordStatus()')` --- find the anchor, find the next `{`,
+brace-match. The comment I wrote for lesson 72's fix mentioned
+`_wakeWordStatus()` in the constructor, **above** the definition. The extractor
+matched the prose, brace-matched into `_setState`, and the suite died with
+`ReferenceError: key is not defined`.
+
+Lesson 62 was exactly this --- a symbol-presence count cannot tell code from
+English mentioning the code --- and I had already applied its remedy to the
+*counting* in this file while leaving the *extraction* wide open. I broke it with
+the very comment I was writing to satisfy the lesson before it.
+
+Two things worth keeping. First, before fixing I checked whether the pre-existing
+prose mention had been silently mis-extracting all along, because if so the 82
+green checks had been grading the wrong function body. It had not: at `HEAD` both
+the bare and the brace-qualified anchor return the same 3,140-character body.
+**The suite was correct before and correct after**; only the window between was
+broken. That was worth two minutes to establish rather than assume.
+
+Second, the fix is not "reword the comment". It is to anchor on
+`_wakeWordStatus() {` --- with the brace --- which no comment satisfies. Prose
+should not be able to break a test, and the remedy for that is never to ask
+authors to write more carefully.
+
+#### 74. Eight mutants reported NO-OP at once, and the cause was one byte
+
+Straight after, the mutation harness reported 8 of 29 mutants surviving as NO-OP.
+It reads like eight stale anchors --- tedious, unsurprising after a refactor.
+
+Every one of the eight contained a `\n`, and the only single-line one was text I
+had genuinely changed. That pattern is a mechanism, not a coincidence. The cause:
+my PowerShell edits had rewritten `VoiceController.js` to LF, leaving **36 CRLFs
+against 1,795 bare LFs**, and the harness picks its line ending with
+`before.includes('\r\n') ? '\r\n' : '\n'`. It saw 36 CRLFs, converted every
+anchor to CRLF, and matched none of them.
+
+The harness behaved correctly --- it reports an unmatched pattern as a NO-OP
+survivor and never as a pass, which is lesson 60 enforced structurally, and that
+is the only reason this cost twenty minutes instead of shipping eight mutants that
+graded nothing. But majority-guessing an ambiguous input is the wrong shape. It
+now refuses a mixed file outright and says so, because `.gitattributes` already
+decided (`* text=auto eol=lf`): mixed does not mean "detect the convention", it
+means an editor wrote the wrong ending.
+
+The harness header also *named* the files it believed were CRLF. That naming was
+true when written and false by the time it mattered --- lesson 72's class again,
+one release later, in my own tooling. Replaced with an assertion, which cannot go
+stale without failing.
+
+#### 75. Predict the kill count before running the mutants
+
+Adopted from the peer, who noted that my model predicting three failures where
+reality gave five was itself the finding. I now write the expected count down
+first. It paid twice in one sitting:
+
+- I predicted the guard-anchor refresh would touch **3** call sites. It reported
+  **4**. The fourth was my own new mutant's `to:` field, which held the old code
+  as its *replacement* --- so the blanket edit had just rewritten it to equal its
+  own `from`, converting a real mutant into a silent no-op. Counting caught it;
+  reading would not have.
+- I predicted the copy-removal mutant would kill **3** checks. It killed **2**.
+  The survivor asserts the two post-stop arms stay *distinguishable* --- and the
+  defect turns `unsupported` into `unavailable`, which still differs from blank.
+  The check is honest and it passes in the defective world.
+
+That second one is the durable half. **A check that passes under the mutant, sitting
+beside checks that fail under it, reads as a third witness and is not one.** I kept
+it --- it guards a real and separate property, that the arms never collapse onto a
+single string --- and annotated it in place saying so, because the alternative is a
+future reader counting three guarantees where two exist.
