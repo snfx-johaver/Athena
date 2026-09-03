@@ -4417,6 +4417,56 @@
       window._frostSetSpeaking = function(v) { frostIsSpeaking = v; };
       window._frostSetListening = function(v) { frostIsListening = v; };
 
+      // ---- Frost's STATE, which is a different signal from her LEVEL ----
+      //
+      // The orb had one input: `frostAudioLevel`. That scalar is microphone
+      // amplitude -- it visualises JORIS speaking, not Frost's state. So `idle`,
+      // `thinking` and `executing` were pixel-identical, because all three sit at
+      // level 0. The orb was a VU meter wearing a presence layer's clothes.
+      //
+      // Worse, one wire was carrying three incompatible meanings: real mic
+      // amplitude, a deterministic "waiting" cadence during typing, and a literal
+      // zero for idle. A renderer given that scalar cannot distinguish "waiting
+      // for the model" from "listening to a silent room", because by the time the
+      // signal arrives the distinction has already been erased.
+      //
+      // LEVEL AND STATE ARE DIFFERENT SIGNALS AND MUST NOT SHARE A WIRE. Level
+      // keeps driving size and motion; state now drives hue and a ring. The ring
+      // is the load-bearing part: it is drawn at FULL opacity regardless of
+      // level, so state stays legible at level 0 -- which is exactly the case
+      // that was invisible before.
+      //
+      // HONESTY ABOUT COVERAGE: ten states are mapped, six are reachable today.
+      // `stateFromFlags` collapses VoiceController's booleans and can only emit
+      // idle / arming / listening / transcribing / thinking / speaking. The other
+      // four -- executing, interrupted, degraded, error -- have a transition
+      // table, CSS and tests but NO PRODUCER anywhere at runtime. They are mapped
+      // here so that the day a producer appears the avatar already responds, and
+      // they are named in the test as unreachable so nobody mistakes the mapping
+      // for evidence that they fire.
+      var FROST_STATE_HUE = {
+        idle: 210,          // the resting arctic blue
+        arming: 195,
+        listening: 165,     // cool green -- the mic is open
+        transcribing: 265,  // violet -- audio captured, words not yet formed
+        thinking: 45,       // amber -- the model has it
+        speaking: 320,      // rose -- Frost has the floor
+        executing: 105,     // green -- acting on the world
+        interrupted: 25,
+        degraded: 35,
+        error: 0,           // red
+      };
+      var frostVisualState = 'idle';
+      window._frostSetVisualState = function(name) {
+        // Unknown names are ignored rather than rendered as a default, because
+        // falling back to `idle` would make a state machine fault look exactly
+        // like rest -- the same conflation this whole change exists to remove.
+        if (typeof name === 'string' && FROST_STATE_HUE[name] !== undefined) {
+          frostVisualState = name;
+        }
+      };
+      window._frostGetVisualState = function() { return frostVisualState; };
+
       // ---- Orb particles (small, in corner) ----
       (function initFrostParticles() {
         var canvas = orb.querySelector('.frost-orb-canvas');
@@ -4442,20 +4492,53 @@
         }
 
         var orbVisible = true;
+        // Hue is eased rather than snapped. A hard jump reads as a glitch; a
+        // ~200 ms glide reads as Frost changing her mind, and it also makes a
+        // rapid state flap VISIBLE as an unsettled colour instead of hiding it
+        // between two frames.
+        var hueNow = FROST_STATE_HUE.idle;
         function drawParticles(time) {
           if (!orbVisible) { requestAnimationFrame(drawParticles); return; }
           ctx.clearRect(0, 0, W, H);
           var lvl = frostAudioLevel || 0;
+          var hueTarget = FROST_STATE_HUE[frostVisualState];
+          if (hueTarget === undefined) hueTarget = FROST_STATE_HUE.idle;
+          // Shortest path around the colour wheel, so 350 -> 10 crosses zero
+          // instead of sweeping backwards through the entire spectrum.
+          var dh = ((hueTarget - hueNow + 540) % 360) - 180;
+          hueNow = (hueNow + dh * 0.08 + 360) % 360;
           var audioBoost = 1 + lvl * 1.5;
           var grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, 56 + lvl * 12);
           var glowAlpha = 0.15 + lvl * 0.2;
-          grad.addColorStop(0, 'rgba(108, 140, 255, ' + glowAlpha + ')');
-          grad.addColorStop(0.5, 'rgba(56, 189, 248, ' + (0.08 + lvl * 0.1) + ')');
-          grad.addColorStop(1, 'rgba(108, 99, 255, 0)');
+          grad.addColorStop(0, 'hsla(' + hueNow + ', 85%, 71%, ' + glowAlpha + ')');
+          grad.addColorStop(0.5, 'hsla(' + ((hueNow + 20) % 360) + ', 90%, 63%, ' + (0.08 + lvl * 0.1) + ')');
+          grad.addColorStop(1, 'hsla(' + hueNow + ', 85%, 66%, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(cx, cy, 56 + frostAudioLevel * 12, 0, Math.PI * 2);
           ctx.fill();
+
+          // THE STATE RING. Drawn at a level-independent alpha, because the
+          // states that were previously indistinguishable -- idle, thinking,
+          // executing -- all sit at level 0. Anything that fades with amplitude
+          // would rebuild exactly the blindness this is here to remove.
+          //
+          // A busy state also gets a rotating arc: colour alone is not a signal
+          // for a reader with a colour deficiency, and it is the same reasoning
+          // as the dotted underline on a stale board.
+          var busy = frostVisualState === 'thinking' || frostVisualState === 'transcribing'
+            || frostVisualState === 'executing' || frostVisualState === 'arming';
+          ctx.strokeStyle = 'hsla(' + hueNow + ', 90%, 70%, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          if (busy) {
+            var sweep = (time * 0.0015) % (Math.PI * 2);
+            ctx.arc(cx, cy, 50, sweep, sweep + Math.PI * 0.7);
+          } else {
+            ctx.arc(cx, cy, 50, 0, Math.PI * 2);
+          }
+          ctx.stroke();
+
           for (var i = 0; i < particles.length; i++) {
             var p = particles[i];
             p.angle += p.speed * audioBoost;
@@ -4466,7 +4549,9 @@
             var flickerAlpha = p.alpha * (0.6 + 0.4 * Math.sin(time * 0.002 + p.phase * 3)) * audioBoost;
             ctx.beginPath();
             ctx.arc(px, py, p.size * 2 * (1 + lvl * 0.5), 0, Math.PI * 2);
-            ctx.fillStyle = 'hsla(' + p.hue + ', 80%, 75%, ' + flickerAlpha + ')';
+            // The particle keeps its own spread around the state hue, so the
+            // cloud stays varied instead of collapsing to one flat colour.
+            ctx.fillStyle = 'hsla(' + ((hueNow + (p.hue - 230)) % 360) + ', 80%, 75%, ' + flickerAlpha + ')';
             ctx.fill();
           }
           requestAnimationFrame(drawParticles);

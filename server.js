@@ -26,6 +26,7 @@ const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const contentSections = require('./lib/contentSections');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
+const { guardPublicPayload } = require('./lib/publicPayloadGuard');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
@@ -1295,7 +1296,12 @@ app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
   const defaults = resolveDefaults(settings.defaults);
-  res.json({
+  // guardPublicPayload is a boundary scrub, not a substitute for the allowlist
+  // below. The allowlist constrains which KEYS go out; it cannot constrain what
+  // the four helpers choose to RETURN, and one of them (publicGaId) already
+  // reads settings.integrations -- the object that holds the LAN URLs. See
+  // lib/publicPayloadGuard.js for why this is enforcement rather than a test.
+  res.json(guardPublicPayload({
     gaId: publicGaId(settings),
     ...getPublicMicrosoftAuthSettings(settings),
     siteName: settings.siteName,
@@ -1311,7 +1317,7 @@ app.get('/api/settings/public', (req, res) => {
     // single answer to "what is this visitor seeing?".
     frostCommandCenter: publicFlagPayload(settings),
     defaults: defaults,
-  });
+  }, 'GET /api/settings/public'));
 });
 
 // SEO: Sitemap

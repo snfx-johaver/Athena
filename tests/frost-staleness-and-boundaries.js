@@ -225,25 +225,104 @@ const publicSettings = (() => {
   return serverJs.slice(start, end);
 })();
 
-function leaksIntegrations(src) {
-  return /integrations/.test(src) || /localaiUrl|searxngUrl|coquiTtsUrl/.test(src);
-}
+// The first version of this section asserted the handler source does not
+// contain the word "integrations". The peer session showed that is inert, and
+// the codebase already proves it: publicGaId() returns
+// settings.integrations.gaId, so a value from the object holding the LAN URLs
+// is in the unauthenticated payload right now, and the check was green.
+//
+// Four helpers are handed the whole settings object and each decides what to
+// return. A source-text check watches the handler body -- the one place a leak
+// is least likely to be written. Absence of a string is not absence of the
+// data, which is the exact mirror of the mutant that survived earlier today.
+//
+// So the protection is now a mechanism (lib/publicPayloadGuard.js) applied at
+// the boundary where all four routes have converged, and these checks exercise
+// that mechanism by running it. What remains a source assertion is only the
+// WIRING -- whether the handler calls it -- which is genuinely a source fact
+// and carries its own must-fail control.
 
-check('the public settings payload carries no integration URLs', () => {
-  assert.ok(!leaksIntegrations(publicSettings),
-    'an internal service URL is reachable from an unauthenticated browser');
+const { guardPublicPayload, containsPrivateHost } =
+  require(path.join(root, 'lib/publicPayloadGuard.js'));
+
+const quiet = () => {};
+
+check('the guard strips a private address regardless of which key carries it', () => {
+  // Values, not key names. The guard cannot know which helper produced them,
+  // which is the property that makes it survive a fifth route being added.
+  const out = guardPublicPayload({
+    gaId: 'http://192.168.1.5:10000',
+    nested: { deep: { url: 'http://10.0.0.7:8080/x' } },
+    list: ['http://172.20.4.4:99', 'https://ai.snfx.nl'],
+  }, 't', quiet);
+  assert.strictEqual(out.gaId, '');
+  assert.strictEqual(out.nested.deep.url, '');
+  assert.strictEqual(out.list[0], '');
+  assert.strictEqual(out.list[1], 'https://ai.snfx.nl', 'a public host was destroyed');
 });
 
-check('MUST-FAIL CONTROL: the leak detector actually detects a leak', () => {
-  // Without this, the check above passes just as happily against a detector
-  // that can never fire. A control has to be able to fail for the same reason
-  // the test can.
-  const mutated = publicSettings.replace(
-    'siteName: settings.siteName,',
-    'siteName: settings.siteName,\n    integrations: settings.integrations,');
+check('THE CONTROL THE OLD TEST COULD NOT RUN: widening publicGaId is caught', () => {
+  // The plausible edit: publicGaId already reaches into settings.integrations,
+  // so returning the whole object is one word away. The old source-text test
+  // could not see this, because the leak happens in the helper and never
+  // appears in the handler body.
+  const settings = {
+    integrations: {
+      gaId: 'G-9XT4M85PR1',
+      localaiUrl: 'http://192.168.1.5:10000',
+      searxngUrl: 'http://192.168.1.5:10002',
+      coquiTtsUrl: 'http://192.168.1.5:10024',
+    },
+  };
+  const widened = guardPublicPayload({ gaId: settings.integrations }, 't', quiet);
+  assert.strictEqual(widened.gaId.localaiUrl, '', 'the LAN URL survived the guard');
+  assert.strictEqual(widened.gaId.searxngUrl, '');
+  assert.strictEqual(widened.gaId.coquiTtsUrl, '');
+  assert.strictEqual(widened.gaId.gaId, 'G-9XT4M85PR1',
+    'the guard destroyed a legitimate value while removing the leak');
+});
+
+check('the guard reports what it removed instead of repairing silently', () => {
+  // A silent repair is how a real leak stays undiscovered. The operator has to
+  // learn that something started routing internal addresses outward.
+  let msg = '';
+  guardPublicPayload({ a: { b: 'http://192.168.1.5:1' } }, 'X', (m) => { msg = m; });
+  assert.ok(/a\.b/.test(msg), 'the log does not say which field leaked');
+  assert.ok(/X/.test(msg), 'the log does not say which endpoint leaked');
+  let quietMsg = null;
+  guardPublicPayload({ a: 'https://snfx.nl' }, 'X', (m) => { quietMsg = m; });
+  assert.strictEqual(quietMsg, null, 'the guard warns when nothing was removed');
+});
+
+check('the guard does not blank a version string that merely looks like an address', () => {
+  // A false positive here is a visible UI defect, so it must be checked in the
+  // same breath as the true positives rather than assumed.
+  const out = guardPublicPayload({ v: '10.2.3', sem: 'v5.4.24', s: 'a 10.1 rating' }, 't', quiet);
+  assert.strictEqual(out.v, '10.2.3');
+  assert.strictEqual(out.sem, 'v5.4.24');
+  assert.strictEqual(out.s, 'a 10.1 rating');
+});
+
+check('MUST-FAIL CONTROL: the detector is not inert', () => {
+  assert.ok(containsPrivateHost('http://192.168.1.5:10000'), 'detector missed 192.168');
+  assert.ok(containsPrivateHost('http://10.0.0.1/x'), 'detector missed 10.x');
+  assert.ok(containsPrivateHost('http://172.16.0.1:80'), 'detector missed 172.16');
+  assert.ok(!containsPrivateHost('https://nas.snfx.nl'), 'detector fires on a clean host');
+});
+
+check('the handler is actually wired to the guard', () => {
+  // The one assertion that is legitimately about source: a mechanism nobody
+  // calls is the dead-code class the peer and I both keep finding.
+  assert.ok(/res\.json\(guardPublicPayload\(\{/.test(publicSettings),
+    '/api/settings/public no longer passes its payload through the guard, so ' +
+    'every behavioural check above is testing a function with no caller');
+});
+
+check('MUST-FAIL CONTROL: the wiring check detects an unwired handler', () => {
+  const mutated = publicSettings.replace('res.json(guardPublicPayload({', 'res.json({');
   assert.notStrictEqual(mutated, publicSettings, 'the mutation did not apply');
-  assert.ok(leaksIntegrations(mutated),
-    'the detector missed an injected leak, so its silence proves nothing');
+  assert.ok(!/res\.json\(guardPublicPayload\(\{/.test(mutated),
+    'the wiring check would not notice the guard being removed');
 });
 
 check('the public payload is an allowlist, not a spread of the settings object', () => {
@@ -254,7 +333,12 @@ check('the public payload is an allowlist, not a spread of the settings object',
 });
 
 check('MUST-FAIL CONTROL: the spread detector detects a spread', () => {
-  const mutated = publicSettings.replace('res.json({', 'res.json({\n    ...settings,');
+  // Anchored on the guard call, because that IS the opening line now. This
+  // control failed when the guard was wired in, which is the control working:
+  // it noticed that the shape it was mutating no longer existed rather than
+  // quietly mutating nothing and reporting success.
+  const mutated = publicSettings.replace(
+    'res.json(guardPublicPayload({', 'res.json(guardPublicPayload({\n    ...settings,');
   assert.notStrictEqual(mutated, publicSettings, 'the mutation did not apply');
   assert.ok(/\.\.\.settings\b/.test(mutated), 'the spread detector is inert');
 });
