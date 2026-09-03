@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.13](https://github.com/snfx-johaver/snfx-online/compare/v5.4.12...v5.4.13) (2026-09-03)
+
+
+### Fixed
+
+* **deploy:** repair the uploads bind-mount permission instead of warning about it ([#87](https://github.com/snfx-johaver/snfx-online/issues/87)) ([b3fa500](https://github.com/snfx-johaver/snfx-online/commit/b3fa50037001d35020a106624eb0d3dd412a7284)), closes [#86](https://github.com/snfx-johaver/snfx-online/issues/86)
+
 ## [5.4.12](https://github.com/snfx-johaver/snfx-online/compare/v5.4.11...v5.4.12) (2026-09-03)
 
 
