@@ -381,9 +381,135 @@ A string grep finds `WakeWordSetupError` whether or not the constructor ever set
 `name`, and `name` is the entire mechanism. Executing it is the only check that
 distinguishes a shipped identifier from a wired one.
 
+### 5.4.12 deploy record (carries PRs #84, #85 and #86)
+
+Three releases shipped in one deploy: 5.4.10 (lesson 62 + the 5.4.9 record),
+5.4.11 (`FrostTimeoutError` + shared `fetchWithDeadline`), 5.4.12 (wake-word
+visibility).
+
+```
+baseline (container)  5.4.9
+archive               28.8 MB
+  MUST-NOT  data/ 0 · public/audio 0 · models-alternative 0 · public/uploads 0
+  CRLF check           clean
+container             Up (healthy)
+after                 5.4.12 · Frost.js?v=26
+  Frost.js?v=26        imports VoiceController.js?v=19, errors.js?v=1
+  VoiceController?v=19 imports WakeWordDetector.js?v=9
+/api/version          {"version":"5.4.12","frostCommandCenterEnabled":true}
+/app/data writable · data/content.json parses
+FROST_COMMAND_CENTER_ENABLED  unset -> defaults to false
+```
+
+**Verified against the bytes production serves**, downloaded over HTTPS, not the
+repo copies:
+
+```
+tests/wake-word-visibility.js       62 checks, 0 failed
+tests/worklet-error-attribution.js  30 checks, 0 failed   <- 5.4.9 not re-broken
+```
+
+The second suite is the one that matters here. The 5.4.12 change adds a second
+error-derived writer near the classifier the 5.4.9 fix repaired; running the
+older suite against the newer served bytes is what distinguishes "my new feature
+works" from "my new feature works and the previous one still does".
+
+#### The upload path had been broken since 4.24.0, and my own check told me so
+
+The deploy emitted:
+
+```
+warn container cannot write /app/public/uploads -- image uploads will fail
+```
+
+Cause, measured rather than guessed:
+
+```
+host dir     drwxrwxr-x 1 root root   (0775 root:root)
+container    uid=100(snfx) gid=101(snfx)
+```
+
+The container matches neither owner nor group, so it falls through to *others* —
+`r-x`, no write. The bind mount arrived in 4.24.0 with these permissions, so
+**image uploads have been failing in production since that release**. Not a
+regression from this deploy: my payload excludes `public/uploads` entirely.
+
+Repaired without touching contents — `chgrp` to the container's gid and `g+w` on
+the directory only, never a recursive `chown`:
+
+```
+before   17 files · listing md5 ca1ae9f0...
+after    17 files · listing md5 ca1ae9f0...   IDENTICAL
+probe    WRITE_OK (as the container), probe removed, count still 17
+```
+
+**This is a miss on my part and it is worth being precise about where.** The
+warning was emitted by the 5.4.9 deploy too. The 5.4.9 record above logs
+`uploads host 17 / container 17` — the *shadowing* check — and is silent on the
+*writability* check that ran three lines later. I recorded the result I had
+predicted and skipped the one I had not. A warning in a wall of `ok` lines is
+not a finding until someone writes it down.
+
+So the check now repairs itself rather than asking again:
+
+```sh
+uploads_writable() { docker exec "$CONTAINER" sh -c 'touch .../.writecheck && rm -f ...'; }
+if uploads_writable; then ok; else
+  APP_GID="$(docker exec "$CONTAINER" id -g)"   # asked, never hardcoded
+  chgrp "$APP_GID" "$HOST_UPLOADS"; chmod g+w "$HOST_UPLOADS"
+  uploads_writable && ok "(repaired)" || warn "STILL cannot write"
+fi
+```
+
+Two deliberate choices. **The gid is read from the container**, never written as
+a literal `101` — a hardcoded number would be correct only while the Dockerfile's
+`adduser` happens to land on it, which is a fact living in another file that can
+change without anything here failing. That is the mutation-testing survivor from
+#86 in a shell script: *correct by an invariant nobody is checking.* And the
+repair is **bracketed by its own file count**, because permissions work must
+prove it did not touch contents.
+
+That bracket had the bug in it on the first draft. I compared against `HOST_COUNT`
+— captured ~50 lines earlier, *before* a `docker cp` reconciliation that is
+allowed to add files. A successful reconcile would have made the integrity guard
+`die` on a healthy deploy. Fixed by re-measuring immediately before the repair:
+**measure the interval you are actually guarding, not the one you happened to
+have a number for.**
+
+#### The repair branch only runs when the thing is broken, so I broke it on purpose
+
+Having just fixed production, the `else` branch could no longer be reached by a
+normal deploy — the code would have shipped unexecuted. Tested by extracting the
+block from the real script by anchor and running it against the real container:
+
+```
+EXTRACT_OK: 39 lines                       <- the probe found code
+ARM 1  permission reverted to root:root
+       warn ... repairing to gid 101
+       ok   container can write (repaired)
+       ok   uploads intact after repair (18 files)
+ARM 2  control, already healthy
+       ok   container can write             <- and NO repair line
+listing md5 identical across both arms · ALL_ARMS_PASS
+```
+
+Three things in that harness exist because of earlier mistakes in this release.
+**The extraction asserts it found the block** — an empty `sed` range would have
+made every arm pass silently, which is the vacuous-probe failure from §14
+lesson 55. **Arm 2 is a control**: without it, a repair that fired
+unconditionally would look identical to one that fired correctly. And
+`HOST_COUNT` is seeded to a deliberately wrong `999`, so the stale-baseline bug
+above would resurface as a `die` rather than staying dormant.
+
+**The two file counts in that output are both correct and are not the same
+measurement.** `ls -1` reports 17, `find -type f` reports 18; the difference is
+`.gitkeep`, hidden from one and counted by the other. Nothing was left behind by
+the probes — but two instruments with the same name reporting different
+populations is exactly what §14 lesson 57 is about, and it appeared here in
+my own verification output rather than in the product.
+
 ---
 
-## 10. Rollback test results
 
 Two levels, as the spec requires.
 
@@ -421,6 +547,16 @@ snfx-rollback:pre-snfx-5.0-4.24.0    aff60e73b714   → 4.24.0
 ## 11. Known limitations
 
 ### Cannot be verified in this environment
+
+**An intermittent Windows-only test-runner crash that I could not reproduce.**
+One `npm test` run exited `-1073740791` (0xC0000409, `STATUS_STACK_BUFFER_OVERRUN`)
+with zero reported failures and no diagnostic output, stopping the `&&` chain at
+suite 8 of 88. The suite that was running passes 3/3 standalone, and a full
+re-run with the identical working tree exited 0 end-to-end. Roughly one run in
+three. It is listed here rather than explained because **an intermittent fault I
+cannot reproduce is not a fault I have diagnosed** — see §14 lesson 66 for the
+false attribution I nearly published about it. CI runs on Linux and is the
+authoritative gate; it has not exhibited this.
 
 There is no browser, no microphone and no audio output here. Consequently:
 
@@ -3506,3 +3642,103 @@ not what we asked it to be* --- was already applied sixty lines later in
 `resumeListening()`, with a comment explaining why. It was simply missing at the
 other call site. A discipline documented in one place and not applied in the
 other is not a discipline; it is a coincidence that held once.
+
+#### 65. My deploy script found the bug, said so out loud, and I recorded the line above it
+
+The 5.4.12 deploy printed:
+
+```
+warn container cannot write /app/public/uploads -- image uploads will fail
+```
+
+That warning was correct, it was specific, it named the consequence, and **image
+uploads had in fact been broken in production since 4.24.0** --- the bind mount
+arrived with the host directory `0775 root:root` while the container runs as
+uid 100 / gid 101, so it fell through to *others* and got `r-x`.
+
+The 5.4.9 deploy printed the same line. The 5.4.9 record in section 9 logs
+`uploads host 17 / container 17` --- the *shadowing* check --- and says nothing
+about the *writability* check three lines later. I wrote down the result I had
+gone looking for and skipped the one I had not.
+
+**The failure is not that the check was missing. The check existed, ran, and was
+right.** The failure is that a `warn` in a column of `ok` lines has no mechanism
+behind it: it needs a human to notice, care, and act, at the end of a deploy,
+which is the moment of least remaining attention in the entire process. I built
+a detector whose only actuator was my own diligence, and then supplied the
+diligence exactly zero times out of two.
+
+So the fix is not "read the output more carefully next time" --- that is the same
+actuator, promised harder. The check now **repairs itself** and only escalates
+when the repair fails. Two details in it are load-bearing:
+
+- **The gid is asked for, never hardcoded.** `docker exec "$CONTAINER" id -g`,
+  not a literal `101`. A literal would be correct only while the Dockerfile's
+  `adduser` keeps landing on that number --- a fact that lives in a different
+  file and is free to change without anything here failing. That is the
+  surviving mutant from #86 rewritten in shell: *correct by an invariant nobody
+  is checking.* Ask the process that has to do the write.
+- **The repair is bracketed by its own file count**, because a permissions
+  change must prove it did not touch contents.
+
+That bracket shipped a bug in its first draft. I compared the post-repair count
+against `HOST_COUNT`, captured fifty lines earlier --- **before** a `docker cp`
+reconciliation that is *allowed* to add files. A successful reconcile would have
+tripped the integrity guard and `die`d a healthy deploy. **A guard measured over
+a wider interval than the thing it guards will eventually indict an innocent
+step.** Measure the interval you are guarding, not the one you happen to have a
+number for.
+
+And because the repair branch is unreachable once the thing is fixed, it would
+have shipped unexecuted --- so I reverted the permission on the real host and ran
+it. The harness carries three scars from earlier in this release: it **asserts
+the extraction found code** (an empty `sed` range makes every arm pass silently
+--- lesson 55), it runs a **healthy control arm** so an unconditionally-firing
+repair cannot masquerade as a correct one (lesson 50), and it seeds `HOST_COUNT`
+to a deliberately wrong `999` so the stale-baseline bug above would resurface as
+a failure rather than lying dormant.
+
+One last thing from that run, in my own instrument rather than the product:
+`ls -1` reported 17 files and `find -type f` reported 18. Both correct; the
+difference is `.gitkeep`, hidden from one and counted by the other. **Two
+measurements sharing a name and counting different populations** is lesson 57
+--- and I had quoted "17 files" as a stable fact in three separate places while
+the deploy script had been saying 18 the whole time.
+#### 66. I ran the correct A/B, got a clean result, and the conclusion was still noise
+
+Committing the section-9 record, `npm test` exited `-1073740791` (0xC0000409,
+Windows `STATUS_STACK_BUFFER_OVERRUN`) with **zero reported test failures** and no
+error text --- the `&&` chain simply stopped at suite 8 of 88.
+
+My changes were one shell script and one markdown file. Neither is executed by
+the suite. So I did the disciplined thing: stashed everything, re-ran, got
+**exit 0**, restored, and had a clean paired comparison saying my change caused
+it. I then went looking for the test that parses those two files, found one,
+ran it --- and it passed.
+
+It was a flake. Re-running the full chain **with the changes still applied**
+exited 0.
+
+**A stash/restore A/B is a perfectly good design and it told me nothing here,
+because the underlying process is nondeterministic and I ran each arm once.**
+Every property that normally makes that comparison trustworthy was present:
+correct isolation, correct restoration, one variable, a result that reproduced
+the failure and a control that did not. The design was sound; the sample size
+was one, against a fault that occurs in roughly one run in three.
+
+What should have stopped me was the mechanism, not the statistics. **A markdown
+file cannot overflow a C++ stack in a process that never opens it.** I had a
+result that contradicted the mechanism and I believed the result --- the exact
+inversion of lesson 61, where I believed a mechanism that contradicted the
+result. Both errors come from letting one of the two go unexamined.
+
+The operational rule: **before attributing a failure to a change, require that
+the failure be reproducible.** A one-shot A/B on a flaky suite manufactures a
+causal story out of a coin flip, and it manufactures it *most* convincingly when
+the isolation is done well.
+
+Recorded, not fixed: the crash is Windows-only, non-deterministic, produces no
+diagnostic output, and did not recur in the full run that gated this commit
+(exit 0 end-to-end). CI is the authoritative gate and runs on Linux. It is
+listed in section 11 rather than claimed as understood --- **an intermittent
+fault I cannot reproduce is not a fault I have diagnosed.**

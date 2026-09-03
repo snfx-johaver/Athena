@@ -313,10 +313,56 @@ else
   die "container CANNOT write /app/data -- this is the EACCES crash-loop.
     Fix ownership on ${DEPLOY_DIR}/data before continuing."
 fi
-if docker exec "$CONTAINER" sh -c 'touch /app/public/uploads/.writecheck && rm -f /app/public/uploads/.writecheck' 2>/dev/null; then
+# Same probe for uploads. This one is NOT fatal -- a broken upload path degrades
+# the admin panel, it does not crash the app -- but it must self-repair, because
+# a warning that recurs on every deploy and needs a human is a warning that gets
+# skimmed. It was skimmed: the bind mount arrived in 4.24.0 with the host dir
+# 0775 root:root, so the container (uid 100 / gid 101) fell through to "others",
+# got r-x, and image uploads were silently broken from that release until 5.4.12.
+#
+# The container's gid is READ FROM THE CONTAINER, never hardcoded. A literal 101
+# here would be correct only for as long as the Dockerfile's adduser happens to
+# land on the same number -- a fact that lives in another file and is free to
+# change without anything here failing. Ask the process that has to do the write.
+uploads_writable() {
+  docker exec "$CONTAINER" sh -c \
+    'touch /app/public/uploads/.writecheck && rm -f /app/public/uploads/.writecheck' 2>/dev/null
+}
+if uploads_writable; then
   ok "container can write /app/public/uploads"
 else
-  warn "container cannot write /app/public/uploads -- image uploads will fail"
+  # Bracket the repair with its OWN baseline. HOST_COUNT was captured before the
+  # docker-cp reconciliation above, which is allowed to add files -- comparing
+  # against it would make a successful reconcile look like corruption. Measure
+  # immediately before the thing being guarded, or the guard reports on the wrong
+  # interval.
+  PRE_COUNT="$(find "$HOST_UPLOADS" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  APP_GID="$(docker exec "$CONTAINER" id -g 2>/dev/null | tr -d '\r\n ')"
+  if [ -n "$APP_GID" ]; then
+    warn "container cannot write /app/public/uploads -- repairing to gid ${APP_GID}"
+    # chgrp + g+w only. Never chown the contents and never touch the files: the
+    # host directory is the sole source of truth for uploads and the owner's
+    # media lives here.
+    chgrp "$APP_GID" "$HOST_UPLOADS" 2>/dev/null || true
+    chmod g+w "$HOST_UPLOADS" 2>/dev/null || true
+    if uploads_writable; then
+      ok "container can write /app/public/uploads (repaired)"
+    else
+      warn "container STILL cannot write /app/public/uploads -- image uploads will fail.
+    Inspect: ls -ld ${HOST_UPLOADS} (needs write for gid ${APP_GID})"
+    fi
+  else
+    warn "container cannot write /app/public/uploads -- image uploads will fail"
+  fi
+  # The repair changes permissions, never contents. Prove that, rather than
+  # asserting it: the file count must survive.
+  POST_COUNT="$(find "$HOST_UPLOADS" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "$POST_COUNT" = "$PRE_COUNT" ]; then
+    ok "uploads intact after repair (${POST_COUNT} files)"
+  else
+    die "uploads file count changed during permission repair: ${PRE_COUNT} -> ${POST_COUNT}.
+    Nothing in this step should touch contents. Restore from the backup taken above."
+  fi
 fi
 
 if docker exec "$CONTAINER" node -e "JSON.parse(require('fs').readFileSync('/app/data/content.json','utf8'))" 2>/dev/null; then
