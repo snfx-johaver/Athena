@@ -89,6 +89,17 @@ const EXCLUDED = {
     'mutating tracked source on every push, and a crash mid-run would leave ' +
     'the tree corrupted. It measures whether state-tiers-agree.js is worth ' +
     'anything (13/13 killed); run it by hand when that suite changes.',
+  'wake-word-secure-context.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the one ' +
+    'above: it writes defects into WakeWordDetector.js and reverts them, which ' +
+    'CI must not do to tracked source on every push. It measures whether ' +
+    'wake-word-secure-context.js is worth anything (7/7 killed) and asserts ' +
+    'byte-for-byte restoration before exiting. It also carries its own lesson: ' +
+    'the working tree is CRLF, so multi-line mutation patterns written with ' +
+    '\\n silently match nothing. Its no-op detector reports an unapplied ' +
+    'mutation as a SURVIVOR, never as a pass, which is the only reason that ' +
+    'was caught rather than mistaken for five killed mutants. Run it by hand ' +
+    'when _attachWorklet changes: npm run test:wakeword-mutations',
 };
 
 // ---------------------------------------------------------------------------

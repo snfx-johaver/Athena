@@ -396,6 +396,37 @@ invalid because the evaluation was leaking training data. A real number needs a
 retraining run this environment cannot perform. **So none is given.** The
 pipeline can now produce an honest one; it has not yet been asked to.
 
+### The non-secure-context branch is now executed, but still not in a browser
+
+`_attachWorklet()` has a branch that fires when `window.isSecureContext` is
+false: it warns, falls back to a bare analyser so the mic meter still moves, and
+**returns before `this.running = true`**. It has been the longest-standing
+unmeasured path in this release, and it is the same method whose *other* branch
+carried the fabricated accuracy claim, so it deserved better than a reading.
+
+It is now measured — with a precise limit on what that word covers.
+`tests/wake-word-secure-context.js` extracts the method from the served source by
+brace-matching and **executes both branches** against a stubbed audio graph, 20
+checks. Every insecure-branch assertion is paired with the same assertion on the
+secure branch, so a harness that reached neither cannot report success. The
+invariant it exists to hold is one sentence: **an insecure context must never
+leave `running` true**, because `running` is what the rest of the system reads as
+"we are listening", and the comment at `resumeFromSuspend` already says the
+truth is whether the graph exists.
+
+What that does **not** establish: no real browser has ever run this code over
+plain HTTP. The stub is my model of `AudioContext`, `audioWorklet.addModule` and
+`createAnalyser`, and a model that is wrong in the same direction as the code
+will agree with it. The honest claim is *the branch does what the source says it
+does*, not *the branch behaves correctly in Chrome on `http://`*. Production is
+HTTPS, so the branch is unreachable there by design — which is why it has stayed
+unmeasured for so long and why executing it was worth the effort anyway: an
+unreachable path is exactly where a lie survives.
+
+Its mutation harness is `tests/wake-word-secure-context.mutations.js` (7/7
+killed, deliberately outside CI). It produced lesson 60, which is the more
+useful output of the two.
+
 ### Other
 
 - **CSS `:has()`** is used in one rail rule. Unsupported browsers lose a layout
@@ -3091,3 +3122,58 @@ me — the right order is cheaper *and* correct.
 Also filed from the same sweep: the whisper probe I guessed at (`:10300`)
 returned `000`; the published port is `:10020`, which returns 200. Same defect,
 smaller blast radius, found by `docker port` rather than by another guess.
+#### 60. Five of my seven mutants never applied, and the harness that told me so was built for a different reason
+
+`tests/wake-word-secure-context.mutations.js` writes seven defects into
+`WakeWordDetector.js` and expects the new suite to catch each one. First run:
+
+```
+KILLED    2
+SURVIVED  5      <- and every one of the five was a NO-OP
+```
+
+The five patterns were multi-line and I had written them with `\n`.
+`public/js/frost/WakeWordDetector.js` is **CRLF in the working tree** — 532 CRLF,
+0 bare LF. `.gitattributes` normalises to LF *in the repository*, and
+`core.autocrlf=true` expands it again on checkout, so **the bytes a harness
+patches are not the bytes in git.** `String.replace` matched nothing. The
+"mutants" were the original file, run seven times.
+
+The reading was correct and the conclusion would have been wrong. Five survivors
+says *the suite is weak*. The truth was *the defects were never written*. I would
+have spent the next hour strengthening a suite that was already killing
+everything it was shown — hardening against a phantom, and the hardening would
+have looked like diligence. Same family as 58: the natural remedy for the
+instrument defect is to duplicate work that is already done.
+
+What caught it was a **no-op detector** — the harness compares the file before
+and after patching and refuses to run the suite if the bytes did not change. I
+added it for an unrelated reason (a bad pattern silently reverting to baseline
+would corrupt the *restore* step), and it is the only thing standing between this
+run and a confident false report. Peer lesson 54, arriving from my own side: an
+instrument you did not design for this question is the cheapest rescue for one
+you did.
+
+The general form, and it applies to every mutation harness including the older
+`state-tiers-agree.mutations.js`:
+
+- **A surviving mutant has two causes and they are opposites** — the suite is
+  blind, or the defect was never introduced. The verdict cannot tell them apart.
+  Assert that the source *changed* before you believe anything about the suite.
+- **A killed mutant proves the suite noticed something, not that it noticed the
+  defect.** A mutation that breaks the file syntactically kills every mutant it
+  touches. That is why this harness separates CRASH from FAIL and prints the
+  failed-check count: `[10 failed]` and `[1 failed]` are different evidence, and
+  a bare "KILLED" hides which one you got.
+- **Restoration is part of the measurement.** The harness asserts byte-for-byte
+  equality with the original at exit, and prints it. A mutation harness that
+  leaves the tree dirty has converted a test into a defect.
+
+Final: 7/7 killed, `source restored byte-for-byte: true`. But the number I
+actually trust is the one printed *before* it — that the file changed at all.
+
+Operational note now in the exclusion reason in `tests/suite-enrolment.js`: this
+harness is deliberately outside the CI chain, for the same reason as the other
+one. CI must not write defects into tracked source on every push, and a crash
+mid-run would leave the tree corrupted. Run it by hand when `_attachWorklet`
+changes: `npm run test:wakeword-mutations`.
