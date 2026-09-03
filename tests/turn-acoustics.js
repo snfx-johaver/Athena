@@ -1,0 +1,226 @@
+'use strict';
+
+/**
+ * The per-turn acoustic record: it must be safe, it must be partial-tolerant,
+ * and it must never become a gate.
+ *
+ * These numbers exist because of the far-field defect -- a Google Home three
+ * metres away transcribed as the owner's own speech. That turn is ACCEPTED by
+ * the speech gate, correctly, because it really is speech. The consequence is
+ * that the one case most in need of a corpus was the only one leaving no
+ * trace: drops were logged, accepts were silent.
+ *
+ * Three groups of checks:
+ *
+ *   1. It is safe. The values cross the network, so they are user input on the
+ *      way into a log. Strings, objects, NaN and impossible ranges must not
+ *      reach it.
+ *   2. It is partial-tolerant. One broken field must not discard the others --
+ *      a partial measurement is still evidence.
+ *   3. It is not a gate, and the route logs EVERY turn rather than only drops.
+ *      The third group is the one that matters: the moment a threshold appears
+ *      on these values without a corpus behind it, this release has repeated
+ *      its own worst mistake for the third time.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const root = path.join(__dirname, '..');
+const { sanitiseAcoustics, MAX_LEVEL, MAX_TILT } = require(path.join(root, 'lib/turnAcoustics'));
+
+let passed = 0;
+let failed = 0;
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${err.message}`);
+  }
+}
+
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
+}
+
+const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const serverCode = stripComments(serverSource);
+const voiceSource = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
+const voiceCode = stripComments(voiceSource);
+
+console.log('turn acoustics record');
+
+// ---------------------------------------------------------------------------
+// 0. Controls on the instruments this suite uses
+// ---------------------------------------------------------------------------
+
+check('the comment stripper is not a no-op', () => {
+  // Without this every source assertion below could be passing on prose. That
+  // exact failure happened in tests/mic-constraints.js: a check asserting the
+  // code referenced a symbol was satisfied by the comment explaining why the
+  // reference had to exist.
+  const sample = 'var a = 1; // sanitiseAcoustics\n/* sanitiseAcoustics */ var b = 2;';
+  const out = stripComments(sample);
+  assert.ok(!/sanitiseAcoustics/.test(out), 'stripper left comment text behind');
+  assert.ok(/var a = 1;/.test(out) && /var b = 2;/.test(out), 'stripper ate real code');
+  assert.strictEqual(out.split('\n').length, sample.split('\n').length, 'line count changed');
+  assert.ok(
+    serverCode.length === serverSource.length && serverCode !== serverSource,
+    'stripper made no change to server.js, so it is not actually running'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 1. Safety
+// ---------------------------------------------------------------------------
+
+check('a well-formed record passes through, rounded', () => {
+  assert.deepStrictEqual(
+    sanitiseAcoustics({ peak: 200, meanLevel: 40.12345, tilt: 0.5 }),
+    { peak: 200, meanLevel: 40.123, tilt: 0.5 }
+  );
+});
+
+check('a string never reaches the log', () => {
+  const out = sanitiseAcoustics({ peak: '200\n[AI] Whisper turn: {"forged":true}', meanLevel: 40, tilt: 0.5 });
+  assert.strictEqual(out.peak, null, 'a string survived; that is a log-injection vector');
+});
+
+check('NaN and Infinity are rejected', () => {
+  assert.strictEqual(sanitiseAcoustics({ peak: NaN, meanLevel: 1, tilt: 1 }).peak, null);
+  assert.strictEqual(sanitiseAcoustics({ peak: Infinity, meanLevel: 1, tilt: 1 }).peak, null);
+  assert.strictEqual(sanitiseAcoustics({ peak: -Infinity, meanLevel: 1, tilt: 1 }).peak, null);
+});
+
+check('impossible values are rejected rather than clamped', () => {
+  // Clamping would turn a broken instrument into a plausible number and put it
+  // in the corpus. An impossible reading has to look impossible.
+  const out = sanitiseAcoustics({ peak: MAX_LEVEL + 1, meanLevel: -1, tilt: MAX_TILT + 1 });
+  assert.strictEqual(out, null, 'nothing was valid, so the record should be absent entirely');
+  const partial = sanitiseAcoustics({ peak: 9999, meanLevel: 40, tilt: 0.5 });
+  assert.strictEqual(partial.peak, null, 'out-of-range peak was not rejected');
+  assert.notStrictEqual(partial.peak, MAX_LEVEL, 'out-of-range peak was clamped, not rejected');
+});
+
+check('the boundary values themselves are accepted', () => {
+  // Off-by-one in the guard would silently discard the loudest real readings,
+  // which are exactly the ones a near-field corpus needs.
+  const out = sanitiseAcoustics({ peak: MAX_LEVEL, meanLevel: 0, tilt: 0 });
+  assert.strictEqual(out.peak, MAX_LEVEL);
+  assert.strictEqual(out.meanLevel, 0);
+  assert.strictEqual(out.tilt, 0);
+});
+
+check('non-objects produce nothing', () => {
+  for (const bad of [null, undefined, 'x', 42, true, [1, 2], []]) {
+    assert.strictEqual(sanitiseAcoustics(bad), null, `${JSON.stringify(bad)} produced a record`);
+  }
+});
+
+check('an all-invalid record is absent, not a shell of nulls', () => {
+  // `{peak:null,meanLevel:null,tilt:null}` in a corpus reads like a measurement
+  // was taken and came back empty. It wasn't taken at all.
+  assert.strictEqual(sanitiseAcoustics({ peak: 'a', meanLevel: 'b', tilt: 'c' }), null);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Partial tolerance
+// ---------------------------------------------------------------------------
+
+check('one broken field does not discard the others', () => {
+  const out = sanitiseAcoustics({ peak: 'nonsense', meanLevel: 40, tilt: 0.5 });
+  assert.strictEqual(out.meanLevel, 40, 'a valid meanLevel was thrown away with the bad peak');
+  assert.strictEqual(out.tilt, 0.5, 'a valid tilt was thrown away with the bad peak');
+});
+
+check('a record with only one usable field still survives', () => {
+  const out = sanitiseAcoustics({ peak: 120, meanLevel: undefined, tilt: null });
+  assert.strictEqual(out.peak, 120);
+  assert.strictEqual(out.meanLevel, null);
+});
+
+// ---------------------------------------------------------------------------
+// 3. Wiring, and the prohibition
+// ---------------------------------------------------------------------------
+
+check('the recorder sends its acoustics with the audio', () => {
+  assert.ok(
+    /acoustics\s*:\s*this\._turnAcoustics/.test(voiceCode),
+    'VoiceController does not attach the measurement to the transcribe request, '
+    + 'so it never leaves the browser console and no corpus accumulates'
+  );
+});
+
+check('the route sanitises what the browser sent', () => {
+  assert.ok(
+    /sanitiseAcoustics\s*\(\s*req\.body\.acoustics\s*\)/.test(serverCode),
+    'the route does not sanitise the client acoustics before use'
+  );
+});
+
+check('every turn is logged, not only the dropped ones', () => {
+  // The far-field case is an ACCEPTED turn. A log that only fires on drops
+  // cannot record it, which is how the defect stayed an anecdote.
+  const idx = serverCode.indexOf("'[AI] Whisper turn:'");
+  assert.ok(idx > 0, 'the per-turn log line is gone');
+  const dropGuard = serverCode.indexOf('if (!verdict.keep');
+  assert.ok(
+    dropGuard === -1 || idx < dropGuard,
+    'the per-turn log sits inside or after the drop guard, so accepted turns '
+    + 'are still silent'
+  );
+});
+
+check('the log carries both sources, labelled', () => {
+  const idx = serverCode.indexOf("'[AI] Whisper turn:'");
+  const end = serverCode.indexOf(');', idx);
+  assert.ok(end > idx, 'could not bound the log call');
+  const call = serverCode.slice(idx, end);
+  assert.ok(/server\s*:/.test(call), 'the log does not label the server-side evidence');
+  assert.ok(/client\s*:/.test(call), 'the log does not carry the client acoustics');
+  assert.ok(/verdict\s*:/.test(call), 'the log does not record what was decided');
+});
+
+check('nothing branches on the acoustics', () => {
+  // The prohibition. These values have no corpus behind them; a threshold here
+  // would be the third guessed threshold in this release, and it would fail by
+  // silently discarding real speech.
+  const banned = [
+    /if\s*\([^)]*clientAcoustics[^)]*[<>]/,
+    /if\s*\([^)]*\.tilt\s*[<>]/,
+    /if\s*\([^)]*\.meanLevel\s*[<>]/,
+    /if\s*\([^)]*\.peak\s*[<>]/,
+    /clientAcoustics[^;\n]*\?\s*[^:\n]*:/,
+  ];
+  for (const re of banned) {
+    assert.ok(
+      !re.test(serverCode),
+      `server.js appears to branch on the acoustic measurement (${re}). These `
+      + 'numbers are a record, not a gate -- there is no corpus to set a bound '
+      + 'from, and guessing one discards real speech silently.'
+    );
+  }
+});
+
+check('the sanitiser lives outside the gate module', () => {
+  // Putting a deliberate non-gate inside lib/speechEvidence.js would invite
+  // exactly the confusion these checks exist to prevent.
+  const evidence = fs.readFileSync(path.join(root, 'lib/speechEvidence.js'), 'utf8');
+  assert.ok(
+    !/sanitiseAcoustics/.test(evidence),
+    'the acoustic record has moved into the speech gate module; keep the thing '
+    + 'that decides and the thing that merely observes in separate files'
+  );
+});
+
+console.log('');
+console.log(`passed ${passed}   failed ${failed}`);
+if (failed > 0) process.exit(1);

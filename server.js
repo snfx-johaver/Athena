@@ -43,6 +43,7 @@ const {
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
 const { assessTranscription } = require('./lib/speechEvidence');
+const { sanitiseAcoustics } = require('./lib/turnAcoustics');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -2771,6 +2772,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 });
 
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
+
 app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
   const { audio, model, language } = req.body;
   if (!audio) return res.status(400).json({ error: 'Missing audio data' });
@@ -2852,6 +2854,43 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     // single point both clients pass through, so it is the only place the gate
     // can be complete. A third consumer added later inherits it for free.
     const verdict = assessTranscription(data);
+
+    // Client-side acoustics, sanitised and logged -- never used as a gate.
+    //
+    // WHY THIS IS HERE. The far-field case the owner reported (a Google Home
+    // three metres away, transcribed as his own speech) is an ACCEPTED turn.
+    // It really is speech, so `no_speech_prob` is confident and everything
+    // above admits it correctly. The consequence is that the one scenario most
+    // in need of a corpus is the only one that currently leaves no trace: drops
+    // are logged, accepts are silent.
+    //
+    // So every turn now logs one line. Three numbers from the recorder sit
+    // beside the server's own evidence, labelled by source, so that "it did it
+    // again" arrives with data attached instead of being an anecdote.
+    //
+    // WHY IT IS NOT A GATE. There is no corpus of this room, this microphone
+    // and that speaker. Two thresholds in this release were already falsified
+    // by going and measuring the real service, one of them after passing 28
+    // checks and 11 mutations. A far-field bound guessed now would fail in the
+    // worst direction -- silently discarding things the owner actually said.
+    //
+    // WHY IT IS SANITISED. These values arrive from the browser, which means
+    // they are user input on their way into a log file. Coerced to finite
+    // numbers and clamped; anything else becomes null rather than reaching the
+    // log. A string here would be a log-injection vector, and `[object Object]`
+    // in a corpus is worse than nothing because it looks like a reading.
+    const clientAcoustics = sanitiseAcoustics(req.body.acoustics);
+
+    console.log(
+      '[AI] Whisper turn:',
+      JSON.stringify({
+        verdict: verdict.keep ? 'keep' : verdict.reason,
+        chars: String(verdict.text || '').length,
+        text: String(data.text || '').slice(0, 120),
+        server: verdict.evidence || null,
+        client: clientAcoustics,
+      })
+    );
 
     if (!verdict.keep && verdict.reason !== 'empty') {
       // Logged with the numbers that produced the decision. "Filtered" on its
