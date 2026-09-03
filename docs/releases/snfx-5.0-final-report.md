@@ -1888,6 +1888,182 @@ mechanism true of one producer and applied it to a population they had not
 checked had one producer. Those six are **not** retroactively resolvable, which
 is the strongest argument for this fix: had `source` been logged, they would be.
 
+### 13.13 5.4.24 --- a constant above the ceiling of its own input
+
+The peer put a live microphone in front of the instrument shipped in 5.4.22 and
+it falsified, on its first run, the constant it sits underneath. Twenty turns,
+two sessions, normal and deliberately quiet speech:
+
+| verdict | text | `peak` | `loudFrames` | `polls` |
+|---|---|---|---|---|
+| keep | "Hey Frost, how are you doing?" | 19 | 0 | 50 |
+| keep | "Hey folks, how are you doing?" | 17 | 0 | 50 |
+| filler-weak-speech | "Oh" | 8 | 0 | 50 |
+| filler-weak-speech | "Thank you." (x17) | 1 | 0 | 50-51 |
+
+**Max `peak` across all twenty turns was 19. The guard was `maxAmplitude > 25`.**
+Nothing had ever crossed it --- not noise, not a syllable, not clearly
+transcribed speech that the system accepted and answered.
+
+I had framed this in §9 as a noise-floor question: *"whether the room floor sits
+just under 25 or nowhere near it."* That framing is wrong in a way worth
+recording, because it implies the gate is roughly right and the floor is close,
+and the remedy it suggests is a quieter room. The measurement inverts it. The
+floor is 1 --- nowhere near. It is the **signal** that sits under the gate. A
+threshold above its own input is not mistuned; it is off, and it has never had a
+working regime at any point in its life. `peak` itself discriminates cleanly
+(1 / 8 / 17-19 for silence / syllable / speech); only the constant on top of it
+was dead.
+
+**One constant, three defects.** All three follow from the same comparison:
+
+1. `meanLevel` and `tilt` are gated on `frames > 0`, so both were null on 20 of
+   20 turns. The two fields whose entire purpose is answering *"how far away was
+   it?"* had never produced a single reading.
+2. `heardSound` is set inside the guard, so endpointing always chose the 2500 ms
+   *pre*-speech window instead of the 900 ms post-speech one.
+3. **The one neither of us saw at first, and the reason this is a correctness
+   bug rather than a latency one.** `lastSoundTime` is *also* only refreshed
+   inside that guard. It therefore never refreshed, and the stop condition
+   degenerated to `now - recordingStart > 2500`. **Every recording was a fixed
+   2.5 second window from the moment the microphone opened, and any utterance
+   longer than that was cut off mid-sentence.** The 10 s `maxTimer` could never
+   fire. `polls` pinned at exactly 50-51 on all twenty turns --- 2500 ms at a
+   50 ms poll --- is the arithmetic proof. The peer read this as "1.6 s of dead
+   air after every utterance", which is the same mechanism seen from the
+   short-utterance end; both are true, and the truncation is the one that costs
+   the owner words.
+
+**The value: `SPEECH_LEVEL_THRESHOLD = 10`, named.** The failure directions are
+asymmetric and that is what picks it. Too high is the defect above. Too low lets
+room noise refresh `lastSoundTime` continuously so recordings run to the 10 s
+ceiling --- bad, but bounded, and it costs latency rather than words. Truncating
+the owner mid-sentence is worse than making him wait, so the generous margin
+belongs above the floor: 10 is ten times the measured floor and still well under
+the quietest speech that transcribed. This is n=20, one room, one microphone,
+one night. It is the first evidence this constant has ever had, not a validated
+bound, and `tests/voice-endpointing.js` now encodes the band (above 1, below 17)
+rather than the number.
+
+Deliberately **not** done: adaptive calibration against the room floor. It is
+the right long-term answer and it needs a quiet lead-in that cannot be assumed;
+calibrating during speech raises the gate above the speaker. One measured
+constant beats an unmeasured adaptive scheme.
+
+**The AGC caveat, which is the peer's and is not a finding.** Matched pair, same
+sentence, normal vs deliberately quiet: `peak` moved 19 -> 17 while
+intelligibility collapsed entirely (the wake word was lost; the owner: *"the
+whisper doesn't work, only the normal volume"*). If level barely tracks a large
+real change in vocal effort, something is normalising it. n=2. If AGC is
+flattening `peak`, **no threshold on `peak` can answer "how far away was it?" at
+any value** --- and `tilt`, being a ratio, is the field that would survive it.
+`tilt` is exactly what has never been recorded. Lowering the threshold is what
+makes it measurable for the first time, which is the strongest argument for the
+change independent of the three defects above.
+
+**The reveal timer: two defects wearing one symptom.** The owner reported Frost
+"repeats parts and leaves out others". The leaving-out half is source-provable.
+`syncText.split(/(\s+)/)` keeps separators, so the array holds 2N-1 entries for
+N words; `msPerWord` divided the clip duration by N; the interval advanced by
+one **array entry** per tick. Measured on a real sentence: 13 entries against 7
+words, so the reveal needed 1.86x the audio. `onended` fires at 1.0x, the
+`finally` cleared the timer, and the unrevealed tail vanished. Fixed by
+advancing word-plus-separator per tick --- which restores the unit without
+spending every other tick on whitespace.
+
+The second defect is that `estimatedDuration` is a guess (blob bytes over a
+hardcoded 88000) and the code let a wrong guess destroy text. So the estimate is
+now a pacing hint and the text is non-negotiable: the cleanup path flushes
+whatever the timer did not reach, on **any** exit --- ended, errored, or stopped.
+
+`tests/tts-reveal-timer.js` extracts the real `_playSynthesized` and runs it
+against a fake clip, asserting the property the owner cares about: everything
+handed to the reveal comes back out of it, under an accurate estimate, a bad
+estimate, a refused `play()`, and a mid-playback error.
+
+**The mutation result is the interesting part.** Reverting the tick to one entry
+per tick --- the original defect --- kills **only the structural check**, because
+the flush now saves the text. Deleting the flush kills eight checks including
+the accurate-estimate case. So the two fixes are independent, each needs its own
+detector, and the behavioural test alone cannot see the defect it was written
+for. That is lesson 92.
+
+**Also shipped:** the TTS request log now carries the chunk text, not only
+`inputLen`, so an overlap between consecutive chunks can be told from a clean
+split --- the peer's ask, and undiagnosable from a length. `lib/logPreview.js`
+keeps **both** ends of an over-long string, because a head-only truncate throws
+away every chunk tail and would have produced an instrument that looks complete
+and cannot answer the one question it was added for.
+
+**And a boot-time census of the voice pipelines.** `[AI] Whisper turn: 0` has
+three producers --- nobody spoke, the counter broke, the client moved to another
+pipeline --- which is the `client: null` defect one layer out, in the instrument
+we rely on to notice absences. The realtime WebSocket path is fully wired at
+both ends and dormant; the peer found it and correctly flagged that it is the
+obvious implementation of the always-on microphone the owner has just asked for,
+and that adopting it would take every instrument in this release out of the loop
+in a single commit while the logs went quiet in a way indistinguishable from a
+peaceful night. The decision --- recorded at `VoiceController.js` above
+`startRealtimeSession`, so the next reader finds it before the code --- is to
+keep the HTTP path for now, on three grounds: every instrument hangs off it; the
+`no_speech_prob` gate that caught six real Whisper fabrications does not come
+with `server_vad`, which decides when a turn *ends*, not whether it was real;
+and realtime does not actually give barge-in for free, because server-side VAD
+still hears Frost through the microphone unless echo cancellation has already
+removed it --- and that is a `getUserMedia` constraint available to both paths.
+Move the instruments first, then the pipeline. Never the pipeline alone.
+
+**88. A constant can be outside the range its own input can reach.** Not
+"mistuned" --- *off*, with no working regime at any point in its life, and every
+field behind it permanently dead while the code reads as though it works. The
+tell is uniformity: gated fields null on 20 of 20 turns rather than on some. A
+gate that has never once fired is not conservative, it is absent, and a bare
+literal is how it stays unexamined long enough to matter.
+
+**89. An instrument earns its keep in ways you did not design.** `polls` was
+added for one job --- separating "measured and quiet" from "never measured". Its
+first production values, pinned at 50 on every turn, proved something else
+entirely: that endpointing was using the wrong window and recordings were a
+fixed length. The number that settles a question is often not the number
+gathered to settle it.
+
+**90. An offset computed in one string must not be used in another.** My
+extractor stripped comments --- changing the length --- and then indexed the
+stripped copy with an offset taken from the original, landing mid-expression and
+failing to balance. Blanking to spaces instead of deleting keeps every offset
+valid. Length-preserving is the whole trick.
+
+**91. A `null` with two producers, inside the harness written to catch exactly
+that.** `extractMethodBody` returned `null` for both "signature moved" and
+"braces did not balance", and the control's message named only the first --- so
+it reported a cause that was demonstrably false (the signature was at offset
+79323) and sent me to the wrong file. The control still earned its place: it
+failed by name and stopped thirteen downstream checks from being read as
+findings. Discriminate the failure, then trust the control.
+
+**92. Two defects, one symptom: fixing either can hide the other from the test
+written for it.** With the flush in place, the unit bug no longer loses text ---
+so the behavioural suite, which exists precisely to catch lost text, cannot see
+it. Only the structural check kills that mutant. Proven by mutation rather than
+argued: 1 failure for the unit mutant, 8 for the flush mutant. When one symptom
+has two causes, one detector is one too few.
+
+**93. A guard can fire honestly while its own predicate is broken.** My mutation
+harness reported `MUTANT NO-OP: pattern absent` --- correct, loud, and the reason
+I did not score a no-op as a pass. The predicate behind it was
+`-notlike "*$from*"`, and PowerShell `-like` treats `[wordIndex]` as a character
+class, so the pattern could never match. The guard was right about the
+conclusion and wrong about the reason, which is the most expensive kind of
+correct.
+
+**94. Grep for the failure, never for the word.** Checking six mutation suites,
+I counted lines matching `FAIL` and got 8 "bad" lines from a suite that had
+killed all twelve of its mutants --- the word appears in the *expected* output
+of a successful kill. Exit codes answered it in one pass. The peer hit the same
+shape the same night from the other side: a line reading `errors: 0` matched
+their search for errors. A counter printed as prose is indistinguishable from
+the event it counts.
+
 ## 14. Honest summary
 
 

@@ -44,6 +44,7 @@ const {
 } = require('./lib/aiChatOptions');
 const { assessTranscription } = require('./lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
+const { previewText } = require('./lib/logPreview');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -2941,7 +2942,15 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
 // Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
-  console.log('[TTS] Request received:', { voice, inputLen: input?.length, model });
+  // `text` alongside `inputLen`, because a length cannot tell an overlap from a
+  // clean split. The owner reports Frost repeating parts of a reply and
+  // dropping others; the client-side cause (the reveal timer) is fixed in
+  // 5.4.24, but whether XTTS itself duplicates or truncates across chunk
+  // boundaries is only answerable from the chunk CONTENTS. `previewText` keeps
+  // both ends for exactly that reason -- see lib/logPreview.js.
+  console.log('[TTS] Request received:', {
+    voice, inputLen: input?.length, model, text: previewText(input),
+  });
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';
   try {
@@ -3398,6 +3407,33 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
+
+    // A census of the voice pipelines, printed once at boot.
+    //
+    // "[AI] Whisper turn: 0 over 24h" currently has THREE producers and no way
+    // to tell them apart: nobody spoke, the counter broke, or the client moved
+    // to a different pipeline. That is the `client: null` defect one layer out
+    // -- an absence that means several things, in the instrument we rely on to
+    // notice absences.
+    //
+    // The realtime WebSocket path (/api/ai/realtime, VoiceController's
+    // startRealtimeSession) is fully wired at both ends and currently DORMANT:
+    // nothing calls it. It is also the obvious implementation of the always-on
+    // mic the owner has asked for, and switching to it would take every
+    // instrument in this release out of the loop at once -- no Whisper turn
+    // rows, no acoustics, no no_speech_prob gate -- while the logs went quiet
+    // in a way indistinguishable from a peaceful night.
+    //
+    // So the log now always carries a line naming what SHOULD be producing
+    // turns. Zero turns beside this line means nobody spoke. Zero turns and no
+    // line at all means the server this log came from is not the server this
+    // reasoning applies to.
+    console.log('[AI] Voice pipelines wired:', {
+      httpWhisper: 'POST /api/ai/transcribe -> "[AI] Whisper turn:"',
+      realtimeWs: '/api/ai/realtime -> "[WS] Realtime pipeline connected"',
+      note: 'the client chooses; a silent corpus is only evidence against this line',
+    });
+
     // Ollama evicts an idle model; the first request afterwards was measured at
     // 2307ms before its first token, against 45ms warm. Warm once at boot so
     // the very first visitor does not pay it, then on a slow timer.
