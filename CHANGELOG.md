@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.18](https://github.com/snfx-johaver/snfx-online/compare/v5.4.17...v5.4.18) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** let the wake-word verdict outlive the detector that produced it ([#92](https://github.com/snfx-johaver/snfx-online/issues/92)) ([812b2ae](https://github.com/snfx-johaver/snfx-online/commit/812b2aef6f87c99317acc7c725a783e4f6a4d84b))
+
 ## [5.4.17](https://github.com/snfx-johaver/snfx-online/compare/v5.4.16...v5.4.17) (2026-09-03)
 
 ## [5.4.16](https://github.com/snfx-johaver/snfx-online/compare/v5.4.15...v5.4.16) (2026-09-03)
