@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.19](https://github.com/snfx-johaver/snfx-online/compare/v5.4.18...v5.4.19) (2026-09-03)
+
+
+### Fixed
+
+* **deploy:** report the command centre's effective state, not one of its inputs ([#93](https://github.com/snfx-johaver/snfx-online/issues/93)) ([681ac3d](https://github.com/snfx-johaver/snfx-online/commit/681ac3d41ce6e509b5ead7f7b164c542f5607580))
+
 ## [5.4.18](https://github.com/snfx-johaver/snfx-online/compare/v5.4.17...v5.4.18) (2026-09-03)
 
 
