@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.1.4](https://github.com/snfx-johaver/snfx-online/compare/v5.1.3...v5.1.4) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** report a refusal as a refusal, not as an outage ([2f97d41](https://github.com/snfx-johaver/snfx-online/commit/2f97d41e527a6a6896836ab32ae6fd9d7e450e5a))
+
 ## [5.1.3](https://github.com/snfx-johaver/snfx-online/compare/v5.1.2...v5.1.3) (2026-09-03)
 
 
