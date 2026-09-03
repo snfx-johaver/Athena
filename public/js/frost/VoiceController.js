@@ -7,6 +7,44 @@ const RECORDER_CONSUMER_ID = 'recorder';
 const REALTIME_CONSUMER_ID = 'realtime';
 
 /**
+ * End-of-utterance detection.
+ *
+ * The old rule was a flat 2000ms of silence, applied identically whether the
+ * user had said anything yet or not. That single constant was the largest
+ * fixed cost in a voice turn -- larger than transcription, and larger than the
+ * ~1.9s of unread reasoning removed elsewhere in this release. It is dead air:
+ * the user has finished speaking and is watching nothing happen.
+ *
+ * Two windows instead of one, because the two situations are not alike:
+ *
+ * BEFORE any speech, a pause means the user is still gathering their thoughts,
+ * and cutting them off produces an empty recording and a wasted turn. That
+ * deserves MORE patience than before, not less.
+ *
+ * AFTER real speech, a pause is a strong end-of-utterance signal. Conversational
+ * pauses run to roughly 200ms between words and 500ms between clauses, so 900ms
+ * clears normal speech rhythm with margin while removing over a second of
+ * waiting from every turn.
+ *
+ * The remaining risk is the slow, deliberate speaker who pauses longer than
+ * 900ms mid-sentence and gets cut off. That is why this is a named constant
+ * rather than a literal: it is the one number here likely to need tuning
+ * against a real voice, and this cannot be verified without one.
+ */
+const SILENCE_BEFORE_SPEECH_MS = 2500;
+const SILENCE_AFTER_SPEECH_MS = 900;
+
+/**
+ * Silence is polled on a timer rather than on animation frames. rAF is
+ * throttled hard in background tabs and stops entirely in some browsers, so a
+ * recording started before the user switched tabs would never end itself and
+ * would run to the 10s ceiling. A timer also decouples the poll rate from the
+ * display: on a 144Hz screen rAF was checking nearly three times as often as
+ * on a 50Hz one, for no benefit. 50ms is far finer than the windows above.
+ */
+const SILENCE_POLL_MS = 50;
+
+/**
  * The hub is loaded as a classic script before this module runs. Resolved
  * lazily so script ordering is not load-bearing at import time.
  */
@@ -465,6 +503,7 @@ export class VoiceController {
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       let lastSoundTime = Date.now();
+      let heardSpeech = false;
 
       const checkSilence = () => {
         if (!this.isRecording) return;
@@ -476,16 +515,17 @@ export class VoiceController {
           if (amplitude > maxAmplitude) maxAmplitude = amplitude;
         }
 
-        if (maxAmplitude > 25) lastSoundTime = Date.now();
-
-        if (Date.now() - lastSoundTime > 2000) {
-          this._stopRecorder();
-          return;
+        if (maxAmplitude > 25) {
+          lastSoundTime = Date.now();
+          heardSpeech = true;
         }
 
-        this.silenceTimer = requestAnimationFrame(checkSilence);
+        const window = heardSpeech ? SILENCE_AFTER_SPEECH_MS : SILENCE_BEFORE_SPEECH_MS;
+        if (Date.now() - lastSoundTime > window) {
+          this._stopRecorder();
+        }
       };
-      checkSilence();
+      this.silenceTimer = setInterval(checkSilence, SILENCE_POLL_MS);
 
       this.maxTimer = setTimeout(() => this._stopRecorder(), 10000);
     } catch (err) {
@@ -501,14 +541,14 @@ export class VoiceController {
   }
 
   _stopRecorder() {
-    if (this.silenceTimer) { cancelAnimationFrame(this.silenceTimer); this.silenceTimer = null; }
+    if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }
     if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
     if (this.mediaRecorder && this.mediaRecorder.state === 'recording') this.mediaRecorder.stop();
   }
 
   _cleanupRecording() {
     this._setState('isRecording', false);
-    if (this.silenceTimer) { cancelAnimationFrame(this.silenceTimer); this.silenceTimer = null; }
+    if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }
     if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
     // Release the claim rather than stopping the tracks. The stream is shared
     // with the wake word detector now, and stopping its tracks here would
