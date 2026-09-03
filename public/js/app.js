@@ -4742,7 +4742,26 @@
         }
 
         function startWhisperRecording() {
-          navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream) {
+          // Same audio processing as the shared hub. This path used to ask for
+          // a bare `{ audio: true }`, so the fallback recorder ran with the
+          // browser's defaults -- automatic gain control ON -- while the main
+          // path ran with the tuned set. Two live recording paths that disagree
+          // about how the microphone is configured is how a fix gets verified
+          // on one of them and reported as shipped.
+          //
+          // Resolved at call time on purpose: app.js is loaded BEFORE
+          // AudioHub.js, so window.FrostAudioHub does not exist while this
+          // function is being parsed. It does by the time a user clicks the
+          // mic. Hoisting this to a module-level constant would silently give
+          // everyone the fallback.
+          var hub = window.FrostAudioHub;
+          var audioConstraints = (hub && hub.DEFAULT_CONSTRAINTS) || {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: false,
+          };
+          navigator.mediaDevices.getUserMedia({ audio: audioConstraints }).then(function(stream) {
             recognizing = true;
             mic.classList.add('active');
             micIcon.textContent = '⏹️';
