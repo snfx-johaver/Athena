@@ -666,8 +666,15 @@ useful output of the two.
   redundant, and that was not demonstrated. Recorded as audit finding P12 and
   deliberately deferred.
 - **1 moderate `npm audit` advisory**, pre-existing.
-- The flag has never been enabled in production. Everything about the flag-on
-  experience is tested but not observed.
+- ~~The flag has never been enabled in production. Everything about the flag-on
+  experience is tested but not observed.~~ **FALSE as of ~11:18 on 3 September**,
+  and this line is the last of the flag-off claims to be corrected — the others
+  were found and annotated in §1, §12 and §13.9 a day earlier. It survived that
+  pass because I corrected the sites that mentioned a *date* and this one states
+  the property with no date attached, so it did not match. Recorded as its own
+  small lesson: **a search for stale claims keyed on the evidence they cite will
+  miss the ones that cite none.** The flag-on experience has since been observed
+  extensively by the peer session in a real browser — see §12 and §13.9.
 
 ### Left for the owner: database backup schedule and retention
 
@@ -1697,10 +1704,62 @@ been indistinguishable, and I would have published a correct conclusion supporte
 by nothing. The rescue was luck in its timing and structure in its form: a
 must-fire control turns that luck into a property of the instrument.
 
+### 13.10 The STT path fired in production for the first time
+
+Every claim in §11 about the speech loop being unexercised was accurate and is now
+superseded. On the evening of 3 September the owner spoke to Frost and the peer
+session captured the result from the live container logs.
+
+```
+Whisper turn, 24h                        : 7
+Whisper turn, 20m                        : 7      <- all of them, in the window he spoke
+control  must-exist "PostgreSQL connected" : 3
+control  must-NOT   "ZZZ_NO_SUCH_LINE"     : 0
+```
+
+The reading that mattered was the pairing. `0 over 24h` had been true, and the
+identical instrument now reports `7 over 20m` with a must-exist control at 3 and a
+must-not control at 0. **The counter was correct and the path was simply
+unexercised** — a dead-looking measurement that was measuring correctly, which is
+the inverse of everything else in §14 and the reason both halves were worth
+stating separately.
+
+**First production evidence that the hallucination gate works.** Six of the seven
+turns were Whisper silence fabrications and every one was dropped:
+
+```
+verdict              n     text                        no_speech_prob
+keep                 1     "Hey Frost, how are you…"   0.172
+filler-weak-speech   6     "Thank you." ×4             0.836 – 0.887
+                           "Thank you for watching." ×2
+```
+
+`"Thank you."` and `"Thank you for watching."` are Whisper's canonical silence
+artifacts — YouTube-subtitle training residue. **Separation was total: 0.172
+against 0.836–0.887, with no overlap.** The accepted turn completed the loop
+through three TTS requests with XTTS liveness OK and zero real errors. The gate
+was built against exactly this adversary and had never met it until now.
+
+The same log carried the defect recorded as lesson 82 — every one of those six
+rejections logged `client: null`, discarding the room measurement that would have
+said what they were. Fixed in 5.4.22; the evidence from these six is gone.
+
 ## 14. Honest summary
 
-The release shipped, it is disabled, and production behaves exactly as 4.24.3
-did — that part is measured, not asserted.
+~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
+did~~ — the first clause was true when written and the second no longer is. The
+release shipped disabled and was **enabled in production at ~11:18 on 3
+September**, by the peer session, at the owner's explicit instruction. That
+measurement of flag-off parity with 4.24.3 was real and is preserved in §12
+because it is the evidence that shipping-disabled worked; it is a dated result,
+not a standing property.
+
+This sentence is the last and most prominent of the flag-off claims to be
+corrected, and it is worth noticing that it sat at the top of a section called
+*Honest summary* for a day after the fact was known. Nothing downstream
+misbehaved, no test failed, and no reader would have queried it — which is the
+whole difficulty with a stale claim: it decays silently and looks exactly like a
+current one.
 
 The largest performance win is real and measured: the LLM was spending about
 two seconds per turn generating reasoning that was discarded before anyone
@@ -2058,14 +2117,27 @@ nothing.** The only defence is a known-positive control — prove the instrument
 can detect the thing before believing it when it reports the thing is absent.
 
 What remains genuinely unknown is everything that requires eyes, ears or a
-microphone. Frost has never been heard speaking a streamed sentence. The wake
-word has never been spoken to this build. The Command Center's interior has
-never been seen — though thanks to a peer session with a real browser, the
-homepage with the flag off now has been, and the defect in 12.1 was found there
-rather than in production by the owner. Those remaining gaps are not oversights
-to be tidied up in a later paragraph; they are the honest boundary of what this
-environment could establish, and the reason the release ships behind a flag
-that is off.
+microphone — and that boundary moved twice, both times because someone else had
+the hardware.
+
+~~Frost has never been heard speaking a streamed sentence. The wake word has never
+been spoken to this build. The Command Center's interior has never been seen~~ —
+all three are now superseded. The peer session drove a real browser against
+production and saw the interior with the flag on; and on the evening of 3
+September the owner spoke to Frost, producing seven transcribed turns, three TTS
+requests and the first production evidence that the hallucination gate fires
+against real Whisper fabrications (§13.10). The defect in 12.1 and the defect in
+lesson 82 were both found that way — in a browser and a log, by a peer, rather
+than in production by the owner.
+
+What is left is narrower and worth stating exactly, because it is now a short
+list rather than a category: true OS-level permission revocation, the
+`transcribing` UI state observed during a live speech turn as opposed to the
+server-side turn that was measured, and non-Chromium engines exposing
+`mediaDevices` on an insecure origin. That last one is asserted by two sessions
+and measured by neither, and it is load-bearing for a decision in lesson 63.
+These are not oversights to be tidied up in a later paragraph; they are the
+honest boundary of what this environment could establish.
 
 ---
 
@@ -4698,3 +4770,90 @@ The catalogue entry underneath it is small and general: **`tar` exiting 0 on a
 pathspec that matched no member, and a regex passing on text that is not the
 subject, are the same bug.** The exit status and the match both answered *did I
 run*, not *did I find*.
+
+#### 82. A field hoisted out of a guard can be destroyed by a wrapper that does not know why
+
+The client half of the far-field instrument accumulates `peak` **outside** the
+`maxAmplitude > 25` loudness guard, alone among the acoustic fields. That is
+deliberate and the comment at the guard explains it: `sumLevel` and `frames` must
+be gated because averaging across the silence either side drags both toward the
+room floor, and a maximum is exempt from that reasoning. `peak` was placed where
+it is precisely so it survives a silent turn.
+
+The payload assignment one screen away then read:
+
+```js
+this._turnAcoustics = acoustics.frames > 0 ? { peak: acoustics.peak, … } : null;
+```
+
+`frames` is the count of loud frames. So the object was discarded exactly when no
+frame was loud — **the one case `peak` was hoisted to cover.** The field engineered
+to survive silence was deleted by silence, and the two lines responsible are
+correct in isolation. Neither the hoist nor the ternary is wrong on its own; the
+defect lives in the relationship, and the ternary's author had no way to see the
+hoist's purpose from where they were standing.
+
+It cost real evidence. The first time anyone spoke to Frost in production, seven
+turns were captured. Six were Whisper silence fabrications — `"Thank you."` and
+`"Thank you for watching."`, the YouTube-subtitle residue Whisper emits on quiet
+audio — and all six logged `client: null`. Each one threw away a real measurement
+of the room that would have said whether it was digital silence, a quiet room, or
+a television across it. That is not recoverable.
+
+**The general rule: when a value is deliberately placed outside a guard, the guard
+it escaped is not the only one that can capture it.** A wrapper downstream can
+re-impose the condition the hoist existed to avoid, and it will look like ordinary
+defensive code. Found by the peer session reading the served bytes.
+
+#### 83. An instrument that goes blind at its own design boundary
+
+The second-order property is worse than the first, and it is the one worth
+carrying forward.
+
+The threshold is `maxAmplitude > 25` on a 0–127 range — about 20% of full scale.
+A smart speaker across the room is real speech, transcribed happily by Whisper,
+that may never cross it. So a loud near source always produced a record and a
+quiet far source produced nothing: **sensitivity fell to zero as distance rose,
+and distance is the only question this instrument exists to answer.** The
+far-field case it was built for was the case it could not see.
+
+Combined with 82, the two failure modes were indistinguishable in the log.
+`client: null` meant both *"I watched the whole turn and nothing crossed
+threshold"* — a strong positive finding about the room — and *"I did not
+measure"*. One value for a result and for its absence, in the payload of the
+signal meant to be independent corroboration.
+
+The fix keeps the averaging reasoning intact and changes only what is emitted:
+gate the payload on whether the analyser **polled** rather than on what it heard,
+emit `peak` and `loudFrames` unconditionally, and null the averages individually.
+`loudFrames: 0` is now a result. `null` recovers exactly one meaning — the poll
+never ran — which is a thing worth being able to see and previously could not be.
+The counts are carried through the sanitiser too, because the browser console and
+the server log are different corpora and only the second is durable.
+
+**The rule: ask where an instrument's sensitivity goes at the edge of the range it
+was built to measure.** If it falls to zero there, every reading it produces is
+drawn from the half of the range that was never in question.
+
+#### 84. Grep for the failure, never for the word
+
+The peer reported `errors 20m : 1` and found the match was
+`[Social Reconciler] … errors: 0`. **A line reporting zero errors satisfied a
+search for errors.** A counter printed as prose is indistinguishable from the
+event it counts.
+
+I reproduced it within the hour, in the check meant to confirm this very release.
+Scanning `npm test` output I filtered on `'failed [1-9]|FAILED|FAIL '` — and
+`Select-String` is **case-insensitive by default**, so `FAILED` matched every
+`failed 0` tally line. The filter printed fourteen lines of healthy output while
+the run had exited 1, and I nearly read that wall of `failed 0` as the answer. The
+real failure was three suites deep and only appeared with `-CaseSensitive`.
+
+Three separate guards then fired in sequence and all three were real: an
+undocumented test file, an unbumped `?v=` on a changed `public/` asset, and a
+harness not declared in the enrolment list. **The tooling was working the whole
+time; my instrument for reading it was not.** Same shape as 78 — the search
+reported *did I run*, not *did I find* — and the same shape as this release's
+recurring lesson that a green-looking result and an unmeasured one are the same
+pixels.
+

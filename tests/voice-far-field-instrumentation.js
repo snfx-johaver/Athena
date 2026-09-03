@@ -254,5 +254,113 @@ check('the measurement is cleared after each turn', function () {
     'must clear it or a later turn inherits an earlier turn\'s acoustics');
 });
 
+// ---------------------------------------------------------------------------
+// A measured zero must not be transmitted as an absence
+//
+// `peak` is accumulated OUTSIDE the `maxAmplitude > 25` guard, deliberately and
+// uniquely -- the comment at that guard explains why the sums and frame count
+// must be gated (averaging over silence drags them to the room floor) and a max
+// needs no such protection. The payload assignment then nulled the WHOLE object
+// when no frame crossed the threshold, discarding the one field engineered to
+// survive exactly that case.
+//
+// Measured in production: seven turns, six of them Whisper silence
+// fabrications, and all six logged `client: null` -- each one throwing away a
+// real reading of the room that would have said what they were.
+//
+// The second-order problem is worse than the first. A threshold of 25 on a
+// 0..127 range is ~20% of full scale, so a quiet distant source -- real speech,
+// happily transcribed -- may never cross it. The instrument's sensitivity fell
+// to zero as distance rose, and distance is the only question it exists to
+// answer.
+// ---------------------------------------------------------------------------
+
+function acousticsPayloadExpression() {
+  // Anchor on the CONSTRUCTING assignment. The `= null` resets share the
+  // identifier, and a check that matched those would pass while the payload it
+  // names had been deleted -- the failure this file already found in itself.
+  const at = src.search(/this\._turnAcoustics\s*=\s*(?!null)/);
+  assert.ok(at > -1, 'cannot locate the acoustics payload assignment');
+  const end = src.indexOf(';', src.indexOf('durationMs', at));
+  assert.ok(end > at, 'cannot locate the end of the acoustics payload');
+  return src.slice(at, end);
+}
+
+check('the payload is emitted whenever the analyser ran, not only when it heard', function () {
+  const expr = acousticsPayloadExpression();
+
+  // Control: the anchor really did land on the object literal.
+  assert.ok(/peak\s*:/.test(expr) && /durationMs\s*:/.test(expr),
+    'the extracted expression is not the payload; this check is measuring nothing');
+
+  const guard = expr.slice(0, expr.indexOf('?'));
+  assert.ok(!/frames\s*>\s*0/.test(guard),
+    'the payload is gated on the LOUD-FRAME count, so a turn where nothing '
+    + 'crossed the amplitude threshold discards its whole record -- including '
+    + 'peak, which is measured outside that threshold precisely so it survives '
+    + 'silence. This is the defect that made six production fabrications '
+    + 'unattributable.');
+  assert.ok(/polls\s*>\s*0/.test(guard),
+    'the payload should be gated on whether the analyser POLLED, so that a null '
+    + 'record carries exactly one meaning: the measurement never ran');
+});
+
+check('peak and the loud-frame count are unconditional inside the payload', function () {
+  const expr = acousticsPayloadExpression();
+  const body = expr.slice(expr.indexOf('?'));
+
+  assert.ok(/peak\s*:\s*acoustics\.peak\s*,/.test(body),
+    'peak is no longer emitted verbatim; if it has acquired a condition it can '
+    + 'again vanish on the silent turns that need it most');
+  assert.ok(/loudFrames\s*:\s*acoustics\.frames\s*,/.test(body),
+    'the loud-frame count is conditional, so a measured zero would reach the '
+    + 'log as an absence -- and zero is a positive finding about the room');
+
+  // The averages, and ONLY the averages, keep their guards. Without this the
+  // check above could be satisfied by removing every condition, which would put
+  // a division by zero into the corpus as NaN.
+  assert.ok(/meanLevel\s*:[^,]*frames\s*>\s*0/.test(body),
+    'meanLevel lost its zero-guard; averaging over no frames yields NaN, which '
+    + 'lands in the corpus looking like a reading');
+});
+
+check('the counts survive sanitising into the server-side corpus', function () {
+  // The browser log and the server log are different corpora and only the
+  // second is durable. A field the sanitiser drops does not exist for anyone
+  // reading production logs, which is where the six fabrications were found.
+  const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'turnAcoustics.js'), 'utf8');
+  assert.ok(/loudFrames\s*:\s*coerceCount/.test(lib),
+    'loudFrames is dropped by the sanitiser, so it never reaches the durable log');
+  assert.ok(/polls\s*:\s*coerceCount/.test(lib),
+    'polls is dropped by the sanitiser, so a server-side reader still cannot '
+    + 'tell a silent measurement from an absent one');
+});
+
+check('the poll counter counts polls, not loud frames', function () {
+  // Without this the fix is one deletion away from being worse than the bug it
+  // replaced. `polls` gates the whole payload now, so if the increment stops
+  // running -- or slips inside the amplitude guard and becomes a second copy of
+  // `frames` -- the record is null on every silent turn again, and every check
+  // above still passes because the guard, the peak and the count are all
+  // exactly where they should be. The defect would be in WHERE the counter is
+  // incremented, which is the one thing they do not look at.
+  const fnAt = src.indexOf('const checkSilence = () => {');
+  assert.ok(fnAt > -1, 'cannot locate the silence poll');
+  const body = src.slice(fnAt, src.indexOf('this.silenceTimer', fnAt));
+  assert.ok(body.length > 100 && /maxAmplitude/.test(body),
+    'the extracted poll body is not the poll; this check is measuring nothing');
+
+  const incAt = body.indexOf('acoustics.polls += 1');
+  const guardAt = body.indexOf('if (maxAmplitude > 25)');
+  assert.ok(incAt > -1,
+    'the poll counter is never incremented, so it is permanently 0 and the '
+    + 'payload it gates is permanently null -- worse than the bug it replaced');
+  assert.ok(guardAt > -1, 'cannot locate the loudness guard');
+  assert.ok(incAt < guardAt,
+    'the poll counter is incremented inside the loudness guard, which makes it '
+    + 'a second copy of the loud-frame count and restores the original defect '
+    + 'exactly: silent turns produce no record');
+});
+
 console.log('\n  ' + passed + ' checks passed' + (failed ? ', ' + failed + ' FAILED' : ''));
 process.exit(failed ? 1 : 0);

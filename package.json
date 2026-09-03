@@ -30,6 +30,7 @@
     "test:attribution-mutations": "node tests/worklet-error-attribution.mutations.js",
     "test:timeout-mutations": "node tests/timeout-error-attribution.mutations.js",
     "test:wake-visibility-mutations": "node tests/wake-word-visibility.mutations.js",
+    "test:acoustics-mutations": "node tests/turn-acoustics.mutations.js",
     "test:music": "node tests/music-logged-in.js",
     "test:headings": "node tests/section-heading-binding.js",
     "test:tts": "node tests/tts-provider-health.js",

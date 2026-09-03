@@ -143,6 +143,25 @@ const EXCLUDED = {
     'scenario that cannot occur today was added so the ordering is asserted ' +
     'rather than inherited. Run it by hand when the meter, _wakeWordStatus, ' +
     'or the detector flags change: npm run test:wake-visibility-mutations',
+  'turn-acoustics.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'five above: it writes defects into VoiceController.js and ' +
+    'lib/turnAcoustics.js and reverts them, which CI must not do on every ' +
+    'push. It grades voice-far-field-instrumentation.js and turn-acoustics.js ' +
+    'together, because the client measures and the server is the only durable ' +
+    'corpus, and a field dropped at either end is equally gone (12/12 killed). ' +
+    'It earned its keep before it ever ran. The fix it guards gates the ' +
+    'acoustic payload on a poll counter, and enumerating mutants surfaced two ' +
+    '-- deleting the increment, and letting it drift inside the loudness ' +
+    'guard -- that null EVERY payload rather than restoring the old bug, and ' +
+    'that every source check would then have passed, because the guard, the ' +
+    'peak and the count are each correct at their own site while the defect ' +
+    'sits in where the counter is incremented. The ordering check that kills ' +
+    'them was written in response and both died on the first run. Stated ' +
+    'plainly because the tempting version -- that they survived and the ' +
+    'harness caught them -- is a better story and did not happen. Run it by ' +
+    'hand when the acoustics payload or the sanitiser changes: ' +
+    'npm run test:acoustics-mutations',
 };
 
 // ---------------------------------------------------------------------------

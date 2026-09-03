@@ -1064,13 +1064,49 @@ export class VoiceController {
         // Hand the measurement to the transcription step. Averages are computed
         // here rather than in the poll so the poll stays a comparison and a
         // couple of adds.
-        this._turnAcoustics = acoustics.frames > 0 ? {
+        //
+        // THE WHOLE OBJECT USED TO BE NULLED WHEN `frames === 0`, AND THAT
+        // DESTROYED THE ONE FIELD BUILT TO SURVIVE SILENCE. `peak` is measured
+        // outside the `maxAmplitude > 25` guard on purpose -- a max needs no
+        // protection from the averaging problem described at that guard -- and
+        // then the ternary here threw it away precisely when it was the only
+        // thing left to report.
+        //
+        // Two defects, and the second is the one that matters.
+        //
+        //   1. A measured zero was transmitted as an absence. `client: null`
+        //      meant both "I polled throughout and never saw amplitude > 25",
+        //      which is a strong positive finding about the room, and "I did
+        //      not measure". Same value for a result and for its absence.
+        //
+        //   2. The instrument went blind exactly at its own design boundary.
+        //      A threshold of 25 on a 0..127 range is ~20% of full scale. A
+        //      smart speaker across the room is real speech that Whisper
+        //      transcribes happily and that may never cross 25 -- so a loud
+        //      near source always reported and a quiet far source reported
+        //      nothing. Sensitivity fell to zero as distance rose, and distance
+        //      is the only question this measurement exists to answer. The
+        //      far-field case it was built for was the case it could not see.
+        //
+        // Six production turns confirmed it: every one of the six Whisper
+        // fabrications carried `client: null`, each discarding a real measured
+        // room floor that would have said whether they were digital silence, a
+        // quiet room, or a television.
+        //
+        // So: emit whenever the analyser ran, with only the fields that genuinely
+        // require sound nulled individually. `loudFrames: 0` is now a result.
+        // `null` survives with exactly one meaning -- the poll never executed --
+        // which is a thing worth being able to see and previously could not be.
+        this._turnAcoustics = acoustics.polls > 0 ? {
           peak: acoustics.peak,
-          meanLevel: Math.round(acoustics.sumLevel / acoustics.frames),
+          meanLevel: acoustics.frames > 0
+            ? Math.round(acoustics.sumLevel / acoustics.frames)
+            : null,
           tilt: acoustics.tiltFrames > 0
             ? Number((acoustics.sumTilt / acoustics.tiltFrames).toFixed(3))
             : null,
           loudFrames: acoustics.frames,
+          polls: acoustics.polls,
           durationMs: Date.now() - recordingStartTime,
         } : null;
 
@@ -1114,7 +1150,7 @@ export class VoiceController {
       // that passed 28 checks and fired on none of five real fabrications. So
       // these are logged next to the transcript, and the owner's next Google
       // Home incident produces the measurement a real bound would need.
-      const acoustics = { peak: 0, sumLevel: 0, frames: 0, sumTilt: 0, tiltFrames: 0 };
+      const acoustics = { peak: 0, sumLevel: 0, frames: 0, sumTilt: 0, tiltFrames: 0, polls: 0 };
 
       // Named for what it measures.
       //
@@ -1132,6 +1168,13 @@ export class VoiceController {
       const checkSilence = () => {
         if (!this.isRecording) return;
         analyser.getByteTimeDomainData(dataArray);
+
+        // Counted before any threshold, so it records that the analyser RAN
+        // rather than what it heard. This is the only field that can separate
+        // "measured, and the room was below threshold" from "never measured",
+        // and those were previously the same value. See the payload comment
+        // below.
+        acoustics.polls += 1;
 
         let maxAmplitude = 0;
         for (let i = 0; i < dataArray.length; i++) {
