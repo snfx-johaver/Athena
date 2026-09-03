@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.0.9](https://github.com/snfx-johaver/snfx-online/compare/v5.0.8...v5.0.9) (2026-09-03)
+
+
+### Fixed
+
+* **deploy:** back up the database, and audit the line-ending policy ([403c940](https://github.com/snfx-johaver/snfx-online/commit/403c9405f1155fd55530599a13be635498ec083d))
+
 ## [5.0.8](https://github.com/snfx-johaver/snfx-online/compare/v5.0.7...v5.0.8) (2026-09-03)
 
 
