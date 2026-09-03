@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.23](https://github.com/snfx-johaver/snfx-online/compare/v5.4.22...v5.4.23) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** name the caller of a shared route, so `client: null` reads ([#97](https://github.com/snfx-johaver/snfx-online/issues/97)) ([3709575](https://github.com/snfx-johaver/snfx-online/commit/370957558280f9a46aed4867e8602868e333902b))
+
 ## [5.4.22](https://github.com/snfx-johaver/snfx-online/compare/v5.4.21...v5.4.22) (2026-09-03)
 
 
