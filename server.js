@@ -1037,11 +1037,36 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     ]);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
+    // EMPTY STATIC TABS ARE NOT OFFERED.
+    //
+    // council-map was a registered tab with zero boards -- a tab you can select
+    // that can never show anything. That is the "empty container" failure: it
+    // reads as a feature that exists and is quiet, when nothing has ever been
+    // behind it.
+    //
+    // The rule is data-driven rather than a hardcoded removal of council-map,
+    // so it fixes the class instead of the instance: the tab reappears by
+    // itself the moment a producer pushes a board to it, and no code has to
+    // decide that a concept is dead forever.
+    //
+    // overview is exempt because it is an index over every other tab, not a
+    // container for boards of its own -- judging it by its own board count
+    // would hide the front page.
+    //
+    // Only applied to the UNFILTERED read. With ?agent= set, `boards` is a
+    // subset by construction, so occupancy measured from it would say more
+    // about the query than about the data, and the tab strip would change
+    // shape depending on which tab you were looking at.
+    const filtered = !!req.query.agent;
+    const occupied = new Set(boards.map(b => b.agent_key));
+    const staticTabs = FROST_STATIC_TABS
+      .filter(t => t.key !== 'overview')
+      .filter(t => filtered || occupied.has(t.key));
     res.json({
       tabs: [
         { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
         ...agents.map(a => ({ ...a, static: false })),
-        ...FROST_STATIC_TABS.filter(t => t.key !== 'overview'),
+        ...staticTabs,
       ],
       boards,
       ingestConfigured: !!frostIngestToken(),

@@ -993,6 +993,8 @@ snfx-online/
     wake-word-visibility.js  A dead wake word must not render identically to a healthy
                              one; the fix for a lying meter left it silent instead
     wake-word-visibility.mutations.js  Mutation harness for the above; 21 defects, all caught
+    frost-empty-tabs.js       A registered tab with zero boards is a dead end;
+                             suppressed by data, so it returns on first push
     frost-orb-state.js        The orb shows Frost's state, not the microphone level;
                              level and state are different signals
     frost-staleness-and-boundaries.js  A board whose producer died must not look

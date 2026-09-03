@@ -294,13 +294,97 @@ check('the guard reports what it removed instead of repairing silently', () => {
   assert.strictEqual(quietMsg, null, 'the guard warns when nothing was removed');
 });
 
-check('the guard does not blank a version string that merely looks like an address', () => {
-  // A false positive here is a visible UI defect, so it must be checked in the
-  // same breath as the true positives rather than assumed.
-  const out = guardPublicPayload({ v: '10.2.3', sem: 'v5.4.24', s: 'a 10.1 rating' }, 't', quiet);
-  assert.strictEqual(out.v, '10.2.3');
-  assert.strictEqual(out.sem, 'v5.4.24');
-  assert.strictEqual(out.s, 'a 10.1 rating');
+check('the false-positive boundary is asserted with inputs that REACH it', () => {
+  // The first version of this check used "10.2.3", "v5.4.24" and "a 10.1
+  // rating". All three have three numeric groups and are rejected on octet
+  // count before the anchoring logic is consulted -- so it passed for a reason
+  // unrelated to its name and would have survived deleting every anchor in the
+  // pattern. Third vacuous check in this change, and the most persuasive,
+  // because a green NEGATIVE assertion reads as reassurance in a way a green
+  // positive does not.
+  //
+  // These inputs all have four groups, so they exercise the real branch.
+  const out = guardPublicPayload({
+    publicQuad: '8.8.8.8',
+    justBelow: 'http://172.15.0.1:80',
+    justAbove: 'http://172.32.0.1:80',
+    build: 'build 200.100.50.25',
+  }, 't', quiet);
+  assert.strictEqual(out.publicQuad, '8.8.8.8', 'a public address was destroyed');
+  assert.strictEqual(out.justBelow, 'http://172.15.0.1:80', '172.15 is public');
+  assert.strictEqual(out.justAbove, 'http://172.32.0.1:80', '172.32 is public');
+  assert.strictEqual(out.build, 'build 200.100.50.25', 'a public quad was destroyed');
+});
+
+check('the 172.16-31 boundary is exact on both edges', () => {
+  // The range people get wrong. Asserted in both directions in one check so a
+  // pattern that matched all of 172.x would fail here rather than look correct.
+  const out = guardPublicPayload({
+    lo: 'http://172.16.0.1/', hi: 'http://172.31.255.1/',
+    under: 'http://172.15.255.1/', over: 'http://172.32.0.1/',
+  }, 't', quiet);
+  assert.strictEqual(out.lo, '', '172.16 is private and survived');
+  assert.strictEqual(out.hi, '', '172.31 is private and survived');
+  assert.strictEqual(out.under, 'http://172.15.255.1/', '172.15 is public');
+  assert.strictEqual(out.over, 'http://172.32.0.1/', '172.32 is public');
+});
+
+check('THE ACCEPTED FALSE POSITIVE is asserted, not left to be discovered', () => {
+  // A bare private-range quad IS blanked even when it is a version. That is a
+  // chosen trade -- dropping the ^ anchor would fix it but would also stop
+  // catching a bare "192.168.1.5" with no scheme, which is a real leak shape.
+  // Pinning it here means the next person meets the decision instead of the
+  // symptom, and a change in the behaviour has to be deliberate.
+  const out = guardPublicPayload({ ver: '10.0.1.2', bareHost: '192.168.1.5' }, 't', quiet);
+  assert.strictEqual(out.ver, '',
+    'the accepted false positive changed -- if that was intended, check that a ' +
+    'bare "192.168.1.5" with no scheme is still caught before accepting it');
+  assert.strictEqual(out.bareHost, '',
+    'a bare private host with no scheme is no longer caught, which is the ' +
+    'reason the false positive above is tolerated');
+});
+
+check('a private host in a KEY is removed, not just in a value', () => {
+  // A key is an arrival path the guard was not inspecting at all. The entry is
+  // dropped rather than the key blanked, because two blanked keys would collide
+  // and silently merge unrelated subtrees.
+  //
+  // A mutation survivor forced the second half: asserting only that no key
+  // matches /192\.168/ also passes when the key is blanked to "", which is the
+  // collision case the comment above says is being avoided. A rationale in a
+  // comment is not a tested property.
+  const out = guardPublicPayload({ 'http://192.168.1.5': { a: 1 }, keep: 2 }, 't', quiet);
+  assert.ok(!Object.keys(out).some(k => /192\.168/.test(k)), 'the key survived');
+  assert.ok(!('' in out),
+    'the offending key was blanked rather than dropped; two such keys would ' +
+    'collide and merge unrelated subtrees');
+  assert.deepStrictEqual(Object.keys(out), ['keep'], 'the entry was not dropped');
+  assert.strictEqual(out.keep, 2, 'a clean sibling was dropped with it');
+  // And the removal is reported, so a dropped subtree is never silent.
+  let msg = '';
+  guardPublicPayload({ 'http://192.168.1.5': 1 }, 'X', (m) => { msg = m; });
+  assert.ok(/\(key\)/.test(msg), 'a dropped key is not named in the log');
+});
+
+check('IPv6 ULA and .local hosts are covered as declared', () => {
+  const out = guardPublicPayload({
+    ula: 'http://[fd00::1]:8080', mdns: 'http://tower.local:10000',
+    file: 'config.local', pub: 'https://snfx.nl',
+  }, 't', quiet);
+  assert.strictEqual(out.ula, '', 'IPv6 ULA survived');
+  assert.strictEqual(out.mdns, '', 'a .local host survived');
+  // The asymmetry with the v4 rule, asserted so it stays deliberate.
+  assert.strictEqual(out.file, 'config.local',
+    'a bare .local string is a plausible filename and must not be blanked');
+  assert.strictEqual(out.pub, 'https://snfx.nl', 'a public host was destroyed');
+});
+
+check('the guard does not touch non-strings', () => {
+  const out = guardPublicPayload({ n: 5, b: true, z: null, arr: [1, 2] }, 't', quiet);
+  assert.strictEqual(out.n, 5);
+  assert.strictEqual(out.b, true);
+  assert.strictEqual(out.z, null);
+  assert.deepStrictEqual(out.arr, [1, 2]);
 });
 
 check('MUST-FAIL CONTROL: the detector is not inert', () => {
