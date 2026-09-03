@@ -1084,6 +1084,9 @@ sessions. Every instance produced the same thing: **a success-shaped null.**
 | 9 | `document.styleSheets[…].cssRules` filtered for a selector | `[]` | the browser **blocked the read**. An invalid measurement, not a negative result — indistinguishable from "the rule is absent" without a control |
 | 10 | `grep 'transform: none' file` | `True` | the only match was **inside a comment explaining why `transform: none` is not used**. The string was present; the defect was not |
 | 11 | line numbers quoted from a colleague's message | four cited defect sites | three of the four were wrong in this tree. Correct facts, stale coordinates |
+| 12 | `curl http://127.0.0.1:3000/api/version \|\| echo UNREACHABLE` | `UNREACHABLE` | the container was healthy and serving. The bind is `192.168.1.5:9900->3000/tcp`; 3000 is the *inside* port. The `\|\| echo` collapses "service down" and "wrong address" into one word |
+| 13 | `grep -c "…"` inside an SSH here-doc with escaped quotes | *blank* | the pattern was split into filenames, grep errored, and the count was never produced. Printed next to the words `<- MUST be 0`, an empty string is visually indistinguishable from a zero |
+| 14 | `getComputedStyle` read synchronously after setting `data-state` | every state's dot `rgb(102,102,102)` | a **transitioning** property returns its in-flight value. The recalculation had happened; `background-color` had not finished moving. Read as "the entire state colour system is dead in production" |
 
 The ninth was caught only by its author's control: alongside the empty array they
 printed `CONTROL_total_rules: 41` and `CONTROL_found_known_rule: false`, against a
@@ -1114,17 +1117,151 @@ tree before it was committed.
 
 ### The eight-and-nine pair, and what distinguishes them
 
-Entries 8-11 divide cleanly into two kinds, and the distinction is worth keeping:
+Entries 8-13 divide cleanly into two kinds, and the distinction is worth keeping:
 
-- **Broken instrument** (3, 5, 8, 9): the tool did not do what was asked, and
+- **Broken instrument** (3, 5, 8, 9, 13): the tool did not do what was asked, and
   reported success anyway.
-- **Working instrument, wrong question** (6, 7, 10, 11): the tool answered
+- **Working instrument, wrong question** (6, 7, 10, 11, 12): the tool answered
   exactly what it was asked; the question did not mean what its author thought.
 
 The first kind is defeated by a control that must fail. The second is not — a
 control passes happily while you measure the wrong thing. The second kind is
 only defeated by **reading the actual match**, which is slower and has no
 automation. That is the uncomfortable half of this table.
+
+Entries 12 and 13 were both produced by the 5.1.3 deployment's own verification
+script, and each deserves a sentence.
+
+**Twelve is the most dangerous single instrument of the release**, because of
+where it fired and what it invited. It ran during deploy preparation, on a
+container that was `Up (healthy)` and answering `{"version":"5.1.2"}` on the
+public endpoint, and it printed `current ver: UNREACHABLE`. The generalisable
+fault is not the port number. It is that **`|| echo X` collapses every possible
+cause into one word**: service down, wrong port, wrong host, DNS failure, curl
+missing, timeout. `UNREACHABLE` was not a measurement, it was a hypothesis
+wearing a measurement's clothes — and the hypothesis it suggested, *production
+is down*, is precisely the one that invites drastic mid-deploy action. What
+prevented that was a control (`curl` against an unrelated external URL returned
+200, so curl itself worked) and `docker ps`. **If an error branch can fire for
+more than one reason, its message is not evidence.**
+
+**Thirteen is a new shape** and does not fit either half comfortably, though it
+is a broken instrument at root. The script printed:
+
+```
+  raw r.title concat:         <- MUST be 0
+```
+
+There is nothing before the arrow. Not a zero — *nothing*. Escaped quotes
+reached bash as literal quote characters, the pattern was split into arguments,
+grep errored on them as filenames, and the count was never computed. The novel
+part is presentational: **an empty string sitting in the position where a `0` was
+expected, immediately followed by the words "MUST be 0", reads as a pass.** Every
+other entry in this table returned a *wrong value*; this one returned *no value*
+and was rescued only because two `grep: No such file or directory` lines happened
+to print above it. A verification line should assert its own output, not merely
+display it beside the expectation.
+
+There is a small coda. Re-running that check with working quoting returned `1`
+against a fix that had just been verified — and the single match was line 4961,
+`searchContext += … + r.title + …`, which builds a **plain-text prompt pushed to
+`chatHistory` as a system message** and never touches the DOM. String present,
+defect absent, for the third time in one evening, inside the very check written
+to prove the defect was gone. The habit that resolves it is not a better pattern.
+It is tracing where the matched value *goes*.
+
+### The honest-status feature had the same defect, with the sign reversed
+
+The most uncomfortable finding of the release is that **the fix for
+`Online — LocalAI` shipped with the identical fault inverted**, and it survived
+three deploys because nobody had an authenticated session to see it.
+
+The original defect was a hardcoded string asserting health that had never been
+measured. The replacement probed `/api/ai/models` and rendered the result — but
+its failure branch was `if (!res.ok) throw`, and the catch wrote one word:
+`unreachable`.
+
+A colleague's session expired while the panel was open. The rail then read:
+
+```
+SERVICE   Status ok   Uptime 8m   Build 5.1.2   LocalAI unreachable
+```
+
+while ollama was up on the NAS the whole time, answering 200 and serving three
+models. They isolated it by changing **only** the auth state and touching
+nothing on the NAS:
+
+```
+BEFORE   /api/ai/models 401  ->  rail: "LocalAI unreachable"
+AFTER    /api/ai/models 200  ->  rail: "LocalAI reachable, 3 models"
+CONTROL  /api/health    200  in both
+```
+
+**This is worse than the string it replaced, and it is worth being precise about
+why.** `Online` was vague — it asserted a good state without evidence, and a
+reader could reasonably discount it. `unreachable` is *specific*: it names a
+component, diagnoses its condition, and implies a remedy. It sends the owner to
+restart a healthy container while the actual fix — sign in again — is nowhere on
+screen. **A confident wrong instruction costs more than a vague empty one.**
+
+The same sentence existed in the chat surface: `Sorry, I couldn't reach LocalAI.
+Make sure it's running.` was emitted unconditionally from a `.catch`, and was
+shown to a user while LocalAI was running.
+
+Both are now classified. The rule generalises past this release:
+
+> **An error branch must not erase what happened.** 401 is "I was refused", 502
+> is "the upstream is down", and a rejected fetch is "no response arrived at
+> all". Collapsing them into one word is not simplification, it is fabrication —
+> the branch reports a cause it never established.
+
+`tests/frost-error-honesty.js` pins the property rather than the two call sites,
+having learned that lesson twice already in this release: the literal
+`unreachable` may be produced by the classifier and by nothing else, so a third
+probe added later cannot reintroduce the defect quietly. Mutation tested 8
+caught, 0 missed, including reinstating both original defects verbatim.
+
+### Fourteen: a partial recalculation wearing a complete one's clothes
+
+The last entry is the most interesting of the release, because **its control was
+real, passed honestly, and still licensed a false conclusion.**
+
+Auditing how many of the ten states are visually distinct, a colleague set each
+`data-state` value and read the computed style. Every state returned
+`rgb(102,102,102)` — identical grey. Three outcomes, not seven. With
+`--accent`, `--accent2`, `--accent3` and `--danger` all correctly defined in the
+served stylesheet, that reads as a cascade bug that has silently killed the
+entire state colour system in production, and it was one message away from being
+reported as one.
+
+The cause is that **`getComputedStyle` on a transitioning property returns the
+in-flight value.** The attribute was set and the style read synchronously, so
+every read returned the *pre-transition* colour. After 700 ms of settle time the
+real values appeared.
+
+The part worth recording is the control. Alongside the colour, they had checked
+`animationName`, and it *did* change — `none` → `frost-cc-pulse` — the instant
+the attribute was set. That is genuine evidence that the selector matched and
+that style had recalculated. **It was true, and it was irrelevant.**
+`animation-name` is not transitionable so it flips immediately; `background-color`
+is, so it lags. One property proved the recalculation had occurred while the
+property actually being reported had not yet settled.
+
+Every earlier entry in this table is defeated by *a control that must fail*.
+This one is not: the control could not fail, because the thing it asserted was
+true. It measured **the wrong half of the same operation**. The rule it yields is
+narrower than the others and worth stating exactly:
+
+> **When you measure a property that can animate, a control on a *different*
+> property proves nothing about yours.** The control must be on the property
+> being reported, or it is measuring a neighbour.
+
+This also splits the table's second kind in two. "Working instrument, wrong
+question" (6, 7, 10, 11, 12) is a question that never meant what its author
+thought. Fourteen is a question that meant exactly what its author thought,
+asked **too early** — the instrument was correct, the target was correct, and
+only the moment was wrong. Timing is a third axis, and nothing else in this
+release exercised it.
 
 ### Two true observations, one false conclusion
 

@@ -25,11 +25,39 @@ Measured:
 | states in `FrostState` | 10 |
 | states reaching the DOM via `data-state` | 10 |
 | states with any CSS treatment | 9 (`idle` is the unstyled default) |
-| **distinct visual outcomes** | **4** (`--accent2`, `--accent`, `--accent3`, `--danger`) |
-| properties varied per state | 1 (`background` of `.frost-cc-state::before`) |
+| **distinct visual outcomes** | **7** (measured at runtime, see below) |
+| properties varied per state | 3 (`::before` background, opacity, animation) |
 
-So `transcribing`, `thinking` and `executing` are visually identical to each
-other today, as are `listening` and `arming`, and as are `error` and `degraded`.
+Those last two rows were **wrong in the first version of this document, and
+wrong in the direction that flattered the argument.** I read them out of the
+stylesheet and counted colour declarations: four colours, one property. A
+colleague then set each of the eleven `data-state` values in a live browser and
+diffed the computed styles of the element *and* its `::before`, which is the
+only reading that counts:
+
+```
+idle = confirming                    #666     grey, static
+arming                               #00d4aa  static
+listening                            #00d4aa  + frost-cc-pulse
+transcribing = thinking = executing  #6c63ff  static
+speaking                             #ff6b9d  static
+interrupted                          #ff6b9d  @ opacity 0.45
+degraded = error                     #ff4757  static
+```
+
+A source read cannot see that `arming` and `listening` differ *only* by
+animation, or that `interrupted` differs *only* by opacity, because neither is a
+colour difference. **Counting declarations is not the same as counting
+outcomes**, and the corrected numbers are worse for this document's own case —
+which is the reason to prefer them.
+
+So `transcribing`, `thinking` and `executing` are byte-identical today; so are
+`error` and `degraded`; and so, most damagingly, are **`idle` and `confirming`**.
+That pair was in neither engineer's original list. A state whose entire purpose
+is *"I am waiting for you to approve something"* renders pixel-identically to
+*"nothing is happening"*. The triptych conflates three kinds of busy, which is
+untidy. This one conflates **a prompt with silence**, which loses information the
+user needs in order to act, and it should lead any summary of section 2.
 The addendum gives each of those a different behaviour.
 
 ---
@@ -257,6 +285,23 @@ rather than covered by a green tick.
   close**.
 - The emptiness is *correct* — an empty conversation is empty — but it is an
   **undesigned** empty state, which addendum 441 names directly.
+
+At 3840×2160 the same layout was measured again, and the result is stronger than
+"not met":
+
+```
+grid-template-columns   320px 3438px    rail fixed, centre absorbs ALL extra width
+messages box            672 x 1576
+centre_used_ratio       0.195           messages occupy 19.5% of the centre column
+messages_fill_ratio     0.027           content is 43px of a 1576px region
+widest_bubble           372px           9.7% of display width
+```
+
+Nothing reflows, nothing redistributes, no second column appears. **The greeting
+bubble is 372 px wide on a 3840 px screen.** So 442 does not fail by tuning, it
+fails **by construction**: the grid has one flexible track and gives it every
+additional pixel. That is a layout change, not a spacing change, and it is the
+reason section 3 of the addendum cannot be satisfied by adjusting max-widths.
 
 That is the gap this document exists to size, now with numbers instead of
 adjectives. It is not a defect in what shipped: 5.1.x deliberately built the

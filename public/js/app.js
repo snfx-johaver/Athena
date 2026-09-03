@@ -4915,6 +4915,34 @@
       }
 
 
+      // A failed chat request must not diagnose someone else's infrastructure.
+      //
+      // This used to be one unconditional sentence: "Sorry, I couldn't reach
+      // LocalAI. Make sure it's running." A colleague was shown it while ollama
+      // was up and serving three models -- their session had simply expired, so
+      // the proxy answered 401 and `!response.ok` turned that into a claim about
+      // a container. The instruction was not merely unhelpful, it was wrong: it
+      // sends the owner to restart a healthy service and leaves the actual fix
+      // (sign in again) undiscoverable.
+      //
+      // Same defect as the left rail's `unreachable`, same rule: an error
+      // branch must preserve what happened rather than substituting a guess.
+      function chatFailureMessage(status) {
+        if (status === 401 || status === 403) {
+          return 'Your session expired. Sign in again to keep chatting.';
+        }
+        if (status === 502 || status === 503 || status === 504) {
+          return 'Sorry, I couldn\'t reach LocalAI. Make sure it\'s running.';
+        }
+        if (status) {
+          return 'Sorry, the chat request failed (error ' + status + ').';
+        }
+        // No status at all means fetch itself rejected, so no response ever
+        // arrived. From here that is indistinguishable between a dead server
+        // and a dead network, and saying so is more honest than picking one.
+        return 'Sorry, I couldn\'t reach the server. Check your connection and try again.';
+      }
+
       function formatMarkdown(text) {
         // Basic markdown: bold, italic, code blocks, inline code, links
         return escapeChatHtml(text)
@@ -4991,7 +5019,12 @@
         .then(function(response) {
           hideTyping();
           if (!response.ok) {
-            throw new Error('AI error');
+            // Carry the status. Without it the catch below cannot tell an
+            // expired session from a dead backend, and it used to tell the
+            // owner to restart LocalAI in both cases.
+            var httpErr = new Error('AI error');
+            httpErr.status = response.status;
+            throw httpErr;
           }
           // Keep speaking state active during streaming (snowflake stays red)
           window._frostSetSpeaking(true);
@@ -5045,9 +5078,9 @@
           }
           read();
         })
-        .catch(function() {
+        .catch(function(err) {
           hideTyping();
-          appendMessage('assistant', 'Sorry, I couldn\'t reach LocalAI. Make sure it\'s running.');
+          appendMessage('assistant', chatFailureMessage(err && err.status));
           isStreaming = false;
           sendBtn.disabled = false;
         });

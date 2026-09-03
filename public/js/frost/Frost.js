@@ -475,6 +475,37 @@ async function setupVoice() {
     return `${s}s`;
   }
 
+  // A failed probe must say what failed.
+  //
+  // The first version of this rail did `if (!res.ok) throw` and rendered every
+  // non-2xx as "unreachable". A colleague then expired their session against a
+  // running backend and the rail reported `LocalAI unreachable` while ollama
+  // was up the whole time, serving three models. They proved it by changing
+  // only the auth state: 401 -> "unreachable", 200 -> "reachable, 3 models",
+  // with `/api/health` returning 200 throughout and nothing touched on the NAS.
+  //
+  // That is the `Online — LocalAI` bug with its sign reversed. The old string
+  // claimed health it had never measured; this one claimed a *specific
+  // infrastructure diagnosis* it had never made, which is worse, because
+  // "Online" is merely vague while "unreachable" sends the owner to restart a
+  // container that is healthy. A wrong instruction costs more than a vague one.
+  //
+  // So: an error branch must not erase what actually happened. 401 is "I was
+  // refused", 502 is "the upstream is down", and they are not the same fact.
+  //
+  // The name says `Failure` because this must never be called on a success
+  // path -- a function that cannot describe a healthy service cannot be
+  // misread as endorsing one. Reaching it with a 2xx means the response
+  // arrived and the body would not parse, which is its own distinct outcome
+  // and not reachability at all.
+  function describeProbeFailure(status) {
+    if (!status) return { text: 'unreachable', warn: true };
+    if (status === 401 || status === 403) return { text: 'sign in to check', warn: true };
+    if (status === 502 || status === 503 || status === 504) return { text: 'unreachable', warn: true };
+    if (status >= 200 && status < 300) return { text: 'bad response', warn: true };
+    return { text: 'error ' + status, warn: true };
+  }
+
   // Every network read in this rail goes through one deadline.
   //
   // `/api/ai/models` proxies LocalAI's own `/v1/models` and that server-side
@@ -511,17 +542,20 @@ async function setupVoice() {
     const modelSelect = document.querySelector('.frost-model-select');
     rows.model.set(modelSelect && modelSelect.value ? modelSelect.value : null);
 
+    let healthStatus = 0;
     try {
       const res = await fetchWithDeadline('/api/health', 5000);
+      healthStatus = res.status;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const health = await res.json();
       rows.status.set(health.status || 'unknown', health.status !== 'ok');
       rows.uptime.set(formatUptime(health.uptime));
     } catch (err) {
-      // "unreachable" is information about the service. It is the one string
-      // in this rail that is not read from a response, and it is reporting the
-      // absence of that response rather than standing in for it.
-      rows.status.set('unreachable', true);
+      // Reporting the absence of a response rather than standing in for one --
+      // and now reporting *which* absence, because "refused" and "down" are
+      // different facts and only one of them is about the service.
+      const d = describeProbeFailure(healthStatus);
+      rows.status.set(d.text, d.warn);
       rows.uptime.set(null);
     }
 
@@ -544,14 +578,17 @@ async function setupVoice() {
     //
     // The count is free and real: a 200 carries the actual list, so the number
     // is read rather than asserted.
+    let localaiStatus = 0;
     try {
       const res = await fetchWithDeadline('/api/ai/models', 4000);
+      localaiStatus = res.status;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       const list = payload && Array.isArray(payload.data) ? payload.data : null;
       rows.localai.set(list ? `reachable, ${list.length} models` : 'reachable');
     } catch (err) {
-      rows.localai.set('unreachable', true);
+      const d = describeProbeFailure(localaiStatus);
+      rows.localai.set(d.text, d.warn);
     }
   }
 

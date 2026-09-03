@@ -1,0 +1,246 @@
+'use strict';
+
+// An error branch must not erase what actually happened.
+//
+// This suite exists because of a measured defect, not a hypothetical one. A
+// colleague's session expired while the command centre was open. The left rail
+// then reported:
+//
+//     LocalAI unreachable
+//
+// while ollama was up on the NAS the entire time, answering 200 and serving
+// three models. They isolated it by changing only the auth state and touching
+// nothing on the NAS:
+//
+//     /api/ai/models 401  ->  rail: "LocalAI unreachable"
+//     /api/ai/models 200  ->  rail: "LocalAI reachable, 3 models"
+//     /api/health    200  ->  in both cases   (the control)
+//
+// The cause was `if (!res.ok) throw`, which collapses 401, 403, 500, 502 and a
+// dead socket into a single word -- and the word chosen was a claim about
+// someone else's infrastructure. It is the `Online — LocalAI` defect with its
+// sign reversed: that string asserted health it had never measured, this one
+// asserted a specific failure diagnosis it had never made. The second is worse.
+// "Online" is merely vague; "unreachable" sends the owner to restart a healthy
+// container while the actual fix -- sign in again -- stays invisible.
+//
+// So these tests do not check the wording. They check the property: a refusal
+// must never be reported as an outage, in either surface.
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
+
+let failures = 0;
+function check(name, ok, detail) {
+  if (ok) {
+    console.log(`  \u2713 ${name}`);
+  } else {
+    failures++;
+    console.log(`  \u2717 ${name}${detail ? ` -- ${detail}` : ''}`);
+  }
+}
+
+// Slice a named function out of a source file by brace matching. If a function
+// is renamed or deleted the slice returns null and the suite fails loudly,
+// rather than quietly testing nothing -- which is the failure mode this whole
+// release has been cataloguing.
+function extract(src, fnName) {
+  const start = src.indexOf(`function ${fnName}(`);
+  if (start === -1) return null;
+  let depth = 0;
+  let seenBrace = false;
+  for (let i = start; i < src.length; i++) {
+    if (src[i] === '{') { depth++; seenBrace = true; }
+    else if (src[i] === '}') {
+      depth--;
+      if (seenBrace && depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+console.log('\nFrost error honesty (refusal is not an outage)\n');
+
+// --- the control, before anything is measured -------------------------------
+
+const probeSrc = extract(frostSrc, 'describeProbeFailure');
+const chatMsgSrc = extract(appSrc, 'chatFailureMessage');
+
+check(
+  'both failure classifiers were found in the shipped sources',
+  Boolean(probeSrc) && Boolean(chatMsgSrc),
+  'the slice failed, so every assertion below would pass against nothing'
+);
+if (!probeSrc || !chatMsgSrc) { process.exit(1); }
+
+let describeProbeFailure;
+let chatFailureMessage;
+try {
+  // eslint-disable-next-line no-new-func
+  const api = new Function(
+    `${probeSrc}\n${chatMsgSrc}\nreturn { describeProbeFailure, chatFailureMessage };`
+  )();
+  describeProbeFailure = api.describeProbeFailure;
+  chatFailureMessage = api.chatFailureMessage;
+} catch (err) {
+  check('the extracted classifiers evaluate', false, String(err));
+  process.exit(1);
+}
+
+check(
+  'the extracted classifiers evaluate',
+  typeof describeProbeFailure === 'function' && typeof chatFailureMessage === 'function'
+);
+if (typeof describeProbeFailure !== 'function') { process.exit(1); }
+
+// --- the rail: the defect that was actually observed ------------------------
+
+const auth401 = describeProbeFailure(401);
+const auth403 = describeProbeFailure(403);
+
+check(
+  'a 401 is not reported as unreachable',
+  !/unreachable/i.test(auth401.text),
+  `401 produced "${auth401.text}" -- this is the exact string a colleague saw against a live backend`
+);
+check(
+  'a 403 is not reported as unreachable',
+  !/unreachable/i.test(auth403.text),
+  `403 produced "${auth403.text}"`
+);
+check(
+  'a 401 says what actually happened',
+  /sign in/i.test(auth401.text),
+  `401 produced "${auth401.text}" -- the owner needs the real remedy, not a guess`
+);
+
+// The other half of the property. A classifier that answered "sign in" to
+// everything would pass every assertion above, so the genuine outage cases
+// must still be named as outages.
+for (const status of [502, 503, 504]) {
+  const d = describeProbeFailure(status);
+  check(
+    `a ${status} is still reported as unreachable`,
+    /unreachable/i.test(d.text),
+    `${status} produced "${d.text}" -- a real outage must not be softened into an auth hint`
+  );
+}
+
+const noResponse = describeProbeFailure(0);
+check(
+  'no response at all is reported as unreachable',
+  /unreachable/i.test(noResponse.text),
+  `produced "${noResponse.text}"`
+);
+
+const err500 = describeProbeFailure(500);
+check(
+  'an unclassified status carries its own number rather than a guess',
+  err500.text.includes('500'),
+  `500 produced "${err500.text}"`
+);
+
+// Reaching a *failure* classifier with a 2xx means the response arrived and the
+// body would not parse. That is neither reachability nor an outage, and the
+// function must not endorse the service on the strength of a broken payload.
+const bad200 = describeProbeFailure(200);
+check(
+  'a 2xx in the failure path does not report the service as reachable',
+  !/^reachable/i.test(bad200.text),
+  `200 produced "${bad200.text}" -- a failure classifier must never endorse health`
+);
+
+// Every outcome is a warning. None of these are healthy states, and a row that
+// rendered an auth problem in the neutral colour would imply a reading it does
+// not have.
+check(
+  'every failure outcome is flagged as not-healthy',
+  [0, 200, 401, 403, 500, 502, 504].every((s) => describeProbeFailure(s).warn === true),
+  'a failure outcome rendered as neutral would read as a confirmed-good row'
+);
+
+// --- the chat surface: the same defect, same rule ---------------------------
+
+const chat401 = chatFailureMessage(401);
+check(
+  'an expired session does not tell the owner to restart LocalAI',
+  !/LocalAI/i.test(chat401) && !/running/i.test(chat401),
+  `401 produced "${chat401}"`
+);
+check(
+  'an expired session names the real remedy',
+  /sign in/i.test(chat401),
+  `401 produced "${chat401}"`
+);
+check(
+  'a genuine gateway failure still names LocalAI',
+  /LocalAI/i.test(chatFailureMessage(502)),
+  `502 produced "${chatFailureMessage(502)}"`
+);
+check(
+  'an unclassified status carries its number',
+  chatFailureMessage(418).includes('418'),
+  `418 produced "${chatFailureMessage(418)}"`
+);
+check(
+  'a rejected fetch does not blame a service it never contacted',
+  !/LocalAI/i.test(chatFailureMessage(undefined)),
+  `no-status produced "${chatFailureMessage(undefined)}" -- with no response there is no evidence about which component failed`
+);
+
+// --- the property, not the sites --------------------------------------------
+//
+// The two fixes above close the two call sites that were found. The lesson of
+// this release is that a vulnerability -- or a lie -- is defined by its
+// property, not by the list of places someone happened to look. So: the word
+// "unreachable" may be produced by the classifier and nowhere else. A third
+// probe added later cannot reintroduce the defect without failing here.
+
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
+
+const frostCode = stripComments(frostSrc);
+check(
+  'CONTROL: stripping comments left the Frost.js code intact',
+  frostCode.includes('refreshServiceStatus') && frostCode.length > 5000,
+  `stripped source is ${frostCode.length} bytes -- an over-eager strip would make the scan below vacuous`
+);
+
+const outsideClassifier = frostCode.split(extract(frostCode, 'describeProbeFailure') || '\u0000');
+const strayUnreachable = outsideClassifier.join('\n').match(/['"`]unreachable['"`]/g) || [];
+check(
+  'the word "unreachable" is produced only by the failure classifier',
+  strayUnreachable.length === 0,
+  `${strayUnreachable.length} literal(s) outside describeProbeFailure -- a probe reporting an outage it did not measure`
+);
+
+// And the mirror of it for the chat surface: no bare "Make sure it's running"
+// may be handed to the user from anywhere but the classified 502 branch.
+const appCode = stripComments(appSrc);
+check(
+  'CONTROL: stripping comments left the app.js code intact',
+  appCode.includes('function chatFailureMessage') && appCode.length > 100000,
+  `stripped source is ${appCode.length} bytes`
+);
+
+const outsideChatMsg = appCode.split(extract(appCode, 'chatFailureMessage') || '\u0000');
+const strayRestartAdvice = outsideChatMsg.join('\n').match(/Make sure it/g) || [];
+check(
+  'restart-the-service advice is produced only by the failure classifier',
+  strayRestartAdvice.length === 0,
+  `${strayRestartAdvice.length} occurrence(s) outside chatFailureMessage`
+);
+
+console.log('');
+if (failures > 0) {
+  console.log(`${failures} check(s) failed\n`);
+  process.exit(1);
+}
+console.log('all checks passed\n');
