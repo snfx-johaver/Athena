@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.0.4](https://github.com/snfx-johaver/snfx-online/compare/v5.0.3...v5.0.4) (2026-09-03)
+
+
+### Fixed
+
+* **frost:** three classic scripts never ran in the browser ([283585d](https://github.com/snfx-johaver/snfx-online/commit/283585dd3499dcba12efd3d7416c5908a4ada57b))
+
 ## [5.0.3](https://github.com/snfx-johaver/snfx-online/compare/v5.0.2...v5.0.3) (2026-09-03)
 
 
