@@ -586,7 +586,29 @@ invalid because the evaluation was leaking training data. A real number needs a
 retraining run this environment cannot perform. **So none is given.** The
 pipeline can now produce an honest one; it has not yet been asked to.
 
-### The non-secure-context branch is now executed, but still not in a browser
+### The non-secure-context branch — measured in a browser, and it does not execute
+
+**Superseded by a peer measurement. See §14 lesson 67.** The text below described
+the stub, and the stub verifies the behaviour of a branch Chrome never takes.
+
+A peer served the live site over plain HTTP on a **LAN IP** — `127.0.0.1` is a
+secure context in Chrome, so localhost cannot reproduce this — and found that in
+an insecure context `navigator.mediaDevices` is `undefined`, so `hub.acquire()`
+throws before `_attachWorklet()`'s guard is ever reached. Their control: the
+HTTPS warning printed **0** times while `modelsLoaded` read **1**.
+
+Two consequences, both now fixed in 5.4.14:
+
+- My claim that this path made a *positive false claim* was **wrong** — the
+  panel already said `unavailable`.
+- `unsupported` had one writer and it was unreachable, so `needs https` could
+  never render. `initialize()` now records it **before** the device is touched,
+  and `_wakeWordStatus()` ranks it above the setup failure it causes.
+
+The stub is kept, with what it proves relabelled: it verifies the fallback on
+engines that expose `mediaDevices` insecurely, which is why the recording site
+deliberately does not `return`. On Chromium that branch is unreachable; on other
+engines it is live. The original description follows.
 
 `_attachWorklet()` has a branch that fires when `window.isSecureContext` is
 false: it warns, falls back to a bare analyser so the mic meter still moves, and
@@ -3742,3 +3764,118 @@ diagnostic output, and did not recur in the full run that gated this commit
 (exit 0 end-to-end). CI is the authoritative gate and runs on Linux. It is
 listed in section 11 rather than claimed as understood --- **an intermittent
 fault I cannot reproduce is not a fault I have diagnosed.**
+#### 67. My diagnostic state was unreachable, because its only writer sat downstream of the thing the diagnosis breaks
+
+I wrote in section 11 that the insecure-context branch was stubbed and not
+measured in a browser. A peer measured it. Getting there is itself the trap:
+`127.0.0.1` is a **secure context** in Chrome, so a local HTTP server cannot
+reproduce it. They served the live site through a plain-HTTP reverse proxy on a
+**LAN IP**, with the localhost origin as a control --- identical protocol,
+byte-identical script, and it reads `secure=true`. The difference is genuinely
+the context and not their server.
+
+```
+https://www.snfx.nl      secure=true   mediaDevices=object      AudioWorklet=function
+http://127.0.0.1:55701   secure=true   mediaDevices=object      AudioWorklet=function   <- the trap
+http://192.168.1.39      secure=false  mediaDevices=undefined   AudioWorklet=undefined
+```
+
+My claim was that over plain HTTP the early return means nothing throws,
+`initialize()` resolves, and the panel makes a positive false claim. **Refuted.**
+That requires the secure-context check to execute, and it never does:
+
+```
+WWD  hub.acquire(AUDIO_CONSUMER_ID)    <- runs FIRST; getUserMedia on undefined
+WWD  await this._attachWorklet(claim)
+WWD    if (!window.isSecureContext)    <- inside the thing that runs SECOND
+WWD      this.unsupported = 'insecure-context'   <- the ONLY writer
+```
+
+In an insecure context `navigator.mediaDevices` is `undefined`, so `hub.acquire`
+throws `Cannot read properties of undefined (reading 'getUserMedia')` before the
+guard is reached. Their control settles it: the HTTPS warning printed **0**
+times while `modelsLoaded` read **1** --- the path ran in full and never got
+there.
+
+So the panel was already honest; it said `unavailable`. But the consequence is
+sharper than the correction. **`unsupported` had exactly one writer, and that
+writer sat downstream of a call the diagnosed condition also breaks.** The state
+was unreachable, which means `needs https` --- the one message in this meter
+that names something the user can actually fix --- could never render. They got
+`unavailable` and no hint about the scheme.
+
+**Generalised: a diagnostic state is unreachable if its only writer is
+downstream of something the condition it diagnoses also breaks.** Detect a
+precondition *before* consuming the thing it is a precondition for.
+
+Why my suite passed: the stub sets `isSecureContext = false` while leaving
+`navigator.mediaDevices` present. Chrome does not do that. **A model wrong in
+the same direction as the code agrees with it** --- the exact caveat section 11
+had recorded as a possibility, now concrete.
+
+The fix has two halves, and the second only exists because of their caveat that
+other engines *have* historically exposed `mediaDevices` insecurely:
+
+- `initialize()` records `unsupported` **before** `hub.acquire`, so the state is
+  reachable on the engine we serve.
+- It deliberately does **not** return. An early return would buy reachability on
+  Chromium at the cost of the analyser-only fallback on engines where the
+  acquire genuinely succeeds. **Recording a fact and acting on it are separate
+  concerns**, and collapsing them trades a bug on one engine for a bug on
+  another.
+- `_wakeWordStatus()` now checks `unsupported` **before** `wakeWordSetupFailed`,
+  because on Chromium the insecure context *causes* that failure. Ordered the
+  old way, the actionable answer was masked by its own effect. **Order these by
+  which answer helps, not by which flag was written last.**
+
+The gate that caught the regression is worth its own note. The check anchored on
+the string `if (!window.isSecureContext)` and took the first match; adding a
+second site silently redirected it to a different block. It did not fail loudly,
+it changed subject. **An anchor that matches more than one site is not an
+anchor** --- the same ambiguous-anchor defect that produced a NO-OP survivor in
+this suite's sibling. Both sites are now located explicitly and their
+distinctness is asserted before anything is claimed about either.
+
+#### 68. I told them a blank row would prove the ordering wrong. It was blank, and the ordering was irrelevant
+
+I asked the peer to check that a default first visit renders `muted`, and said
+that an empty string would mean my ordering was wrong --- specifically that
+hoisting `muted` above the null-detector guard was what made it reachable.
+
+It rendered empty. **The ordering had nothing to do with it.**
+
+```
+MUTED default   mic=""     wake=""           link=""     panelSurface=true  voiceReady=1
+HEALTHY         mic="idle" wake="listening"  link="off"  panelSurface=true  voiceReady=1
+```
+
+Every meter is blank, and they proved it structurally using my own code as the
+control: `realtimeLinkState()` has no path returning `''`, and `micMeterValue()`
+ends in a total `return s.isRecording ? 'capturing' : 'idle'`. Neither can
+produce empty. All three are written together inside `if (surfaceEls)`, and
+`surfaceEls` was truthy. **Therefore the callback never ran.** The meters are
+painted only from `onStateChange`; a muted Frost never initialises the
+controller, never emits, and the header is never painted at all.
+
+`_wakeWordStatus()` was never *called* on that page. My hoisting is correct and
+was **inert** --- reorder it any way you like and the row stays blank.
+
+**A derivation test cannot catch this class of bug.** The function under test
+returns `'muted'` perfectly, every scenario passes, and the row is still empty,
+because the guarantee is about the *paint* and my whole suite was about the
+*value*. I had tested that the right answer exists, not that anyone asks the
+question.
+
+The fix paints the wake meter directly on the muted path. Only that one row, and
+the restraint is the interesting part: **blank means NOT MEASURED**, and on a
+muted page the microphone and the socket genuinely have not been measured.
+Painting them `idle` and `off` would manufacture a healthy-looking reading out
+of an absence --- precisely the defect `micMeterValue` was rewritten to stop.
+`muted` is different in kind: a fact we know, chose, and the user can undo with
+one click. Two tests assert the other two rows stay empty, so a later "make the
+header look complete" instinct has to argue with a gate.
+
+Their wider point stands and is now the rule I would apply next time: **any
+default-quiet state is invisible for the same reason**, and "absent means not
+measured" quietly also meant "absent when we chose not to measure and could have
+said so".

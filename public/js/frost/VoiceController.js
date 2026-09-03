@@ -1,5 +1,5 @@
 import { VOICE_CONFIG } from './config.js?v=3';
-import { WakeWordDetector } from './WakeWordDetector.js?v=9';
+import { WakeWordDetector } from './WakeWordDetector.js?v=10';
 import { fetchWithDeadline } from './errors.js?v=1';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -273,6 +273,21 @@ export class VoiceController {
    * missing capability, which outranks a state we can only infer.
    */
   _wakeWordStatus() {
+    // A ROOT CAUSE OUTRANKS ITS OWN SYMPTOM.
+    //
+    // `unsupported` is checked before `wakeWordSetupFailed`, and before the
+    // null-detector guard, because an insecure context CAUSES the setup failure
+    // that follows it. A peer measured the sequence on a plain-HTTP LAN origin:
+    // `navigator.mediaDevices` is undefined, so `hub.acquire()` throws
+    // `Cannot read properties of undefined (reading 'getUserMedia')`, the catch
+    // sets `wakeWordSetupFailed`, and this method returned 'unavailable'.
+    //
+    // 'unavailable' was true and useless. 'needs https' names the one part of
+    // this the user can actually do something about, and it was being masked by
+    // the failure it had itself produced. Order these by which answer helps,
+    // not by which flag was written last.
+    const det = this.wakeWordDetector;
+    if (det && det.unsupported) return 'unsupported';
     // Setup threw. Recorded here because the detector is torn down on failure
     // and cannot be asked afterwards.
     if (this.wakeWordSetupFailed) return 'unavailable';
@@ -285,7 +300,6 @@ export class VoiceController {
     // Never attempted, and not muted. Say nothing rather than guess -- an empty
     // meter is honest about a measurement that was not taken.
     if (!d) return null;
-    if (d.unsupported) return 'unsupported';
     // Distinct from 'loading' on purpose. 2.9 MB of ONNX takes ~32s cold, and a
     // progress report that never completes is a worse lie than an error.
     if (d.modelsFailed) return 'no model';

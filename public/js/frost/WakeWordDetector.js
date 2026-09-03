@@ -136,6 +136,40 @@ export class WakeWordDetector {
    * Throws if models are missing or mic access is denied.
    */
   async initialize() {
+    // An insecure context must be detected HERE, before the device is touched.
+    //
+    // This check used to live only in `_attachWorklet`, which runs after
+    // `hub.acquire()`. A peer measured what that actually does in Chrome on a
+    // plain-HTTP LAN origin: `navigator.mediaDevices` is `undefined` in an
+    // insecure context, so `hub.acquire()` throws
+    // `Cannot read properties of undefined (reading 'getUserMedia')` and the
+    // secure-context branch is never reached. Their control proves it -- the
+    // warning below printed 0 times while `modelsLoaded` read 1, so the path
+    // ran in full and simply never got there.
+    //
+    // The result was that `unsupported` had exactly one writer and that writer
+    // sat DOWNSTREAM OF A CALL THE DIAGNOSED CONDITION ALSO BREAKS. The state
+    // was unreachable, so `needs https` -- the one message here that names
+    // something the user can actually fix -- could never appear. They got
+    // `unavailable` and no hint about the scheme.
+    //
+    // Generalised: a diagnostic state is unreachable if its only writer is
+    // downstream of something the condition it diagnoses also breaks. Detect a
+    // precondition before consuming the thing it is a precondition for.
+    if (!window.isSecureContext) {
+      console.warn('[WakeWord] HTTPS required for AudioWorklet — wake word detection unavailable');
+      this.unsupported = 'insecure-context';
+      // Deliberately NOT a `return`. Recording the fact and acting on it are
+      // separate concerns, and returning here would conflate them.
+      //
+      // On Chromium `hub.acquire()` below throws immediately, so nothing
+      // survives anyway -- but on engines that DO expose `mediaDevices`
+      // insecurely the acquire succeeds and `_attachWorklet`'s secondary guard
+      // still gives the user an analyser-only mic level. An early return would
+      // have bought reachability on the engine I can measure at the cost of a
+      // working fallback on the ones I cannot.
+    }
+
     // Get onnxruntime-web — loaded via CDN script tag
     const ort = globalThis.ort;
     if (!ort) {
@@ -230,6 +264,15 @@ export class WakeWordDetector {
     const source = claim.source;
 
     // Register the AudioWorklet processor (requires HTTPS)
+    //
+    // SECONDARY guard. `initialize()` now checks `isSecureContext` before it
+    // touches the device, so on Chromium this branch is unreachable via that
+    // path. It stays for the engine difference a peer flagged: other engines
+    // have historically exposed `navigator.mediaDevices` in insecure contexts,
+    // and there `hub.acquire()` succeeds, we hold a real `claim`, and the
+    // analyser fallback below is genuinely useful rather than dead. Deleting it
+    // would trade an unreachable branch on one engine for a broken one on
+    // another.
     if (!window.isSecureContext) {
       console.warn('[WakeWord] HTTPS required for AudioWorklet — wake word detection unavailable');
       // Recorded so a surface can say so. This branch returns normally, so

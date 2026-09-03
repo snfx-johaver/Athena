@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=19';
+import { VoiceController } from './VoiceController.js?v=20';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 
@@ -1296,6 +1296,27 @@ async function setupVoice() {
   // usability one, and the owner said so explicitly.
   if (startMuted) {
     console.log('[Frost] Muted by default — microphone idle until enabled');
+    // Say so on the surface, not just in the console.
+    //
+    // A peer measured a default first visit and found EVERY meter blank --
+    // mic, wake and link all `''`. The cause was not the ordering inside
+    // `_wakeWordStatus()`: it was that the meters are painted only from
+    // `onStateChange`, and when Frost is muted the controller never
+    // initialises, never emits, and the surface is never painted at all. So
+    // reordering that function would have changed nothing, which is exactly
+    // what they predicted and I had assumed otherwise.
+    //
+    // Only the wake row is written here, and that is deliberate. Blank means
+    // NOT MEASURED, and mic and link genuinely are not measured on this path --
+    // nothing has touched the device or opened a socket. Painting them `idle`
+    // and `off` would manufacture a healthy-looking reading out of an absence,
+    // which is the precise defect `micMeterValue` was rewritten to stop.
+    //
+    // `muted` is different in kind: it is a fact we KNOW, chose, and can act
+    // on. A default-quiet state that renders identically to a broken one is the
+    // whole problem this meter exists to solve, so the one state the user can
+    // fix by clicking the button says so.
+    if (surfaceEls) surfaceEls.wakeMeter.set('muted');
   }
 
   let voiceArmed = false;

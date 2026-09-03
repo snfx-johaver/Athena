@@ -63,8 +63,8 @@ const MUTANTS = [
   {
     name: 'an insecure context is reported as merely paused',
     file: VC,
-    from: "    if (d.unsupported) return 'unsupported';",
-    to: "    if (d.unsupported) return 'paused';",
+    from: "    if (det && det.unsupported) return 'unsupported';",
+    to: "    if (det && det.unsupported) return 'paused';",
   },
   {
     name: 'a permanently failed download is reported as still loading',
@@ -90,9 +90,38 @@ const MUTANTS = [
     name: 'ORDERING: check running before unsupported, so HTTP claims to listen',
     file: VC,
     edits: [
-      { from: "    if (d.unsupported) return 'unsupported';\n", to: '' },
+      { from: "    if (det && det.unsupported) return 'unsupported';\n", to: '' },
       { from: "    if (d.running === true) return 'listening';", to: "    if (d.running === true) return 'listening';\n    if (d.unsupported) return 'unsupported';" },
     ],
+  },
+  // The root cause must outrank the symptom it produces. On Chromium an
+  // insecure context makes hub.acquire throw, which sets wakeWordSetupFailed --
+  // so demoting `unsupported` below it masks the only actionable answer behind
+  // its own effect. This is the shipped 5.4.13 behaviour, restored as a mutant.
+  {
+    name: 'ORDERING: let the setup failure mask the insecure context that caused it',
+    file: VC,
+    edits: [
+      { from: "    if (det && det.unsupported) return 'unsupported';\n", to: '' },
+      { from: "    if (!d) return null;\n", to: "    if (!d) return null;\n    if (d.unsupported) return 'unsupported';\n" },
+    ],
+  },
+  // The recording site in initialize() must not return: an early return buys
+  // reachability on Chromium at the cost of the analyser fallback on engines
+  // that expose mediaDevices insecurely.
+  {
+    name: 'return early from the insecure recorder, killing the fallback elsewhere',
+    file: WWD,
+    from: "      this.unsupported = 'insecure-context';\n",
+    to: "      this.unsupported = 'insecure-context';\n      return;\n",
+  },
+  // The muted default must PAINT. Deriving 'muted' correctly is not enough --
+  // on a muted page the callback that paints never runs at all.
+  {
+    name: 'stop painting the muted default, so a quiet Frost looks like a broken one',
+    file: F,
+    from: "    if (surfaceEls) surfaceEls.wakeMeter.set('muted');",
+    to: '',
   },
   // --- the absence-is-not-a-value rule --------------------------------------
   {
