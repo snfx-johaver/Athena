@@ -26,7 +26,7 @@ const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const contentSections = require('./lib/contentSections');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
-const { guardPublicPayload } = require('./lib/publicPayloadGuard');
+const { publicPayloadMiddleware } = require('./lib/publicPayloadGuard');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
@@ -707,6 +707,14 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// --- SECURITY: Scrub private-network addresses from every unauthenticated API
+// response. Keyed on req.session.authenticated, so authenticated surfaces --
+// /api/infra above all -- are excluded by construction rather than by a list of
+// route names that has to be kept in step. Registered here because all 56 /api
+// routes are declared below this line; a route registered above it would be
+// silently unguarded. ---
+app.use('/api', publicPayloadMiddleware());
+
 // Static files
 const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1321,12 +1329,18 @@ app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
   const defaults = resolveDefaults(settings.defaults);
-  // guardPublicPayload is a boundary scrub, not a substitute for the allowlist
-  // below. The allowlist constrains which KEYS go out; it cannot constrain what
-  // the four helpers choose to RETURN, and one of them (publicGaId) already
-  // reads settings.integrations -- the object that holds the LAN URLs. See
-  // lib/publicPayloadGuard.js for why this is enforcement rather than a test.
-  res.json(guardPublicPayload({
+  // The private-address scrub is NOT applied here. It runs as middleware over
+  // every unauthenticated /api response (see the app.use('/api', ...) mount), so
+  // wrapping this payload again would be a second mechanism guarding the same
+  // bytes. That costs something real: if a leak ever fires, two log lines from
+  // two mechanisms make the origin ambiguous at the one moment it must not be.
+  //
+  // The allowlist below is still the primary control and is still the right
+  // shape. It constrains which KEYS go out; it cannot constrain what the four
+  // helpers RETURN, and one of them (publicGaId) already reads
+  // settings.integrations -- the object holding the LAN URLs. That is the gap
+  // the middleware covers. See lib/publicPayloadGuard.js.
+  res.json({
     gaId: publicGaId(settings),
     ...getPublicMicrosoftAuthSettings(settings),
     siteName: settings.siteName,
@@ -1342,7 +1356,7 @@ app.get('/api/settings/public', (req, res) => {
     // single answer to "what is this visitor seeing?".
     frostCommandCenter: publicFlagPayload(settings),
     defaults: defaults,
-  }, 'GET /api/settings/public'));
+  });
 });
 
 // SEO: Sitemap

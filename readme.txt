@@ -1000,6 +1000,9 @@ snfx-online/
     frost-staleness-and-boundaries.js  A board whose producer died must not look
                              identical to one with nothing to report; plus the
                              two boundaries the site owns, with must-fail controls
+    public-surface-guard.js   Every anonymous /api response is scrubbed of private
+                             addresses, over real HTTP; asserts no unauthenticated
+                             route exits by a path the guard cannot see
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
