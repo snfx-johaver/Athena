@@ -371,8 +371,32 @@ else
   die "data/content.json does not parse. Restore it, then investigate."
 fi
 
-FLAG="$(docker exec "$CONTAINER" sh -c 'echo "$FROST_COMMAND_CENTER_ENABLED"' 2>/dev/null || echo '')"
-ok "FROST_COMMAND_CENTER_ENABLED=${FLAG:-<unset, defaults to false>}"
+# REPORT THE EFFECTIVE STATE, NOT ONE OF ITS THREE INPUTS.
+#
+# This used to print the container's env var alone, labelled
+# "<unset, defaults to false>". That sentence is true about the ENV VAR and
+# false about the FEATURE: isCommandCenterEnabled() resolves settings.json's
+# key, then its integrations sub-object, and only then the environment. On
+# this host the env var is unset and settings say true, so the gate reported
+# "defaults to false" about a command centre that was serving enabled=true.
+#
+# A deploy gate that reports an input as though it were the decision is worse
+# than no gate, because it is read as confirmation. Ask the app what it
+# actually decided -- /api/version is the same answer it hands every browser,
+# so there is no second source of truth to drift.
+FLAG_ENV_RAW="$(docker exec "$CONTAINER" sh -c 'echo "$FROST_COMMAND_CENTER_ENABLED"' 2>/dev/null || echo '')"
+VERSION_JSON="$(docker exec "$CONTAINER" wget -q -O - http://localhost:3000/api/version 2>/dev/null || echo '')"
+FLAG_EFFECTIVE="$(printf '%s' "$VERSION_JSON" \
+  | sed -n 's/.*"frostCommandCenterEnabled":[[:space:]]*\(true\|false\).*/\1/p')"
+
+if [ -z "$FLAG_EFFECTIVE" ]; then
+  warn "could not read the command centre's effective state from /api/version.
+    Env var reads '${FLAG_ENV_RAW:-<unset>}', but that is only one of three
+    inputs -- do NOT read it as the feature being off."
+else
+  ok "command centre is ${FLAG_EFFECTIVE} (as the app itself reports it)"
+  ok "  from env FROST_COMMAND_CENTER_ENABLED=${FLAG_ENV_RAW:-<unset>}, plus data/settings.json"
+fi
 
 say "Deployed ${VERSION}"
 cat <<EOF

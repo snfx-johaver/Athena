@@ -66,3 +66,9 @@ wakeword/models/
 # Temp / uploads managed at runtime
 public/uploads/*
 !public/uploads/.gitkeep
+
+# The deploy payload is built into the repo root by hand and is ~27 MB. It got
+# committed once by a `git add -A`, which is exactly the failure mode an ignore
+# rule exists for -- the build step is deliberate, so the file being untracked
+# must not depend on remembering to delete it.
+snfx-payload.tar
