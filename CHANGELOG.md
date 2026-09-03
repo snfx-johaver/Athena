@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.1](https://github.com/snfx-johaver/snfx-online/compare/v5.4.0...v5.4.1) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** release the microphone when the command centre closes ([#75](https://github.com/snfx-johaver/snfx-online/issues/75)) ([165efca](https://github.com/snfx-johaver/snfx-online/commit/165efca1ac34383920d53231733f0c039a1f88f7))
+
 ## [5.4.0](https://github.com/snfx-johaver/snfx-online/compare/v5.3.1...v5.4.0) (2026-09-03)
 
 
