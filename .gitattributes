@@ -1,0 +1,42 @@
+# Line endings are decided here, once, for everyone.
+#
+# Without this file, every export depends on whatever `core.autocrlf` happens
+# to be on the machine doing the exporting. On the Windows checkout it is
+# `true`, and `git archive` honours it -- so a deployment archive built there
+# lands on the Linux host with CRLF endings on every text file. Nothing warns
+# you. The site looks fine. Then a shell script fails with an error that reads
+# like file corruption, because `#!/usr/bin/env bash\r` is not an interpreter
+# anybody has.
+#
+# `eol=lf` makes the answer a property of the repository instead of a property
+# of the developer, so the archive is correct whether or not the person running
+# it remembered `-c core.autocrlf=false`. Remembering is not a control.
+* text=auto eol=lf
+
+# Never normalise binaries. Git guesses well, but a wrong guess here is not a
+# cosmetic problem: a byte-for-byte comparison against the NAS is how the wake
+# word models were verified, and a single injected CR would silently break both
+# the hash check and the model itself.
+*.onnx      binary
+*.bin       binary
+*.data      binary
+*.wav       binary
+*.mp3       binary
+*.ogg       binary
+*.webm      binary
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.webp      binary
+*.ico       binary
+*.woff      binary
+*.woff2     binary
+*.ttf       binary
+*.otf       binary
+*.glb       binary
+*.gltf      binary
+*.pdf       binary
+*.zip       binary
+*.gz        binary
+*.tar       binary

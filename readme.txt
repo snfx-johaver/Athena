@@ -808,6 +808,8 @@ snfx-online/
   scripts/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
+    deploy-snfx-5.0.sh        Deploys to the NAS, refusing payloads that would eat live data
+    rollback-snfx-5.0.sh      Restores the preserved 4.24.0 image
 
   social/
     index.js                  Social module init
@@ -871,6 +873,7 @@ snfx-online/
     frost-command-center-modes-wiring.js  The 5.0 surface stays wired and stays off
     release-as-hook.js        Release-As footers reach the version bump, not just the changelog
     voice-endpointing.js      End-of-utterance windows and a poller that survives a hidden tab
+    deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary
