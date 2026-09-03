@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=12';
+import { VoiceController } from './VoiceController.js?v=13';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----

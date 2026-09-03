@@ -156,6 +156,9 @@ export class VoiceController {
       isListening: this.isListening,
       isRecording: this.isRecording,
       isProcessing: this.isProcessing,
+      // Without this line, setting isTranscribing changes the object but never
+      // reaches stateFromFlags -- the flag would be correct and invisible.
+      isTranscribing: this.isTranscribing,
       isSpeaking: this.isSpeaking,
       conversationActive: this.conversationActive,
     });
@@ -165,8 +168,9 @@ export class VoiceController {
     this.isListening = false;
     this.isRecording = false;
     this.isProcessing = false;
+    this.isTranscribing = false;
     this.isSpeaking = false;
-    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isSpeaking: false, conversationActive: false });
+    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false });
   }
 
   _fetchWithTimeout(url, options, timeoutMs = 30000) {
@@ -898,6 +902,18 @@ export class VoiceController {
     }
 
     try {
+      // Two flags, not one, because these are two different waits and the UI
+      // has a distinct animation for each that has never been reachable.
+      //
+      // `isProcessing` covered the whole span from end-of-speech to first
+      // spoken word -- STT and the model's answer collapsed into one state. So
+      // `stateFromFlags` could never produce `transcribing`, the CSS for it
+      // (frost-command-center.css:524, 564, 700) has been shipped and dead,
+      // and a peer measuring the live UI found it unreachable.
+      //
+      // The two phases were already distinct in this file -- this line and the
+      // one in the response path. Only the flag was shared.
+      this._setState('isTranscribing', true);
       this._setState('isProcessing', true);
 
       const base64 = await this._blobToBase64(audioBlob);
@@ -1008,6 +1024,14 @@ export class VoiceController {
       this.onError('Transcription failed.');
       this._setState('isProcessing', false);
       this.resumeListening();
+    } finally {
+      // A finally, not a line on each exit path. This method has a success
+      // return, a no-speech return, a throw, and a catch that itself returns.
+      // Clearing the flag at each of them is four chances to forget and one
+      // stuck `transcribing` animation over an idle system -- which is the
+      // same defect as the mic button that stayed `active`, wearing a
+      // different state name.
+      this._setState('isTranscribing', false);
     }
   }
 

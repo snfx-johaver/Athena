@@ -2134,3 +2134,134 @@ took its place. 17/17, honestly.
 **A mutation score is a measurement, and padding it is the same act as a status
 row claiming health it never checked.** This document would otherwise contain a
 fabricated number in the section about fabricated numbers.
+
+#### 35. A correctly-labelled measurement whose label stops travelling with it
+
+The peer measured the command centre's visual states by **setting `data-state`
+by hand** in a live browser and diffing computed styles. Eleven distinct
+outcomes, five varying properties. They recorded the provenance honestly in
+their own evidence matrix, as `ATTRIBUTE-SET`.
+
+Then they sent me the number. I put `11 distinct outcomes / 5 varying
+properties` into the gap document as a correction to my own source-read, led
+with it, and wrote that it argued against my own fix.
+
+It does. It just does not describe anything a user can reach. **Exactly two
+things write `data-state`, both in `Frost.js`, and the value comes only from
+`stateFromFlags`, which had five outcomes.** Six of the eleven styled states
+could not occur. The eleven was a measurement of the *stylesheet*.
+
+Nobody was careless. The label existed, in the right place, one column away —
+and then a paraphrase carried the number without it, into a document, into a
+lead sentence, and into three pieces of downstream work built on states that
+cannot happen.
+
+**Provenance beside a claim does not survive the claim being quoted. Put the
+method inside the sentence.** The gap document's table heading now reads
+*"stylesheet, live"* rather than *"live now"*, which is four characters of
+defence against the failure that cost the most in this release.
+
+The cost was not hypothetical:
+
+- a fix splitting `transcribing`/`thinking`/`executing` into three animations,
+  two of which can never render
+- a "most damaging defect" finding about `confirming`, a state with no constant
+  and no producer, which cannot lose information because it never appears
+- a planned production experiment — stop `ollama` to observe `degraded` — that
+  would have caused **an outage for zero evidence**, since no code path writes
+  `degraded` regardless of service health. The peer checked the mechanism
+  first and did not run it. That restraint is the single best decision either
+  of us made about these states.
+
+#### 36. A control that proves a thing was *found* is not a control that it was *parsed*
+
+Writing the suite for lesson 35, I checked that every declared state appears in
+`FrostState.TRANSITIONS`. All ten failed — against a table that plainly
+contains all ten.
+
+`TRANSITIONS` uses **computed keys**: `[STATES.IDLE]`, never `'idle'`. I had
+grepped for the assembled value. That is lesson 32, the peer's own finding,
+reproduced *inside the suite written to catch this exact family of defect*, by
+the person who wrote lesson 32 down.
+
+The part worth keeping is why the guard did not catch it. I had a control:
+
+```js
+check('CONTROL: the TRANSITIONS table was parsed', transBlock.length > 100);
+```
+
+It passed. The block *was* found, and it *was* over 100 characters. Length
+proves extraction, not comprehension. The control now asserts the parse yielded
+**at least five state keys**, which is the only version that could have failed:
+
+```js
+check('CONTROL: the TRANSITIONS table parsed into states, not just characters',
+  transitionKeys.length >= 5);
+```
+
+**A vacuity control must assert the shape you are about to rely on, not that
+bytes were read.** Ten failures against a correct table is the loud version of
+this. The quiet version — the one to fear — is ten *passes* against an empty
+parse.
+
+#### 37. An upper-bound ratchet is a suppression file with extra steps
+
+The same suite carries an allowlist of states that are styled but unreachable.
+An allowlist anyone can extend is a way to make failures stop, so I added a
+ratchet: `actuallyUnreachable.length <= MAX_UNREACHABLE`, with `MAX = 5`.
+
+Mutation M12 raised it to 50. **The suite stayed green.** The guard against
+widening the allowlist could be defeated by widening one number, which is the
+whole mechanism it existed to prevent.
+
+The fix is to assert the count **exactly**, not as a bound. Now the only edit
+that passes is one matching reality: wiring a state up *forces* the number
+down, and nothing can quietly raise it. Both directions are mutation-tested —
+loosening to 50 and tightening to 4 are separate mutations and both are killed.
+
+**A threshold you can move is not a constraint; it is a comment.** The
+generalisation: any test whose failure can be silenced by editing a number in
+the test should assert equality, so silencing it requires stating the new truth
+out loud.
+
+#### 38. An expected value is evidence with a shelf life
+
+I asked the peer to verify 5.4.1 with three readings, and wrote that only one
+of them distinguished my fix from the tempting wrong one:
+
+> `gum_calls` still 1 · **tracks still `live`** · `frost-mic-btn` no longer `active`
+
+Two were right. The middle one was **inverted by my own code.** `dismiss()`
+calls `suspend()`, which releases the audio claim, so the track reaches
+`readyState: "ended"` — by design, because Joris had decided the microphone
+must be released on close. `live` after close is now precisely the defect.
+
+The request and the implementation were **one message apart, by the same
+author.** I wrote the oracle against the design I was replacing while replacing
+it.
+
+This is not a broken instrument, a wrong question, or a wrong moment — the
+three shapes already in this list. The hook was sound, the property was the
+right one to measure, the timing was right. **The expected value was stale.**
+A *stale oracle*: everything correct except what the answer should be.
+
+The failure mode it produces is the worst available. Had the peer treated my
+request as ground truth, they would have filed `ended` as a regression — **a
+false defect report against a correct fix, carrying the implementer's own
+authority behind it.** Every other entry in this list produces a missing
+finding. This one produces a confident wrong one.
+
+They caught it by re-deriving the expectation from the shipped source at the
+moment of measurement instead of from the message that requested it. That is
+the rule:
+
+**Restate the expected value from the implementation when you measure, never
+carry it forward from the request.** A specification written before the code
+is a hypothesis; quoting it afterwards as an oracle is citing yourself from
+before you knew.
+
+It also argues for how these requests should be phrased. *"Assert the track is
+`live`"* is a stale-able instruction. *"Assert the track's `readyState` matches
+what `dismiss()` does to the audio claim, and say which you found"* cannot go
+stale, because it names the source of truth rather than caching an answer from
+it.
