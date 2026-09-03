@@ -785,6 +785,8 @@ snfx-online/
       frost/
         config.js             AI config loader
         FrostState.js         Voice state machine (idle/listening/thinking/speaking/...)
+        speechChunker.js      Splits a streaming answer into speakable sentences
+        speechPipeline.js     Overlaps TTS synthesis with playback, in order
         Frost.js              Frost UI controller
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
@@ -855,6 +857,9 @@ snfx-online/
     frost-command-center-flag.js  Feature flag: default OFF, stored false wins
     frost-state.js            Frost voice state machine transitions
     frost-command-center-wiring.js  The flag stays wired; /api/version exists
+    speech-chunker.js         Sentence splitting: decimals, abbreviations, streaming
+    speech-pipeline.js        TTS ordering, overlap and interruption
+    frost-streaming-speech-wiring.js  Streaming speech stays wired in VoiceController
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

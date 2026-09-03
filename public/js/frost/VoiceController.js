@@ -25,6 +25,10 @@ export class VoiceController {
     this.audioContext = null;
     this.ttsAudioContext = null; // Persistent AudioContext for TTS playback
     this.currentAudio = null;
+    // The in-flight streaming-speech pipeline, when an answer is being spoken
+    // sentence by sentence. Held so an interruption can abandon queued and
+    // mid-synthesis chunks, not just the clip currently audible.
+    this._activeSpeech = null;
     this.silenceTimer = null;
     this.maxTimer = null;
 
@@ -575,6 +579,12 @@ export class VoiceController {
       const decoder = new TextDecoder();
       let assistantText = '';
 
+      // Speech now starts while the answer is still being generated. Previously
+      // the whole response was buffered, then synthesised, then played -- two
+      // slow stages stacked instead of overlapped, and several seconds of
+      // silence in which Frost looked dead.
+      const speech = this._createStreamingSpeech({ syncText: this.conversationActive });
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -590,7 +600,9 @@ export class VoiceController {
               const delta = json.choices?.[0]?.delta;
               if (delta?.content) {
                 assistantText += delta.content;
-                // In voice conversation mode, buffer text silently for synced reveal
+                speech.feed(delta.content);
+                // In voice conversation mode the text is revealed in sync with
+                // the audio instead, so it is not echoed here.
                 if (!this.conversationActive) {
                   this.onResponse(delta.content);
                 }
@@ -603,35 +615,170 @@ export class VoiceController {
       this.chatHistory.push({ role: 'assistant', content: assistantText });
       this._setState('isProcessing', false);
 
-      // Speak the response, then loop back to listening
-      if (assistantText.trim()) {
-        const clean = assistantText
-          .replace(/```[\s\S]*?```/g, '')
-          .replace(/<[^>]+>/g, '')
-          .replace(/\*\*(.+?)\*\*/g, '$1')
-          .replace(/`([^`]+)`/g, '$1')
-          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-          .replace(/#{1,6}\s*/g, '')
-          .trim();
-        if (clean) {
-          // In voice mode, sync text reveal with audio; otherwise text already streamed
-          await this.speak(clean, this.conversationActive ? { syncText: clean } : {});
-        } else {
-          // No speakable content — go back to recording
-          setTimeout(() => this.startRecording(), 300);
-        }
-      } else {
-        setTimeout(() => this.startRecording(), 300);
-      }
+      // Resolves once everything queued has been spoken, and takes care of
+      // returning to listening.
+      await speech.finish();
     } catch (err) {
       console.error('[Frost] Chat error:', err.message);
       this.onError('Chat failed — check LocalAI connection.');
       this._setState('isProcessing', false);
+      this._setState('isSpeaking', false);
+      this._activeSpeech = null;
       this.resumeListening();
     }
   }
 
   // ---- HTTP TTS (for greeting and fallback) ----
+
+  // Speak an answer as it is still being generated.
+  //
+  // Returns a handle whose `feed()` takes raw streamed text and `finish()`
+  // closes the stream. Falls back to buffering when the chunker/pipeline
+  // globals are unavailable -- they are loaded as classic scripts, and if that
+  // ever fails, Frost must still talk rather than going silent. Slower is
+  // acceptable; mute is not.
+  _createStreamingSpeech({ syncText } = {}) {
+    const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
+    const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
+
+    if (!chunkerApi || !pipelineApi) {
+      console.warn('[Frost] streaming speech unavailable; falling back to buffered playback');
+      let buffered = '';
+      return {
+        streaming: false,
+        feed: (text) => { buffered += text; },
+        finish: async () => {
+          const clean = this._cleanForSpeech(buffered);
+          if (clean) await this.speak(clean, syncText ? { syncText: clean } : {});
+          else this._afterSpeaking();
+        },
+        stop: () => { buffered = ''; },
+      };
+    }
+
+    const chunker = chunkerApi.createSpeechChunker();
+    const pipeline = pipelineApi.createSpeechPipeline({
+      synthesize: (text) => this._synthesizeSpeech(text),
+      play: (handle, text) => this._playSynthesized(handle, syncText ? text : null),
+      onError: (err) => console.error('[Frost] speech chunk failed:', err && err.message),
+    });
+
+    if (this.wakeWordDetector) this.wakeWordDetector.pause();
+    this._setState('isSpeaking', true);
+    this._activeSpeech = pipeline;
+
+    const enqueue = (raw) => {
+      const clean = this._cleanForSpeech(raw);
+      if (clean) pipeline.enqueue(clean);
+    };
+
+    return {
+      streaming: true,
+      feed: (text) => { for (const chunk of chunker.push(text)) enqueue(chunk); },
+      finish: async () => {
+        for (const chunk of chunker.flush()) enqueue(chunk);
+        pipeline.end();
+        await pipeline.done;
+        this._activeSpeech = null;
+        this._setState('isSpeaking', false);
+        this._afterSpeaking();
+      },
+      stop: () => { chunker.reset(); pipeline.stop(); },
+    };
+  }
+
+  // Strip markup that should never be read aloud. Was inline in _doChat; shared
+  // now that chunks are cleaned individually rather than the whole answer at
+  // once.
+  _cleanForSpeech(text) {
+    if (!text) return '';
+    return text
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/#{1,6}\s*/g, '')
+      .trim();
+  }
+
+  // Where the voice loop goes once Frost has finished talking. Extracted so the
+  // streaming and buffered paths cannot drift apart -- if only one of them
+  // resumed listening, that path would end the conversation dead.
+  _afterSpeaking() {
+    if (this.conversationActive) setTimeout(() => this.startRecording(), 400);
+    else this.resumeListening();
+  }
+
+  // Synthesis only -- no playback, no state changes, no listening transitions.
+  //
+  // Split out of speak() so the streaming pipeline can start synthesising the
+  // next sentence while the current one is still playing. Kept deliberately
+  // small: this is browser I/O that cannot be exercised in CI, so all the
+  // ordering and interruption logic lives in speechPipeline.js where it can be
+  // tested against fakes.
+  async _synthesizeSpeech(text) {
+    const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: this.config.TTS_MODEL,
+        input: text,
+        voice: this.config.VOICE_ID,
+        speed: this.config.SPEECH_SPEED,
+      }),
+    }, { timeoutMs: 30000, maxRetries: 2 });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
+      throw new Error('TTS returned ' + res.status);
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('audio')) throw new Error('TTS returned non-audio response');
+
+    const blob = await res.blob();
+    return { blob, url: URL.createObjectURL(blob) };
+  }
+
+  // Playback only. Resolves when the clip finishes.
+  async _playSynthesized(handle, syncText) {
+    const audio = new Audio(handle.url);
+    audio.volume = 1.0;
+    this.currentAudio = audio;
+
+    let revealTimer = null;
+    if (syncText) {
+      const words = syncText.split(/(\s+)/);
+      const totalWords = words.filter((w) => w.trim()).length;
+      const estimatedDuration = handle.blob.size / 88000;
+      const msPerWord = (estimatedDuration * 1000) / Math.max(totalWords, 1);
+      let wordIndex = 0;
+      audio.addEventListener('play', () => {
+        revealTimer = setInterval(() => {
+          if (wordIndex < words.length) {
+            wordIndex += 1;
+            this.onResponse(words[wordIndex - 1]);
+          } else {
+            clearInterval(revealTimer);
+            revealTimer = null;
+          }
+        }, msPerWord);
+      }, { once: true });
+    }
+
+    try {
+      await new Promise((resolve, reject) => {
+        audio.onended = resolve;
+        audio.onerror = () => reject(new Error('Audio playback error'));
+        audio.play().catch(reject);
+      });
+    } finally {
+      if (revealTimer) clearInterval(revealTimer);
+      URL.revokeObjectURL(handle.url);
+      if (this.currentAudio === audio) this.currentAudio = null;
+    }
+  }
 
   async speak(text, { syncText } = {}) {
     if (!text) return;
@@ -830,6 +977,14 @@ export class VoiceController {
 
     this._stopRecorder();
     this._cleanupRecording();
+
+    // Abandon anything queued or mid-synthesis. Pausing the current clip alone
+    // is not enough now that a whole answer can be in flight: the next chunk
+    // would arrive and start playing after the user asked Frost to stop.
+    if (this._activeSpeech) {
+      this._activeSpeech.stop();
+      this._activeSpeech = null;
+    }
 
     if (this.currentAudio) {
       this.currentAudio.pause();

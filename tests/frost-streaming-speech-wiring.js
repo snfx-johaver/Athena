@@ -1,0 +1,151 @@
+'use strict';
+
+// Structural guards for the streaming-speech wiring in VoiceController.
+//
+// VoiceController is a browser ES module that needs getUserMedia, MediaRecorder,
+// WebSocket and HTMLAudioElement. It cannot be executed here, and there is no
+// microphone or audio output to test it against even if it could be. The
+// decision logic was therefore pushed into speechChunker.js and
+// speechPipeline.js, which are tested properly; this file checks the remaining
+// risk, which is that those modules are correct but no longer WIRED -- a
+// regression that would silently restore the old serial behaviour with no test
+// failing anywhere.
+//
+// Run: node tests/frost-streaming-speech-wiring.js
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const vcPath = path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js');
+const raw = fs.readFileSync(vcPath, 'utf8');
+// Comments stripped: the assertions are about code, and the explanatory
+// comments here necessarily mention the very things being checked for.
+const src = raw.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+
+function test(name, fn) {
+  try { fn(); console.log('  \u2713 ' + name); }
+  catch (err) { console.log('  \u2717 ' + name); console.log('      ' + err.message); process.exitCode = 1; }
+}
+
+console.log('frost-streaming-speech-wiring');
+
+test('THE ANSWER IS NO LONGER BUFFERED BEFORE SPEAKING', () => {
+  // The defect. The old code accumulated the entire response, cleaned it, then
+  // called speak() once -- so the user waited for the whole answer to generate
+  // AND the whole answer to synthesise before hearing anything.
+  assert.doesNotMatch(src, /await this\.speak\(clean,\s*this\.conversationActive/,
+    'the whole-answer speak() call must be gone; that is the serial path');
+});
+
+test('streamed deltas are fed to the speech pipeline', () => {
+  assert.match(src, /speech\.feed\(delta\.content\)/,
+    'each streamed delta must reach the chunker as it arrives');
+});
+
+test('the stream is closed and awaited', () => {
+  assert.match(src, /await speech\.finish\(\)/,
+    'the turn must wait for playback to finish before moving on');
+});
+
+test('synthesis and playback are separable', () => {
+  // The pipeline can only overlap them if they are distinct operations.
+  assert.match(src, /_synthesizeSpeech\(text\)/, 'synthesis must be callable on its own');
+  assert.match(src, /_playSynthesized\(handle/, 'playback must be callable on its own');
+  assert.match(src, /synthesize: \(text\) => this\._synthesizeSpeech\(text\)/);
+  assert.match(src, /play: \(handle, text\) => this\._playSynthesized/);
+});
+
+test('_synthesizeSpeech does not play or change state', () => {
+  // If it did, the pipeline could not synthesise ahead: it would start playing
+  // the next sentence over the current one.
+  const start = src.indexOf('async _synthesizeSpeech');
+  const end = src.indexOf('async _playSynthesized', start);
+  assert.ok(start !== -1 && end > start, 'could not delimit _synthesizeSpeech');
+  const body = src.slice(start, end);
+  assert.doesNotMatch(body, /new Audio\(/, 'synthesis must not construct a player');
+  assert.doesNotMatch(body, /\.play\(\)/, 'synthesis must not start playback');
+  assert.doesNotMatch(body, /_setState/, 'synthesis must not drive UI state');
+});
+
+test('INTERRUPTION ABANDONS QUEUED AND IN-FLIGHT SPEECH', () => {
+  // Pausing the audible clip is no longer sufficient: a whole answer can be
+  // queued, so the next chunk would start playing after the user said stop.
+  assert.match(src, /this\._activeSpeech = null;/, 'the active pipeline must be tracked');
+  assert.match(src, /this\._activeSpeech\.stop\(\);/,
+    'stopping must abandon the pipeline, not just the current clip');
+  const stopIdx = src.indexOf('this._activeSpeech.stop()');
+  const pauseIdx = src.indexOf('this.currentAudio.pause()');
+  assert.ok(stopIdx !== -1 && pauseIdx !== -1);
+  assert.ok(stopIdx < pauseIdx,
+    'the pipeline must be stopped before the current clip, or a queued chunk can start in the gap');
+});
+
+test('the pipeline handle is cleared on the error path', () => {
+  // A stale handle would make the next interruption call stop() on a dead
+  // pipeline and leave the real one running.
+  const catchIdx = src.indexOf("this.onError('Chat failed");
+  assert.ok(catchIdx !== -1, 'the chat error handler must still exist');
+  const handler = src.slice(catchIdx, catchIdx + 400);
+  assert.match(handler, /_activeSpeech = null/, 'the handle must be cleared when a turn fails');
+  assert.match(handler, /_setState\('isSpeaking', false\)/,
+    'a failed turn must not leave Frost stuck in the speaking state');
+});
+
+test('THERE IS A FALLBACK IF THE MODULES FAIL TO LOAD', () => {
+  // They are loaded as separate classic scripts. If one 404s after a bad
+  // deploy, Frost must still talk -- slower is acceptable, mute is not.
+  assert.match(src, /streaming: false/, 'there must be a non-streaming fallback path');
+  assert.match(src, /window\.FrostSpeechChunker/);
+  assert.match(src, /window\.FrostSpeechPipeline/);
+  // Anchored on the definition, not the call site in _doChat, which appears
+  // earlier in the file.
+  const start = src.indexOf('_createStreamingSpeech({ syncText } = {}) {');
+  assert.ok(start !== -1, 'could not find the _createStreamingSpeech definition');
+  const body = src.slice(start, start + 2000);
+  assert.match(body, /if \(!chunkerApi \|\| !pipelineApi\)/,
+    'the absence of either module must be detected, not assumed away');
+  assert.match(body, /await this\.speak\(clean/,
+    'the fallback must still speak the answer');
+});
+
+test('both speech paths return to listening', () => {
+  // If only one path resumed listening, that path would end the conversation
+  // dead and the user would have to reload.
+  assert.match(src, /_afterSpeaking\(\)/, 'the resume logic must be shared');
+  const start = src.indexOf('_afterSpeaking() {');
+  const body = src.slice(start, start + 260);
+  assert.match(body, /this\.startRecording\(\)/, 'conversation mode must record again');
+  assert.match(body, /this\.resumeListening\(\)/, 'otherwise the wake word must resume');
+});
+
+test('markup stripping is shared, not duplicated', () => {
+  // It was inline in _doChat and now applies per chunk. Two copies would drift,
+  // and Frost would read code fences aloud on one path and not the other.
+  assert.match(src, /_cleanForSpeech\(text\)/);
+  const occurrences = (src.match(/replace\(\/```\[\\s\\S\]\*\?```\/g/g) || []).length;
+  assert.strictEqual(occurrences, 1, 'the cleaning regexes must exist in exactly one place');
+});
+
+test('the modules are actually loaded by the page', () => {
+  // Everything above is dead code if the script tags are missing.
+  assert.match(indexHtml, /src="\/js\/frost\/speechChunker\.js\?v=\d+"/,
+    'speechChunker.js must be served to the browser');
+  assert.match(indexHtml, /src="\/js\/frost\/speechPipeline\.js\?v=\d+"/,
+    'speechPipeline.js must be served to the browser');
+});
+
+test('the classic scripts are loaded before the module that uses them', () => {
+  // A module script is deferred; a classic script is not. Order still matters
+  // if that ever changes, and the intent should be visible in the markup.
+  const chunker = indexHtml.indexOf('speechChunker.js');
+  const pipeline = indexHtml.indexOf('speechPipeline.js');
+  const frost = indexHtml.indexOf('type="module" src="/js/frost/Frost.js');
+  assert.ok(chunker !== -1 && pipeline !== -1 && frost !== -1);
+  assert.ok(chunker < frost && pipeline < frost,
+    'the helpers must be declared before the module that consumes them');
+});
+
+if (process.exitCode) console.log('\nfrost-streaming-speech-wiring: FAILED');
+else console.log('\nfrost-streaming-speech-wiring: all checks passed');
