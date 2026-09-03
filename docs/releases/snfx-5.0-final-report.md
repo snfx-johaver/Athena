@@ -15,20 +15,43 @@ honestly be made here. Those are listed rather than omitted.
 
 | | |
 |---|---|
-| Version live | **5.0.2** |
+| Version live | **5.0.7** |
 | Feature flag | `FROST_COMMAND_CENTER_ENABLED` unset → **false** |
-| `/api/version` | `{"version":"5.0.2","frostCommandCenterEnabled":false}` |
+| `/api/version` | `{"version":"5.0.7","frostCommandCenterEnabled":false}` |
 | Container | `running`, `healthy`, 0 restarts |
-| Final commit on `main` | `6bad3a6` (`chore(release): 5.0.2`) |
-| Image id | `sha256:9b2c30b50c83001b53e2ba8e461cdfee659b9be11d3728498045bc0f6ba4beb5` |
+| Commit on `main` | `3b37954` (`chore(release): 5.0.7`) |
+| Image id | `sha256:eaf350637754…` |
 | Image name | `snfx-online-snfx-online` |
-| Deploy backup | `.deploy-backup/snfx-5.0.2-20260903-034957.tar.gz` |
+| Deploy backup | `.deploy-backup/snfx-5.0.7-20260903-072007.tar.gz` |
 
-5.0.0 was the release; 5.0.1 and 5.0.2 are same-night patches to deployment
-tooling and test coverage, both cut by CI from `main`. Neither changes runtime
-behaviour with the flag off. The version live is 5.0.2 because the deploy
-tooling fix in 5.0.1 was worth exercising rather than leaving untested — see
-section 9.
+**Read the version in this table as a snapshot, not a fact about the future.**
+`release.yml` cuts a patch release on every push to `main`, and the settled
+convention (section 11) is that production tracks `main` — so *this document
+being edited advances the version it reports*. The number will be stale almost
+by construction. The invariant that actually holds is the row below it: **flag
+off, healthy, `main` and production on the same version.** Check that against
+`/api/version` rather than trusting the number here.
+
+5.0.0 was the release. 5.0.1 through 5.0.7 are same-night patches to deployment
+tooling, test coverage, one genuine defect (5.0.4 — section 12.1) and this
+document. Only 5.0.4 changed runtime behaviour.
+
+### Pre-5.0 baseline recorded
+
+| | commit | version | image |
+|---|---|---|---|
+| Original baseline | `cb48676` | 4.24.0 | `aff60e73b714` |
+| Actual baseline at ship | `083a450` | 4.24.3 | `bf1ac56436ba` |
+
+Production moved from 4.24.0 to 4.24.3 while 5.0 was being built. Both are
+tagged and both images are preserved; the rollback targets 4.24.3 because that
+is what production was actually running.
+
+Seven rollback images now exist, one per deploy, each named for both the
+version it preserves and the version that replaced it
+(`pre-snfx-5.0.7-5.0.4` preserves 5.0.4). None has been orphaned or
+overwritten — the deploy script refuses to move an existing tag rather than
+silently repointing it, which is what makes the chain trustworthy.
 
 ### Pre-5.0 baseline recorded
 
@@ -337,34 +360,34 @@ pipeline can now produce an honest one; it has not yet been asked to.
 - The flag has never been enabled in production. Everything about the flag-on
   experience is tested but not observed.
 
-### Open decision for the owner: docs-only releases
+### Settled by the owner: docs-only releases are deployed
 
-**Two sessions working this repository on the same night adopted opposite
-conventions, and neither should settle it unilaterally.**
+**This was recorded here as an open decision; the owner has since settled it.
+The convention is: production tracks `main`.** A docs-only release gets
+deployed like any other. Recorded because the reasoning matters more than the
+ruling.
 
 `release.yml` cuts a patch release on every push to `main`, so a
-documentation-only commit produces a version bump with no runtime change. That
-leaves a choice:
+documentation-only commit produces a version bump with no runtime change. Two
+sessions working this repository on the same night reached opposite conclusions:
 
 | position | reasoning |
 |---|---|
-| **Deploy it** | Keeps `main` and production on the same version. Drift makes later verification ambiguous — "is production behind because of a deliberate call, or because a deploy was missed?" is a question you do not want during an incident. |
-| **Do not deploy it** (what happened here) | Recreating a healthy container for a version-string bump is risk with no benefit. The runtime delta is empty, so the deploy can only introduce failure modes, not remove them. |
+| **Deploy it** ← **chosen** | Keeps `main` and production on the same version. Drift makes later verification ambiguous — "is production behind because of a deliberate call, or because a deploy was missed?" is a question you do not want during an incident. |
+| **Do not deploy it** | Recreating a healthy container for a version-string bump is risk with no benefit. The runtime delta is empty, so the deploy can only introduce failure modes, not remove them. |
 
-Production is on **5.0.4**; `main` reached **5.0.6** via two docs-only
-releases. The gap is deliberate. It was verified as a genuine absence of
-runtime change rather than assumed: a `git diff` across `5.0.4...5.0.6` returns
-only `CHANGELOG.md`, this report, and the `version` line of `package.json`,
-and the same filter run across the known-runtime range `5.0.3...5.0.4` returns
-seven runtime files — so the filter demonstrably detects runtime changes when
-they exist.
+Both were defensible, which is exactly why it needed an owner rather than a
+tiebreak between two sessions at four in the morning. The chosen position also
+has the advantage of needing no discipline to maintain: "always deploy" cannot
+be forgotten, whereas "don't deploy, but state the gap" relies on someone
+remembering to state it.
 
-Both positions are defensible and the repository should pick one. **This is
-recorded rather than decided.** Worth noting the second position implies a rule
-worth writing down either way: if a docs-only release is not deployed, the
-version gap must be *stated*, or it becomes indistinguishable from a missed
-deploy — which is the same "absence needs a working instrument" problem as
-12.2, wearing operational clothes.
+The second position's supporting argument is preserved because it remains true
+and now applies to a narrower case: **if production is ever deliberately behind
+`main`, that gap must be stated.** Otherwise "production is behind" is
+indistinguishable from "a deploy was missed" — which is the same
+absence-needs-a-working-instrument problem as 12.2, wearing operational
+clothes. Under the settled convention this should simply never arise.
 
 ---
 
@@ -538,6 +561,38 @@ are self-referential.** Deriving the expected globals from each file's own
 its expectation, so the check can only ever exonerate. Derive for breadth, pin
 a floor for what must not disappear.
 
+### 12.3 Three ways to measure this host wrongly
+
+Every one of these produced a wrong answer during real verification, and all
+three are instrument artefacts rather than faults. They are recorded because
+the next person will reach for the same obvious check.
+
+**1. `content.json` does not contain the posts, and looking for them there
+fails in the exact shape of data loss.** The obvious integrity probe — check
+the live `content.json` for posts and gallery entries — returns `posts: 0,
+gallery items: 0` against a completely healthy, byte-identical 4383-byte file.
+Its top-level keys are `hero`, `sections` and `socials`; there is no `posts`
+key and never was. Posts live in Postgres and are read through `/api/posts`.
+So the wrong check reports catastrophe, loudly, on a perfectly intact file.
+**Verify content with `/api/posts` (count `"title"`), not with `content.json`.**
+
+**2. `curl localhost:9900` on the NAS measures a different server.** Port 9900
+is published to `192.168.1.5`, not `0.0.0.0`, so a loopback probe misses the
+app entirely — it returns `000`, or worse, UNRAID's own webUI redirect, which
+is a real HTTP response from the wrong service. It reads as an outage while the
+site is perfectly healthy. **Always probe `http://192.168.1.5:9900`.**
+
+**3. The uploads count is 17 or 18 depending on how you count.** `ls -1` says
+17, `find -type f` says 18; the difference is a single `.gitkeep` dotfile that
+`ls` hides. Both numbers are correct and neither indicates drift. The deploy
+script uses `find`, older notes in this repository say 17, and comparing the
+two will look like a regression that never happened.
+
+The common thread with 12.2 is worth naming: **in all three, the instrument
+returns a confident, well-formed, wrong answer.** None errors. A probe that
+crashes is a good day; a probe that answers fluently in the shape you expected
+is how a healthy system gets declared broken, or a broken one healthy.
+
 ---
 
 ## 13. Deliverables
@@ -583,9 +638,39 @@ verifying a test run through a character filter that could not distinguish pass
 from fail — let a broken gate reach CI. It is recorded here rather than
 quietly fixed, because the lesson generalises: read the exit code.
 
+That turned out not to be an isolated mistake but the night's dominant failure
+mode, hit five times across five unrelated tools, by two independent sessions.
+Every instance produced the same thing: **a success-shaped null.**
+
+| # | instrument | what it returned | why it lied |
+|---|---|---|---|
+| 1 | PowerShell `.Replace()` | the original string | no match, so a silent no-op reads as "already correct" |
+| 2 | `node --test <file>` | clean exit | resolved the module instead of running it |
+| 3 | `npm test \| Select-String '✗'` | `EXIT=0` | the exit code came from the *filter*, not npm |
+| 4 | `git diff` with an empty revision | `none — docs-only CONFIRMED` | the `fatal:` sat three lines above the conclusion |
+| 5 | `ssh "…; echo X=$?"` | `X=True` | PowerShell expanded `$?` locally; bash never emits `True` |
+
+The fifth is the most instructive and the most alarming, because the deploy it
+was checking **had genuinely succeeded**. A broken instrument agreed with
+reality by luck. Nothing about the output prompted a second look — it was
+caught only because the *type* was wrong, `True` where an integer belonged. A
+false alarm gets investigated; a lucky agreement gets filed as a pass. That is
+the case this class is most dangerous in, and the reason the guard written in
+12.1 pins a floor rather than trusting only derived expectations: a check that
+can only ever exonerate will exonerate a corpse.
+
+The recurring shape is worth stating plainly, because it is the same idea as
+12.2 and 12.3 approached from three directions: **a tool that fails by
+returning nothing is indistinguishable from a tool that ran and found
+nothing.** The only defence is a known-positive control — prove the instrument
+can detect the thing before believing it when it reports the thing is absent.
+
 What remains genuinely unknown is everything that requires eyes, ears or a
-microphone. The Command Center has never been seen. Frost has never been heard
-speaking a streamed sentence. The wake word has never been spoken to this
-build. Those are not oversights to be tidied up in a later paragraph; they are
-the honest boundary of what this environment could establish, and the reason
-the release ships behind a flag that is off.
+microphone. Frost has never been heard speaking a streamed sentence. The wake
+word has never been spoken to this build. The Command Center's interior has
+never been seen — though thanks to a peer session with a real browser, the
+homepage with the flag off now has been, and the defect in 12.1 was found there
+rather than in production by the owner. Those remaining gaps are not oversights
+to be tidied up in a later paragraph; they are the honest boundary of what this
+environment could establish, and the reason the release ships behind a flag
+that is off.
