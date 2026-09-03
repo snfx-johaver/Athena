@@ -135,6 +135,61 @@ async function setupVoice() {
   // describeProbeFailure: a name that cannot be wrong beats a name that
   // happens to be right.
   const IDLE_STATUS_TEXT = 'Local models';
+
+  // The status label has ELEVEN writers and no owner.
+  //
+  // A peer measured the denied-microphone click with a MutationObserver reading
+  // each record's own addedNodes/removedNodes, and caught six writes to this one
+  // element inside a single millisecond:
+  //
+  //   +501ms  Local models -> "Listening..." -> "Waiting for Frost..."
+  //           -> "Listening..." -> "Mic access denied..." -> Local models
+  //
+  // The error existed for under one millisecond. `onError` writes it, the
+  // denial resolves the turn, `onStateChange` runs immediately after and its
+  // `else` branch writes the resting label over it. The state handler always
+  // wins because it always runs last.
+  //
+  // The 5-second setTimeout that was supposed to restore the label was dead
+  // code: it fired at +5503ms and rewrote 'Local models' over 'Local models'.
+  //
+  // MY STATED CAUSE FOR THIS WAS WRONG, AND THE CAUSE DETERMINES THE FIX.
+  // I diagnosed it as "the classic header is not shown in command-centre mode"
+  // -- a visibility problem, whose fix is to move the message somewhere
+  // visible. The peer measured `offsetParent !== null` and `display: block`,
+  // and the text vanishing in under a millisecond regardless. It is a LIFETIME
+  // problem. Moving a message that gets overwritten does not stop it being
+  // overwritten; it only changes which element does the overwriting.
+  //
+  // So the fix is ownership, not location: a write may CLAIM the label for a
+  // period, and routine state writes decline to overwrite an unexpired claim.
+  // Errors claim; status updates do not.
+  let statusClaimUntil = 0;
+  let statusReleaseTimer = null;
+
+  function setStatus(text, claimMs) {
+    if (!statusEl) return;
+
+    if (claimMs) {
+      statusClaimUntil = Date.now() + claimMs;
+      statusEl.textContent = text;
+      // Release explicitly rather than trusting a later state change to arrive.
+      // A denial that resolves the turn may be the last event for minutes, and
+      // an error that never clears is its own kind of stale claim.
+      if (statusReleaseTimer) clearTimeout(statusReleaseTimer);
+      statusReleaseTimer = setTimeout(() => {
+        statusReleaseTimer = null;
+        if (Date.now() >= statusClaimUntil) {
+          statusClaimUntil = 0;
+          statusEl.textContent = IDLE_STATUS_TEXT;
+        }
+      }, claimMs);
+      return;
+    }
+
+    if (Date.now() < statusClaimUntil) return;
+    statusEl.textContent = text;
+  }
   const micBtn = panel.querySelector('.frost-mic-btn');
   const inputEl = panel.querySelector('.frost-input');
   const sendBtn = panel.querySelector('.frost-send-btn');
@@ -776,27 +831,27 @@ async function setupVoice() {
       const micIcon = panel.querySelector('.frost-mic-icon');
 
       if (state.isSpeaking) {
-        statusEl.textContent = '🔊 Speaking...';
+        setStatus('🔊 Speaking...');
         if (mic) mic.classList.add('active');
         if (window._frostSetSpeaking) window._frostSetSpeaking(true);
         if (window._frostSetListening) window._frostSetListening(false);
       } else if (state.isProcessing) {
-        statusEl.textContent = '⚡ Processing...';
+        setStatus('⚡ Processing...');
         if (mic) mic.classList.add('active');
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         if (window._frostSetListening) window._frostSetListening(false);
       } else if (state.isRecording) {
-        statusEl.textContent = '🎙️ Listening...';
+        setStatus('🎙️ Listening...');
         if (mic) mic.classList.add('active');
         if (micIcon) micIcon.textContent = '⏹️';
         if (window._frostSetListening) window._frostSetListening(true);
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         resetAssistantDelta(); // New turn — next response gets fresh message
       } else if (state.conversationActive) {
-        statusEl.textContent = '⏳ Waiting for Frost...';
+        setStatus('⏳ Waiting for Frost...');
         if (mic) mic.classList.add('active');
       } else {
-        statusEl.textContent = IDLE_STATUS_TEXT;
+        setStatus(IDLE_STATUS_TEXT);
         if (mic) mic.classList.remove('active');
         if (micIcon) micIcon.textContent = '🎙️';
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
@@ -815,7 +870,7 @@ async function setupVoice() {
       }
       voiceController.beginConversation();
       if (window._frostSetSpeaking) window._frostSetSpeaking(true);
-      if (statusEl) statusEl.textContent = '✨ Wake detected!';
+      setStatus('✨ Wake detected!');
 
       // Speak a greeting, then start listening for user input
       voiceController.speak('Hey! What can I help you with?');
@@ -860,10 +915,10 @@ async function setupVoice() {
       // stylesheet less honest rather than more.
       appendMessageToChat(panel, 'assistant', msg);
 
-      if (statusEl) {
-        statusEl.textContent = '⚠️ ' + msg;
-        setTimeout(() => { statusEl.textContent = IDLE_STATUS_TEXT; }, 5000);
-      }
+      // Claim the label for 5s. Without the claim this write is destroyed by
+      // the onStateChange that the denial itself triggers, within the same
+      // millisecond -- measured, not assumed.
+      setStatus('⚠️ ' + msg, 5000);
 
       // Stop instructing an action the runtime has already determined is
       // impossible.
@@ -918,7 +973,7 @@ async function setupVoice() {
         // Not 'Online': stopping a conversation says nothing about whether the
         // backend is up. The provider label is the honest resting state, and
         // the command-center left rail carries the actual reachability.
-        if (statusEl) statusEl.textContent = IDLE_STATUS_TEXT;
+        setStatus(IDLE_STATUS_TEXT);
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '🎙️';
         micBtn.classList.remove('active');
@@ -932,7 +987,7 @@ async function setupVoice() {
         if (voiceController.ttsAudioContext.state === 'suspended') {
           voiceController.ttsAudioContext.resume();
         }
-        if (statusEl) statusEl.textContent = '🎙️ Listening...';
+        setStatus('🎙️ Listening...');
         micBtn.classList.add('active');
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '⏹️';
@@ -1015,7 +1070,7 @@ async function setupVoice() {
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '🎙️';
       }
-      if (statusEl) statusEl.textContent = IDLE_STATUS_TEXT;
+      setStatus(IDLE_STATUS_TEXT);
       // Leaving the command centre is an explicit dismissal. Without this the
       // request flag survives the close and the next wake word reopens into a
       // full-screen view the user just dismissed.

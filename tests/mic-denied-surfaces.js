@@ -205,12 +205,18 @@ check('CONTROL: onError handler body was located and is non-trivial',
 check('onError appends the diagnosis to the message area',
   /appendMessageToChat\(\s*panel\s*,/.test(onError));
 
-// The old behaviour is not removed -- the header line is still written for the
-// classic panel, where it IS visible. This check exists so a future edit that
-// "cleans up" the duplicate does not silently reintroduce the single-surface
-// failure by deleting the wrong one of the two.
+// The header write is not removed -- it is now a CLAIM. This check exists so a
+// future edit that "cleans up" the duplicate does not silently reintroduce the
+// single-surface failure by deleting the wrong one of the two.
+//
+// This check previously read `onError.includes('statusEl')` and FAILED when the
+// ownership fix landed, because onError no longer names statusEl -- it calls
+// setStatus. That is lesson 38 (an expected value is evidence with a shelf
+// life) reproduced inside the suite guarding the fix, about one hour after
+// writing it down. The expected value is now derived from the mechanism rather
+// than from the identifier the old mechanism happened to use.
 check('onError still writes the header status as well',
-  onError.includes('statusEl'));
+  /setStatus\('⚠️/.test(onError));
 
 check('the append is not conditional on the error kind',
   onError.indexOf('appendMessageToChat') < onError.indexOf('retractWakeWordPromise'));
@@ -293,6 +299,89 @@ check('the greeting still offers the typed path after retraction',
 check('no new data-state was introduced for the denied path',
   !/setAttribute\(\s*'data-state'\s*,\s*'denied'/.test(frost) &&
   !/setAttribute\(\s*'data-state'\s*,\s*'unavailable'/.test(frost));
+
+// ---------------------------------------------------------------------------
+// 4b. The status label has an owner
+//
+// A peer measured the denied click with a MutationObserver reading each
+// record's OWN addedNodes/removedNodes, and caught six writes to one element
+// inside a single millisecond:
+//
+//   Local models -> "Listening..." -> "Waiting for Frost..." -> "Listening..."
+//   -> "Mic access denied..." -> Local models
+//
+// The error lived under a millisecond. My stated cause -- "the classic header
+// is not shown in command-centre mode" -- was WRONG, and the cause determines
+// the fix. They measured offsetParent !== null and display: block. It is a
+// LIFETIME problem, not a visibility one, and moving an overwritten message
+// only changes which element overwrites it.
+//
+// Hence ownership: a write may CLAIM the label, and routine status writes
+// decline to overwrite an unexpired claim.
+// ---------------------------------------------------------------------------
+
+check('setStatus exists',
+  /function\s+setStatus\s*\(/.test(frost));
+
+const setStatusBody = bodyAfter(frost, 'function setStatus');
+check('CONTROL: setStatus body was located',
+  setStatusBody.length > 80);
+
+check('setStatus refuses to overwrite an unexpired claim',
+  /Date\.now\(\)\s*<\s*statusClaimUntil\)\s*return/.test(setStatusBody));
+
+check('the error write claims the label',
+  /setStatus\('⚠️ ' \+ msg,\s*5000\)/.test(frost));
+
+// The dead 5s timeout the peer found -- it rewrote 'Local models' over
+// 'Local models' at +5503ms because the state handler had already reset it.
+check('the old unconditional restore timeout is gone',
+  !/setTimeout\(\(\) => \{ statusEl\.textContent = IDLE_STATUS_TEXT; \}, 5000\)/.test(frost));
+
+check('the release is conditional on the claim not having been extended',
+  /Date\.now\(\)\s*>=\s*statusClaimUntil/.test(setStatusBody));
+
+// Every writer must go through the owner. One direct write is a bypass, and it
+// will be the one that destroys an error message.
+const rawWrites = (frost.match(/statusEl\.textContent\s*=/g) || []).length;
+const insideHelper = (setStatusBody.match(/statusEl\.textContent\s*=/g) || []).length;
+check('CONTROL: setStatus does assign the label itself',
+  insideHelper >= 2);
+check('every statusEl write goes through setStatus',
+  rawWrites === insideHelper);
+
+// ---------------------------------------------------------------------------
+// 4c. The message-area route does NOT inherit that race
+//
+// The peer's warning was that any surface written by both the error path and
+// onStateChange inherits the clobber. Correct in general -- and it does not
+// apply here, for a reason worth stating precisely: the race comes from SHARED
+// OWNERSHIP OF ONE MUTABLE ELEMENT, not from being a surface. appendMessageToChat
+// creates a new node owned by the message that created it; nothing in the
+// codebase removes children from .frost-messages.
+//
+// Asserted rather than assumed, because "nothing removes it" is exactly the
+// kind of claim that silently stops being true.
+// ---------------------------------------------------------------------------
+
+const appendBody = bodyAfter(frost, 'function appendMessageToChat');
+check('CONTROL: appendMessageToChat body was located',
+  appendBody.length > 60);
+
+check('the message route appends a node rather than overwriting one',
+  appendBody.includes('createElement') && appendBody.includes('appendChild'));
+
+check('the message route does not assign textContent on a shared element',
+  !/messagesEl\.textContent\s*=/.test(appendBody) &&
+  !/messagesEl\.innerHTML\s*=/.test(appendBody));
+
+check('nothing clears or replaces the message list wholesale',
+  !/messagesEl\.innerHTML\s*=/.test(frost) &&
+  !/frost-messages'\)\.innerHTML\s*=/.test(frost));
+
+check('nothing removes children from the message list',
+  !/messagesEl\.removeChild/.test(frost) &&
+  !/messagesEl\.replaceChildren/.test(frost));
 
 // ---------------------------------------------------------------------------
 // 5. The Mic meter -- the primary fix

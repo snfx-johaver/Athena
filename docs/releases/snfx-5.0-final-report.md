@@ -2440,3 +2440,118 @@ answering *"can we listen at all."* A claim wider than its measurement.
 That is why `micMeterValue()` checks **availability before activity**, and why
 `micPermission` initialises to `'unknown'` rather than `'granted'` — assuming
 the happy path is how the meter came to lie in the first place.
+#### 44. Right in conclusion, wrong in cause — and the cause determines the fix
+
+I diagnosed the invisible mic-denied warning as a **visibility** problem: the
+classic header is not shown in command-centre mode, so move the message
+somewhere that renders. A peer measured it instead, with a `MutationObserver`
+reading each record's own `addedNodes`/`removedNodes`:
+
+```
++501ms REMOVED "🎙️ Listening..."
++501ms ADDED   "⚠️ Mic access denied — check browser permissions."
++501ms REMOVED "⚠️ Mic access denied — check browser permissions."
++501ms ADDED   "Local models"
++5503ms  ... my setTimeout rewrites 'Local models' over 'Local models'
+```
+
+`statusEl` was **not** null, `display: block`, `offsetParent !== null`. The
+element rendered fine. **The warning existed for under one millisecond**, then
+`onStateChange`'s `else` branch overwrote it, because the denial resolves the
+turn and the state handler always runs last. Six writes to one element in one
+millisecond, of which the user sees the sixth.
+
+My conclusion — *the error reached the DOM every time and was seen by nobody* —
+was exactly right. My mechanism was wrong, and that is the part that mattered:
+
+- *"not rendered"* → move it to a surface that renders.
+- *"clobbered by the state handler"* → **moving it changes nothing** if the
+  destination is also written by state changes.
+
+The peer stopped the merge on that basis, and they were right to. The general
+form: **a correct conclusion reached through a wrong mechanism will survive
+until you act on it**, because the fix is chosen from the mechanism, not the
+conclusion. It is the failure mode that most resembles success.
+
+The fix is therefore **ownership, not location**. `setStatus(text, claimMs)`
+lets a write claim the label; routine writes decline to overwrite an unexpired
+claim. All eleven writers now route through it, and the suite asserts that the
+count of raw `statusEl.textContent` assignments equals the count *inside*
+`setStatus` — one bypass anywhere is a failure, because the bypass will be the
+write that destroys an error.
+
+The 5-second `setTimeout` was **dead code from the day it was written**. It
+restored `IDLE_STATUS_TEXT` over an element the state handler had already reset
+5 seconds earlier. It read as defensive; it never once did anything. *Cleanup
+code that runs after the thing it cleans up has already been cleaned up is
+indistinguishable from cleanup code that works.*
+
+**Why `.frost-messages` does not inherit the race** — verified, not assumed:
+the race requires **shared ownership of one mutable element**.
+`appendMessageToChat` creates a node and appends it; nothing in the codebase
+removes children from `.frost-messages` (the only `removeChild` targets
+`actList`). Append is a different ownership model than overwrite. Five checks
+now assert that, because *"nothing removes it"* is exactly the kind of claim
+that silently stops being true.
+
+#### 45. Three instrument defects, all of which produce confident wrong answers
+
+From the peer, all self-caught, all worth more than the findings they nearly
+replaced:
+
+**A sampling interval longer than the signal's lifetime is indistinguishable
+from no signal.** Their original "nothing rendered" snapshot was taken at t+6s
+against a message the code gives a 5s lifetime. Even with the element fully
+visible and no clobber, the probe would have arrived one second after it
+cleared. The conclusion was right *by accident*. Every "nothing rendered"
+reported from a single post-action snapshot is valid only for feedback that
+outlives the delay — toasts, flashes and transient banners all live below it.
+
+**A `MutationObserver` callback that reads current state instead of the
+record's data reports the final value for every mutation.** Callbacks are
+async: by the time the first one ran, all six writes had landed. Their first
+observer reported 2 changes, both wrong, and would have supported the confident
+claim *"the warning was never written"* — the exact opposite of the truth, from
+a controlled, mutation-aware measurement. Read `m.addedNodes` / `m.removedNodes`
+/ `m.oldValue`. **An instrument that samples the world after the event describes
+the world after the event.**
+
+**`addInitScript` hooks accumulate across runs in one browser context.**
+Triplicated log entries were three of their own observers, not the app warning
+three times. Anyone reading that log without knowing would file a
+duplicate-error bug.
+
+#### 46. The 36795-byte discriminator
+
+Three different asset fetches came back at an identical 36,795 bytes with every
+fingerprint at zero — including a function the peer had read with their own eyes
+an hour earlier. It was not a corrupted fetch or a cache artefact. **36,795
+bytes is `index.html`.** The server answers `200` with the SPA shell for asset
+paths that should `404`, so a mistyped or moved asset URL returns plausible HTML
+rather than an error.
+
+Two things follow. Any asset fetch returning exactly 36,795 bytes is
+`index.html` wearing the asset's name — a cheap, specific discriminator. And the
+all-zeros fingerprint had a findable cause, which is why the must-exist /
+must-not-exist **pair** is the right shape for every content grep: a real
+absence moves one and not the other, while a dead instrument moves both to zero
+at once. (Filed as outstanding: the fallback should 404 for asset extensions.)
+
+#### 47. Lesson 38 recurred inside the suite guarding the fix, one hour later
+
+`tests/mic-denied-surfaces.js` asserted `onError.includes('statusEl')` to prove
+the header was still written. The ownership fix landed and the check went red —
+not because the header stopped being written, but because `onError` now calls
+`setStatus` and no longer names `statusEl`.
+
+The check was correct when written, and its expected value was derived from **an
+implementation detail of the mechanism it was testing**. One hour later that
+detail was the thing that changed. This is lesson 38 — *an expected value is
+evidence with a shelf life* — reproduced by the person who wrote lesson 38 down,
+inside the test file protecting the fix that produced it.
+
+Which corroborates the peer's version of the same point, taken from the other
+side (lesson 41): **naming a failure mode confers approximately no protection
+against it.** Only mechanism does. The check now asserts `setStatus('⚠️` — a
+property of the behaviour rather than of the identifier the old mechanism
+happened to use.
