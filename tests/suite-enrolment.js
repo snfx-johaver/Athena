@@ -100,6 +100,19 @@ const EXCLUDED = {
     'mutation as a SURVIVOR, never as a pass, which is the only reason that ' +
     'was caught rather than mistaken for five killed mutants. Run it by hand ' +
     'when _attachWorklet changes: npm run test:wakeword-mutations',
+  'worklet-error-attribution.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the two ' +
+    'above: it writes defects into WakeWordDetector.js AND VoiceController.js ' +
+    'and reverts them, which CI must not do to tracked source on every push. ' +
+    'It measures whether worklet-error-attribution.js is worth anything (7/7 ' +
+    'killed), including a mutant that restores the exact production defect a ' +
+    'peer measured -- rethrowing the raw error so a 404 on a script reports ' +
+    'the microphone as unavailable. Its per-edit no-op detector earned its ' +
+    'keep on the first run: a multi-edit mutant where one pattern misses still ' +
+    'changes the file, so a whole-file byte comparison calls it applied and ' +
+    'the verdict is then about a defect nobody chose. Run it by hand when ' +
+    '_attachWorklet or micPermissionFromDeviceError changes: ' +
+    'npm run test:attribution-mutations',
 };
 
 // ---------------------------------------------------------------------------

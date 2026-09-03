@@ -42,6 +42,34 @@ function getAudioHub() {
   return hub;
 }
 
+/**
+ * An error raised while building the audio graph, AFTER the microphone was
+ * successfully acquired.
+ *
+ * It exists to answer one question the raw error cannot: did this come from the
+ * device? A peer proved it cannot be answered from `err.name`. Chrome throws
+ * `AbortError` when `audioWorklet.addModule()` fails to load its script, and
+ * `AbortError` is also a getUserMedia error, so `micPermissionFromDeviceError`
+ * classified a 404 on a JavaScript file as `unavailable` -- reporting the user's
+ * microphone as broken two lines after that microphone was successfully opened,
+ * with `gum: 1` in the same trace.
+ *
+ * `name` is deliberately outside the getUserMedia family, which is the whole
+ * mechanism: the classifier already declines to answer for unrecognised names,
+ * so wrapping at the boundary needs no agreement between the two files and no
+ * shared marker string. The classifier is unchanged; it is simply no longer
+ * shown an error it was never entitled to interpret.
+ *
+ * `cause` keeps the original for logging, so nothing is lost for a human.
+ */
+export class WakeWordSetupError extends Error {
+  constructor(cause) {
+    super(cause && cause.message ? cause.message : String(cause));
+    this.name = 'WakeWordSetupError';
+    this.cause = cause;
+  }
+}
+
 export class WakeWordDetector {
   /**
    * @param {Object} options
@@ -185,36 +213,52 @@ export class WakeWordDetector {
     // Versioned like every other shipped asset: static files are served
     // `immutable, max-age=7d` in production, so an unversioned worklet cannot be
     // displaced for a week -- the browser will not even revalidate it.
-    await this.audioContext.audioWorklet.addModule('/js/frost/wake-word-processor.js?v=1');
-    this.workletNode = new AudioWorkletNode(this.audioContext, 'frost-wake-word-processor');
+    //
+    // Everything below this line runs AFTER the microphone was successfully
+    // acquired -- `claim` is proof of that -- and none of it touches the device.
+    // So no error it raises is evidence about the microphone, and every one of
+    // them leaves here as a WakeWordSetupError rather than with a name a
+    // permission classifier will misread. The catch is method-wide on purpose:
+    // scoping it to `addModule` alone would cover the one failure a peer
+    // demonstrated and leave `new AudioWorkletNode` and `source.connect`
+    // unattributed, which is the same defect one line further down.
+    try {
+      await this.audioContext.audioWorklet.addModule('/js/frost/wake-word-processor.js?v=1');
+      this.workletNode = new AudioWorkletNode(this.audioContext, 'frost-wake-word-processor');
 
-    // Handle audio chunks from the worklet
-    this.workletNode.port.onmessage = async (e) => {
-      if (!this.running || e.data.type !== 'audio-chunk') return;
-      const chunk = e.data.data;
+      // Handle audio chunks from the worklet
+      this.workletNode.port.onmessage = async (e) => {
+        if (!this.running || e.data.type !== 'audio-chunk') return;
+        const chunk = e.data.data;
 
-      // Always report audio level (even if ONNX inference fails)
-      if (this.onAudioLevel) {
-        const arr = chunk instanceof Float32Array ? chunk : new Float32Array(chunk);
-        const rms = Math.sqrt(arr.reduce((s, v) => s + v * v, 0) / arr.length);
-        this.onAudioLevel(isFinite(rms) ? Math.min(rms * 5, 1) : 0);
-      }
+        // Always report audio level (even if ONNX inference fails)
+        if (this.onAudioLevel) {
+          const arr = chunk instanceof Float32Array ? chunk : new Float32Array(chunk);
+          const rms = Math.sqrt(arr.reduce((s, v) => s + v * v, 0) / arr.length);
+          this.onAudioLevel(isFinite(rms) ? Math.min(rms * 5, 1) : 0);
+        }
 
-      if (!this.modelsLoaded) return; // Skip inference if models failed to load
+        if (!this.modelsLoaded) return; // Skip inference if models failed to load
 
-      try {
-        await this._processChunk(chunk);
-      } catch (err) {
-        console.warn('[WakeWord] Inference error:', err.message);
-      }
-    };
+        try {
+          await this._processChunk(chunk);
+        } catch (err) {
+          console.warn('[WakeWord] Inference error:', err.message);
+        }
+      };
 
-    source.connect(this.workletNode);
-    // Don't connect to destination — we don't want to play the mic audio
-    this.running = true;
-    this._resetState();
-    this._chunkCount = 0;
-    this.listeningSince = Date.now();
+      source.connect(this.workletNode);
+      // Don't connect to destination — we don't want to play the mic audio
+      this.running = true;
+      this._resetState();
+      this._chunkCount = 0;
+      this.listeningSince = Date.now();
+    } catch (err) {
+      // Rethrow, do not swallow. The wake word genuinely is unavailable and the
+      // caller must still hear about it; the only thing being corrected is what
+      // the failure is allowed to imply about the hardware.
+      throw new WakeWordSetupError(err);
+    }
   }
 
   /**
