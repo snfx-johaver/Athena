@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.3.1](https://github.com/snfx-johaver/snfx-online/compare/v5.3.0...v5.3.1) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** every recording path opens the microphone the same way, with AGC off ([#73](https://github.com/snfx-johaver/snfx-online/issues/73)) ([a608b89](https://github.com/snfx-johaver/snfx-online/commit/a608b899c4ed03e17f98bf75cb1094c354e2b9d9))
+
 ## [5.3.0](https://github.com/snfx-johaver/snfx-online/compare/v5.2.2...v5.3.0) (2026-09-03)
 
 
