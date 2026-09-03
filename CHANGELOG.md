@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.0](https://github.com/snfx-johaver/snfx-online/compare/v5.4.24...v5.5.0) (2026-09-03)
+
+
+### Added
+
+* **frost:** surface staleness, route state to the orb, guard the public payload ([1255ce8](https://github.com/snfx-johaver/snfx-online/commit/1255ce80ac30dfa3562b334514746fea7a32dc57))
+
 ## [5.4.24](https://github.com/snfx-johaver/snfx-online/compare/v5.4.23...v5.4.24) (2026-09-03)
 
 
