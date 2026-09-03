@@ -623,6 +623,64 @@ BUILD & DEPLOY
   What it does NOT give you is production runtime state: ./data and .env are
   the checkout's own. Deploy first, then build there.
 
+SHIPPING A RELEASE TO THE NAS
+-----------------------------
+  The deploy target is NOT a git checkout, so a release is shipped as a tar of
+  a merged commit. Build the archive with this exact line:
+
+    git -c core.autocrlf=false -c core.eol=lf archive <SHA> \
+      -- ':(exclude)data' ':(exclude)public/uploads' \
+         ':(exclude)public/models' ':(exclude)public/audio' \
+         ':(exclude)public/models-alternative' '.'
+
+  Three details in that line are load-bearing, each one learned from a failure:
+
+  core.autocrlf=false / core.eol=lf. `git archive` honours the checkout's line
+  ending config, so running it from a Windows clone silently produces a CRLF
+  tarball. Every file then differs from the commit it claims to be. This is
+  invisible until you compare hashes -- see VERIFYING below.
+
+  ':(exclude)data'. data/content.json, data/settings.json and
+  data/social-settings.json are TRACKED, and their committed contents are stale
+  defaults, not production state. Extracting them over the deploy directory
+  replaces the live site's sections and links with empty placeholders, and
+  (because tar restores ownership) leaves them root-owned, which the container's
+  non-root user cannot write -- the app then crash-loops on EACCES at startup.
+  Excluding at ARCHIVE time rather than at extract time is deliberate: the
+  hazardous files never enter the tarball, so a careless `tar -x` months later
+  cannot reintroduce them.
+
+  ':(exclude)public/uploads'. Only .gitkeep is tracked here, so the uploaded
+  FILES are never at risk -- but the archive still carries a public/uploads/
+  DIRECTORY entry, and tar restores directory metadata. Extracting it resets the
+  ownership the bind mount depends on (see docker-compose.yml). If the directory
+  ever does get extracted, re-apply `chown <container-uid>:<gid> public/uploads`
+  or every upload fails with EACCES while existing images keep serving normally.
+
+  The model/audio exclusions are size, not safety: they take the archive from
+  ~633 MB to ~23 MB.
+
+VERIFYING A DEPLOY
+------------------
+  Compare git blob hashes on both sides. Do NOT compare file contents through a
+  shell that re-encodes them -- PowerShell adds BOM/CRLF and reports mismatches
+  that are artefacts of the comparison rather than of the deploy.
+
+  The NAS has no git and no python3, so compute the blob hash from first
+  principles:
+
+    sz=$(wc -c < "$f"); { printf 'blob %d\0' "$sz"; cat "$f"; } | sha1sum
+
+  and compare each against `git rev-parse <SHA>:<path>` locally. Anything that
+  differs means the transfer altered the file.
+
+  Then confirm the container can actually write what it owns:
+
+    docker exec snfx-online sh -c 'test -w /app/data && test -w /app/public/uploads && echo OK'
+
+  Back up before extracting. The convention is .deploy-backup/<label>-<stamp>/
+  beside the application root.
+
 
 ================================================================================
 ENVIRONMENT VARIABLES
