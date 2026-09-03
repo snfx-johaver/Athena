@@ -261,6 +261,37 @@ async function runCatching(h) {
   check('...even though its cause would have been classified as denied',
     classify(domException('x', 'NotAllowedError')) === 'denied');
 
-  console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
+  // =========================================================================
+  // 7. The observable the wrapper owes its caller. Asserting that the source
+  //    contains `super(cause.message)` would be a symbol-presence check: it
+  //    proves the token is written, not that the message survives to someone
+  //    reading `err.message`. So construct the REAL class and read the
+  //    property a caller reads. (Owed to the peer session, who sharpened the
+  //    ask from "is the call present" to "does the message arrive".)
+  // =========================================================================
+  const orig = domException('Failed to load module script', 'AbortError');
+  const wrapped = new SetupError(orig);
+  check('the original message survives to err.message on the wrapper',
+    wrapped.message === 'Failed to load module script');
+  // Discriminator. Several plausible rewrites still yield a non-empty
+  // message, so equality alone could pass while the message got worse.
+  // `super(String(cause))` would prepend the name; a fixed literal would
+  // drop the detail. Both must fail the pair below.
+  check('...and is not the stringified cause',
+    wrapped.message !== String(orig));
+  check('CONTROL: String(cause) really would have differed',
+    String(orig) === 'AbortError: Failed to load module script');
+  check('the cause stays reachable for callers that want the name',
+    wrapped.cause === orig && wrapped.cause.name === 'AbortError');
+
+  // The String() fallback branch must carry information rather than
+  // collapsing to "undefined" — a non-Error cause is what a rejected
+  // promise hands you when someone rejects with a string.
+  check('a string cause survives to err.message',
+    new SetupError('worklet went missing').message === 'worklet went missing');
+  check('a null cause neither throws nor reads "undefined"',
+    new SetupError(null).message === 'null');
+
+    console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
   process.exit(failed === 0 ? 0 : 1);
 })();

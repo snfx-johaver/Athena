@@ -1432,6 +1432,45 @@ shape as the ones in section 14:
   comparing the payload against `git ls-tree` for that path — 4 and 4,
   identical names. **Compare against the source of truth, not against a
   number you wrote down last time.**
+
+### 5.4.16 --- the detector reference the `needs https` fix reads through
+
+PR #90, merged `2997413`, released `939f1ba`, deployed and verified.
+
+A peer-measured finding: `_wakeWordStatus()` opens with `if (det && det.unsupported)`,
+which **short-circuits on a null detector**, and the comment directly beneath it
+claimed the detector "is torn down on failure and cannot be asked afterwards".
+The fix shipped in 5.4.14 was correct only because that sentence was false.
+Recorded as lesson 69; the comment now documents the invariant the code actually
+relies on.
+
+```
+/api/version    {"version":"5.4.16","frostCommandCenterEnabled":true}
+index.html      Frost.js?v=28
+resolved chain  Frost.js?v=28 -> VoiceController.js?v=21 -> WakeWordDetector.js?v=10
+served          Frost.js?v=28             200    61,742 B
+                VoiceController.js?v=21   200    75,957 B
+                WakeWordDetector.js?v=10  200    29,499 B
+```
+
+Each link in the chain was resolved from the file that references it, not from
+`index.html`, which only names Frost. All three served files are content-identical
+(LF-normalised) to the repo files the suite graded, with a negative control
+proving the comparison discriminates.
+
+`Frost.js` is 61,742 B at v=28 and was 61,742 B at v=27. **A size that cannot
+change is not evidence that the file did not**: the only edit was an import
+line going `?v=20` to `?v=21`, the same length. The content check is the hash,
+and it is the reason the size is a footnote here rather than a conclusion.
+
+The verification instrument itself was wrong on the first pass and reported a
+false difference on exactly one of the three files. That is lesson 71, and it is
+the most useful thing this deploy produced.
+
+Payload gate: 282 entries, 27.53 MB, all five must-not patterns 0, all seven
+must-exist patterns 1, wake-word model files counted against `git ls-tree` ---
+4 and 4. The uploads permission check added in 5.4.13 printed `ok` again,
+unprompted, in a fourth real deploy.
 ## 14. Honest summary
 
 The release shipped, it is disabled, and production behaves exactly as 4.24.3
@@ -4014,3 +4053,58 @@ inline is graded only by that assertion; a named scenario is put through verdict
 distinctness, rendering and collision. That is an improvement to coverage, and
 it is recorded as an improvement --- not as the repair of a hole that was never
 there.
+
+#### 71. Two of three files matched, the third did not, and the instrument was the thing that was wrong
+
+Verifying that production serves the bytes my suite graded, I hashed each served
+file against its repo copy. `Frost.js` and `WakeWordDetector.js` came back
+IDENTICAL. `VoiceController.js` came back DIFFER.
+
+That is the worst possible result to read quickly, because it has the shape of a
+real finding: the one file I had just changed, alone, differing on production
+after a deploy. And **the negative control passed** --- repo `Frost.js` against
+served `VoiceController.js` hashed differently, so the comparison demonstrably
+told two files apart.
+
+It was the instrument. `curl.exe -s ... | Out-String` appends exactly one
+trailing newline. PowerShell hands native-command output back as an array of
+lines with the newlines stripped, so `Out-String`'s rejoin restores what was
+dropped --- for a file that already ends in a newline the round trip is lossless.
+`VoiceController.js` is the only one of the three that does not end in a newline:
+last byte `0x7D`, against `0x0A` for the other two. The instrument added a byte
+the server never sent.
+
+I reached that having been wrong twice first, and the wrongness is the useful
+part, because both wrong answers were plausible enough to write down:
+
+- **"It contains non-ASCII characters that the pipe mangled."** Refuted by
+  measurement: `Frost.js` has 100 non-ASCII bytes, the most of the three, and it
+  passed. `VoiceController.js` has 30.
+- **"`Out-String` wraps lines at the console width."** Refuted the same way:
+  `WakeWordDetector.js` has 13 lines over 120 columns and passed;
+  `VoiceController.js` has 3.
+
+Either story would have read convincingly in this report. What settled it was
+declining to accept a mechanism I had not measured: I diffed the piped string
+against the byte-read string for the first divergent offset. There wasn't one.
+The common prefix was the entire file and the delta was a single character at the
+end. That converted "an encoding problem, probably" into a prediction that could
+be falsified in one command --- *the file that failed must be the one lacking a
+trailing newline* --- and it held.
+
+**The durable part is what the negative control did not buy.** I have leaned on
+negative controls all release, and this marks their limit precisely: a negative
+control proves an instrument can **discriminate**, not that either of its readings
+is **faithful**. Mine discriminated perfectly while corrupting one of the two
+inputs it was discriminating between. Those are separate properties and only one
+of them was ever under test. A fidelity control is a different artifact: read the
+same object by two independent paths and require agreement.
+
+The failure being *partial* is what made it dangerous. An instrument that gets two
+of three right looks calibrated, and the odd one out looks like the finding. Had
+all three come back DIFFER I would have suspected the harness within seconds ---
+which is the same asymmetry as lesson 55, where a void run reads as a clean result.
+
+Fixed by removing the pipeline from the path entirely: `curl.exe -o` to a file,
+`[IO.File]::ReadAllBytes`, normalise line endings on the decoded string, hash
+that. All three then matched, and the negative control still discriminated.

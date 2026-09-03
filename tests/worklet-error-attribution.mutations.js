@@ -55,6 +55,16 @@ const MUTANTS = [
     to: 'this.cause = undefined;',
   },
   {
+    name: 'blur the wrapper message to a fixed literal, losing the cause detail',
+    from: 'super(cause && cause.message ? cause.message : String(cause));',
+    to: "super('wake word setup failed');",
+  },
+  {
+    name: 'stringify the cause, prepending its name to the message',
+    from: 'super(cause && cause.message ? cause.message : String(cause));',
+    to: 'super(String(cause));',
+  },
+  {
     name: 'scope the catch to addModule only, leaving the rest unattributed',
     edits: [
       { from: 'throw new WakeWordSetupError(err);', to: 'throw err;' },
