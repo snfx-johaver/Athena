@@ -884,7 +884,7 @@ snfx-online/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-snfx-5.0.sh        Deploys to the NAS, refusing payloads that would eat live data
-    rollback-snfx-5.0.sh      Restores the preserved 4.24.0 image
+    rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
   docs/
     frost-command-center.md   How the three modes work, and how "off" is enforced
@@ -892,6 +892,7 @@ snfx-online/
     releases/
       snfx-5.0.md             5.0.0 release notes, including what could not be verified
       snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
+      snfx-5.0-final-report.md  What was measured, what was reasoned, what is unverified
 
   social/
     index.js                  Social module init

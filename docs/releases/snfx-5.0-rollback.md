@@ -74,7 +74,10 @@ actually reports `4.24.3` rather than assuming the retag worked.
 ### Never delete these
 
 ```
-image  snfx-rollback:pre-snfx-5.0-4.24.3   the rollback target
+image  snfx-rollback:pre-snfx-5.0.2-5.0.0   roll back to 5.0.0 (flag-off 5.0)
+tag    v5.0.0
+
+image  snfx-rollback:pre-snfx-5.0-4.24.3   the pre-5.0 rollback target
 tag    pre-snfx-5.0-4.24.3                 (commit 083a450, version 4.24.3)
 
 image  snfx-rollback:pre-snfx-5.0-4.24.0   superseded, kept anyway
@@ -82,13 +85,22 @@ image  snfx-rollback:pre-snfx-5.0          same image, original tag name
 tag    pre-snfx-5.0                        (commit cb48676, version 4.24.0)
 ```
 
+There are two different rollbacks available and they answer different
+questions. `pre-snfx-5.0.2-5.0.0` goes back to an earlier 5.0 build, which is
+what you want if a patch release misbehaves. `pre-snfx-5.0-4.24.3` leaves 5.0
+entirely and returns to the last 4.x, which is what you want if the release
+itself is the problem. Reach for the second one only if the first does not fix
+it, because it also gives up the voice and performance work.
+
 The 4.24.0 image carries two tags because the deploy script used to preserve
 under a fixed name. Deploying 5.0.0 moved `snfx-rollback:pre-snfx-5.0` off the
 4.24.0 image and onto the 4.24.3 one, which left the 4.24.0 image dangling and
 one `docker image prune` away from deletion. It was re-tagged by hand as
 `snfx-rollback:pre-snfx-5.0-4.24.0`, and the deploy script now stamps the
-version into the tag so it cannot happen again. Both names are correct; either
-one reaches the 4.24.0 image.
+version into the tag and refuses to move an existing one. Deploying 5.0.2
+confirmed the fix: it created `pre-snfx-5.0.2-5.0.0` and left all four earlier
+tags pointing where they were. Both 4.24.0 names are correct; either reaches
+the image.
 
 Production moved from 4.24.0 to 4.24.3 while 5.0 was being built, so the
 original pair is no longer the state production was in — rolling back to it

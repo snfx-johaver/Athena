@@ -1,0 +1,412 @@
+# snfx.nl 5.0.0 — final implementation report
+
+Deliverable 14. Written after the release shipped and was verified in
+production with the feature flag off.
+
+This report separates three things that are easy to blur together: what was
+**measured**, what was **reasoned** from reading code, and what is
+**unverified**. The environment has no browser, no microphone and no audio
+output, so a number of claims a report like this would normally make cannot
+honestly be made here. Those are listed rather than omitted.
+
+---
+
+## 1. Final production state
+
+| | |
+|---|---|
+| Version live | **5.0.2** |
+| Feature flag | `FROST_COMMAND_CENTER_ENABLED` unset → **false** |
+| `/api/version` | `{"version":"5.0.2","frostCommandCenterEnabled":false}` |
+| Container | `running`, `healthy`, 0 restarts |
+| Final commit on `main` | `6bad3a6` (`chore(release): 5.0.2`) |
+| Image id | `sha256:9b2c30b50c83001b53e2ba8e461cdfee659b9be11d3728498045bc0f6ba4beb5` |
+| Image name | `snfx-online-snfx-online` |
+| Deploy backup | `.deploy-backup/snfx-5.0.2-20260903-034957.tar.gz` |
+
+5.0.0 was the release; 5.0.1 and 5.0.2 are same-night patches to deployment
+tooling and test coverage, both cut by CI from `main`. Neither changes runtime
+behaviour with the flag off. The version live is 5.0.2 because the deploy
+tooling fix in 5.0.1 was worth exercising rather than leaving untested — see
+section 9.
+
+### Pre-5.0 baseline recorded
+
+| | commit | version | image |
+|---|---|---|---|
+| Original baseline | `cb48676` | 4.24.0 | `aff60e73b714` |
+| Actual baseline at ship | `083a450` | 4.24.3 | `bf1ac56436ba` |
+
+Production moved from 4.24.0 to 4.24.3 while 5.0 was being built. Both are
+tagged and both images are preserved; the rollback targets 4.24.3 because that
+is what production was actually running.
+
+---
+
+## 2. What was reused
+
+The spec asked for evolution, not replacement, and that is what happened. No
+part of the existing stack was rewritten.
+
+- **The wake-word detector, its ONNX runtime and its model.** Same detector,
+  same graphs, same threshold logic. The 5.0 work fixed the *training and
+  evaluation* pipeline around it, not the inference path.
+- **STT, the AI chat route, OpenClaw and TTS.** All unchanged as services. The
+  changes are to how the client drives them — when it calls, how it chunks,
+  what it does while waiting — not to the endpoints themselves.
+- **The Ollama models.** The owner asked to keep them and they were kept.
+  `qwen3:8b` still answers. The latency fix was to stop asking it for output
+  nobody consumed, not to swap it.
+- **The three.js fox scene and its loader.** The loader screen already existed;
+  it simply was not gated on the fox. That was a wiring fix, not a rebuild.
+- **The existing CSS custom-property token set,** referenced rather than
+  duplicated, so the Command Center inherits the site's palette.
+- **The deployment structure.** Same compose file, same container, same bind
+  mounts, same port. Nothing was restructured.
+
+---
+
+## 3. What changed
+
+### Voice defects (all three the owner reported)
+
+**1. Wake-word reliability.** The training pipeline was measuring itself. It
+evaluated on data it had trained on, so its accuracy number was meaningless and
+any tuning done against it was tuning against noise. The pipeline now holds out
+a real evaluation split and the leak is asserted against in tests. The corpus is
+~371 positive / 56 negative samples.
+
+Separately, three ONNX graphs the detector loads at runtime were **not in git** —
+they existed only because someone had copied them to the NAS by hand. A clean
+rebuild would have produced a site whose wake word silently never fired. They
+are tracked now, and a test asserts the files the detector references exist in
+the repository.
+
+**No accuracy figure is claimed.** See section 11.
+
+**2. Fox pops in on first paint.** The loader screen was dismissed on a timer
+rather than on the fox actually being ready, so it hid the loading it existed to
+hide. It is now gated on the model and its texture resolving.
+
+**3. The speech loop was slow.** Four separate problems, each measured or
+reasoned separately:
+
+- **`qwen3:8b` is a reasoning model.** Ollama returns chain-of-thought in a
+  separate field, so Frost never *spoke* it — but the tokens were generated on
+  the GPU, counted against `max_tokens`, and thrown away. Roughly 1.9 s of
+  invisible work per turn. **Measured:** time-to-first-token 2086 / 2003 /
+  1729 ms with reasoning on, 23 / 29 / 29 ms with it off. `/no_think` does
+  *not* work through the OpenAI-compatible layer; `reasoning_effort: "none"`
+  on `/v1` and `think: false` on `/api/chat` both do.
+- **TTS waited for the whole answer.** It now speaks the first sentence while
+  the rest is still being generated.
+- **Four microphone acquisitions per turn.** Wake word, VAD, recorder and
+  level meter each opened their own `getUserMedia` stream. A single `AudioHub`
+  now owns one stream and fans out.
+- **A fixed 2 s pause after every sentence.** Replaced with endpointing
+  (2500 ms before speech, 900 ms after).
+
+### The Command Center itself
+
+Three modes — ambient, conversation, command-center — **derived** from state
+rather than assigned. `deriveMode()` is pure and its first line is
+`if (!state.enabled) return MODES.AMBIENT;`, unconditional. A shared
+`FrostState` model gives the UI one vocabulary for the ten states.
+
+### Deployment tooling
+
+`.gitattributes` (`* text=auto eol=lf`) fixes the CRLF-on-deploy trap at its
+root. Deploy and rollback scripts, both with guards derived from traps that
+actually occurred.
+
+---
+
+## 4. Dependencies added
+
+**None.** `package.json` dependencies are unchanged. No new npm package, no new
+Python package, no new model.
+
+## 5. Services added
+
+**None.** No new container, no new port, no new daemon, no new database. The
+compose file gained nothing. This was an explicit constraint and it held.
+
+---
+
+## 6. Security implications
+
+- **The flag is server-side and fails closed.** Parsing is strict: anything
+  that is not a recognised truthy string yields `false`. An unset, empty,
+  misspelled or malformed value disables the feature. Whitespace is trimmed, so
+  `"TRUE "` enables — that is deliberate and tested, because a trailing space in
+  an env file should not silently disable a feature someone believes they
+  turned on.
+- **No new network surface.** No route was added that accepts user input. The
+  one new endpoint, `/api/version`, returns a version string and a boolean.
+- **No secrets** were added to the repository, to any commit message, or to any
+  documentation. The deploy scripts take the host from the environment.
+- **No new third-party code** means no new supply-chain exposure.
+- **`/api/version` discloses the flag state.** This is intentional: it is how
+  the client learns whether to build the surface. It reveals that a disabled
+  feature exists, which is not a meaningful disclosure for a personal site.
+- **Pre-existing:** `npm audit` reports 1 moderate advisory in the production
+  dependency tree. It predates this release and was not introduced by it.
+
+---
+
+## 7. Performance comparison
+
+**Measured** (on the NAS, against the live Ollama instance):
+
+| | before | after |
+|---|---|---|
+| LLM time-to-first-token | 2086 / 2003 / 1729 ms | 23 / 29 / 29 ms |
+
+That is the single largest win in the release and it is a real measurement,
+repeated three times each way.
+
+**Reasoned, not measured:**
+
+| change | expected effect | why it is not measured |
+|---|---|---|
+| Streaming TTS | speech starts at first sentence rather than last | needs audio output |
+| One mic instead of four | fewer `getUserMedia` acquisitions per turn | needs a microphone |
+| Endpointing replaces the 2 s pause | ~1.1 s saved per turn | needs a microphone |
+| Loader gated on the fox | pop replaced by a loader | needs a renderer |
+
+The endpointing figure is arithmetic on the configured thresholds, not a
+stopwatch. It is stated as such.
+
+---
+
+## 8. Tests run and results
+
+Full suite: **`npm test` exit code 0.** Every test file passes.
+
+Added this release:
+
+| file | checks | covers |
+|---|---|---|
+| `snfx-5.0-release-gates.js` | 63 | the spec's four gates: flag off, flag on, rollback, security |
+| `frost-visual-states.js` | 31 | deliverable 13 — every state producible, styled, scoped |
+| `deploy-rollback-scripts.js` | 44 | deploy/rollback guards, LF policy, payload correctness |
+| `frost-modes.js`, `frost-state.js` | | mode derivation and the state model |
+| `speech-chunker.js`, `speech-pipeline.js` | | streaming speech |
+| `audio-hub.js`, `audio-hub-wiring.js` | | the single microphone |
+| `wakeword-training-integrity.js` | | the train/eval split |
+| `wakeword-models-tracked.js` | | the ONNX graphs are in git |
+| `voice-endpointing.js` | | endpointing thresholds |
+
+**Every new gate was mutation-tested** — deliberately broken to confirm it
+fails — because a gate that has never failed has not been shown to work. Fifteen
+mutations were injected across the release gates, the deploy gates and the
+visual-state gates. All fifteen were caught.
+
+### Test failures worth recording
+
+Six release gates failed on first run and **all six were defects in my own
+tests**, not in the code. Two are worth naming because they nearly produced
+false confidence:
+
+- A gate anchored on `indexOf('return')` matched the word "returns" inside a
+  comment in the very guard it was checking.
+- A gate hardcoded `BASELINE_VERSION="4.24.0"` and broke the moment production
+  moved to 4.24.3. It was rewritten to assert *agreement* between the script,
+  the git tags, the preserved image and the runbook — no literal version.
+
+And one methodological failure, which is the most important line in this
+report: **I verified a test run by piping `npm test` through a filter for the
+`✗` character.** Console encoding makes `✓` and `✗` indistinguishable to that
+filter, so a failing run matched nothing and read as success. A broken gate
+reached CI as a result. Exit codes are now read directly.
+
+---
+
+## 9. Deployment changes
+
+- **`.gitattributes` added** (`* text=auto eol=lf`, plus binary marks). The
+  CRLF trap existed because there was no `.gitattributes`. Verified by
+  measurement: with `core.autocrlf=true` still set, an archive produced **0 CR
+  bytes** in every file checked, on both ends.
+- **`scripts/deploy-snfx-5.0.sh`** — preflight, backup, image preservation,
+  extraction, uploads reconciliation, build, verification.
+- **`scripts/rollback-snfx-5.0.sh`** — parameterised by environment.
+- **Archive pathspec corrected.** The documented line excluded all of
+  `public/models` — correct when that was 306 MB of `.glb` meshes, wrong the
+  moment 5.0 tracked ONNX graphs underneath it. It now excludes
+  `public/models/*.glb`, keeping the saving while shipping the models. Payload
+  26.8 MB against a full archive's 633 MB.
+- **Extraction now refuses `data/` and `public/uploads/` itself** rather than
+  only checking the payload. Both are bind-mounted live state where the host
+  copy is the only copy. Checking is not preventing.
+
+### A defect the deploy itself exposed
+
+The script preserved the running image under a fixed tag,
+`snfx-rollback:pre-snfx-5.0`. Deploying 5.0.0 moved that tag off the 4.24.0
+image onto the 4.24.3 one, leaving the 4.24.0 image **dangling** — one
+`docker image prune` from deletion, and "never delete the preserved image" was
+an explicit instruction. It was re-tagged by hand immediately.
+
+The fix stamps the version into the tag and refuses to move an existing tag to
+a different image. **Deploying 5.0.2 confirmed it:** the run reported
+`preserved running image (5.0.0) as snfx-rollback:pre-snfx-5.0.2-5.0.0` and
+left all four earlier tags pointing exactly where they were.
+
+That is why production is on 5.0.2 rather than 5.0.0. An untested fix to
+incident-response tooling is a liability; the deploy was the test.
+
+---
+
+## 10. Rollback test results
+
+Two levels, as the spec requires.
+
+**Level 1 — disable without deploying.** Unset the flag, restart. This is the
+state production is in right now, so it is not a hypothetical: the entire
+verification in section 12 *is* the level-1 rollback result.
+
+**Level 2 — restore the previous image.** `scripts/rollback-snfx-5.0.sh`.
+Verified by parts rather than by execution, because executing it means taking
+production down:
+
+- the preserved images exist and are retrievable — **checked, all five**
+- the script parses — **`bash -n`, clean**
+- its tag/version/image references agree with the git tags and the runbook —
+  **asserted by 44 automated checks**
+- the new preserve logic picks the right tag name and its guard fires on the
+  old fixed name — **executed in isolation on the NAS; the guard correctly
+  reported it would abort rather than orphan an image**
+
+**A full level-2 restore was not executed against production.** Doing so would
+have meant deliberately breaking a working site. This is the honest limit of
+the rollback testing.
+
+Preserved images, none dangling:
+
+```
+snfx-rollback:pre-snfx-5.0.2-5.0.0   9379e9b05c5d   → 5.0.0
+snfx-rollback:pre-snfx-5.0-4.24.3    bf1ac56436ba   → 4.24.3
+snfx-rollback:pre-snfx-5.0           bf1ac56436ba   → 4.24.3 (original name)
+snfx-rollback:pre-snfx-5.0-4.24.0    aff60e73b714   → 4.24.0
+```
+
+---
+
+## 11. Known limitations
+
+### Cannot be verified in this environment
+
+There is no browser, no microphone and no audio output here. Consequently:
+
+- **Nothing has been seen.** No screenshot exists of any mode. Deliverable 13
+  is met with visual *tests* — every state is asserted producible, styled and
+  scoped — which is the spec's stated alternative, but it is not the same as a
+  human looking at the screen. **No visual confirmation is claimed.**
+- **No audio has been heard.** Streaming TTS is reasoned from code.
+- **No wake word has been spoken.** The detector was not exercised by voice.
+- **The streaming speech path and `AudioHub` are the highest-risk changes in
+  the release** precisely because they are the least verifiable here.
+
+### No wake-word accuracy number
+
+The spec forbids fabricating one, and any figure from before this release is
+invalid because the evaluation was leaking training data. A real number needs a
+retraining run this environment cannot perform. **So none is given.** The
+pipeline can now produce an honest one; it has not yet been asked to.
+
+### Other
+
+- **CSS `:has()`** is used in one rail rule. Unsupported browsers lose a layout
+  refinement, not function. Unverified against a real browser.
+- **`public/models-alternative/` (127 MB, 123 files) was not removed.** It looks
+  like dead weight, but the spec permits removing only what is *demonstrably*
+  redundant, and that was not demonstrated. Recorded as audit finding P12 and
+  deliberately deferred.
+- **1 moderate `npm audit` advisory**, pre-existing.
+- The flag has never been enabled in production. Everything about the flag-on
+  experience is tested but not observed.
+
+---
+
+## 12. Production verification with the flag off
+
+The point of shipping disabled is that 5.0 must be invisible. Measured against
+the live site after deploy:
+
+| check | result |
+|---|---|
+| `/api/version` | `{"version":"5.0.2","frostCommandCenterEnabled":false}` |
+| `/`, `/blog`, `/music` | 200, 200, 200 |
+| `/api/health`, `/api/posts`, `/api/content` | 200, 200, 200 |
+| `frost-cc-surface` in served HTML | **0 occurrences** |
+| `frost-cc-scrim` / `-panel` / `-rail` | **0 / 0 / 0** |
+| `data/content.json` | 4383 bytes, sha1 `d93d4e08…` — **unchanged** |
+| Blog posts | 10, including the gallery post with all 7 captions |
+| `public/uploads` | 17 files, host and container agree |
+| `/models/wakeword/frost.onnx` | 200, 15 926 bytes — matches the repo exactly |
+| `/models/fox.glb` | 200, 8 914 300 bytes |
+| Container | `running`, `healthy`, **0 restarts** |
+| Application errors since deploy | none |
+
+The flag-off guarantee has three independent layers, all confirmed in the
+served HTML: **JS** (`deriveMode` returns ambient unconditionally), **DOM**
+(`buildCommandCenterSurface()` returns `null`, so the surface is never built —
+absent, not hidden), and **CSS** (every selector names a `frost-cc-*` class and
+no 4.24 element carries one, so the rules match nothing).
+
+The stylesheet still loads with the flag off. That is deliberate: it avoids a
+flash of unstyled content at the moment the flag is enabled, and it costs
+nothing because the rules match no elements.
+
+---
+
+## 13. Deliverables
+
+| # | item | status |
+|---|---|---|
+| 1 | `docs/frost-command-center-plan.md` | ✅ |
+| 2 | `docs/frost-command-center.md` | ✅ |
+| 3 | `docs/releases/snfx-5.0.md` | ✅ |
+| 4 | `docs/releases/snfx-5.0-rollback.md` | ✅ |
+| 5 | CHANGELOG entry for 5.0.0 | ✅ `[5.0.0]`, compares `v4.24.3...v5.0.0` |
+| 6 | `scripts/rollback-snfx-5.0.sh` | ✅ |
+| 7 | env example with `FROST_COMMAND_CENTER_ENABLED=false` | ✅ |
+| 8 | Mermaid architecture diagram | ✅ in `frost-command-center.md` |
+| 9 | Mermaid interaction-flow diagram | ✅ in `frost-command-center.md` |
+| 10 | Versioned Docker image definition | ✅ |
+| 11 | Pre-5.0 commit SHA and image id | ✅ section 1 |
+| 12 | Automated evidence: off / on / rollback | ✅ 63 gate checks |
+| 13 | Visual evidence for 11 states | ⚠️ **visual tests, not screenshots** — 31 checks; no browser exists here |
+| 14 | This report | ✅ |
+
+---
+
+## 14. Honest summary
+
+The release shipped, it is disabled, and production behaves exactly as 4.24.3
+did — that part is measured, not asserted.
+
+The largest performance win is real and measured: the LLM was spending about
+two seconds per turn generating reasoning that was discarded before anyone
+heard it. Turning that off took time-to-first-token from ~2 s to ~25 ms without
+changing the model the owner asked to keep.
+
+Two latent faults were found that would have been discovered at the worst
+possible moment. The wake-word models were not in git, so any clean rebuild
+would have produced a site whose wake word silently never fired. And the
+`interrupted` state had no visual treatment, so cutting Frost off mid-answer
+looked identical to nothing happening — found only because writing the
+deliverable-13 tests forced each state to be enumerated against the stylesheet.
+
+The things I got wrong were mostly in my own tests, and one of them —
+verifying a test run through a character filter that could not distinguish pass
+from fail — let a broken gate reach CI. It is recorded here rather than
+quietly fixed, because the lesson generalises: read the exit code.
+
+What remains genuinely unknown is everything that requires eyes, ears or a
+microphone. The Command Center has never been seen. Frost has never been heard
+speaking a streamed sentence. The wake word has never been spoken to this
+build. Those are not oversights to be tidied up in a later paragraph; they are
+the honest boundary of what this environment could establish, and the reason
+the release ships behind a flag that is off.
