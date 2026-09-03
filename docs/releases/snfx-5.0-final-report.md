@@ -823,27 +823,56 @@ reported: microphone-close to first audible word, and the duration of
 value — not `--`, not `0 ms`, because a dash reads as "measured, zero" to
 anyone who did not write it.
 
-### 12.6 A fabricated health readout that was never a readout
+### 12.6 A gauge wired to reset to green after every alarm
 
-`app.js:4256` emitted this into the panel, and `Frost.js` asserted it back in
-two more places after every turn and every error:
+Three sites emitted a hardcoded health claim. The worst of them is not the one
+that never updates:
+
+```js
+// Frost.js, the error branch
+onError: (msg) => {
+  statusEl.textContent = '⚠️ ' + msg;
+  setTimeout(() => { statusEl.textContent = 'Online — LocalAI'; }, 5000);
+}
+```
+
+That is not a field that fails to update. **It is a timer that erases true
+negative information and replaces it with a false positive.** At the one moment
+the status could be informative — something has just failed — it shows the
+truth for five seconds and is then *scheduled* to assert the service is up.
+With LocalAI stopped, every failed turn ends with the interface claiming
+LocalAI is Online. A stale gauge is inert; this one actively converts a correct
+alarm into an incorrect all-clear, on a delay, forever.
+
+The other two are ordinary by comparison:
 
 ```
-<div class="frost-header-status">Online — LocalAI</div>
+Frost.js:248    statusEl.textContent = 'Online — LocalAI';        // idle reset
+app.js:4256     '<div class="frost-header-status">Online — LocalAI</div>' +
 ```
 
-It is not a stale instrument. **It is not an instrument.** It is a string
-literal in an HTML concatenation, shaped like telemetry, never derived from
-anything — LocalAI could be stopped, the container down, the backend
-unreachable, and this still said Online. It was in the owner's screenshot
-while I was writing a section about honest system health, and step 2 of the
-repair would have reparented it into the one surface whose spec section is
-about exactly that.
+None of the three is a readout. **None of them is an instrument.** The string
+is a literal, never derived from anything: LocalAI could be stopped, the
+container down, the backend unreachable, and all three would still say Online.
+It was in the owner's screenshot while I was writing a section about honest
+system health, and step 2 of the repair would have reparented it into the one
+surface whose spec section is about exactly that.
 
 Spec 279 forbids fabricating system health; 309 names fake telemetry outright.
 Pre-existing describes its origin and is not a defence of carrying it forward.
-The health claim is gone; `LocalAI` remains because the provider is a real
-configuration fact. The left rail carries the reachability, probed.
+The health claim is gone from all three; `LocalAI` remains because the provider
+is a real configuration fact. The left rail carries the reachability, probed.
+
+**A note on how the third site was found, because it nearly was not.** A peer
+session reported one occurrence, in `app.js`, "never reassigned, never bound" —
+a codebase-wide conclusion drawn from a two-file search that never touched
+`Frost.js`. Their first attempt at the wider search used `grep --include=*.js`,
+which BusyBox on this host does not support: it printed a usage block and
+exited 1, but the two control lines *below* it in the same script ran and
+looked healthy. The natural read of that output is "search ran, no matches,
+controls green." **A failing search and a clean result are visually adjacent.**
+Same family as the `$?` → `True` case in section 14: the surrounding evidence
+was more legible than the failure.
 
 **The probe has a deadline, and the deadline is the point.** `/api/ai/models`
 proxies LocalAI's `/v1/models`, and that server-side `fetch` has no timeout of

@@ -375,17 +375,25 @@ check(
   + 'the first turn is indistinguishable from one reporting a real zero'
 );
 
+// Bound to the CLAIM, not to one spelling of it. The first version of this
+// check tested for the literal `Online — LocalAI` and passed while
+// `statusEl.textContent = 'Online'` sat in the mic handler asserting exactly
+// the same untrue thing in five fewer characters. A check pinned to a string
+// exonerates every variant of the string.
 check(
-  'no fabricated health claim survives anywhere',
-  !/Online \u2014 LocalAI/.test(frost) && !/Online \u2014 LocalAI/.test(app),
+  'no health claim is ever assigned to the status element',
+  !/statusEl\.textContent\s*=\s*['"][^'"]*Online/.test(stripComments(frost))
+  && !/frost-header-status">[^<]*Online/.test(app),
   'spec 279 forbids fabricating system health and 309 names fake telemetry. '
-  + 'That string was asserted from two places in Frost.js and baked into '
-  + 'app.js markup as a third, and was never derived from anything'
+  + 'Four sites asserted it: an idle reset, a mic-stop reset, app.js markup, '
+  + 'and an error handler that showed the real failure for 5s and was then '
+  + 'scheduled to overwrite it with a claim the service was up'
 );
 
 check(
   'the provider label survives, because it is true',
-  /frost-header-status">LocalAI</.test(app),
+  /frost-header-status">LocalAI</.test(app)
+  && /IDLE_STATUS_TEXT\s*=\s*'LocalAI'/.test(frost),
   'control: proves the check above is finding the element it thinks it is, '
   + 'and did not pass merely because the markup vanished'
 );

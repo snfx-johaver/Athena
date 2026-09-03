@@ -702,7 +702,10 @@ async function setupVoice() {
         voiceController.conversationActive = false;
         voiceController.stopRecording();
         voiceController.resumeListening();
-        if (statusEl) statusEl.textContent = 'Online';
+        // Not 'Online': stopping a conversation says nothing about whether the
+        // backend is up. The provider label is the honest resting state, and
+        // the command-center left rail carries the actual reachability.
+        if (statusEl) statusEl.textContent = IDLE_STATUS_TEXT;
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '🎙️';
         micBtn.classList.remove('active');
