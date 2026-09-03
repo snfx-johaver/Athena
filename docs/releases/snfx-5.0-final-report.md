@@ -446,6 +446,23 @@ errors and 2/7 globals before, 0 errors and 7/7 globals after. I could verify
 the fix in Node, but the original defect was found with an instrument I do not
 have.
 
+**Verified in production (5.0.4).** The fix shipped in 5.0.4. The check that
+matters is not that the repository is correct but that the bytes production
+actually serves are: all five classic scripts were fetched from
+`http://192.168.1.5:9900/js/frost/` and executed together in one shared scope.
+
+| measure | before (5.0.2) | after (5.0.4) |
+|---|---|---|
+| console errors | 3 (live) / 4 (peer's harness) | **0** |
+| globals present | 2 / 7 | **7 / 7** |
+| `window.api` leaked | yes | **undefined** |
+
+One caveat worth recording, because it caught me twice. Grepping the served
+files for `^const api` still returns a match, and that match is **not** a
+defect: the bodies are un-indented inside their wrappers, so the declaration
+sits at column 0 while being function-scoped. Anyone verifying this by pattern
+will get a false positive. Execute the files; do not grep them.
+
 ---
 
 ## 13. Deliverables
