@@ -45,6 +45,7 @@ const {
 const { assessTranscription } = require('./lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
+const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -2937,6 +2938,26 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     console.error('[AI] Whisper proxy error:', e.message);
     res.status(502).json({ error: 'Cannot reach STT service' });
   }
+});
+
+// Wake word telemetry — the only voice subsystem with no server-side instrument
+//
+// `onDetected` fires only on success, so every wake word FAILURE was previously
+// invisible: no event, no log line, nothing outside the owner's own browser
+// console. That left the one complaint we could not explain -- the wake word
+// lost entirely at low volume -- in the single path unreachable from `docker
+// logs`, which is where every other finding this release came from.
+//
+// This accepts a rolling summary rather than per-chunk events (chunks arrive
+// ~30/sec) and records it whatever the scores were. There is deliberately no
+// floor: a window whose best score was 0.05 is the most informative row in the
+// set, because it is the one that rules out the threshold as the cause.
+app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
+  const report = sanitiseWakeWordReport(req.body && req.body.report);
+  if (!report) return res.status(400).json({ error: 'Malformed wake word report' });
+
+  console.log('[AI] Wake word window:', JSON.stringify(report));
+  res.json({ ok: true });
 });
 
 // Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback

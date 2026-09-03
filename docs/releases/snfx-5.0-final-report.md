@@ -2064,6 +2064,96 @@ shape the same night from the other side: a line reading `errors: 0` matched
 their search for errors. A counter printed as prose is indistinguishable from
 the event it counts.
 
+### 13.14 5.4.24 --- the subsystem that reported nothing
+
+Every finding in this release came from `docker logs`. The peer went looking in
+the wake word path for a second instance of the threshold defect, did not find
+one --- and found something worse.
+
+**The negative first, because it is the useful half.** `WakeWordDetector.js:445`
+gates on `score >= this.threshold`, which is the model's own confidence, not an
+amplitude. RMS *is* computed at `:363` but only feeds the level display and
+gates nothing. So `SPEECH_LEVEL_THRESHOLD` and the wake word threshold are
+unrelated quantities and **the fix in §13.13 does not touch the wake word at
+all.** Worth stating plainly, because both complaints arrived from the owner in
+one sentence and it would be easy to assume one fix addressed both.
+
+**The gate is compound, and only one third of it was ever configurable.**
+Detection requires three *consecutive* chunks at or above 0.85, plus a cooldown
+and a warm-up. The call site passes only `threshold`; `consecutiveRequired`,
+`cooldownMs` and `warmupMs` are configurable by signature and fixed by
+omission. At the margin that conjunction does real work --- `0.91, 0.78, 0.93`
+fails, and so does `0.84, 0.84, 0.84` --- and quiet speech is exactly the regime
+where a model's confidence gets noisy. The consecutive term may be doing more of
+the rejecting than the threshold is.
+
+**And nothing could tell us, because the wake word reported nothing.** A grep of
+`server.js` for the wake word returns two lines, both of which turn out to be the
+*settings* path that hands the client its threshold. There was no instrument:
+the server set the gate and never learned what happened with it. `onDetected`
+fires only on success, so a wake word that fails to fire produces no event, no
+line, and no evidence anywhere outside the owner's own browser console.
+
+Three causes, three different fixes, one indistinguishable symptom:
+
+| reading | cause | fix |
+|---|---|---|
+| `maxScore 0.84, consecutiveMax 3` | just under the gate | lower the threshold |
+| `maxScore 0.91, consecutiveMax 1` | the consecutive term | threshold is innocent |
+| `maxScore 0.05, consecutiveMax 0` | the model cannot hear it | no constant fixes it |
+
+All three rendered as silence. **A detector that never fires and a detector that
+is switched off produced identical evidence** --- the criterion this release keeps
+returning to, failed in the one subsystem nobody had checked.
+
+So 5.4.24 ships a rolling window: `chunks`, `warmupChunks`, `maxScore`,
+`meanScore`, `consecutiveMax`, `detections`, `windowMs`, and both gate values.
+Reported every 15s rather than per chunk, because chunks arrive 30 times a
+second and per-chunk reporting would be a denial of service on the log it exists
+to make readable.
+
+Four design choices, each of which is a lesson from earlier in this release
+being applied rather than rediscovered:
+
+- **No floor.** A report that only fires above some level rebuilds exactly the
+  blindness it removes. `0.05` is the most informative row in the set, because
+  it is the one that kills the threshold theory outright.
+- **The gate travels with the data**, for the same reason `threshold` now
+  travels on the acoustics payload: a score is meaningless without the value it
+  was compared against, and the server cannot know what a cached browser used.
+- **`chunks: 0` is a finding, not a rejection.** A detector that is listening
+  while nothing reaches the model is a broken audio path --- which is precisely
+  the case that used to be invisible. It is reported, not filtered.
+- **A failed POST is swallowed.** An instrument that can break the thing it
+  measures is worse than no instrument.
+
+**The mutation that mattered.** I wrote a check called *"there is no floor below
+which a score is discarded"*, and it passed. Then I mutated the detector to add
+`if (score > 0.1)` in front of the accumulation --- the precise defect the check
+is named after --- and **all 24 checks still passed.**
+
+The check tested the *sanitiser*, which faithfully passes through whatever it is
+handed and therefore cannot see a floor applied upstream, in the client, before
+the number is ever sent. The property was right, the name was right, and it was
+pointed at the one component incapable of violating it. Three floor mutants are
+killed now, by a check that reads the detector.
+
+**95. A property asserted on the wrong side of a boundary is not asserted.** The
+test was named for the defect, described the defect, and could not detect the
+defect, because the component it examined was downstream of where the defect
+would be introduced. Nothing about reading it would have revealed that --- it
+took mutating the *other* side. When a property spans a client and a server, ask
+which of them could actually violate it, and test that one.
+
+**96. A search-and-replace has as many producers as the string has occurrences.**
+Wiring the new suite into `package.json`, I replaced `node tests/tts-reveal-timer.js`
+and silently corrupted the standalone `test:reveal-timer` script as well, because
+the string appeared in both the aggregate chain and its own entry. Same shape as
+the `null` with two producers and the `indexOf` that matched a call site instead
+of a definition --- three sightings this release of *one token, two meanings* ---
+and the reason it was caught is that the next command printed the result back
+rather than assuming it.
+
 ## 14. Honest summary
 
 

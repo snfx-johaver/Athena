@@ -89,6 +89,10 @@ export class WakeWordDetector {
     this.onDetected = onDetected;
     this.onAudioLevel = onAudioLevel;
 
+    // Rolling wake word measurement window. See takeReport().
+    this._window = null;
+    this._resetWindow();
+
     // ONNX sessions
     this.melspecSession = null;
     this.embeddingSession = null;
@@ -448,17 +452,45 @@ export class WakeWordDetector {
         this.consecutiveHits = 0;
       }
 
+      // --- Rolling window for the server-side wake word corpus ---
+      //
+      // Accumulated HERE, before the warm-up return and before the detection
+      // branch, because the thing that needs measuring is the failures and
+      // every failure path below this point exits without an event.
+      //
+      // `onDetected` fires only on success, so a wake word that does not fire
+      // produces no data of any kind. Three quite different causes render
+      // identically as silence:
+      //
+      //   score 0.84 x3      just under the gate      -> lower the threshold
+      //   score 0.83/0.91/0.4  the consecutive term    -> threshold is innocent
+      //   score 0.05         model cannot hear it      -> no constant fixes it
+      //
+      // Separating those needs the score even when it is tiny, so there is
+      // deliberately NO floor on what gets accumulated. A report that only
+      // fires above some level rebuilds exactly the blindness it exists to
+      // remove -- 0.05 is the most informative reading in the set, because it
+      // is the one that kills the threshold theory outright.
+      this._window.chunks += 1;
+      this._window.sumScore += score;
+      if (score > this._window.maxScore) this._window.maxScore = score;
+      if (this.consecutiveHits > this._window.consecutiveMax) {
+        this._window.consecutiveMax = this.consecutiveHits;
+      }
+
       const now = Date.now();
 
       // The classifier scores a sliding window of the last 16 embeddings. Without a
       // warm-up the mic's startup transient can fill that window and fire instantly.
       if (this.listeningSince && (now - this.listeningSince) < this.warmupMs) {
         this.consecutiveHits = 0;
+        this._window.warmupChunks += 1;
         return;
       }
 
       if (this.consecutiveHits >= this.consecutiveRequired && (now - this.lastDetection) >= this.cooldownMs) {
         this.lastDetection = now;
+        this._window.detections += 1;
         console.log(`[WakeWord] "Frost" detected! score=${score.toFixed(3)}`);
 
         // --- Clear the context window, not just the hit counter. The 16 embeddings
@@ -474,6 +506,69 @@ export class WakeWordDetector {
         window.dispatchEvent(new CustomEvent('wakeword', { detail: 'Frost' }));
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // The wake word measurement window
+  //
+  // WHY THIS EXISTS. Every other subsystem in this release reports to the server
+  // and is readable in `docker logs`. The wake word reported nothing at all: the
+  // server sets `wakeWordThreshold` from settings and then never hears what
+  // happened with it. So the one complaint left unexplained -- the wake word
+  // being lost entirely at low volume -- sits in the only path that cannot be
+  // measured from outside the owner's browser.
+  //
+  // WHY A WINDOW RATHER THAN AN EVENT. Chunks arrive 30+ times a second, so
+  // per-chunk reporting is a denial of service on our own log. A rolling summary
+  // answers the same questions at a fraction of the volume.
+  //
+  // WHY THE GATE VALUES TRAVEL WITH THE DATA. The same argument as `threshold`
+  // on the acoustics payload: a score of 0.84 means one thing against a gate of
+  // 0.85 and something else against 0.75, and `consecutiveRequired` is a second
+  // term of the same gate that nobody has ever been able to see. Three of the
+  // four constants are configurable by signature and fixed by omission -- the
+  // call site passes only `threshold` -- so a corpus that does not carry them
+  // silently changes meaning the moment anyone passes the others.
+  // ---------------------------------------------------------------------------
+
+  _resetWindow() {
+    this._window = {
+      chunks: 0,
+      warmupChunks: 0,
+      sumScore: 0,
+      maxScore: 0,
+      consecutiveMax: 0,
+      detections: 0,
+      since: Date.now(),
+    };
+  }
+
+  /**
+   * Take the accumulated window and start a new one.
+   *
+   * Deliberately returns a report even when `chunks` is 0. A detector that is
+   * listening and processing nothing is a broken audio path, and that is a
+   * finding rather than an absence -- it is the difference between "the model
+   * could not hear him" and "no audio ever reached the model", which are the
+   * two readings this whole report exists to separate.
+   */
+  takeReport() {
+    const w = this._window;
+    const elapsed = Date.now() - w.since;
+    this._resetWindow();
+    return {
+      chunks: w.chunks,
+      warmupChunks: w.warmupChunks,
+      maxScore: w.chunks > 0 ? Number(w.maxScore.toFixed(4)) : null,
+      meanScore: w.chunks > 0 ? Number((w.sumScore / w.chunks).toFixed(4)) : null,
+      consecutiveMax: w.consecutiveMax,
+      detections: w.detections,
+      windowMs: elapsed,
+      // The gate this window was measured against, so the numbers above stay
+      // readable after anyone tunes it.
+      threshold: this.threshold,
+      consecutiveRequired: this.consecutiveRequired,
+    };
   }
 
   _resetState() {
