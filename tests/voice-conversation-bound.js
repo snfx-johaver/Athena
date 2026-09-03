@@ -285,13 +285,36 @@ check('accepted turns log their acoustic evidence', function () {
   // proved the difference: replacing `if (data.speech)` with `if (false)` left
   // `data.speech` in the log call inside the dead branch, and a grep for the
   // identifier passed while the code no longer ran. Same class as the blocklist.
-  assert.ok(/if\s*\(\s*data\.speech\s*\)/.test(code),
+  //
+  // The guard has since widened to `data.speech || this._turnAcoustics`, because
+  // the client now measures level and spectral tilt too and a turn with client
+  // acoustics but no server evidence must still be recorded. So this matches the
+  // PROPERTY -- data.speech is tested in a live condition and its value reaches
+  // the log -- rather than one spelling of it. Pinning the exact expression is
+  // what made this check fail on a change that strictly improved the behaviour.
+  const guard = /if\s*\(\s*data\.speech\b[^)]*\)\s*\{/;
+  assert.ok(guard.test(code),
     'the acoustic evidence is not logged behind a live guard; the server now ' +
     'returns per-turn no_speech_prob and avg_logprob and the client discards ' +
     'them, which is the same discard this release just fixed one layer down');
-  const at = code.search(/if\s*\(\s*data\.speech\s*\)/);
-  assert.ok(/JSON\.stringify\(data\.speech\)/.test(code.slice(at, at + 400)),
-    'the guard is live but the numbers themselves are not printed');
+
+  const at = code.search(guard);
+  const block = code.slice(at, at + 500);
+  assert.ok(/console\.log/.test(block), 'the guard is live but logs nothing');
+  assert.ok(/JSON\.stringify\([^)]*data\.speech/.test(block),
+    'the guard is live but the server numbers themselves are not printed, so ' +
+    'the log records that evidence existed without recording what it was');
+});
+
+check('the log distinguishes server evidence from client acoustics', function () {
+  // They answer different questions -- "was this speech?" versus "how far away
+  // was it?" -- and merging them into one flat object makes the far-field
+  // corpus unreadable, because a reader cannot tell which source a number came
+  // from or whether it was present at all.
+  const at = code.search(/if\s*\(\s*data\.speech\b[^)]*\)\s*\{/);
+  const block = code.slice(at, at + 500);
+  assert.ok(/server\s*:/.test(block) && /client\s*:/.test(block),
+    'the two measurements are not labelled by source in the log payload');
 });
 
 console.log('\n  ' + checks + ' checks passed\n');
