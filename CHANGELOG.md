@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.9](https://github.com/snfx-johaver/snfx-online/compare/v5.4.8...v5.4.9) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** a failed worklet script must not report the microphone as broken ([#83](https://github.com/snfx-johaver/snfx-online/issues/83)) ([34e4241](https://github.com/snfx-johaver/snfx-online/commit/34e424135ff8afd0e80514b5688e92bc53f41b5e))
+
 ## [5.4.8](https://github.com/snfx-johaver/snfx-online/compare/v5.4.7...v5.4.8) (2026-09-03)
 
 ## [5.4.7](https://github.com/snfx-johaver/snfx-online/compare/v5.4.6...v5.4.7) (2026-09-03)
