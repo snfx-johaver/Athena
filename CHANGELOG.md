@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.4.22](https://github.com/snfx-johaver/snfx-online/compare/v5.4.21...v5.4.22) (2026-09-03)
+
+
+### Fixed
+
+* **voice:** a measured zero is not an absence in the acoustics record ([#96](https://github.com/snfx-johaver/snfx-online/issues/96)) ([186bb0a](https://github.com/snfx-johaver/snfx-online/commit/186bb0aacef5f334e9faa697906793215955ff15))
+
 ## [5.4.21](https://github.com/snfx-johaver/snfx-online/compare/v5.4.20...v5.4.21) (2026-09-03)
 
 
