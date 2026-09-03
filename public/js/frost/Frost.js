@@ -217,7 +217,30 @@ async function setupVoice() {
   // call sites below -- one of which would eventually be forgotten.
   const commandCenterEnabled = await loadCommandCenterFlag();
   const ModesCtor = (typeof window !== 'undefined' && window.FrostModes) || null;
-  const stateFromFlags = (typeof window !== 'undefined'
+
+  // Resolved per call, deliberately NOT captured in a const here.
+  //
+  // A peer traced the blank-meter class one file further out than I had. This
+  // was a `const` snapshot taken on the line after `await loadCommandCenterFlag()`
+  // -- an await on a network fetch. If `window.FrostStateMachine` were not
+  // present at that instant it would be null FOREVER, and every state broadcast
+  // would return silently, with no error and no symptom. Combined with
+  // noteMicPermission's dedupe, a single dropped denial broadcast is permanent.
+  //
+  // It was safe only because index.html loads FrostState.js as a CLASSIC,
+  // parser-blocking script and Frost.js as a module (deferred), so the former
+  // always runs first. THE GUARANTEE FOR A GUARD IN THIS FILE WAS ENFORCED BY AN
+  // ATTRIBUTE IN A DIFFERENT FILE. Adding `type="module"` to that one tag --
+  // routine modernisation, and the neighbouring frost scripts are classic too,
+  // so it would read as tidying -- would blank every meter permanently with this
+  // file unchanged and every test still green.
+  //
+  // The counterintuitive part: the `await` above is what usually saves us, so a
+  // FASTER flag fetch narrows the margin. The fast path was the dangerous one.
+  //
+  // A per-call lookup costs one property access per broadcast and removes the
+  // ordering dependency outright, which is worth more than the snapshot ever was.
+  const resolveStateFromFlags = () => (typeof window !== 'undefined'
     && window.FrostStateMachine
     && window.FrostStateMachine.stateFromFlags) || null;
 
@@ -605,13 +628,31 @@ async function setupVoice() {
   }
 
   function reportVoiceState(state) {
-    if (!stateFromFlags) return;
-    const name = stateFromFlags(state);
-    modes.setVoiceState(name);
-    recordLatency(name);
+    // The guard's scope used to be wider than its reason.
+    //
+    // `if (!stateFromFlags) return;` sat at the top and skipped EVERYTHING --
+    // including the Mic meter, which is derived from `state` and does not use
+    // stateFromFlags at all. So a missing state machine blanked a surface for a
+    // reason unrelated to that surface, and the permission readout would be the
+    // casualty of an unrelated module failing to load.
+    //
+    // Now each consumer is gated on what it actually needs. A dependency should
+    // disable what depends on it, not everything that shares a function with it.
+    const stateFromFlags = resolveStateFromFlags();
+    const name = stateFromFlags ? stateFromFlags(state) : null;
+
+    if (name) {
+      modes.setVoiceState(name);
+      recordLatency(name);
+    }
     if (surfaceEls) {
-      surfaceEls.state.setAttribute('data-state', name);
-      surfaceEls.state.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+      if (name) {
+        surfaceEls.state.setAttribute('data-state', name);
+        surfaceEls.state.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+      }
+      // Deliberately outside the `name` check: whether the microphone is denied
+      // is knowable without the state machine, and it is the one reading the
+      // user most needs when things are already going wrong.
       surfaceEls.micMeter.set(micMeterValue(state));
       surfaceEls.linkMeter.set(realtimeLinkState());
     }
