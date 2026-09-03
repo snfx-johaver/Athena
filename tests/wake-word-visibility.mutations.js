@@ -106,16 +106,31 @@ const MUTANTS = [
       { from: "    if (!d) return null;\n", to: "    if (!d) return null;\n    if (d.unsupported) return 'unsupported';\n" },
     ],
   },
-  // The recording site in initialize() must not return: an early return buys
-  // reachability on Chromium at the cost of the analyser fallback on engines
-  // that expose mediaDevices insecurely.
+  // The detector must survive its own setup failure. `_wakeWordStatus()`
+  // short-circuits on `det &&`, so nulling it here makes an insecure origin
+  // fall through to `wakeWordSetupFailed` and render `unavailable` again --
+  // silently undoing 5.4.14. This is the mutant for the false comment a peer
+  // caught: the prose said the detector WAS torn down here, which is an
+  // invitation to write exactly this line. Killed by section 13.
+  {
+    name: 'null the detector in its own failure handler, reverting `needs https`',
+    file: VC,
+    from: "      this.wakeWordSetupFailed = true;\n",
+    to: "      this.wakeWordSetupFailed = true;\n      this.wakeWordDetector = null;\n",
+  },
+  // CAVEAT on the mutant above and the no-return mutant below, from the peer
+  // who measured both: neither is detectable from a Chromium browser arm.
+  // On Chromium `mediaDevices` is undefined in an insecure context, so the
+  // analyser fallback dies at hub.acquire either way and the meter reads
+  // `needs https` in both worlds. A green browser row is NOT evidence for the
+  // property these two guard -- only these mutants are. Do not retire them
+  // because production "looks fine".
   {
     name: 'return early from the insecure recorder, killing the fallback elsewhere',
     file: WWD,
     from: "      this.unsupported = 'insecure-context';\n",
     to: "      this.unsupported = 'insecure-context';\n      return;\n",
-  },
-  // The muted default must PAINT. Deriving 'muted' correctly is not enough --
+  },  // The muted default must PAINT. Deriving 'muted' correctly is not enough --
   // on a muted page the callback that paints never runs at all.
   {
     name: 'stop painting the muted default, so a quiet Frost looks like a broken one',

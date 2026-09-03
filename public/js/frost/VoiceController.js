@@ -288,8 +288,24 @@ export class VoiceController {
     // not by which flag was written last.
     const det = this.wakeWordDetector;
     if (det && det.unsupported) return 'unsupported';
-    // Setup threw. Recorded here because the detector is torn down on failure
-    // and cannot be asked afterwards.
+    // WHY THIS READS THE DETECTOR AND THE NEXT LINE READS A FLAG.
+    //
+    // A peer caught the comment that used to sit here. It said the detector is
+    // "torn down on failure and cannot be asked afterwards". That is FALSE, and
+    // the line above depends on it being false: `det &&` short-circuits, so if
+    // the catch in initialize() ever nulled the detector, an insecure origin
+    // would fall through to `wakeWordSetupFailed` and render `unavailable` --
+    // silently undoing 5.4.14. The catch records the failure and deliberately
+    // keeps the reference; `stop()` is the only place that nulls it.
+    //
+    // A wrong comment is usually cosmetic. This one was an INSTRUCTION: nulling
+    // a detector in its own failure handler reads like defensive hygiene, and
+    // acting on it regresses the meter with every behavioural test still green.
+    // Guarded now by section 13 of tests/wake-word-visibility.js and a mutant.
+    //
+    // The flag below is not redundant with the detector. `stop()` nulls the
+    // detector but does NOT clear `wakeWordSetupFailed`, so the flag is what
+    // survives a stop -- which is the case this line actually exists for.
     if (this.wakeWordSetupFailed) return 'unavailable';
     // Checked BEFORE the detector exists, not after. Frost is muted by default,
     // so a first-time visitor has no detector at all -- ordered below the null

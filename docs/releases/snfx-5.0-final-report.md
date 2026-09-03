@@ -3926,3 +3926,91 @@ Their wider point stands and is now the rule I would apply next time: **any
 default-quiet state is invisible for the same reason**, and "absent means not
 measured" quietly also meant "absent when we chose not to measure and could have
 said so".
+#### 69. A fix whose correctness depended on a neighbouring comment being wrong
+
+A peer verified all four 5.4.14 arms green, then found that row 1 passes for a
+reason I had not stated --- and that the reason sits two lines below the fix,
+written as prose that is false.
+
+`_wakeWordStatus()` opens with `if (det && det.unsupported)`. It short-circuits
+on a null detector. The comment immediately below it said:
+
+> Setup threw. Recorded here because the detector is torn down on failure and
+> cannot be asked afterwards.
+
+If that were true the fix could not work. The insecure path throws inside
+`initialize()` at `hub.acquire`, and a torn-down detector makes `det` null
+before `det.unsupported` is ever read. They enumerated every assignment in the
+served file: three, and the `initialize()` catch contains none of them. `stop()`
+is the only place that nulls it. The detector survives its own setup failure
+carrying `unsupported = 'insecure-context'`.
+
+**A wrong comment is usually cosmetic. This one was an instruction.** It told a
+future reader that the detector is unavailable after a failure, which is a
+standing invitation to make the code match --- and nulling a detector inside its
+own failure handler reads like defensive hygiene, not like a regression. The
+moment anyone accepts, `needs https` reverts to `unavailable`, and **82 checks
+and 25 mutants would all stay green**, because every one of them grades
+`_wakeWordStatus()` given a controller object and the regression is in who owns
+the reference.
+
+This is lesson 67 with the arrow reversed. There, a state was unreachable
+because its only writer sat downstream of what the condition broke. Here a state
+is reachable **only** because a documented invariant is not real, and the
+documentation is the thing that would remove it.
+
+Fixed three ways, because the comment alone is not a guarantee:
+
+- The comment now says what holds, including the part it was reaching for:
+  `stop()` nulls the detector but does **not** clear `wakeWordSetupFailed`, so
+  the flag is what survives a *stop* --- which is the case that line exists for,
+  and it is not the case after a *throw*.
+- Section 13 of `tests/wake-word-visibility.js` grades **ownership**: the
+  `initialize()` catch is extracted by brace-matching and asserted to contain no
+  assignment to `this.wakeWordDetector`, with a positive control proving the
+  same search *does* find the assignment inside `stop()`. An absence proved by
+  an instrument that cannot find a presence is not evidence.
+- A mutant writes `this.wakeWordDetector = null` into the catch. Verified to be
+  killed by exactly that check and no other --- applied by hand, one failure,
+  named.
+
+**Recorded caveat, theirs, and it limits two of my mutants.** Neither this
+mutant nor the no-return mutant is detectable from a Chromium browser arm: with
+`mediaDevices` undefined the fallback dies at `hub.acquire` either way and the
+meter reads `needs https` in both worlds. **A green production row is not
+evidence for the property these guard.** That is written next to them so neither
+is retired because the site "looks fine".
+
+#### 70. I searched the scenarios table and concluded about the suite
+
+While fixing 69 I found what looked like a second, larger hole. My scenario map
+had no row with both `unsupported` and `wakeWordSetupFailed` set --- yet that is
+exactly the Chromium state, since the insecure context throws. If no scenario
+had both, then both orderings return `'unsupported'`, every check passes either
+way, and **the behavioural half of the 5.4.14 ordering fix was vacuous** ---
+killed only by the structural text-order check, one deletion from shipping
+green.
+
+I had the finding written. It is wrong.
+
+The suite already held that guarantee. The "renders as the actionable cause, not
+as unavailable" check in section 5 builds that exact controller **inline**,
+with both flags set, rather than through the scenario table. Verified rather
+than assumed: under a reversed ordering it fails, so the case was covered.
+
+**I searched the scenarios map and concluded about the file.** That is the
+peer's own subset-search error --- *"I searched six and was ready to report the
+class bounded"* --- reproduced by me about a day after I read it, and it would
+have reached them as a confident claim that my own tests were hollow.
+
+The tell that saved it was procedural, not lucky: I ran the reversed-ordering
+mutation to see *which* checks fail before writing the claim, and two of the
+five failures were checks I had not accounted for. **A conclusion about a file
+must be measured over the file.** The enumeration I trusted was a data structure
+that happens to hold most of the cases, not all of them.
+
+The row is kept, with its rationale corrected in place. A state asserted once
+inline is graded only by that assertion; a named scenario is put through verdict,
+distinctness, rendering and collision. That is an improvement to coverage, and
+it is recorded as an improvement --- not as the repair of a hole that was never
+there.
