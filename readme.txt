@@ -864,6 +864,7 @@ snfx-online/
     wakeword-training-integrity.js  Training split, labels and loss stay correct
     audio-hub.js              One microphone, reference counted
     audio-hub-wiring.js       Every audio path goes through the hub
+    wakeword-models-tracked.js  The ONNX graphs live in git, not just the NAS
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary
