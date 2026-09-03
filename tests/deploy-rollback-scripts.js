@@ -371,5 +371,45 @@ for (const name of ['PG_CONTAINER', 'PG_USER', 'PG_DB']) {
     'set -u would abort the summary after a successful rollback');
 }
 
+// ---------------------------------------------------------------------------
+// the flag gate must report the DECISION, not one of its inputs
+// ---------------------------------------------------------------------------
+//
+// It reported the container env var alone, labelled "<unset, defaults to
+// false>", while the running app served frostCommandCenterEnabled=true --
+// because isCommandCenterEnabled() reads settings.json first and the env var
+// last. A gate that names an input as though it were the outcome is read as
+// confirmation, which makes it worse than printing nothing.
+
+check('the deploy gate asks the app for the effective flag state',
+  /frostCommandCenterEnabled/.test(deploy),
+  'the env var is one of three inputs; /api/version is the decision');
+
+// Searched over what the script PRINTS, not over its whole text. The comment
+// explaining this defect necessarily quotes the wrong label, and a naive
+// search over the file matched my own explanation -- lesson 62 a third time,
+// in the very edit that documents it. The property was always about output.
+const printedLines = deploy
+  .split('\n')
+  .filter((l) => /^\s*(ok|warn|say|die)\s|^\s*(echo|printf)\s/.test(l))
+  .join('\n');
+
+check('CONTROL: the printed-lines filter actually selected something',
+  printedLines.length > 500 && printedLines.length < deploy.length,
+  'an empty or total selection would make the next check meaningless');
+
+check('nothing the deploy gate PRINTS claims a missing env var means the feature is off',
+  !/defaults to false/.test(printedLines),
+  'true about the variable, false about the feature');
+
+// If the fetch fails we must not silently fall back to the env var and present
+// it as the answer -- that is the original defect wearing an error path.
+check('an unreadable effective state is a warning, not an env-var fallback',
+  /FLAG_EFFECTIVE/.test(deploy) && /warn "could not read the command centre/.test(deploy),
+  'a failed read must not be rounded down to the input that misled us');
+
+check('CONTROL: the deploy script really is the text being searched',
+  /FROST_COMMAND_CENTER_ENABLED/.test(deploy) && deploy.length > 2000,
+  'guards the three checks above against matching an empty string');
 console.log(`passed ${passed}   failed ${failed}`);
 process.exit(failed ? 1 : 0);

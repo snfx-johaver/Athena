@@ -1509,6 +1509,49 @@ which key survives it. **The durable attribution key is the runtime hash, not th
 version label.** The three hashes above identify the code under test regardless
 of what number `/api/version` is displaying, and they are what the peer's arms
 should be matched against if the two ever disagree.
+
+### 5.4.18 --- the verdict outlives the detector, and a deploy gate that lied
+
+PR #92, merged `812b2ae`, released `e43ecdd`. Fixes the lifetime defect the peer
+measured (lesson 72), corrects the 5.4.16 comment that argued for it, and
+rewrites lesson 71's mechanism, which they refuted.
+
+```
+/api/version   5.4.18   index.html -> Frost.js?v=29 -> VoiceController.js?v=22 -> WakeWordDetector.js?v=10
+Frost.js?v=29              IDENTICAL   d26e325010de   (was 13be26e21d51)
+VoiceController.js?v=22    IDENTICAL   5c2c9dac6930   (was 37d92febe775)
+WakeWordDetector.js?v=10   IDENTICAL   efeeefc0e157   (unchanged, correctly)
+negative control (repo Frost vs served VoiceController)    discriminates
+```
+
+`WakeWordDetector.js` keeping the hash it has held since 5.4.14 is the useful
+reading here: the fix is entirely controller-side, and the bytes say so.
+
+**The deploy exposed a defect in its own verification.** The gate printed
+
+```
+ok  FROST_COMMAND_CENTER_ENABLED=<unset, defaults to false>
+```
+
+while the app it had just verified was serving `frostCommandCenterEnabled: true`.
+Both are accurate about what they measured. `isCommandCenterEnabled()` resolves
+`settings.json`'s key, then its `integrations` sub-object, and only then the
+environment --- so the gate was reporting **one of three inputs, labelled as the
+decision**. On this host the env var is unset and settings say true.
+
+That is the release's own recurring shape, found in the tooling that checks for
+it: a reading that is true about the thing it measured and false about the thing
+the reader will take it for. It is worse than printing nothing, because a line
+under `==> Verifying` is read as confirmation --- and the property it appears to
+confirm is the feature flag, which is the entire rollback story.
+
+Fixed by asking the app what it decided, via the `/api/version` it already serves
+to every browser, so the gate has no second source of truth to drift from. A
+failed read now warns instead of falling back to the env var, because falling
+back would be the original defect wearing an error path. Four checks in
+`tests/deploy-rollback-scripts.js` hold it, and the script was syntax-checked by
+the real interpreter on the NAS rather than locally.
+
 ## 14. Honest summary
 
 The release shipped, it is disabled, and production behaves exactly as 4.24.3
@@ -4300,3 +4343,48 @@ beside checks that fail under it, reads as a third witness and is not one.** I k
 it --- it guards a real and separate property, that the arms never collapse onto a
 single string --- and annotated it in place saying so, because the alternative is a
 future reader counting three guarantees where two exist.
+
+#### 76. A gate that reports one input as though it were the decision
+
+The deploy script's last verification line printed the container's
+`FROST_COMMAND_CENTER_ENABLED`, defaulting the empty case to the words
+"defaults to false". Six deploys printed it. It was wrong every time: the app
+resolves the flag from `settings.json`, then `settings.integrations`, then the
+environment, and this host has the env var unset and settings set to true. The
+gate said off; the app served on.
+
+Nothing about the line is false in isolation --- that is what let it survive. It
+measured a variable and reported that variable accurately. The defect is that it
+sits under `==> Verifying`, next to `ok container is healthy` and `ok running
+version 5.4.18`, where it is read as a statement about the **feature**. Six
+deploys' worth of "the command centre is off" was inferred from a line that never
+said so.
+
+The generalisation is narrow and worth stating plainly:
+
+> When a decision has several inputs, a gate that displays one input is not a
+> weaker version of a gate that displays the decision. It is a different claim
+> with the same shape, and the shape is what gets read.
+
+Fixed by asking the application for its own answer rather than recomputing it:
+`/api/version` already publishes `frostCommandCenterEnabled` to every browser, so
+using it introduces no second implementation to drift. **A failed read warns
+instead of falling back to the env var** --- falling back would restore the exact
+defect inside an error path, where it would be even less likely to be noticed.
+
+Two smaller things came out of the fix.
+
+**Lesson 62, a third time in one sitting, in the edit that documents it.** The
+check asserting the script no longer says "defaults to false" failed --- against
+the comment I had just written explaining that it used to say "defaults to false".
+Writing about a string puts that string in the search space. The remedy is the
+same one as lesson 73: search the thing the property is actually about. The
+property was always about the script's *output*, so the check now filters to
+printed lines, with a control proving the filter selected a real subset rather
+than everything or nothing.
+
+**The interpreter is the only syntax authority.** The patched script was checked
+with `bash -n` **on the NAS**, transferred by `scp` with `md5sum` agreeing on both
+ends and a `tr -cd '\r' | wc -c` of zero. A local opinion about bash syntax, on a
+Windows host that has already corrupted line endings twice this release, is not
+evidence about the machine that will run it.
