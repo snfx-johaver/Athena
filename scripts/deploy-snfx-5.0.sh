@@ -371,31 +371,60 @@ else
   die "data/content.json does not parse. Restore it, then investigate."
 fi
 
-# REPORT THE EFFECTIVE STATE, NOT ONE OF ITS THREE INPUTS.
+# REPORT THE STATE THE SURFACE ACTUALLY CONSULTS, AND CROSS-CHECK IT.
 #
-# This used to print the container's env var alone, labelled
-# "<unset, defaults to false>". That sentence is true about the ENV VAR and
-# false about the FEATURE: isCommandCenterEnabled() resolves settings.json's
-# key, then its integrations sub-object, and only then the environment. On
-# this host the env var is unset and settings say true, so the gate reported
-# "defaults to false" about a command centre that was serving enabled=true.
+# Two corrections live here, in order.
 #
-# A deploy gate that reports an input as though it were the decision is worse
-# than no gate, because it is read as confirmation. Ask the app what it
-# actually decided -- /api/version is the same answer it hands every browser,
-# so there is no second source of truth to drift.
+# 1. This used to print the container's env var alone, labelled
+#    "<unset, defaults to false>". True about the ENV VAR, false about the
+#    FEATURE: isCommandCenterEnabled() resolves settings.json's key, then its
+#    integrations sub-object, and only then the environment. On this host the
+#    env var is unset and settings say true, so the gate reported "defaults to
+#    false" about a command centre serving enabled=true.
+#
+# 2. The first fix then read /api/version's flat `frostCommandCenterEnabled`.
+#    Better, but still not the reader that decides. The surface calls
+#    /api/settings/public and tests `data.frostCommandCenter.enabled`
+#    (public/js/frost/Frost.js:22-25), and that boolean gates the whole build at
+#    Frost.js:282. /api/version is consulted by no browser code at all.
+#
+# Today the two cannot disagree: server.js:1310 calls publicFlagPayload(settings)
+# and server.js:3150 calls isCommandCenterEnabled(settings), publicFlagPayload
+# is a one-line wrapper around isCommandCenterEnabled, and both handlers read
+# settings.json fresh per request with the same env fallback. That is a shared
+# implementation, not a coincidence -- but it is unenforced, and a gate should
+# not rely on two call sites staying in step by convention.
+#
+# So: the CAUSAL endpoint is the headline, and /api/version becomes a
+# corroboration check that can actually fail. If they ever diverge, this gate
+# says so at deploy time instead of quietly reporting the wrong one.
 FLAG_ENV_RAW="$(docker exec "$CONTAINER" sh -c 'echo "$FROST_COMMAND_CENTER_ENABLED"' 2>/dev/null || echo '')"
+
+PUBLIC_JSON="$(docker exec "$CONTAINER" wget -q -O - http://localhost:3000/api/settings/public 2>/dev/null || echo '')"
+FLAG_CAUSAL="$(printf '%s' "$PUBLIC_JSON" \
+  | sed -n 's/.*"frostCommandCenter":[[:space:]]*{[[:space:]]*"enabled":[[:space:]]*\(true\|false\).*/\1/p')"
+
 VERSION_JSON="$(docker exec "$CONTAINER" wget -q -O - http://localhost:3000/api/version 2>/dev/null || echo '')"
-FLAG_EFFECTIVE="$(printf '%s' "$VERSION_JSON" \
+FLAG_REPORTED="$(printf '%s' "$VERSION_JSON" \
   | sed -n 's/.*"frostCommandCenterEnabled":[[:space:]]*\(true\|false\).*/\1/p')"
 
-if [ -z "$FLAG_EFFECTIVE" ]; then
-  warn "could not read the command centre's effective state from /api/version.
-    Env var reads '${FLAG_ENV_RAW:-<unset>}', but that is only one of three
-    inputs -- do NOT read it as the feature being off."
+if [ -z "$FLAG_CAUSAL" ]; then
+  warn "could not read the command centre's state from /api/settings/public, which
+    is the endpoint the surface actually consults. Env var reads
+    '${FLAG_ENV_RAW:-<unset>}', but that is only one of three inputs -- do NOT
+    read it as the feature being off."
 else
-  ok "command centre is ${FLAG_EFFECTIVE} (as the app itself reports it)"
+  ok "command centre is ${FLAG_CAUSAL} (from /api/settings/public, the endpoint the surface reads)"
   ok "  from env FROST_COMMAND_CENTER_ENABLED=${FLAG_ENV_RAW:-<unset>}, plus data/settings.json"
+  if [ -z "$FLAG_REPORTED" ]; then
+    warn "  /api/version did not report a flag, so the cross-check did not run."
+  elif [ "$FLAG_REPORTED" != "$FLAG_CAUSAL" ]; then
+    warn "  DIVERGENCE: /api/version says ${FLAG_REPORTED}, the surface reads ${FLAG_CAUSAL}.
+    These are computed by one resolver, so disagreement means a call site changed.
+    Trust ${FLAG_CAUSAL} -- that is what visitors get -- and fix the other."
+  else
+    ok "  /api/version agrees (${FLAG_REPORTED}), so the two call sites are still in step"
+  fi
 fi
 
 say "Deployed ${VERSION}"

@@ -372,18 +372,71 @@ for (const name of ['PG_CONTAINER', 'PG_USER', 'PG_DB']) {
 }
 
 // ---------------------------------------------------------------------------
-// the flag gate must report the DECISION, not one of its inputs
+// the flag gate must report the state the SURFACE consults, not a lookalike
 // ---------------------------------------------------------------------------
 //
-// It reported the container env var alone, labelled "<unset, defaults to
-// false>", while the running app served frostCommandCenterEnabled=true --
-// because isCommandCenterEnabled() reads settings.json first and the env var
-// last. A gate that names an input as though it were the outcome is read as
+// Two defects, found in sequence.
+//
+// It first reported the container env var alone, labelled "<unset, defaults to
+// false>", while the running app served enabled=true -- because
+// isCommandCenterEnabled() reads settings.json first and the env var last. A
+// gate that names an input as though it were the outcome is read as
 // confirmation, which makes it worse than printing nothing.
+//
+// The fix for that read /api/version's flat `frostCommandCenterEnabled`.
+// Better, and still not the reader that decides: the surface fetches
+// /api/settings/public and tests `data.frostCommandCenter.enabled`
+// (public/js/frost/Frost.js:22-25), which gates the build at Frost.js:282.
+// No browser code reads /api/version at all.
+//
+// Today they cannot disagree -- publicFlagPayload() wraps
+// isCommandCenterEnabled(), and both handlers read settings.json fresh with the
+// same env fallback. That is a shared implementation, but an unenforced one, so
+// the causal endpoint is the headline and /api/version is a cross-check that
+// can fail out loud.
 
-check('the deploy gate asks the app for the effective flag state',
-  /frostCommandCenterEnabled/.test(deploy),
-  'the env var is one of three inputs; /api/version is the decision');
+// Asserted against the FETCH LINE, not the file. The string
+// "/api/settings/public" also appears in the comment above and in the printed
+// headline, so a whole-file search passes even if the wget is repointed at the
+// wrong endpoint -- a mutation that swapped the URL survived exactly that way.
+// The property is about what the script requests, so search the request.
+const publicFetchLine = (deploy.split('\n').find((l) => /PUBLIC_JSON=/.test(l)) || '');
+const versionFetchLine = (deploy.split('\n').find((l) => /VERSION_JSON=/.test(l)) || '');
+
+check('CONTROL: both fetch lines were located',
+  publicFetchLine.length > 0 && versionFetchLine.length > 0,
+  'an empty line would make the next two checks vacuous');
+
+check('the deploy gate FETCHES the endpoint the surface actually consults',
+  /api\/settings\/public/.test(publicFetchLine),
+  'Frost.js:22 fetches /api/settings/public; that is the causal reader');
+
+check('the cross-check FETCHES /api/version, so the two are genuinely distinct',
+  /api\/version/.test(versionFetchLine) && !/api\/version/.test(publicFetchLine),
+  'reading one endpoint twice would be corroboration by a single source');
+
+check('the deploy gate extracts the NESTED enabled key, not the flat lookalike',
+  /"frostCommandCenter":\[\[:space:\]\]\*\{\[\[:space:\]\]\*"enabled"/.test(deploy),
+  'the causal payload is frostCommandCenter.enabled, an object not a boolean');
+
+check('the deploy gate still reads /api/version, as a cross-check',
+  /frostCommandCenterEnabled/.test(deploy) && /FLAG_REPORTED/.test(deploy),
+  'retained to detect the two call sites drifting apart');
+
+check('a divergence between the two endpoints is reported, not silently resolved',
+  /DIVERGENCE/.test(deploy),
+  'agreement is currently structural; if it ever breaks the gate must say so');
+
+// Both extractors must capture `false` as a VALUE, not fall through to the
+// empty/unreadable branch. An extractor matching only `true` would render a
+// disabled command centre as "could not read", which is the same class of
+// defect this whole block exists to prevent -- an off state disguised as a
+// failed measurement. Verified on the NAS against a synthetic false payload.
+const sedAlternations = (deploy.match(/\\\(true\\\|false\\\)/g) || []).length;
+
+check('both flag extractors capture false as a value, not as a failed read',
+  sedAlternations === 2,
+  `expected 2 true|false alternations, found ${sedAlternations}`);
 
 // Searched over what the script PRINTS, not over its whole text. The comment
 // explaining this defect necessarily quotes the wrong label, and a naive
@@ -402,10 +455,14 @@ check('nothing the deploy gate PRINTS claims a missing env var means the feature
   !/defaults to false/.test(printedLines),
   'true about the variable, false about the feature');
 
+check('the headline the gate PRINTS names the causal endpoint',
+  /api\/settings\/public, the endpoint the surface reads/.test(printedLines),
+  'the reader must be attributable from the output alone');
+
 // If the fetch fails we must not silently fall back to the env var and present
 // it as the answer -- that is the original defect wearing an error path.
-check('an unreadable effective state is a warning, not an env-var fallback',
-  /FLAG_EFFECTIVE/.test(deploy) && /warn "could not read the command centre/.test(deploy),
+check('an unreadable causal state is a warning, not an env-var fallback',
+  /FLAG_CAUSAL/.test(deploy) && /warn "could not read the command centre/.test(deploy),
   'a failed read must not be rounded down to the input that misled us');
 
 check('CONTROL: the deploy script really is the text being searched',

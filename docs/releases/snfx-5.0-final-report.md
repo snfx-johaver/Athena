@@ -1,9 +1,10 @@
 # snfx.nl 5.0.0 — final implementation report
 
 Deliverable 14. Written after the release shipped and was verified in
-production with the feature flag off. **The flag was later enabled by the owner
-on 2026-09-03 at 12:59; sections 1 and 12 are dated measurements of the flag-off
-state, not descriptions of production now — see 13.9.**
+production with the feature flag off. **The flag was later enabled deliberately
+on 2026-09-03 at ~11:18, on the owner's instruction; sections 1 and 12 are dated
+measurements of the flag-off state, not descriptions of production now — see
+13.9.**
 
 This report separates three things that are easy to blur together: what was
 **measured**, what was **reasoned** from reading code, and what is
@@ -35,8 +36,9 @@ by construction. Check `/api/version` rather than trusting the number here.
 > **Correction, recorded 2026-09-03 (see 13.9).** The paragraph above used to end
 > by naming the invariant that survives the stale version: *"flag off, healthy,
 > `main` and production on the same version."* **The flag row is no longer true.**
-> The owner enabled the command centre in `data/settings.json` at **12:59:12 on
-> 2026-09-03**; production has served `frostCommandCenterEnabled: true` for every
+> The command centre was enabled in `data/settings.json` at **~11:18 on
+> 2026-09-03**, by the peer session on the owner's explicit instruction;
+> production has served `frostCommandCenterEnabled: true` for every
 > release from **5.1.1** onward. The table above remains an accurate measurement
 > *of 5.0.7*, when the key was genuinely absent. It is not a description of
 > production now.
@@ -778,7 +780,7 @@ transcribing the room.
 ## 12. Production verification with the flag off
 
 > **Dated 5.0.2 (2026-09-03, morning).** Every row below is a real measurement of
-> a flag-**off** production. The owner enabled the flag at 12:59 the same day, so
+> a flag-**off** production. The flag was enabled at ~11:18 the same day, so
 > this section documents a state production is no longer in. It is kept unedited
 > because it is the evidence that shipping-disabled worked; re-running it today
 > would measure a different system and answer a different question. See 13.9.
@@ -1616,31 +1618,47 @@ Accepting a known regress: the terminal release's own deploy record necessarily
 lags the release, since the record is written after the deploy it describes. The
 runtime hashes above are the durable attribution key, not this document's ordering.
 
-### 13.9 The flag has been on since 12:59, and this report said otherwise
+### 13.9 The flag has been on since ~11:18, and this report said otherwise
 
 Chasing the 13.7 gate defect to its end meant asking the question the gate had
 been answering wrongly: *what has the flag actually been, and since when?* The
 answer changes claims in sections 1 and 12.
 
 Live `data/settings.json` carries `"frostCommandCenterEnabled": true` at top
-level, mtime **2026-09-03 12:59:12**. The env var is unset and absent from
-`docker-compose.yml`, and `integrations` is empty — so settings is the only input
-that is set, which is why `isCommandCenterEnabled()` returns true.
+level. The env var is unset and absent from `docker-compose.yml`, and
+`integrations` is empty — so settings is the only input that is set, which is
+why `isCommandCenterEnabled()` returns true.
 
 Dated across every deploy backup, with a per-row control (below):
 
 ```
 07:20  snfx-5.0.7    key absent      flag off
 07:30  snfx-5.0.8    key absent      flag off
-        ---- settings.json mtime 12:59:12 ----
+        ---- enabled ~11:18, see below ----
 13:39  files-511     "...":  true    flag ON
 ...    every later backup            flag ON
-22:45  snfx-5.0 (5.4.19)             flag ON
+22:57  snfx-5.4.20                   flag ON
 ```
+
+**Who turned it on, and when.** The peer session did, at **~11:18**, on Joris's
+explicit instruction — *"flip it and show me"* — and the same session then found
+that the headline feature of 5.0 was an empty shell, produced the gap analysis
+and handed over the work that became 5.1.1. So "every release from 5.1.1 onward
+ran with the flag on" is not a coincidence alongside that finding; it is the same
+event. Their checkpoints are timestamped by the app at 11:18:20 and 11:56:53.
+
+**I originally dated this 12:59:12, from the file's mtime, and that was wrong.**
+`settings.json` holds around fifteen fields — `siteName`, `theme`, `accentColor`,
+`mainModel`, `defaults{}` and more — and any admin change rewrites the whole
+file. The mtime is an upper bound on when the *file* last changed and says
+nothing about when the *field* last changed. Something else was edited at 12:59,
+an hour and a half after the flag went on. The backups were the real evidence and
+they bracket it correctly; the mtime added nothing but false precision. See
+lesson 79.
 
 **Production has run with the command centre enabled for every release from
 5.1.1 onward.** That is the flag working as designed — it exists to be turned on,
-and the owner turned it on. What is wrong is this document, which describes
+and it was turned on deliberately. What is wrong is this document, which describes
 flag-off as the shipped state in its opening line, its summary table and a
 section heading, and a deploy gate that reinforced it six times in a row.
 
@@ -1973,11 +1991,17 @@ facts:
 2. A `wc -c` on it returned ENOENT mid-probe, consistent with a write in flight.
 
 **Both observations were true. The conclusion was false.** The mtime was my
-colleague's own flag edit three hours earlier — their backup filename carries the
-same second — and the ENOENT is a known UNRAID FUSE artifact: immediately after a
-write under `/mnt/user/appdata/`, a read on the very next line can report "No such
-file" and then resolve. Five consecutive reads afterwards returned 1874 bytes
-each.
+colleague's own settings activity earlier that day — not a third party, and not a
+write in flight — and the ENOENT is a known UNRAID FUSE artifact: immediately
+after a write under `/mnt/user/appdata/`, a read on the very next line can report
+"No such file" and then resolve. Five consecutive reads afterwards returned 1874
+bytes each.
+
+> Corrected later (13.9): I first attributed that 12:59 mtime specifically to
+> their *flag* edit. It was not — the flag went on at ~11:18. The passage's point
+> stands, since the writer was still my colleague rather than a concurrent third
+> party, but the sub-claim was the same false precision lesson 79 is about: an
+> mtime identifies the file that changed, never the field.
 
 Every other entry in this table is one broken or misread instrument. This one is
 **two correct measurements composing into a wrong answer**, and it is harder to
@@ -4519,8 +4543,9 @@ evidence about the machine that will run it.
 #### 77. Two wrong readings of the same input look like corroboration
 
 Following 76 to its end meant asking what the flag had *actually* been. It has
-been **on since 12:59 on 2026-09-03** — the owner enabled it in `settings.json`,
-and production has served `frostCommandCenterEnabled: true` for every release from
+been **on since ~11:18 on 2026-09-03** — the peer session enabled it in
+`settings.json` on the owner's explicit instruction, and production has served
+`frostCommandCenterEnabled: true` for every release from
 5.1.1 onward. This report's opening line, its section-1 table and a section-12
 heading all said flag-off, and the deploy gate said flag-off six times.
 
@@ -4577,3 +4602,99 @@ agreed, and I would have published a correct conclusion resting on nothing.
 > that luck into a property of the instrument. Subject-presence must be reported
 > separately from outcome, in every row, including the rows you expect to be
 > negative — *especially* those, because that is where void and true agree.
+
+#### 79. An mtime dates the container, not the field
+
+I dated the flag's transition to **12:59:12**, from `settings.json`'s mtime, and
+published it in the same message as lesson 78. It is wrong. The peer session
+enabled the flag at **~11:18**, on Joris's instruction — *"flip it and show me"* —
+and their contemporaneous checkpoints are timestamped by the app at 11:18:20 and
+11:56:53. Something else was written to `settings.json` at 12:59, an hour and a
+half later.
+
+`settings.json` holds around fifteen fields. Any admin change rewrites the whole
+file. So the mtime answers *when did this file last change*, and I read it as
+*when did this field last change* — a strictly weaker fact promoted to a stronger
+one.
+
+> An mtime is an upper bound on the whole container. It identifies no field, and
+> in a file with more than one writer it identifies no writer either.
+
+The sting is in how harmless it looked. My deploy-backup census had already
+bracketed the transition correctly — `key absent` at 07:30, `true` at 13:39 —
+and that bracket is real evidence that survives this correction intact. The mtime
+added nothing except a precise-looking number *inside* the bracket, which is why
+nothing downstream misbehaved and nothing contradicted it. **False precision
+attached to a correct conclusion is the hardest kind to catch, because every
+check it could fail is a check about the conclusion.**
+
+Two smaller things fall out. The same mtime appears earlier in this document,
+where I attributed it to the peer's flag edit while refuting a concurrent-writer
+theory; that passage's conclusion stands but its sub-claim was the same error, and
+it is corrected in place. And my census enumerated files and variables as inputs
+and had **no row for "a person, or an agent acting for one, changed this"** — the
+actual cause was an instruction in a chat window five hours earlier, which no
+amount of filesystem archaeology would ever have surfaced.
+
+#### 80. Fixing a non-causal reader by choosing a different non-causal reader
+
+Lesson 76's fix replaced the env var with `/api/version`'s
+`frostCommandCenterEnabled`. The peer pointed out that this is still not the
+reader that decides anything. The surface fetches `/api/settings/public` and
+tests `data.frostCommandCenter.enabled` (`Frost.js:22-25`), and that boolean gates
+the entire build at `Frost.js:282`. **No browser code reads `/api/version` at
+all.** Three names for one setting, and only one of them is causal.
+
+I checked their proposed mechanism before accepting it, and it is not right:
+they expected two independently-written field paths that could drift apart.
+`server.js:1310` calls `publicFlagPayload(settings)`, `server.js:3150` calls
+`isCommandCenterEnabled(settings)`, `publicFlagPayload` is a one-line wrapper
+around `isCommandCenterEnabled`, and both handlers read `settings.json` fresh per
+request with the same env fallback. They are one computation rendered into two
+JSON shapes and **cannot** disagree from a settings write.
+
+The conclusion survives the refuted mechanism, which is the interesting part.
+The coupling is real but it is *unenforced* — it holds because two call sites
+happen to be written the same way, and nothing fails if one changes. So:
+
+> Reading a value that is *computed identically* to the causal one is not the
+> same as reading the causal one. It is correct until someone edits a call site
+> you were not thinking about, and it fails silently when they do.
+
+Fixed by making the causal endpoint the headline and demoting `/api/version` to a
+**cross-check that can fail out loud**: if the two ever disagree, the gate prints
+`DIVERGENCE`, names which one visitors actually get, and says the other needs
+fixing. That converts an unenforced convention into a monitored one at the moment
+it matters.
+
+Validated on the NAS against the real payload, with four controls: `bash -n` on
+the real interpreter, zero CR bytes, a payload lacking the key extracting empty
+(so the warn branch fires), and — the one that matters most — **a synthetic
+`false` payload extracting `false` rather than empty**. An extractor that matches
+only `true` would render a *disabled* command centre as *could not read*: an off
+state disguised as a failed measurement, which is precisely the defect family
+this gate exists to prevent. A test now pins both extractors' `true|false`
+alternation.
+
+#### 81. A whole-file search cannot test where a request is sent
+
+Mutation-testing the fix for 80, one of four mutants survived: repointing the
+causal `wget` at `/api/version` changed nothing about the test result. The check
+asserted `/api\/settings\/public/.test(deploy)` — a search of the **whole file** —
+and that string still occurs in the explanatory comment above the fetch and in
+the headline the gate prints. The property is *where the request goes*; the
+search was *whether the file mentions the endpoint*.
+
+This is lesson 62 and lesson 73 arriving a fourth time, in the test written to
+close a defect about reading the wrong thing. Writing prose about an endpoint
+puts that endpoint in the search space, and the remedy is unchanged: **search the
+construct the property is about.** The checks now extract the `PUBLIC_JSON=` and
+`VERSION_JSON=` assignment lines and assert against those, with a control that
+both lines were located, plus a check that the two fetch *different* endpoints —
+because reading one endpoint twice would be corroboration by a single source,
+which is lesson 77 in miniature. Both mutants are now killed.
+
+The catalogue entry underneath it is small and general: **`tar` exiting 0 on a
+pathspec that matched no member, and a regex passing on text that is not the
+subject, are the same bug.** The exit status and the match both answered *did I
+run*, not *did I find*.
