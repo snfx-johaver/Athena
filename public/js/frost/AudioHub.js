@@ -50,10 +50,42 @@
 
   // Merged from the three original call sites. They asked for compatible
   // things, so one stream satisfies all of them.
+  //
+  // autoGainControl is listed explicitly, and set to false, for two reasons.
+  //
+  // 1. It was the amplifier working against us. The owner reported a Google
+  //    Home roughly three metres away announcing that the washing machine had
+  //    finished; Frost recorded it as the owner's own speech and answered it.
+  //    Left unspecified, autoGainControl takes the browser default, which is on
+  //    in Chrome. AGC raises input gain until *something* reaches its target
+  //    level -- and in a quiet room the only candidate is the distant speaker.
+  //    Inverse square puts a source at 3 m about 20 dB below one at 0.3 m, and
+  //    AGC's entire job is to give that 20 dB back. Turning it off does not
+  //    silence the room, but it stops the browser actively promoting the
+  //    furthest sound present to near-field level.
+  //
+  //    echoCancellation does not cover this case and never did: it cancels
+  //    THIS device's own output, and a separate speaker across the room is not
+  //    that.
+  //
+  // 2. Without it the level measurement in VoiceController is meaningless.
+  //    That code reports peak and mean amplitude per turn so a far-field bound
+  //    can eventually be derived from real data. With AGC on, those numbers
+  //    describe the browser's gain decision rather than the room's geometry --
+  //    a whisper at the microphone and a shout across the room can arrive at
+  //    the same measured level, which is precisely the distinction being
+  //    measured. Spectral tilt was chosen as the second signal *because* it
+  //    survives AGC, but a signal that survives interference is not a reason to
+  //    leave the interference switched on.
+  //
+  // This is not claimed to fix the reported case. It removes a known mechanism
+  // and makes the instrument honest; whether it is sufficient is a question for
+  // the measurements, not for this comment.
   const DEFAULT_CONSTRAINTS = {
     channelCount: 1,
     echoCancellation: true,
     noiseSuppression: true,
+    autoGainControl: false,
   };
 
   class AudioHub {

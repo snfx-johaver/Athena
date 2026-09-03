@@ -1743,3 +1743,70 @@ the fourth instance in this release of an assertion anchored to nearby text
 instead of behaviour. It now extracts the `console.log` call by its bounds and
 additionally asserts the extracted range has *not* swallowed the reset, so the
 same drift fails loudly rather than quietly.
+
+#### The amplifier that was working against him
+
+Instrumenting the case surfaced something that needed no corpus to justify.
+`getUserMedia` was requesting `echoCancellation` and `noiseSuppression` but said
+nothing about **`autoGainControl`**, so it took the browser default — which in
+Chrome is **on**.
+
+AGC raises input gain until *something* reaches its target level. In a quiet
+room the only candidate is the distant speaker. Inverse square puts a source at
+3 m roughly 20 dB below one at 0.3 m, and AGC's entire job is to hand that 20 dB
+back. The browser was actively promoting the furthest sound in the room to
+near-field level, and then Whisper was asked to decide whether it was speech.
+
+`echoCancellation` does not cover this and never did: it cancels *this device's*
+output. A separate speaker across the room is not that.
+
+Two things follow, and the second is the one that changes an earlier claim in
+this document:
+
+1. **AGC on undermines the level measurement shipped an hour earlier.** With it
+   enabled, `peak` and `meanLevel` describe the browser's gain decision rather
+   than the room's geometry — a whisper at the microphone and a shout across the
+   room can arrive at the same measured level, which is precisely the
+   distinction being measured. The note above that tilt "survives AGC" is still
+   true, but *a signal that survives interference is not a reason to leave the
+   interference switched on.*
+
+2. **There were two live recording paths, and they disagreed.** The shared hub
+   used the tuned constraint set; the legacy Whisper fallback in `app.js` — the
+   path Firefox takes, and the path any Web Speech failure falls back to — asked
+   for a bare `{ audio: true }`. A microphone fix verified on one path and
+   reported as shipped is this release's recurring failure in a new place.
+
+Both now source the same object. `tests/mic-constraints.js` asserts it, and
+asserts the constraint is *stated* rather than defaulted, because an unstated
+constraint is not a decision — it is whatever Chrome shipped.
+
+**This is not claimed to fix the reported case.** It removes a known mechanism
+and makes the instrument honest. Whether that is sufficient is a question for
+the measurements, which is why nothing above it was turned into a threshold.
+
+#### 23. A comment can satisfy the check that enforces the code
+
+The new suite asserted that the fallback path reaches
+`window.FrostAudioHub`. Mutating the real lookup to `var hub = null` **left it
+passing** — because the string `window.FrostAudioHub` also appears in the
+comment written to explain *why the lookup must be there*.
+
+The prose satisfied the assertion that exists to enforce the code. Every
+source-reading check in this repository was potentially exposed to it, and none
+of them would have shown a symptom: the check passes, the code is broken, and
+the explanation is what is holding the check up.
+
+The fix is to blank comment bodies before asserting anything about code, keeping
+newlines so offsets still line up. But the fix needed its own control, because
+**a `stripComments` that returned its input unchanged would make every check pass
+exactly as it did while matching prose** — the same shape as `cssRules → []` and
+the 400-character window. So there is now a check that the stripper removes
+comment text, preserves real code, preserves the line count, *and* demonstrably
+changed the real file.
+
+Nine of ten mutations are caught. The tenth degrades the explanatory comment
+rather than deleting it, and survives; rather than contriving an assertion about
+prose quality, that check was renamed to what it can actually do — assert an
+explanation **exists**. A check named for more than it verifies is the same
+defect as a status label named for more than it measured.
