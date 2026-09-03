@@ -26,7 +26,7 @@ const MODELS_BASE = '/models/wakeword';
 export class WakeWordDetector {
   /**
    * @param {Object} options
-   * @param {number} [options.threshold=0.5] - Detection confidence threshold
+   * @param {number} [options.threshold=0.85] - Detection confidence threshold
    * @param {number} [options.cooldownMs=2000] - Min ms between detections
    * @param {Function} [options.onDetected] - Callback(confidence) on detection
    * @param {Function} [options.onAudioLevel] - Callback(rms) on each audio chunk (0-1 range)

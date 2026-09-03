@@ -860,6 +860,7 @@ snfx-online/
     speech-chunker.js         Sentence splitting: decimals, abbreviations, streaming
     speech-pipeline.js        TTS ordering, overlap and interruption
     frost-streaming-speech-wiring.js  Streaming speech stays wired in VoiceController
+    wakeword-training-integrity.js  Training split, labels and loss stay correct
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary
