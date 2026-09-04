@@ -38,6 +38,9 @@ const {
   parseManifestRow,
   unquoteGitPath,
   loadRuntimeTargets,
+  loadRuntimeTargetsForRef,
+  refTree: refTreeAccessor,
+  fsTree,
   DEFAULT_PREPARE_ENTRY,
 } = require('../scripts/deploy-drift.js');
 
@@ -926,6 +929,84 @@ check('a git C-quoted path is covered using its real on-disk name', () => {
   assert.strictEqual(r.unmeasured.length, 0, 'the real on-disk name must satisfy coverage');
   assert.strictEqual(r.differ.length, 0);
   assert.strictEqual(r.trustworthy, true);
+});
+
+// The predicate a manifest is judged against must come from the ref the
+// manifest describes, not from the Dockerfile lying in the working checkout.
+// Reading the wrong Dockerfile moves coverage in both directions, and the bad
+// one is silent: deleting a COPY line on disk drops those paths out of the
+// required set, so a container that still ships them is certified by a weaker
+// test than the one that was supposed to run. Measured, not argued -- removing
+// `COPY social/ ./social/` took the requirement against v5.5.2 from 277 to 267
+// while the artefact was untouched.
+//
+// Catching that needs a ref whose Dockerfile differs from disk, and a check
+// that hunts one out of history would break in CI's shallow clone and would be
+// a hand-picked ref besides. So synthesise one with plumbing: a TREE with no
+// Dockerfile in it. Deriving the predicate from that ref must be refused;
+// deriving it from disk cannot notice.
+//
+// A tree, deliberately, and not a commit. The first version used
+// `git commit-tree`, which passed here and failed in CI with "Author identity
+// unknown" -- commit-tree needs a committer, my machine has one in global
+// config and a fresh runner does not. The test's outcome was being decided by
+// ~/.gitconfig: a file that is in neither the repo nor the ref, so nothing the
+// suite could see. A tree object answers `ls-tree -r` and `show <ref>:path`
+// exactly as a commit does, and needs no identity, so the check now depends
+// only on things that travel with the checkout.
+check('the manifest predicate is derived from the ref, not the working checkout', () => {
+  const cwd = path.join(__dirname, '..');
+  const g = a => execFileSync('git', a, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
+
+  const readmeSha = g(['rev-parse', 'HEAD:package.json']);
+  const noDockerRef = execFileSync('git', ['mktree'], {
+    cwd, encoding: 'utf8', input: `100644 blob ${readmeSha}\tpackage.json\n`,
+  }).trim();
+
+  // Control: the synthesised ref is real and readable, so a failure below is
+  // about the Dockerfile and not about the plumbing.
+  assert.match(noDockerRef, /^[0-9a-f]{40}$/, 'the synthesised tree exists');
+  const names = g(['ls-tree', '-r', '--name-only', noDockerRef]).split('\n').filter(Boolean);
+  assert.deepStrictEqual(names, ['package.json'], 'the synthesised tree has exactly one file');
+  assert.ok(!names.includes('Dockerfile'), 'and it is not a Dockerfile');
+
+  assert.throws(
+    () => loadRuntimeTargetsForRef(noDockerRef),
+    /no Dockerfile/,
+    'a ref with no Dockerfile must be refused rather than silently described by the disk one');
+
+  // MUST-FAIL side: compareManifest inherits that refusal through its default.
+  // If the default reverts to loadRuntimeTargets(), this call succeeds and the
+  // manifest is certified against a Dockerfile the container never saw.
+  assert.throws(
+    () => compareManifest(manifest('norefdock', ['package.json\t' + readmeSha]), noDockerRef),
+    /no Dockerfile/,
+    'compareManifest must take its predicate from the ref it was given');
+
+  // Control: the same call against a ref that DOES have a Dockerfile works, so
+  // the assertion above is not passing because compareManifest throws always.
+  const ok = compareManifest(manifest('refdock', M_IMAGE.map(x => `${x.path}\t${x.sha}`)), 'HEAD');
+  assert.strictEqual(ok.trustworthy, true, 'a normal ref still resolves through the same path');
+  assert.strictEqual(ok.differ.length, 0);
+});
+
+// The two tree accessors must answer the same questions the same way where they
+// overlap, or swapping one for the other silently changes what "verified" means.
+check('the ref accessor and the filesystem accessor agree on the real tree', () => {
+  const root = path.join(__dirname, '..');
+  const disk = fsTree(root);
+  const ref = refTreeAccessor('HEAD');
+  for (const [p, want] of [['server.js', 'file'], ['lib', 'dir'], ['no-such-path-xyz', null]]) {
+    assert.strictEqual(disk.kind(p), want, `fsTree: ${p}`);
+    assert.strictEqual(ref.kind(p), want, `refTree: ${p}`);
+  }
+  // MUST-FAIL control: a filename prefix is not a directory. `refTree` builds
+  // dirs by scanning for a `p + '/'` prefix, which is exactly the place an
+  // implementation slips into matching `server` against `server.js`.
+  assert.strictEqual(ref.kind('server'), null, '"server" is not a directory');
+  assert.ok(ref.names('').includes('server.js'), 'refTree lists the root');
+  assert.ok(ref.names('lib').some(n => n.endsWith('.js')), 'refTree lists a subdirectory');
+  assert.ok(!ref.names('lib').some(n => n.includes('/')), 'refTree lists immediate names, not paths');
 });
 
 for (const f of M_TMP) { try { fs.unlinkSync(f); } catch { /* best effort */ } }

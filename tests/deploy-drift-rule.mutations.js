@@ -129,8 +129,18 @@ const MUTATIONS = [
     ''],
 
   ['M19 the tree verification accepts any parse',
-    'function verifyRuntimeTargets(targets, rootDir) {',
-    'function verifyRuntimeTargets(targets, rootDir) { if (targets) return targets;'],
+    'function verifyRuntimeTargets(targets, tree) {',
+    'function verifyRuntimeTargets(targets, tree) { if (targets) return targets;'],
+
+  // M27 exists because M19's anchor rotted the moment verifyRuntimeTargets took
+  // a tree accessor instead of a rootDir: it applied 0x, caught nothing, and the
+  // suite still read 25/25. A mutation is an assertion about live code. This one
+  // asserts the OTHER half -- that the accessor being used is the ref's, not the
+  // working checkout's -- so a future refactor cannot quietly restore the disk
+  // read while M19 goes on passing about a function that no longer decides this.
+  ['M27 the manifest predicate reads the working checkout instead of the ref',
+    'function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(ref)) {',
+    'function compareManifest(manifestPath, ref, targets = loadRuntimeTargets()) {'],
 
   ['M20 workflows are judged by where they sit, not what they do',
     'const hits = workflowDeployCapability(text);',
