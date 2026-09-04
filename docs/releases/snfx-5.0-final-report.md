@@ -3295,6 +3295,47 @@ diff is non-empty.
 > Both fixes live on the DSM, so both are recorded in the warning the check
 > prints, with the URL that re-runs the verification.
 
+> **Lesson 141: two fixes that land together cover for each other, and only
+> varying them independently shows which one a passing test is holding.** The
+> front-door check shipped with a correct classifier and a broken caller. On a
+> DNS failure `curl -w '%{http_code}'` prints its own `000` *and* exits
+> non-zero, so `|| echo 000` produced `000000`, missed an equality test against
+> `000`, and resolved an unreachable front door to `UNEXPECTED` --- the exact
+> confusion the `NOT_MEASURED` token exists to prevent. Five tests drove the
+> classifier from fixtures and all five passed, because none of them ran the
+> caller. That is Lesson 139 again, in my own new code, one hour after writing
+> it down.
+>
+> The interesting failure is in the *control*, not the code. I fixed both sides
+> and wrote the obvious test --- *an unreachable host resolves to
+> `NOT_MEASURED`* --- and labelled it `MUST-FAIL`. It passed. It also passed
+> with the caller still broken, because the hardened classifier now mapped
+> `000000` to `NOT_MEASURED` on its own. A 2x2 said so precisely:
+>
+> ```
+> caller  classifier  failed  answered by
+> fixed   fixed       0       --
+> fixed   BROKEN      2       the three-digit checks
+> BROKEN  fixed       0       NOBODY
+> BROKEN  BROKEN      3       both
+> ```
+>
+> Row three is the whole lesson. *With the classifier robust, nothing at all
+> noticed the caller corrupting curl's output* --- so a check carrying a
+> control's label was a second voice on its neighbour. Redundancy had quietly
+> eaten the isolation, which is Lesson 121's hazard arriving through fixes
+> rather than through mechanisms.
+>
+> The replacement cannot be answered by the classifier: a stub that fails while
+> printing a **distinctive and perfectly valid** status. `|| true` preserves
+> `418`; `|| echo 000` appends to it; the difference is visible in the variable
+> itself rather than in any verdict derived from it. The grid now reads
+> `0 / 2 / 1 / 3`, each mechanism catching only its own defect.
+>
+> The general form is cheap and I should reach for it by default: **when a
+> commit contains N fixes, a green suite is 1 of 2^N observations.** Take the
+> other three.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
