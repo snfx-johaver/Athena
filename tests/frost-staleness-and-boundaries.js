@@ -394,19 +394,33 @@ check('MUST-FAIL CONTROL: the detector is not inert', () => {
   assert.ok(!containsPrivateHost('https://nas.snfx.nl'), 'detector fires on a clean host');
 });
 
-check('the handler is actually wired to the guard', () => {
-  // The one assertion that is legitimately about source: a mechanism nobody
-  // calls is the dead-code class the peer and I both keep finding.
-  assert.ok(/res\.json\(guardPublicPayload\(\{/.test(publicSettings),
-    '/api/settings/public no longer passes its payload through the guard, so ' +
-    'every behavioural check above is testing a function with no caller');
+check('the guard has a caller -- it is mounted as middleware', () => {
+  // The premise of every behavioural check above is that this function runs in
+  // production. A mechanism nobody calls is the dead-code class the peer and I
+  // both keep finding, and it would make all of them tests of a function with no
+  // caller.
+  //
+  // The wiring moved: the guard used to wrap this one handler's payload, and now
+  // covers every unauthenticated /api response. tests/public-surface-guard.js
+  // owns the detail; this asserts only the premise this file depends on.
+  assert.ok(/app\.use\('\/api',\s*publicPayloadMiddleware\(\)\)/.test(serverJs),
+    'the public payload guard is no longer mounted anywhere, so every ' +
+    'behavioural check above is testing a function with no caller');
 });
 
-check('MUST-FAIL CONTROL: the wiring check detects an unwired handler', () => {
-  const mutated = publicSettings.replace('res.json(guardPublicPayload({', 'res.json({');
-  assert.notStrictEqual(mutated, publicSettings, 'the mutation did not apply');
-  assert.ok(!/res\.json\(guardPublicPayload\(\{/.test(mutated),
-    'the wiring check would not notice the guard being removed');
+check('MUST-FAIL CONTROL: the wiring check detects an unmounted guard', () => {
+  const mutated = serverJs.replace("app.use('/api', publicPayloadMiddleware())", '');
+  assert.notStrictEqual(mutated, serverJs, 'the mutation did not apply');
+  assert.ok(!/app\.use\('\/api',\s*publicPayloadMiddleware\(\)\)/.test(mutated),
+    'the wiring check would not notice the guard being unmounted');
+});
+
+check('ONE MECHANISM: this handler does NOT also wrap its own payload', () => {
+  // Belt-and-braces here would cost something real: two mechanisms guarding the
+  // same bytes produce two warnings from two places if a leak ever fires, and
+  // the origin has to be unambiguous at exactly that moment.
+  assert.ok(!/guardPublicPayload\(/.test(publicSettings),
+    '/api/settings/public wraps its payload again on top of the middleware');
 });
 
 check('the public payload is an allowlist, not a spread of the settings object', () => {
@@ -417,12 +431,11 @@ check('the public payload is an allowlist, not a spread of the settings object',
 });
 
 check('MUST-FAIL CONTROL: the spread detector detects a spread', () => {
-  // Anchored on the guard call, because that IS the opening line now. This
-  // control failed when the guard was wired in, which is the control working:
-  // it noticed that the shape it was mutating no longer existed rather than
-  // quietly mutating nothing and reporting success.
-  const mutated = publicSettings.replace(
-    'res.json(guardPublicPayload({', 'res.json(guardPublicPayload({\n    ...settings,');
+  // Re-anchored on `res.json({`, which is the opening line again now that the
+  // per-route wrap is gone. This control has now failed twice on an anchor that
+  // stopped existing -- both times correctly, and both times because it checks
+  // that its mutation applied rather than assuming it did.
+  const mutated = publicSettings.replace('res.json({', 'res.json({\n    ...settings,');
   assert.notStrictEqual(mutated, publicSettings, 'the mutation did not apply');
   assert.ok(/\.\.\.settings\b/.test(mutated), 'the spread detector is inert');
 });
