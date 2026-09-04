@@ -144,6 +144,59 @@ async function main() {
       { links: [{ url: '' }, { url: 'https://snfx.nl' }] });
   });
 
+  // --- HAZARDS THAT ONLY EXIST AT THE WIDENED SCOPE -------------------------
+  // One hand-built payload of literals cannot be circular and cannot carry a
+  // __proto__ key. Fifty-six arbitrary handlers can. These are the same class
+  // as the Date defect above: the guard did not change, its blast radius did.
+
+  check('a circular payload does not make the guard the thing that throws', () => {
+    const circ = { a: 1 };
+    circ.self = circ;
+    // Call the guard ALONE. Composed with a serialiser, the serialiser's own
+    // failure on the same input reads as the guard's.
+    assert.doesNotThrow(() => scrubPrivateHosts(circ));
+    const arr = [];
+    arr.push(arr);
+    assert.doesNotThrow(() => scrubPrivateHosts(arr));
+  });
+
+  check('control: express DOES throw on that input, and still can after the guard', () => {
+    const circ = { a: 1 };
+    circ.self = circ;
+    assert.throws(() => JSON.stringify(circ), /circular/i,
+      'if this stops throwing the check above is vacuous');
+    // The cycle must survive into the output, or express loses the ability to
+    // name the fault and the response 500s with nothing to read.
+    assert.throws(() => JSON.stringify(scrubPrivateHosts(circ).value), /circular/i);
+  });
+
+  check('a repeated reference is not a cycle and is not dropped', () => {
+    // The reason the detector tracks ancestors rather than everything visited.
+    // { a: shared, b: shared } serialises twice under express; a visited-set
+    // would silently drop the second copy and report success.
+    const shared = { n: 1 };
+    const out = scrubPrivateHosts({ a: shared, b: shared }).value;
+    assert.deepStrictEqual(out, { a: { n: 1 }, b: { n: 1 } });
+  });
+
+  check('a leak reached by a repeated reference is scrubbed at every position', () => {
+    const bad = { url: LAN };
+    const res = scrubPrivateHosts({ p: bad, q: bad });
+    assert.deepStrictEqual(res.value, { p: { url: '' }, q: { url: '' } });
+    assert.strictEqual(res.removed.length, 2, 'both positions must be reported');
+  });
+
+  check('a __proto__ key is dropped AND logged, not silently absorbed', () => {
+    const res = scrubPrivateHosts(JSON.parse('{"__proto__":{"polluted":"y"},"ok":1}'));
+    assert.deepStrictEqual(res.value, { ok: 1 });
+    assert.deepStrictEqual(res.removed, ['__proto__ (key)'],
+      'dropping it is the right outcome, but an unlogged drop is the silent ' +
+      'repair this module argues against');
+    assert.strictEqual({}.polluted, undefined);
+    const nested = scrubPrivateHosts({ a: JSON.parse('{"__proto__":{"x":1},"k":2}') });
+    assert.deepStrictEqual(nested.removed, ['a.__proto__ (key)']);
+  });
+
   check('the status code is preserved -- the guard replaces the body, not the response', () => {
     assert.strictEqual(anonStatus.status, 401);
     assert.deepStrictEqual(JSON.parse(anonStatus.body), { error: 'unauthorised' });
@@ -273,6 +326,30 @@ const routeTable = routeTableFrom(serverJs);
 // write and is included. The lookahead is what separates them.
 const STREAMING_EXIT_RE = /\bres\.(write|sendFile)\(|\bres\.(end)\((?=\s*[^)\s])/g;
 
+// THE AUTH ORACLE IS SOURCE TEXT, WHICH IS THE ARTEFACT CLASS THIS WHOLE PR
+// REPLACED. The thing that decides whether a route is authenticated is the
+// middleware chain; the header text only claims to. Two realistic ways the
+// claim and the fact diverge, and both make this check GREEN WHILE WRONG:
+//
+//   app.get('/api/feed', ...)   // requireAuth intentionally omitted: public
+//   app.get('/api/feed', requireAuthOptional, ...)
+//
+// The first is the dangerous one, because it is what a careful author writes
+// when deliberately making an endpoint anonymous -- the comment explaining the
+// decision silences the check that exists to catch it, and the more thoughtful
+// the author the more likely they defeat it. Comments are stripped and the name
+// is matched on word boundaries, so neither survives.
+//
+// KNOWN CEILING, declared rather than left to be discovered: the real oracle is
+// the router stack at runtime (`layer.handle.name`), which no comment can fool.
+// It needs the real server.js, which cannot be required (it calls listen() at
+// module scope), so it is a larger change than this defect justifies.
+const stripComments = (s) => s.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+
+function isAuthGuarded(header) {
+  return /\brequireAuth\b/.test(stripComments(header));
+}
+
 function unguardedStreamingRoutes(src) {
   const table = routeTableFrom(src);
   const offenders = [];
@@ -281,7 +358,14 @@ function unguardedStreamingRoutes(src) {
     const r = ownerOf(table, m.index);
     if (!r) continue;
     if (!r.path.startsWith('/api')) continue;
-    if (/requireAuth/.test(r.header)) continue;
+    // A route whose middleware chain wraps onto later lines is not captured by
+    // the single-line header and reads as unauthenticated. That is a FALSE RED,
+    // and it is deliberate: it does not occur in this codebase today, and it
+    // fails loudly, so someone investigates rather than ships. Do not "fix" it
+    // by loosening the predicate -- the asymmetry is the point. Widening the
+    // route pattern to span lines was tried and reintroduced the SPA-fallback
+    // misattribution that the ANY_ROUTE_RE comment above documents.
+    if (isAuthGuarded(r.header)) continue;
     offenders.push(`${r.method.toUpperCase()} ${r.path} (res.${exit})`);
   }
   return [...new Set(offenders)];
@@ -337,9 +421,42 @@ check('MUST-FAIL CONTROL: an anonymous streaming route is detected', () => {
     JSON.stringify(offenders));
 });
 
-// ---------------------------------------------------------------------------
-// The corruption class, asserted directly on the scrubber.
-// ---------------------------------------------------------------------------
+// The three controls above prove that REMOVING requireAuth is detected. None of
+// them proves that FAKING it fails -- and a source-text oracle is fooled by a
+// claim, not by an absence. These synthesize the two realistic divergences.
+
+check('MUST-FAIL CONTROL: requireAuth named only in a COMMENT does not count', () => {
+  const mutated = serverJs +
+    "\napp.get('/api/public-feed', (req, res) => { // requireAuth intentionally " +
+    "omitted: public feed\n  res.write('data: x\\n\\n');\n});\n";
+  const offenders = unguardedStreamingRoutes(mutated);
+  assert.ok(offenders.some((o) => o.includes('/api/public-feed')),
+    'a comment explaining why a route is deliberately anonymous silenced the ' +
+    'check that exists to catch deliberately anonymous routes. Found: ' +
+    JSON.stringify(offenders));
+});
+
+check('MUST-FAIL CONTROL: requireAuthOptional is not requireAuth', () => {
+  assert.ok(!isAuthGuarded('requireAuthOptional,'),
+    'the word boundary is what separates these two; verified on the string ' +
+    'rather than assumed from the pattern');
+  const mutated = serverJs +
+    "\napp.get('/api/soft-feed', requireAuthOptional, (req, res) => {\n" +
+    "  res.write('data: x\\n\\n');\n});\n";
+  assert.ok(unguardedStreamingRoutes(mutated).some((o) => o.includes('/api/soft-feed')),
+    'a middleware whose name merely starts with requireAuth was treated as ' +
+    'requiring auth');
+});
+
+check('...and neither control moved the real baseline', () => {
+  // This is what caught a wider fix that handled every new case and silently
+  // reintroduced the SPA-fallback misattribution. A fix is only correct if the
+  // unmutated source still reports nothing.
+  assert.deepStrictEqual(unguardedStreamingRoutes(serverJs), []);
+  assert.ok(isAuthGuarded('aiLimiter, requireAuth,'),
+    'and the predicate still recognises a real chain -- otherwise the two ' +
+    'controls above pass because NOTHING is ever considered authenticated');
+});
 
 check('MUST-FAIL CONTROL: a bodied res.end on an open route is detected', () => {
   // The lookahead that spares the twelve bodyless res.end() calls must not also
