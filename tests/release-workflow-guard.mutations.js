@@ -72,6 +72,19 @@ const MUTATIONS = [
   ['the push trigger moves off main, so the guard is about a branch nobody releases',
     /branches: \[main\]/,
     'branches: [release-staging]'],
+
+  // The pairing mutation. This one is the reason the pairing check exists: it
+  // leaves the concurrency block untouched and CORRECT -- named group, ref-keyed,
+  // cancel-in-progress false -- and every other assertion in the guard still
+  // passes. Only the coupling between the trigger and the group key is broken,
+  // and with two branches a ref-keyed group stops serialising anything.
+  //
+  // If this is ever reported MISSED, the guard has gone back to checking the
+  // concurrency block in isolation, which is exactly the mistake that produced
+  // the "an additive guard cannot change behaviour" claim in the first place.
+  ['a second release branch is added, so the ref-keyed group no longer serialises',
+    /branches: \[main\]/,
+    'branches: [main, release-staging]'],
 ];
 
 let applied = 0, caught = 0, bad = 0;

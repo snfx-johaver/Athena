@@ -133,5 +133,50 @@ ok(Boolean(pushStep) && /--follow-tags/.test(pushStep.run),
   'the push still uses --follow-tags -- the non-atomic ref update this guard protects',
   pushStep && pushStep.run.trim());
 
+// A LATENT COUPLING BETWEEN TWO LINES THAT DO NOT REFERENCE EACH OTHER.
+//
+// `group: release-${{ github.ref }}` serialises this workflow only because the
+// trigger makes github.ref CONSTANT -- `on: push: branches: [main]`, one branch.
+// The adequacy is a property of the TRIGGER, not of the group expression. Add a
+// second branch to that list and the guard keeps looking correct while silently
+// ceasing to serialise anything: each branch would get its own concurrency
+// group, two releases could run at once, and every assertion above would still
+// pass. The failure is invisible at the site of the change.
+//
+// This is the rule from Lesson 178 applied to a premise that CAN be tested:
+// when a design rests on something being true, do not leave its violation
+// silent. The pairing is asserted here so that widening the trigger turns a
+// quiet loss of serialisation into a red test naming the reason.
+//
+// Deliberately NOT a demand that the trigger stay single-branch forever -- if
+// someone genuinely wants releases from more than one branch, the answer is to
+// re-key the group (github.workflow, or a constant) and update this check. The
+// point is that they must do it ON PURPOSE.
+const branches = (on && on.push && on.push.branches) || [];
+const refKeyed = v.ok && /github\.ref/.test(v.group);
+ok(!refKeyed || branches.length === 1,
+  'a ref-keyed group only serialises while the trigger names exactly one branch',
+  `group = ${v.ok ? v.group : 'n/a'}, branches = ${JSON.stringify(branches)}`);
+
+// MUST-FIND control for the arm above. A conditional assertion whose premise is
+// false passes without measuring anything, and `!refKeyed || ...` is exactly
+// that shape -- so prove the premise holds on the real workflow, or the check
+// above is a statement about nothing.
+ok(refKeyed,
+  'CONTROL: the real group IS ref-keyed, so the pairing check above is not vacuous');
+ok(branches.length === 1 && branches[0] === 'main',
+  'CONTROL: the real trigger names exactly one branch, and it is main',
+  JSON.stringify(branches));
+
+// And the rule engine itself, on synthetic input, so the pairing is not only
+// asserted against the one workflow that happens to satisfy it today.
+const pairOk = (grp, brs) => !/github\.ref/.test(grp) || brs.length === 1;
+ok(pairOk('release-${{ github.ref }}', ['main']) === true,
+  'MUST-PASS: ref-keyed group with a single branch is adequate');
+ok(pairOk('release-${{ github.ref }}', ['main', 'release/*']) === false,
+  'MUST-FAIL: ref-keyed group with two branches no longer serialises');
+ok(pairOk('release-fixed', ['main', 'release/*']) === true,
+  'CONTROL: a constant group serialises across branches, so the rule is about the KEY');
+
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);
