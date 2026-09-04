@@ -507,6 +507,123 @@ check('a throwing toJSON does not take the guard down', () => {
   assert.strictEqual(out.bomb, bomb, 'the unserialisable value is passed through untouched');
 });
 
+// ---------------------------------------------------------------------------
+// WHICH LAYER PROTECTS WHICH CARRIER
+//
+// Two reviewers got this wrong in opposite directions within one exchange, so
+// it is pinned here rather than described in a report nobody executes.
+//
+// `content.json` reaches anonymous callers through TWO different filters, and
+// each is blind to the other's carrier:
+//
+//   publicContentView   drops authOnly sections, then strips `links` off every
+//                       survivor. It assigns `view.sections` and NOTHING else.
+//   the guard           scrubs private hosts out of every string at any depth.
+//
+// So `links` are protected by the view and free text -- `hero.*`, `section.body`
+// -- is protected by the guard ALONE. The first reviewer concluded the guard was
+// decorative for this endpoint because the view already handled the links; the
+// second concluded the scrub path was structurally unreachable for the same
+// reason. Both stopped at the first mechanism that explained the observation.
+// `hero` is not a section and `body` is not `links`.
+//
+// HAZARD, pinned by the last check and deliberately not changed: the guard
+// blanks the WHOLE FIELD, not the matched substring. For a url field that keeps
+// the label and drops the address. For a blog body it drops the post -- and it
+// drops it only for anonymous readers, so an author previewing while logged in
+// sees the paragraph they just lost. Currently latent: production has 10 posts,
+// 0 with an empty text field, 0 private hosts. It fires the first time anyone
+// writes "the NAS is at 192.168.1.5" in prose on a site about a homelab.
+
+const viewSrc = serverJs.match(/function publicContentView\([\s\S]*?\n\}/);
+
+check('publicContentView was located, so the checks below are not vacuous', () => {
+  assert.ok(viewSrc !== null, 'the source-level extraction must succeed');
+});
+
+check('publicContentView assigns view.sections and nothing else', () => {
+  const targets = viewSrc[0].split('\n')
+    .map(l => (l.match(/^\s*(view\.[A-Za-z0-9_.]+)\s*=/) || [])[1])
+    .filter(Boolean);
+  assert.ok(targets.length > 0,
+    'no assignment was found at all -- the parser is broken, not the code');
+  assert.deepStrictEqual([...new Set(targets)], ['view.sections'],
+    'if this grows a target, the carrier analysis above is stale');
+});
+
+check('free text survives publicContentView, so the guard is its only filter', () => {
+  // eslint-disable-next-line no-new-func
+  const publicContentView = new Function(`${viewSrc[0]}; return publicContentView;`)();
+  const doc = {
+    hero: { title: 'Reach me at http://192.168.1.5:8080 anytime' },
+    sections: [
+      { id: 'about', authOnly: false, body: 'The NAS lives at http://192.168.1.2:8002 and is fine.' },
+      // This one carries BOTH. The strip returns early for a section with no
+      // `links`, so a fixture whose prose never meets the destructure cannot
+      // detect `body` being added to it -- found by mutation, not by review.
+      {
+        id: 'infra', authOnly: false,
+        body: 'Everything runs on the box in the hallway.',
+        links: [{ name: 'Unraid', url: 'http://192.168.1.9' }],
+      },
+    ],
+  };
+  const viewed = publicContentView(doc);
+  const infraOut = viewed.sections.find(s => s.id === 'infra');
+
+  assert.strictEqual(viewed.hero.title, doc.hero.title,
+    'hero is not a section, so no filter in the view touches it');
+  assert.strictEqual(viewed.sections.find(s => s.id === 'about').body, doc.sections[0].body,
+    'body is not links, so the strip leaves it alone');
+  assert.strictEqual(infraOut.body, doc.sections[1].body,
+    'and it survives on a section that DOES go through the destructure');
+  assert.ok(!('links' in infraOut),
+    'links ARE stripped -- otherwise this test proves nothing about the division');
+  assert.strictEqual((JSON.stringify(viewed).match(/192\.168\.1\.\d+/g) || []).length, 2,
+    'both free-text addresses reach the guard un-filtered');
+});
+
+check('the guard scrubs the carriers the view cannot see', () => {
+  const viewed = {
+    hero: { title: 'Reach me at http://192.168.1.5:8080 anytime' },
+    sections: [{ id: 'about', body: 'The NAS lives at http://192.168.1.2:8002 and is fine.' }],
+  };
+  const out = guardPublicPayload(viewed, 'carriers', quiet);
+  assert.strictEqual((JSON.stringify(out).match(/192\.168\.1\.\d+/g) || []).length, 0,
+    'the scrub path fires on /api/content -- it is unexercised by the current '
+    + 'data, not unreachable by construction');
+});
+
+check('MUST-PASS: public hostnames in prose survive the guard byte-identical', () => {
+  // Without this the check above passes for a guard that blanks all prose.
+  const prose = 'Mirrors live at https://nas.snfx.nl and https://ai.o2cloud.nl today.';
+  const out = guardPublicPayload({ hero: { title: prose } }, 'carriers', quiet);
+  assert.strictEqual(out.hero.title, prose,
+    'a guard that empties every string would pass every other check here');
+});
+
+check('the guard blanks the whole field, not the matched address', () => {
+  // Pinning the hazard, not endorsing it. Changing this changes scrub semantics
+  // on all /api routes at once, so it is a decision for daylight and not a
+  // drive-by: the safe direction (drop everything) is also the destructive one.
+  const sentence = 'The NAS lives at http://192.168.1.2:8002 and is fine.';
+  const out = guardPublicPayload({ hero: { title: sentence } }, 'carriers', quiet);
+  assert.strictEqual(out.hero.title, '',
+    '51 characters of author prose are discarded to remove 23 of address');
+});
+
+check('scrubPrivateHosts returns a wrapper, and its arity is a trap', () => {
+  // A shape control that compared Object.keys(...).length against a
+  // {hero, sections} document passed here by coincidence: two disjoint key sets
+  // with the same arity. Asserting the names makes the next such control fail.
+  const wrapped = scrubPrivateHosts({ hero: {}, sections: [] });
+  assert.deepStrictEqual(Object.keys(wrapped).sort(), ['removed', 'value'],
+    'callers must unwrap .value -- measuring the wrapper measures the wrong object');
+  assert.strictEqual(Object.keys(wrapped).length, 2,
+    'and its arity equals that of the document, which is why arity proved nothing');
+});
+
+
 main().then(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

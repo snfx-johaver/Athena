@@ -18,14 +18,15 @@ honestly be made here. Those are listed rather than omitted.
 
 | | |
 |---|---|
-| Version live | **5.0.7** |
-| Feature flag | `FROST_COMMAND_CENTER_ENABLED` unset → **false** |
-| `/api/version` | `{"version":"5.0.7","frostCommandCenterEnabled":false}` |
-| Container | `running`, `healthy`, 0 restarts |
-| Commit on `main` | `3b37954` (`chore(release): 5.0.7`) |
-| Image id | `sha256:eaf350637754…` |
+| Version live | **5.5.2** |
+| Feature flag | enabled in `data/settings.json` → **true** |
+| `/api/version` | `{"version":"5.5.2","frostCommandCenterEnabled":true}` |
+| Container | `running`, `healthy`, 0 errors in the log buffer |
+| Commit on `main` | `639742d` (`chore(release): 5.5.2`) |
+| Image id | `sha256:15a61e8400a3…` |
 | Image name | `snfx-online-snfx-online` |
-| Deploy backup | `.deploy-backup/snfx-5.0.7-20260903-072007.tar.gz` |
+| Deploy backup | `.deploy-backup/pre-5.5.2-20260904-031339.tar.gz` |
+| Deployed | 2026-09-04, from 5.4.24 — three releases at once |
 
 **Read the version in this table as a snapshot, not a fact about the future.**
 `release.yml` cuts a patch release on every push to `main`, and the settled
@@ -2362,6 +2363,285 @@ permission boundary, because a control that cannot be overridden becomes a
 permanently undeletable table. `tests/log-corpus-durability.js` exercises the
 real query strings through pure plan functions, with must-fail controls in both
 directions, and all seven mutations are caught.
+
+**112. A check that measures the artefact in memory does not measure what
+crossed the wire.** Deploying 5.5.2 I piped a bash script into
+`ssh ... 'bash -s'`, and because the CRLF trap is well documented in this
+project I guarded it: `CR count in script: 0`, printed before the pipe, and it
+was honestly zero. The remote answered `bash: line 6: $'\r': command not
+found`. **PowerShell re-encodes line endings when it pipes a string to a native
+command**, so the string I measured and the bytes the shell received were
+different objects, and my guard was structurally incapable of noticing --- it
+inspected the variable, and the corruption happened downstream of the variable.
+This is a *second* CRLF producer in this project, unrelated to the `git archive`
+/ `core.autocrlf` one already recorded, and the existing mitigation does not
+cover it. The fix is to stop piping: `scp` the script and run it as a file, or
+redirect through `cmd /c`. The general form is the sharper lesson and it is the
+same shape as the six zero-readings this release collected, one step further
+out: **a control is only as good as its placement, and a control placed before
+the transformation certifies the input to a step it does not observe.** Where
+possible, measure at the destination --- the extract was verified by running
+`git hash-object` on the NAS against `git ls-tree` in the repo, which compares
+what actually landed rather than what was sent.
+
+**113. A probe that returns the right answer for the wrong reason is a
+non-result, and the honest move is to find another route to the property.**
+Verifying the deployed payload guard, I fetched the anonymous API endpoints and
+counted private-host references. **Zero.** The control said that meant
+something: the live `data/` files carry **7** such references
+(`192.168.1.2` x4, `192.168.1.5` x3), so a scrubbed response and an unscrubbed
+one should differ. They didn't differ, because `/api/content` returns
+`hero, sections, authenticated` and **has no `infraLinks` key at all**. The
+zero was absence. A "no leak observed" that gets read as "guard verified" is
+the same error as every other zero in this list, wearing a friendlier costume,
+and it is more dangerous than the others because the operational property it
+reports --- nothing leaked --- is genuinely true.
+
+What closed it was not a better argument but a different route. The guard was
+exercised directly against the **real live payload**, pulled from the NAS:
+
+```
+private hosts in live content.json                         2
+after scrubPrivateHosts()                                  0
+CONTROL: an unscrubbed clone of the same bytes             2   <- still leaks
+top-level keys before / after                            2 / 2   <- shape intact
+NAS md5 == local md5, 4383 bytes                        identical
+```
+
+The control is what makes the zero mean scrubbing this time: the same input,
+not passed through the guard, still contains both references. And the md5
+comparison exists because the first size reading disagreed --- 4341 against
+4383. That was not the file changing and not a transfer defect; it was
+`$raw.Length` counting **characters** after UTF-8 decoding while `stat` counted
+**bytes**. A sub-case of 112 rather than a new lesson, but the same shape once
+more: the instrument was accurate about an object that was not the one in
+question.
+
+> **Correction, recorded 2026-09-04, and it is lesson 108 committed by the
+> author of this list while writing an entry about zeros.** The reason given
+> above for the anonymous probe returning zero --- *"`/api/content` carries no
+> `infraLinks` key at all"* --- **is wrong.** The peer went to refute it and the
+> refutation succeeded. `/api/content` does return `sections`, and the private
+> hosts live inside it, at `sections[2].links`. The string `infraLinks` occurs
+> **0 times in `content.json`**: it is the name of a *past migration out of
+> `settings.json`*, which I had read minutes earlier in a startup log line
+> (`[MIGRATE] infraLinks: skipped`) and then searched the payload for. **I
+> verified a property by grepping for my own vocabulary and read the absence of
+> my word as the absence of the data** --- exactly what lesson 108 records the
+> peer doing, committed while writing up a lesson about misread zeros.
+>
+> The true mechanism is one layer up, and measured:
+>
+> ```
+> id                     visible  authOnly  links  privateHosts
+> about / blog / contact   true     false      0        0        -> anonymous
+> infra                    true     TRUE       7        2        -> dropped
+> tubeqr / social / 2 pages true     true      0        0        -> dropped
+> ```
+>
+> `infra` is **the only section in the entire document that has a `links` array
+> at all**, it holds both RFC1918 addresses, and it is `authOnly: true`. Five of
+> eight sections never reach an anonymous caller.
+>
+> **The peer's conclusion is stronger than "unexercised" and I adopt it: the
+> scrub path is structurally *unexercisable* from outside.** "We haven't probed
+> it yet" implies a future probe could; no future probe can, because the only
+> triggering data in the dataset lives behind a filter that runs first.
+>
+> **But their follow-on claim --- that the guard "becomes load-bearing the
+> instant anyone flips `authOnly` to false, a checkbox in the admin UI" --- is
+> itself wrong, and checking it is how the third layer surfaced.**
+> `publicContentView` (`server.js:823`) does two independent things:
+> `.filter(s => !s.authOnly)` **and then** `.map()` that destructures `links`
+> off *every surviving section*. Unticking "Admin" publishes the section's
+> heading and not its inventory of hosts. The code comment at `:816` states that
+> intent explicitly --- *"the only thing keeping them off the public payload
+> would otherwise be a checkbox in the editor that an author can untick"* --- and
+> the exact test they proposed writing **already exists**, at
+> `tests/infra-link-migration.js:399`, carrying the must-pass control they would
+> have specified:
+>
+> ```
+> ok(infraOut !== undefined, 'a non-authOnly infra section IS in the anonymous view',
+>    'otherwise the next assertion passes for the wrong reason')
+> ok(!('links' in infraOut), 'but its links are stripped anyway')
+> ```
+>
+> Five checks, all passing. So the scrub path sits behind **three** layers, not
+> one, and the honest statement of the guard's role changes with it: it is not
+> the thing protecting `content.json`, and no measurement over that dataset can
+> show it working. It is a net across all 56 `/api` routes, and its necessity is
+> about the routes that have no `publicContentView` in front of them --- which is
+> precisely why #100 replaced one route-level wrap with a single mount.
+>
+> **116. A correction can be right about the finding and wrong about the
+> mechanism, and the mechanism is where the next decision gets made.** The peer
+> was right that my reason was wrong and right that the conclusion was stronger
+> than I stated. They were wrong about what makes the guard load-bearing, and
+> acting on that --- "one checkbox from mattering" --- would have led someone to
+> treat an admin toggle as a live risk it is not. Both of us stopped at the
+> first mechanism that explained the observation. The rule: **when you overturn
+> someone's reason, keep going until you have found every layer that produces
+> the same observation, because the count of layers is the thing decisions
+> depend on.**
+
+> **Second correction, same lesson, one message later --- and this time the
+> author of 116 is the one it catches.** I wrote above that "three layers deep,
+> over this dataset, the guard is **not** what protects `content.json`, and no
+> measurement over that dataset can ever show it working." The peer applied 116
+> to it and it does not hold. `publicContentView` assigns **`view.sections` and
+> nothing else**, and its `links` strip is keyed on one property name. `hero` is
+> not a section. `body` is not `links`.
+>
+> Measured rather than argued, with an author who has un-ticked "Admin" on both
+> sections:
+>
+> ```
+> after publicContentView   hero.title verbatim   body verbatim   links stripped
+>                           private hosts still present: 2
+> after guardPublicPayload  private hosts remaining:     0
+>   [security] stripped 2 private-network address(es): hero.title, sections[0].body
+> ```
+>
+> So the scrub path **does** fire on `/api/content`, and my "structurally
+> unexercisable" --- which I had adopted from the peer and then strengthened ---
+> is wrong in the same register I had just objected to in them. The honest
+> statement is the one neither of us reached alone: **the view protects the
+> structured links, the guard protects the free text, and each is blind to the
+> other's carrier.** It is unexercised over the current dataset, not unreachable
+> by construction.
+>
+> **The peer also caught a control of mine that was a numeric coincidence.**
+> `scrubPrivateHosts` returns a **wrapper**, `{ value, removed }`, and my "top
+> level keys before/after 2/2, shape intact" compared that wrapper against a
+> `{ hero, sections }` document: two disjoint key sets with the same arity. It
+> would have passed for a function returning `{ error, stack }`. The must-fail
+> half of that probe was sound; the must-pass half certified nothing. Both facts
+> are now assertions in `tests/public-surface-guard.js` rather than sentences
+> here, including one that asserts the wrapper's key *names* so the next arity
+> comparison fails instead of coinciding.
+>
+> Seven checks added, three mutations run against them. Tally with the peer
+> stands at **9 to 7** in their favour and I am not adjusting it upward for
+> finding this, because I did not find it.
+
+
+**114. A control must be able to fail; a prediction must be able to succeed.**
+The peer's, and it is the exact mirror of the rule this release has been
+applying all night in one direction only. Verifying the 5.5.2 deploy they
+captured five anonymous endpoints before and after and predicted *"zero byte
+diff on all five, except `api_version.json`"*. Three held. `api_version`
+differed as predicted. And `api_health` differed **unpredicted**, because it
+returns `{"status":"ok","uptime":N}` --- fetched twice, three seconds apart, it
+reads `453` then `456`. **It is a monotonic counter and cannot be byte-stable
+whether or not anything regressed.** The prediction committed a correct system
+to an outcome it was incapable of producing, and read quickly it would have
+reported a clock as a regression, with a hash, in the confident register.
+
+The asymmetry is worth stating plainly because we had only half of it written
+down. *A control that cannot fail proves nothing when it passes* --- that rule
+caught the auth oracle, the visited-set scrub and the degenerate predicate. Its
+mirror is *a prediction that cannot succeed proves nothing when it fails*, and
+we had no habit for it at all. The operational form: **before claiming
+byte-stability over a payload, screen every field for counters, timestamps,
+nonces and durations.** The peer's own summary is the one to keep --- the
+baseline had three genuine oracles, not five, and its coverage was overstated
+in the same message that presented it as rigorous.
+
+What survives is stronger for being smaller. `api_content` (1,916 B),
+`api_posts` (35,206 B) and `api_settings_public` (422 B) are byte-identical
+across the deploy that first put `publicPayloadMiddleware()` in front of all 56
+`/api` routes in production. A 35 KB payload is a large surface for a scrubber
+to disturb and it did not move a byte. That is the middleware's **no-op path**
+confirmed in production, and only that: `/api/settings/public` is a curated
+allowlist with no `infra` key, `/api/infra` is 401, and the scrub path is not
+reachable anonymously by design. The scrub path's evidence is the direct
+exercise against the real live payload recorded in 113, not these three.
+
+**115. The deploy was the durability experiment, and it ran itself.** Lesson
+109 was written because a container recreate destroyed the corpus in
+`docker logs`. Deploying 5.5.2 recreated that same container --- and the peer
+measured the aftermath:
+
+```
+snfx-online     Up 8 minutes (healthy)   <- recreated by the deploy
+snfx-postgres   Up 2 days   (healthy)    <- untouched
+
+ app       |  13 | oldest 2026-08-26
+ scheduler |  77 | oldest 2026-08-27
+ security  | 286 | oldest 2026-08-28
+```
+
+Every row survived with its original date, and the table had **grown** from 373
+to 376 rather than truncating. The uptime asymmetry that was used to *argue*
+durability before the fix has now *happened* with the store in place. No
+argument about bind mounts was required; the event occurred and was observed.
+
+There is a scheduling consequence that was easy to miss and nearly cost a
+second corpus. The three voice calibration arms **must not** run before this
+deploy, because arms run against 5.4.24 would produce exactly the corpus lesson
+109 was written about and lose it to the next recreate --- *after* the fix for
+the first loss had already been merged. Taking the shipping gate rather than
+waiting was therefore not merely permitted by the owner's standing instruction;
+it was the step that made the next measurement possible at all. **A fix that is
+merged but undeployed protects nothing, and the window in which it protects
+nothing is exactly the window in which the next measurement gets taken.**
+
+**117. A guard that fails safe can fail destructively, and the person who
+caused it is the one person who cannot see it.** Found while checking a peer's
+correction rather than by looking for it. `scrubPrivateHosts` blanks the
+**entire field**, not the matched address:
+
+```
+in   "The NAS lives at http://192.168.1.2:8002 and is fine."   (51 chars)
+out  ""
+```
+
+For a `url` that is proportionate --- the label survives, the address goes. For
+a blog body or an `about` paragraph it discards the post to remove one address.
+And the loss is **visible only to anonymous readers**: the authenticated view
+never passes through the scrub, so an author who previews their own site while
+logged in sees exactly the paragraph the public lost. There is no error, no
+placeholder, and no admin surface that shows the difference.
+
+Measured in production before claiming anything about it, because blanking
+leaves the key present with `""` and that is a usable discriminator:
+
+```
+/api/posts   10 posts   0 with an empty text field   0 private hosts
+```
+
+**Latent, not firing.** It fires the first time anyone writes "the NAS is at
+192.168.1.5" in prose --- on a site whose author blogs about his own homelab,
+which is not a remote scenario.
+
+**Decision: pinned in a test, deliberately not changed.** Redacting the matched
+substring instead of the field is very probably the right behaviour, but it
+alters scrub semantics on all 56 `/api` routes at once, the current behaviour is
+the *safe* direction of the two, and there are zero live instances. That is a
+change for daylight with the owner awake, not a 03:00 drive-by from someone who
+found it while doing something else. `tests/public-surface-guard.js` now asserts
+the current behaviour with a comment saying it pins the hazard rather than
+endorsing it, so the next person meets the decision instead of the surprise.
+
+**118. A fixture that never reaches the code path cannot detect a change to
+it, and an early return is what puts the path out of reach.** The composition
+test above passed three mutations by review and caught only two:
+
+```
+M1  guard blanks every string        -> 10 failed   caught
+M2  view assigns view.hero as well   ->  1 failed   caught
+M3  view also destructures `body`    ->  0 failed   MISSED
+```
+
+M3 was missed because `publicContentView` returns early for any section with no
+`links`, and my prose fixture had none --- so the destructure I was claiming to
+test never ran on it. Adding a section carrying **both** `body` and `links`
+turned M3 into 1 failure. The check's *name* was accurate the whole time and its
+coverage was not, which is the failure that reading cannot find: **review reads
+the assertion, mutation reads the path.** The general form: when a function has
+a guard clause, a fixture must satisfy the clause or it is exercising the
+`return`, not the body.
 
 ## 14. Honest summary
 
