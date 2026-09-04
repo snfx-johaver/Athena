@@ -1135,6 +1135,7 @@ function prepareEntryFromHead(ref) {
 
 module.exports = {
   classifyDrift,
+  collectDiff,
   stripComments,
   compareManifest,
   parseManifestRow,

@@ -120,6 +120,15 @@ const MUTATIONS = [
     'const PKG_INERT_SCRIPT_RE = /^(pre|post)?(test|lint|format|dev|watch|probe|coverage|docs)\\b/;',
     "const PKG_INERT_SCRIPT_RE = /^(?!start$|prepare$).*/;"],
 
+  // M16's opposite. Erring strict costs only a redundant build, which is why it
+  // went unpinned -- but a guard positioned to answer will answer for its
+  // neighbours whichever way it errs, and the verdict is silent about who
+  // spoke. Adding a `test:` script would report as drift, and the real ranges
+  // that consist of exactly that would stop being suppressions.
+  ['M37 no script key is inert, so adding a test: script reads as drift',
+    'const PKG_INERT_SCRIPT_RE = /^(pre|post)?(test|lint|format|dev|watch|probe|coverage|docs)\\b/;',
+    'const PKG_INERT_SCRIPT_RE = /^zzzz-never-matches/;'],
+
   ['M17 glob COPY sources go back to being literal filenames',
     "if (/[*?[]/.test(src)) { globs.push(globToRe(src)); sources.push(src); continue; }",
     'if (false) {}'],

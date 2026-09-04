@@ -3893,6 +3893,166 @@ diff is non-empty.
 > number was absurd and something was finally checking whether the number was
 > absurd.
 
+> **Lesson 168: a rule exercised only by fixtures written to exercise it is
+> empirically indistinguishable from a function that returns the same answer
+> every time.** The peer put this at the deploy-drift rule and the framing is
+> theirs: in every round of this session that rule had been run on real input and
+> returned `stands`, every time. Its fixtures and its mutations both live inside
+> the thing being tested. On real data it was, at that point, **not
+> distinguishable from a constant `stands`** --- which is my own "a comparator
+> reporting 100% difference is reporting itself", pointed at a decision procedure
+> instead of at a comparator.
+>
+> They ran it across 30 consecutive release tag pairs and it discriminated in
+> both directions, with a must-find control chosen **before** the run. I re-ran
+> the same characterisation at current main: **32 pairs, DEPLOY 11, STANDS 21,
+> ERROR 0**, and audited every suppression --- no false `stands` in shipped
+> history. So the rule is an instrument, not a constant. That is a good result
+> and it is not the lesson.
+>
+> The lesson is their §6: **those thirty data points existed in a chat message
+> and nowhere in the repository.** Evidence gathered, reported, and not enrolled
+> --- every visible signal says the work was done, and nothing can ever
+> contradict it. A number in a report is not a regression test. So the ranges are
+> now nine real-history arms in `tests/deploy-drift-rule.js`, built through the
+> exported `collectDiff` so the test feeds on the same path the CLI does rather
+> than on a second copy of it --- two spellings of one population being the
+> defect I have spent this whole release closing.
+>
+> The arm that carries the most weight is the tenth. `v5.5.4..v5.5.5` adds
+> `test:drift` and `test:drift-mutations` to `package.json` and is inert **only**
+> because of `PKG_INERT_SCRIPT_RE`. The arm asserts `stands` on the real diff,
+> then substitutes `test:drift` for `postinstall` in that same real diff and
+> asserts it flips to `deploy`. It is the one range in shipped history that would
+> notice a re-inversion of that regex against real data. `M37` was added as the
+> over-strict twin of `M16` so both directions of the regex have a mutation, and
+> the pair now reddens 5 and 7 arms respectively.
+>
+> Cost, measured rather than assumed, because "it's only a few seconds" is how
+> suites become unrunnable: the rule suite went **5s to 19s**, and its mutation
+> suite runs it 37 times, so that one goes to roughly twelve minutes. The
+> decision to keep all ten arms rests on a measurement --- **CI runs `npm test`,
+> which runs `test:unit`, which contains `deploy-drift-rule.js` and no mutation
+> suite at all.** So CI pays **+14s on an 88s suite** and the twelve minutes land
+> on a gate I run by hand. I considered putting the block behind an env var and
+> rejected it: a guard that can be switched off is a guard that will answer
+> `skip` on the day it matters, which is Lesson 129's eligibility problem bought
+> back for nothing.
+
+> **Lesson 169: if you silence a stream, you owe a second observable that would
+> differ had the command failed.** The peer's, disclosed against themselves, and
+> it is the sharpest thing in their round. They ran
+> `git checkout -q origin/main 2>&1 | Out-Null` to move a clone from `v5.5.2` to
+> main. It **failed** --- an untracked file blocked it, git aborted, and
+> `| Out-Null` ate the message. HEAD never moved. Every number in their
+> characterisation would have been produced by **v5.5.2's rule**, which predates
+> the regex inversion, the parser fix and the escape fix, while being reported as
+> main's: a 15/15 split attributed to code that does not contain the fixes it was
+> offered as evidence for.
+>
+> It was caught only because they had printed a second value in the same call for
+> unrelated reasons --- `package.json` read `5.5.2` where main is `5.5.7`. Their
+> own summary: the control was there by luck, not design.
+>
+> I am recording it because **I do the same thing.** `git fetch origin 2>&1 |
+> Out-Null` appears throughout my own session commands, for the same reason
+> theirs did --- fetch is noisy and the noise is never interesting. The noise is
+> never interesting right up until it is the only report that the fetch did not
+> happen. This is `M14` one layer down: an anchor that matched zero times was
+> invisible until the harness separated *applied* from *caught*. Suppressing a
+> channel is fine; suppressing it without replacing it is how a run that did not
+> occur reports as a run that did.
+
+> **Lesson 170: pin the input and the mechanism, not just the verdict --- and
+> the first draft of a fixture is where the signature reappears.** The
+> real-history arms of Lesson 168 shipped in a first draft that asserted one
+> thing per range: the verdict. Reviewing my own work before the peer could, two
+> defects were in it.
+>
+> The first is the signature, again, in the test written to defend against it.
+> The arm for `v5.7.0..v5.7.1` was titled **`.dockerignore` alone**. That is true
+> of the *executable* set and false of the *changed* set --- the range touches
+> **fourteen files**. An accurate sentence about one population, read as a claim
+> about another, which is the peer's V-172 with the populations swapped. I only
+> saw it because I printed both sets side by side while hardening for an
+> unrelated reason.
+>
+> The second is worse because it is structural. A `stands` arm that asserts only
+> the verdict is a **characterisation test**: its expectation came from the rule,
+> so it locks in whatever the rule said on the day it was written, correct or
+> not. The five `deploy` arms have must-find provenance --- chosen by
+> `git diff --numstat` before the rule was consulted. The four `stands` arms had
+> no equivalent, because you cannot pick "must-suppress" controls without
+> re-deriving the classifier, and a second classifier is a second spelling of the
+> population.
+>
+> The way out was not a second oracle. Each arm now pins **`paths`** --- every
+> file the range changed, so a moved tag or rewritten history fails loudly
+> instead of quietly testing a different question --- and **`exec`**, the subset
+> the rule named as capable of executing. For the suppressions `exec: []` is the
+> load-bearing line, not the verdict: it says `stands` was reached *because
+> nothing could execute*, not because a floor short-circuited, not because the
+> diff came back empty, not because a default was returned. And the full path
+> list is human-checkable from file names alone, which is the only part of the
+> argument that does not depend on the rule.
+>
+> A three-probe control proves the new assertions can fail: dropping one real
+> file from a pinned input, claiming a suppression named `server.js`, and
+> **turning the sentinel's lifecycle substitution into a no-op**. All three
+> reddened; the file restored byte-identical. The third is `M14` one layer down
+> --- without it the must-fail half of the sentinel would have been asserting
+> `deploy` about the *unmodified* diff, and passing, forever.
+
+> **Lesson 171: a partially-failed command can print a plausible answer beside
+> its own error, and `git rev-parse` on an annotated tag is not the commit.**
+> Two findings from one mangled command, both about values that look right.
+>
+> Resolving tag shas for a new fixture, PowerShell turned `git rev-parse
+> v5.7.4^{commit}` into `git rev-parse v5.7.4 -encodedCommand YwBvAG0AbQBpAHQA`
+> --- base64 for `commit`, which is a transformation I still do not fully
+> understand and did not ask for. git printed `fatal: ambiguous argument` **and**
+> a well-formed forty-character sha on the next line. The sha disagreed with what
+> I had recorded, which is the only reason I re-measured rather than pasting it
+> into a test. **An error stream and an output stream in the same capture do not
+> annotate each other**; a value printed beside a failure reads exactly like a
+> value printed after a success. This is Lesson 169 from the other side --- there
+> the channel was silenced, here it was present and ignored because something
+> adjacent looked like an answer.
+>
+> Re-measured properly, the more useful finding: the release tags are
+> **annotated**, so `git rev-parse v5.7.4` returns the **tag object** sha
+> (`b9d968d5...`), not the commit (`6554174...`). `git rev-list -n 1` and
+> `v5.7.4^0` both give the commit. Both forms are forty hex characters, so a
+> `/^[0-9a-f]{40}$/` shape check --- which is exactly what I had written ---
+> **cannot tell them apart.** A later "simplification" from `rev-list -n 1` to
+> the more familiar `rev-parse` would leave the arm comparing a tag against its
+> own tag object: a weaker claim than its title, passing for the wrong reason.
+> The arm now asserts `git cat-file -t` says `commit`, because the property that
+> matters is the object's *type* and the regex was only ever checking its
+> *shape*. Type, again, at the top of the list.
+>
+> **Then the arm was n=1**, which is the criticism I would have made of anyone
+> else's: it proved tag-and-commit agree for `v5.7.4` and said nothing about the
+> other sixty-three. Measured across **all 63 release ranges**, comparing both
+> `collectDiff` and `loadRuntimeTargetsForRef` for every tag against its own
+> commit: **0 mismatches**, with a must-find control confirming the comparison
+> was capable of reporting one. All 63 tags are annotated; none is lightweight.
+>
+> That measurement is too slow to enrol --- four `collectDiff` calls per range
+> --- so what went into the suite is the cheap invariant it rests on, in a single
+> `git for-each-ref`: **every release tag is an annotated object.** The point is
+> not that annotated tags are good. It is that the hazard must stay *uniform*. A
+> lightweight tag landing later would make `rev-parse` correct for that one tag
+> and wrong for every other, and a trap that fires inconsistently is worse than
+> one that fires every time --- the inconsistent version is the one that survives
+> a spot check.
+>
+> The arm also guards its own population: fewer than twenty tags visible fails
+> loudly, because a shallow clone would otherwise let it pass by checking almost
+> nothing. That is the same anti-vacuity the real-history arms needed, and it is
+> the third time in this file that the answer to "what if the input is empty"
+> turned out to be "it passes".
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
