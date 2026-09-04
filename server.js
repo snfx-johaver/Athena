@@ -31,6 +31,7 @@ const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
 const postGallery = require('./lib/postGallery');
+const uploadsMount = require('./lib/uploadsMount');
 const {
   resolveFrostEnabled,
   shouldProbeXtts,
@@ -717,7 +718,31 @@ app.use('/api', publicPayloadMiddleware());
 
 // Static files
 const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
-if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+// --- DURABILITY: this directory is NEVER created here. It used to be:
+//
+//     if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+//
+// which is the 2 September data-loss bug in one line. With no bind mount at
+// /app/public/uploads that mkdirSync conjures an ordinary directory in the
+// CONTAINER'S OWN writable layer, every upload into it succeeds, answers 200 and
+// logs success, and the bytes are destroyed by the next container replacement.
+// Five files were lost that way; a sixth survived only because a human copied it
+// across by hand. Creating the directory is what made an absent mount look
+// identical to a present one, so the line is gone rather than guarded.
+//
+// The mount is checked at each upload instead (see lib/uploadsMount.js), which
+// also catches a mount that disappears while the process is alive. Startup only
+// reports what it sees. ---
+{
+  const mount = uploadsMount.check(UPLOADS_DIR);
+  if (mount.ok) {
+    console.log(`[UPLOADS] mount verified via ${uploadsMount.SENTINEL_NAME}${mount.status === 'not-required' ? ' (check disabled)' : ''}`);
+  } else {
+    // Loud, but not fatal. Serving the site must not depend on the admin upload
+    // path; refusing to boot would turn a broken upload button into an outage.
+    console.error(`[UPLOADS] NOT DURABLE -- uploads will be refused with 503\n  ${uploadsMount.explain(mount, UPLOADS_DIR)}`);
+  }
+}
 // --- SECURITY: Static files with cache headers, no directory listing ---
 // --- PERFORMANCE: Long-lived cache for immutable assets (JS/CSS/models/images) ---
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -1928,6 +1953,21 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
 // ---- MEDIA UPLOAD ----
 // --- SECURITY: Rate-limited upload endpoint ---
 app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res) => {
+  // --- DURABILITY: refuse before reading a single byte when the uploads
+  // directory is not the host bind mount. Checked per request rather than once
+  // at boot, so a mount that was never there and a mount that vanished under a
+  // long-lived process are both caught. Answering 503 here is the entire point
+  // of this endpoint's rewrite: the 2 September loss happened because this same
+  // request answered 200. ---
+  const mount = uploadsMount.check(UPLOADS_DIR);
+  if (!mount.ok) {
+    console.error(`[ADMIN] upload REFUSED -- uploads are not durable\n  ${uploadsMount.explain(mount, UPLOADS_DIR)}`);
+    return res.status(503).json({
+      error: 'Uploads are unavailable: the uploads directory is not the durable host mount. '
+        + 'The file was NOT saved. Nothing has been changed.',
+    });
+  }
+
   const { data, filename } = req.body;
   if (!data || !filename) {
     return res.status(400).json({ error: 'Missing data or filename' });
@@ -2013,7 +2053,63 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
     return res.status(400).json({ error: 'Invalid filename' });
   }
 
-  fs.writeFileSync(filePath, buffer);
+  // --- DURABILITY: write, then force the bytes AND the name to disk, then
+  // confirm the file is really the size we meant to write, and only then report
+  // success. writeFileSync returning is not durability: the data can sit in the
+  // page cache and the directory entry can be unflushed, so a host that loses
+  // power between here and the next fsync serves a 404 for a file the admin UI
+  // said was saved.
+  //
+  // Stated honestly: NONE of this would have caught the 2 September loss. That
+  // write genuinely succeeded, fsync and all -- into a filesystem that was about
+  // to be discarded. The mount check above is the fix for that; this is defence
+  // in depth against a different failure, and it is here because the endpoint's
+  // contract is now "a 200 means the bytes are on the host" and that contract
+  // has to be true for every reason it could be false.
+  //
+  // Any failure unlinks the partial file and answers 500 WITHOUT a URL, so the
+  // client can never record a name the server did not persist. ---
+  let fd = null;
+  try {
+    fs.writeFileSync(filePath, buffer);
+
+    // 'r+' rather than 'r': Windows FlushFileBuffers requires write access and
+    // fails EPERM on a read-only handle. Found by an end-to-end test on this
+    // dev machine, not by reasoning -- the unit tests asserted that fsyncSync
+    // was CALLED and were perfectly happy with a call that always threw.
+    fd = fs.openSync(filePath, 'r+');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+
+    // fsync on the file flushes its contents; the directory entry that gives it
+    // a name is a separate object and needs its own flush. On platforms that
+    // refuse an fsync of a directory handle (Windows) this throws EPERM/EISDIR,
+    // which is not a durability failure -- production is Linux, and dev must not
+    // be broken by a check that cannot pass there.
+    let dirFd = null;
+    try {
+      dirFd = fs.openSync(UPLOADS_DIR, 'r');
+      fs.fsyncSync(dirFd);
+    } catch (dirErr) {
+      if (!['EPERM', 'EISDIR', 'EACCES', 'EBADF', 'EINVAL'].includes(dirErr.code)) throw dirErr;
+    } finally {
+      if (dirFd !== null) { try { fs.closeSync(dirFd); } catch { /* already gone */ } }
+    }
+
+    const written = fs.statSync(filePath).size;
+    if (written !== buffer.length) {
+      throw new Error(`short write: ${written} of ${buffer.length} bytes`);
+    }
+  } catch (err) {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* already gone */ } }
+    try { fs.unlinkSync(filePath); } catch { /* nothing to clean up */ }
+    console.error(`[ADMIN] upload FAILED for ${uniqueName}: ${err.message}`);
+    return res.status(500).json({
+      error: 'Upload failed: the file could not be stored durably. It was NOT saved.',
+    });
+  }
+
   console.log(`[ADMIN] File uploaded: ${uniqueName} by ${req.session.username}`);
   res.json({ url: '/uploads/' + uniqueName });
 });

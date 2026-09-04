@@ -553,14 +553,71 @@ ok "host uploads dir holds ${HOST_COUNT} files"
 
 if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
   MISSING=0
+  FAILED=0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if [ ! -e "${HOST_UPLOADS}/${f}" ]; then
-      docker cp "${CONTAINER}:/app/public/uploads/${f}" "${HOST_UPLOADS}/${f}" 2>/dev/null \
-        && { warn "copied missing upload from image: ${f}"; MISSING=$((MISSING+1)); }
+      if docker cp "${CONTAINER}:/app/public/uploads/${f}" "${HOST_UPLOADS}/${f}" 2>/dev/null; then
+        warn "copied missing upload from image: ${f}"; MISSING=$((MISSING+1))
+      else
+        # This branch is the 2 September loss. On that deploy the same recovery
+        # ran, six files were only inside the container, and ONE was copied
+        # across -- the survivor carries mtime 23:51:54 against ctime 01:12:25,
+        # the signature of `cp -p`, while files written directly show the two
+        # equal. The other five were never on the host and are in none of the
+        # 36 backups. A copy that fails here must not be a line of scrollback.
+        warn "FAILED to rescue ${f} from the container"; FAILED=$((FAILED+1))
+      fi
     fi
   done < <(docker exec "$CONTAINER" sh -c 'ls -1 /app/public/uploads 2>/dev/null' || true)
   [ "$MISSING" -eq 0 ] && ok "no uploads were only present inside the image"
+  [ "$FAILED" -eq 0 ] || die "${FAILED} upload(s) exist ONLY inside the container and could not be
+    copied to the host. Continuing would destroy them when the container is
+    replaced -- this is exactly how five images were lost on 2 September.
+    Recover them by hand before re-running:
+      docker exec ${CONTAINER} ls -1 /app/public/uploads
+      docker cp ${CONTAINER}:/app/public/uploads/<name> ${HOST_UPLOADS}/"
+fi
+
+# ---------------------------------------------------------------------------
+# Plant the durability sentinel.
+#
+# The application cannot ask the Docker daemon what is mounted -- inside /app a
+# bind-mounted path is an ordinary path, which is the same blindness PR #121
+# fixed in the drift comparator by emitting `#mounted` from `docker inspect`.
+# So the deploy, which CAN ask, leaves a token in the HOST directory, and the
+# app's test becomes "can I read that token" rather than any inference about
+# devices or mount tables.
+#
+# A directory conjured by the app's old mkdirSync could never contain this file.
+# That is the whole mechanism: it turns an unanswerable question into a
+# filesystem read that cannot be wrong.
+#
+# Written BEFORE `up` so the very first request the new container serves already
+# sees it. Written unconditionally so a mount that was re-pointed at an empty
+# host directory is re-blessed rather than silently refusing every upload.
+# ---------------------------------------------------------------------------
+UPLOADS_SENTINEL="${HOST_UPLOADS}/.mount-ok"
+printf 'planted by deploy-snfx-5.0.sh at %s for %s\n' "$(date -Is)" "$LABEL" > "$UPLOADS_SENTINEL" \
+  || die "cannot write ${UPLOADS_SENTINEL}. The host uploads directory is not
+    writable, so every upload would be refused. Fix ownership first."
+ok "planted uploads durability sentinel"
+
+# Ownership, and why the uid is READ rather than written down. The Dockerfile
+# uses `adduser -S snfx`, which lets Alpine choose; it is currently 100, and a
+# base-image bump can change it without any change here. A hard-coded 100 would
+# be correct until the day it silently was not, and the symptom would be every
+# upload failing with EACCES.
+if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+  APP_UID="$(docker exec "$CONTAINER" id -u 2>/dev/null || echo '')"
+  APP_GID="$(docker exec "$CONTAINER" id -g 2>/dev/null || echo '')"
+  if [ -n "$APP_UID" ] && [ -n "$APP_GID" ]; then
+    chown -R "${APP_UID}:${APP_GID}" "$HOST_UPLOADS" 2>/dev/null \
+      && ok "uploads owned by container user ${APP_UID}:${APP_GID}" \
+      || warn "could not chown ${HOST_UPLOADS} to ${APP_UID}:${APP_GID}"
+  else
+    warn "could not read the container's uid; skipping the uploads chown"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
