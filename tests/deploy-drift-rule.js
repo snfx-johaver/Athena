@@ -34,6 +34,10 @@ const {
   parsesAsScript,
   scriptIsInert,
   workflowDeployCapability,
+  compareManifest,
+  parseManifestRow,
+  unquoteGitPath,
+  loadRuntimeTargets,
   DEFAULT_PREPARE_ENTRY,
 } = require('../scripts/deploy-drift.js');
 
@@ -740,6 +744,191 @@ check('no must-fail fixture answers through the lost-sync guard', () => {
     assert.strictEqual(answeringMechanism(b, a), expected, `${label}: wrong mechanism answered`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// --manifest. This is the only entry point that reads the ARTEFACT rather than
+// a commit, which makes it the authority the rest of the rule depends on -- and
+// it had zero tests and was not even exported.
+//
+// It returned "artefact matches", exit 0, for FOUR different ways of measuring
+// nothing: an empty manifest, a truncated one, the sha-first column order that
+// sha1sum/shasum/git hash-object all emit, and container-absolute paths. Every
+// failure of the MEASUREMENT routed into `absent` or into a smaller `checked`,
+// and neither reached the exit code. `differ` was the only guarded counter and
+// the only one a broken generator cannot inflate.
+//
+// The manifest here is synthesised from HEAD's own tree so the controls run
+// anywhere, including CI, without needing a tag or a container.
+// ---------------------------------------------------------------------------
+const os = require('os');
+const { execFileSync } = require('child_process');
+
+function refTree(ref) {
+  const out = execFileSync('git', ['ls-tree', '-r', ref], { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const rows = [];
+  for (const line of out.split('\n')) {
+    const m = line.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/);
+    if (m) rows.push({ path: unquoteGitPath(m[2]), sha: m[1] });
+  }
+  return rows;
+}
+
+function writeManifest(name, lines) {
+  const f = path.join(os.tmpdir(), `drift-manifest-${process.pid}-${name}`);
+  fs.writeFileSync(f, lines.join('\n') + '\n');
+  return f;
+}
+
+const MTARGETS = loadRuntimeTargets();
+const M_IMAGE = refTree('HEAD').filter(r => isInRuntimeImage(r.path, MTARGETS));
+const M_TMP = [];
+const manifest = (name, lines) => { const f = writeManifest(name, lines); M_TMP.push(f); return f; };
+
+check('the synthesised manifest is non-trivial and matches HEAD', () => {
+  assert.ok(M_IMAGE.length > 200, `expected a real image tree, got ${M_IMAGE.length}`);
+  const r = compareManifest(manifest('ok', M_IMAGE.map(x => `${x.path}\t${x.sha}`)), 'HEAD', MTARGETS);
+  assert.strictEqual(r.differ.length, 0);
+  assert.strictEqual(r.unmeasured.length, 0, 'a complete manifest must be fully covered');
+  assert.strictEqual(r.untrusted, 0);
+  assert.ok(r.trustworthy);
+});
+
+check('MUST-FAIL: an empty manifest is not agreement', () => {
+  const r = compareManifest(manifest('empty', []), 'HEAD', MTARGETS);
+  assert.strictEqual(r.differ.length, 0, 'the old guarded counter still says zero...');
+  assert.strictEqual(r.trustworthy, false, '...so the coverage check is what has to reject it');
+  assert.strictEqual(r.unmeasured.length, M_IMAGE.length);
+});
+
+check('MUST-FAIL: a truncated manifest is not agreement', () => {
+  const r = compareManifest(manifest('one', [`${M_IMAGE[0].path}\t${M_IMAGE[0].sha}`]), 'HEAD', MTARGETS);
+  assert.strictEqual(r.differ.length, 0);
+  assert.strictEqual(r.identical, 1, 'the one row it did read agrees, which is the trap');
+  assert.strictEqual(r.trustworthy, false);
+  assert.strictEqual(r.unmeasured.length, M_IMAGE.length - 1);
+});
+
+check('sha-first order is READ, not rejected -- it is what sha1sum emits', () => {
+  const r = compareManifest(manifest('shafirst', M_IMAGE.map(x => `${x.sha}  ${x.path}`)), 'HEAD', MTARGETS);
+  assert.strictEqual(r.identical, M_IMAGE.length, 'the most likely generator must simply work');
+  assert.strictEqual(r.trustworthy, true);
+  assert.strictEqual(r.differ.length, 0);
+});
+
+check('container-absolute and ./-relative paths are READ', () => {
+  const abs = compareManifest(manifest('abs', M_IMAGE.map(x => `/app/${x.path}\t${x.sha}`)), 'HEAD', MTARGETS);
+  assert.strictEqual(abs.identical, M_IMAGE.length);
+  assert.strictEqual(abs.trustworthy, true);
+  const dot = compareManifest(manifest('dot', M_IMAGE.map(x => `./${x.path}\t${x.sha}`)), 'HEAD', MTARGETS);
+  assert.strictEqual(dot.identical, M_IMAGE.length);
+});
+
+check('MUST-FAIL: a corrupted sha is caught by differ, independently of coverage', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  rows[0] = `${M_IMAGE[0].path}\t${'0'.repeat(40)}`;
+  const r = compareManifest(manifest('tamper', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(r.differ.length, 1);
+  assert.strictEqual(r.differ[0], M_IMAGE[0].path);
+  // The two mechanisms must not cover for one another: coverage is satisfied
+  // here and the tamper is still caught, and the reverse holds above.
+  assert.strictEqual(r.trustworthy, true, 'coverage is satisfied; differ alone must reject');
+});
+
+check('MUST-FAIL: a .js in the container and not in the ref is a hot patch', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  rows.push(`lib/hotfix-applied-by-hand.js\t${'a'.repeat(40)}`);
+  rows.push('kometa/logs/meta.log\t' + 'b'.repeat(40));
+  const r = compareManifest(manifest('hotpatch', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(r.absent, 2, 'both are absent from the ref');
+  assert.deepStrictEqual(r.hotPatched, ['lib/hotfix-applied-by-hand.js'], 'only the code one');
+  assert.strictEqual(r.differ.length, 0, 'differ cannot see this -- that is why absent needed classifying');
+  assert.strictEqual(r.trustworthy, true, 'the manifest is a real measurement; the artefact is wrong');
+});
+
+check('MUST-FAIL: unreadable rows are not silently dropped', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  rows.push('this row has no sha at all');
+  rows.push(`${'c'.repeat(40)}  ${'d'.repeat(40)}`);
+  const r = compareManifest(manifest('junk', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(r.untrusted, 2, 'ambiguous and shaless rows both count');
+  assert.strictEqual(r.trustworthy, false);
+});
+
+check('parseManifestRow: order detection and normalisation, with controls', () => {
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  assert.deepStrictEqual(parseManifestRow(`lib/frost.js\t${sha}`), { path: 'lib/frost.js', sha });
+  assert.deepStrictEqual(parseManifestRow(`${sha}  lib/frost.js`), { path: 'lib/frost.js', sha });
+  assert.deepStrictEqual(parseManifestRow(`${sha} *lib/frost.js`), { path: 'lib/frost.js', sha });
+  assert.deepStrictEqual(parseManifestRow(`/app/lib/frost.js\t${sha}`), { path: 'lib/frost.js', sha });
+  assert.strictEqual(parseManifestRow(`${sha}  ${sha}`), null, 'ambiguous: refuse rather than guess');
+  assert.strictEqual(parseManifestRow('lib/frost.js'), null, 'no sha');
+  assert.strictEqual(parseManifestRow(`deadbeef  lib/frost.js`), null, 'short sha is not a sha');
+});
+
+check('git C-quoted paths are unquoted, so they can be required to appear', () => {
+  assert.strictEqual(unquoteGitPath('"public/audio/caf\\303\\251.mp3"'), 'public/audio/café.mp3');
+  assert.strictEqual(unquoteGitPath('"a\\tb.js"'), 'a\tb.js');
+  assert.strictEqual(unquoteGitPath('lib/frost.js'), 'lib/frost.js', 'control: unquoted is untouched');
+  assert.strictEqual(unquoteGitPath('"quoted\\"inner.js"'), 'quoted"inner.js');
+});
+
+check('every runtime-image path in the tree is unquoted, none leak an escape', () => {
+  const leaks = M_IMAGE.filter(r => /\\[0-7]{3}|^"|"$/.test(r.path));
+  assert.deepStrictEqual(leaks.map(r => r.path), [], 'a leaked escape can never be matched or required');
+});
+
+// The manifest above is built with unquoteGitPath and then compared by code
+// that also uses unquoteGitPath, so on the quoting axis it is a comparator
+// agreeing with itself: remove the unquoting from both sides and it still
+// passes. This check takes the path from the FILESYSTEM instead, which is what
+// `find(1)` inside the container actually emits, so the two sides are
+// independent.
+//
+// It is not hypothetical. `public/audio/Ki\314\202lsch_-_...mp3` is C-quoted by
+// git; the previous code stripped the quotes and left the octal escapes, so its
+// key never matched the real filename. That file was scored `absent` -- and
+// `absent` was a free pass. One file in the image was never compared and the
+// tool reported a match. Adding the coverage check turns every such silent skip
+// into a hard failure, which is the point, and also means the unquoting had to
+// land in the same change or the check could never pass on this repo.
+check('a git C-quoted path is covered using its real on-disk name', () => {
+  // Detection reads the RAW ls-tree output, so it does not depend on the
+  // function under test. Removing the unquoting must make this go red, not make
+  // it find nothing and pass -- an empty candidate set is how a check like this
+  // silently stops being one.
+  const rawOut = execFileSync('git', ['ls-tree', '-r', 'HEAD'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const rawQuoted = rawOut.split('\n')
+    .map(l => l.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/))
+    .filter(m => m && m[2].startsWith('"'))
+    .map(m => ({ raw: m[2], sha: m[1] }));
+  assert.ok(rawQuoted.length > 0, 'this repo has a C-quoted path; if that changes, retire this check deliberately');
+
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  let exercised = 0;
+  for (const q of rawQuoted) {
+    // Quote-stripping alone is independent of the ESCAPE handling under test,
+    // and a prefix match is all this gate needs. Gating on unquoteGitPath's own
+    // output would let the mutation skip the loop and pass.
+    if (!isInRuntimeImage(q.raw.replace(/^"|"$/g, ''), MTARGETS)) continue;
+    const key = unquoteGitPath(q.raw);
+    const dir = path.dirname(key);
+    const base = path.basename(key);
+    const real = fs.readdirSync(path.join(__dirname, '..', dir))
+      .find(n => n === base || n.normalize('NFC') === base.normalize('NFC'));
+    assert.ok(real, `no on-disk file matches ${key} -- the tree key is not the real name`);
+    const i = rows.indexOf(`${key}\t${q.sha}`);
+    assert.ok(i >= 0, 'the quoted path must be in the synthesised image set');
+    rows[i] = `${dir}/${real}\t${q.sha}`;
+    exercised += 1;
+  }
+  assert.ok(exercised > 0, 'the loop must actually run -- a skipped loop is not a passing check');
+  const r = compareManifest(manifest('ondisk', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(r.unmeasured.length, 0, 'the real on-disk name must satisfy coverage');
+  assert.strictEqual(r.differ.length, 0);
+  assert.strictEqual(r.trustworthy, true);
+});
+
+for (const f of M_TMP) { try { fs.unlinkSync(f); } catch { /* best effort */ } }
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

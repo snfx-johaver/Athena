@@ -625,28 +625,119 @@ function collectDiff(from, to) {
 //   docker exec snfx-online sh -c 'cd /app && find . -type f \
 //     -not -path "./node_modules/*" -not -path "./data/*" \
 //     -exec sh -c "printf \"%s\\t\" \"{}\"; git hash-object \"{}\"" \;'
-function compareManifest(manifestPath, ref) {
+//
+// Either column order is accepted -- see parseManifestRow. The generator's
+// exclusions need no mirroring here: `node_modules/` is not in the ref at all
+// and `data/` is not COPYed by the Dockerfile, so the runtime-image predicate
+// already excludes both. That is derived rather than listed, deliberately.
+
+// git ls-tree C-quotes any path containing non-ASCII or special bytes. Merely
+// stripping the quotes leaves `\303\251` in the key, so such a path can never
+// match a manifest row -- and, worse, can never be REQUIRED to appear by the
+// coverage check below. One audio file in this repo has that shape; it was
+// reported as an unverified caveat rather than found by the tool, which is the
+// wrong way round.
+function unquoteGitPath(p) {
+  if (!(p.startsWith('"') && p.endsWith('"'))) return p;
+  const inner = p.slice(1, -1);
+  const bytes = [];
+  const esc = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, '\\': 92, '"': 34 };
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] !== '\\') { bytes.push(...Buffer.from(inner[i], 'utf8')); continue; }
+    const oct = inner.slice(i + 1, i + 4);
+    if (/^[0-7]{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue; }
+    const n = inner[i + 1];
+    bytes.push(esc[n] !== undefined ? esc[n] : n.charCodeAt(0));
+    i += 1;
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+// Column order is DETECTED, not assumed. `sha1sum`, `shasum` and
+// `git hash-object -- *` all emit `<sha>  <path>`; the generator documented
+// above emits `<path>\t<sha>`. There is no canonical manifest format, so the
+// format is whatever the first person guesses -- and guessing wrong used to
+// score every single row as "not in ref", which was reported and then scored as
+// a PASS. Whichever token is a 40-hex is the sha. If both are or neither is,
+// the row is UNTRUSTED rather than silently dropped: a row we cannot read is
+// not a row that agrees with us.
+function parseManifestRow(line) {
+  const parts = line.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  const hex = s => /^[0-9a-f]{40}$/.test(s);
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  let sha;
+  let p;
+  if (hex(last) && !hex(first)) { sha = last; p = parts.slice(0, -1).join(' '); }
+  else if (hex(first) && !hex(last)) { sha = first; p = parts.slice(1).join(' '); }
+  else return null;
+  p = unquoteGitPath(p)
+    .replace(/^\*/, '')        // sha1sum binary-mode marker
+    .replace(/^\/app\//, '')   // container-absolute paths
+    .replace(/^\.\//, '')
+    .replace(/^\/+/, '');
+  return p ? { path: p, sha } : null;
+}
+
+// Files that must never appear in the container without appearing in the ref.
+// A .js present in the artefact and absent from the tag is the signature of a
+// hand patch, which is precisely what this comparison exists to detect -- and
+// it used to be counted into `absent` and scored as a pass.
+const HOTPATCH_EXT = new Set([...CODE_EXT, '.sh', '.json', '.ts']);
+
+function compareManifest(manifestPath, ref, targets = loadRuntimeTargets()) {
   const raw = fs.readFileSync(manifestPath, 'utf8');
-  const rows = raw.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-    const [p, sha] = l.split(/\t+|\s{2,}|\s+(?=[0-9a-f]{40}$)/);
-    return { path: p.replace(/^\.\//, ''), sha: (sha || '').trim() };
-  });
+  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
+  const rows = [];
+  let untrusted = 0;
+  for (const l of lines) {
+    const r = parseManifestRow(l);
+    if (r) rows.push(r); else untrusted += 1;
+  }
 
   const tree = new Map();
   for (const line of git(['ls-tree', '-r', ref]).split('\n')) {
     const m = line.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/);
-    if (m) tree.set(m[2].replace(/^"|"$/g, ''), m[1]);
+    if (m) tree.set(unquoteGitPath(m[2]), m[1]);
   }
 
   const differ = [];
+  const hotPatched = [];
   let identical = 0;
   let absent = 0;
   for (const r of rows) {
-    if (!tree.has(r.path)) { absent += 1; continue; }
+    if (!tree.has(r.path)) {
+      absent += 1;
+      if (HOTPATCH_EXT.has(path.extname(r.path))) hotPatched.push(r.path);
+      continue;
+    }
     if (tree.get(r.path) === r.sha) identical += 1;
     else differ.push(r.path);
   }
-  return { checked: rows.length, identical, differ, absent };
+
+  // `differ` is the only counter with authority, and it is the only one a
+  // broken generator cannot inflate: a wrong root, a wrong column order, a
+  // truncated run and an empty file all route into `absent` or into a smaller
+  // `checked`, both of which used to be printed and neither of which reached
+  // the exit code. The guarded zero was the one meaning "no disagreement"; the
+  // unguarded ones meant "the instrument did not run".
+  //
+  // The control is derived from the Dockerfile rather than hand-listed: every
+  // ref path the runtime-image predicate says is IN the image must appear in
+  // the manifest. Measured against the real v5.5.2 artefact this is 276, in
+  // exact agreement with `find(1)` inside the container, with zero false
+  // positives -- and it rejects all four ways of measuring nothing.
+  const seen = new Set(rows.map(r => r.path));
+  const unmeasured = [];
+  for (const p of tree.keys()) {
+    if (isInRuntimeImage(p, targets) && !seen.has(p)) unmeasured.push(p);
+  }
+
+  return {
+    checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
+    trustworthy: unmeasured.length === 0 && untrusted === 0,
+  };
 }
 
 function main(argv) {
@@ -667,7 +758,24 @@ function main(argv) {
     console.log(`  not in ref     : ${r.absent}`);
     console.log(`  DIFFER         : ${r.differ.length}`);
     for (const p of r.differ) console.log(`      ! ${p}`);
-    process.exit(r.differ.length ? 1 : 0);
+    console.log(`  unmeasured     : ${r.unmeasured.length}`);
+    for (const p of r.unmeasured.slice(0, 10)) console.log(`      ? ${p}`);
+    if (r.unmeasured.length > 10) console.log(`      ? ... and ${r.unmeasured.length - 10} more`);
+    console.log(`  unreadable rows: ${r.untrusted}`);
+    console.log(`  hot-patched    : ${r.hotPatched.length}`);
+    for (const p of r.hotPatched) console.log(`      ! ${p}  -- in the container, not in the ref`);
+    console.log('');
+    if (!r.trustworthy) {
+      console.log('VERDICT: NOT A MEASUREMENT -- the manifest does not cover the image.');
+      console.log('         An uncovered path is not agreement; it is an instrument that did not run.');
+      process.exit(2);
+    }
+    if (r.differ.length || r.hotPatched.length) {
+      console.log('VERDICT: ARTEFACT DIFFERS from the ref.');
+      process.exit(1);
+    }
+    console.log('VERDICT: artefact matches -- every file the image contains is byte-identical.');
+    process.exit(0);
   }
 
   if (!deployed) {
@@ -713,6 +821,9 @@ function prepareEntryFromHead(ref) {
 module.exports = {
   classifyDrift,
   stripComments,
+  compareManifest,
+  parseManifestRow,
+  unquoteGitPath,
   codeChangeIsCommentsOnly,
   packageJsonChangeIsVersionOnly,
   packageJsonExecutableKeys,

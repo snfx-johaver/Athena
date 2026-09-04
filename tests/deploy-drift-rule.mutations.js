@@ -139,6 +139,29 @@ const MUTATIONS = [
   ['M21 EOF inside a block comment is treated as a clean scan',
     "return { text: out, safe: state === 'code' || state === 'line' };",
     'return { text: out, safe: true };'],
+
+  // M22-M26 cover --manifest, the only entry point that reads the artefact
+  // rather than a commit. It had no tests at all, and returned exit 0 for four
+  // distinct ways of measuring nothing.
+  ['M22 the coverage check is removed, so an empty manifest is agreement',
+    'if (isInRuntimeImage(p, targets) && !seen.has(p)) unmeasured.push(p);',
+    'if (false) unmeasured.push(p);'],
+
+  ['M23 column order is assumed rather than detected',
+    'if (hex(last) && !hex(first)) { sha = last; p = parts.slice(0, -1).join(\' \'); }',
+    'if (true) { sha = last; p = parts.slice(0, -1).join(\' \'); }'],
+
+  ['M24 absent files are counted but never classified',
+    'if (HOTPATCH_EXT.has(path.extname(r.path))) hotPatched.push(r.path);',
+    'if (false) hotPatched.push(r.path);'],
+
+  ['M25 unreadable manifest rows are silently dropped',
+    'if (r) rows.push(r); else untrusted += 1;',
+    'if (r) rows.push(r);'],
+
+  ['M26 git C-quoted paths keep their escapes',
+    'if (!(p.startsWith(\'"\') && p.endsWith(\'"\'))) return p;',
+    'return p;'],
 ];
 
 function runSuite() {
