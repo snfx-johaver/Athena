@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   classifyDrift,
+  collectDiff,
   stripComments,
   codeChangeIsCommentsOnly,
   packageJsonChangeIsVersionOnly,
@@ -1351,6 +1352,101 @@ check('the floor follows the Dockerfile, not this file', () => {
 });
 
 for (const f of M_TMP) { try { fs.unlinkSync(f); } catch { /* best effort */ } }
+
+// ---------------------------------------------------------------------------
+// REAL HISTORY.
+//
+// Every check above this line runs the rule on inputs written to exercise it.
+// That is the whole suite's blind spot: fixtures and mutations both live inside
+// the thing being tested, so on real data the rule was, until measured,
+// empirically indistinguishable from a function that returns `stands`
+// unconditionally. In every round of this release it had answered `stands` on
+// real input and nothing else -- which is the shape of "a comparator reporting
+// 100% difference is reporting itself", pointed at a decision procedure.
+//
+// It is not a constant function. Measured across the release tags:
+//
+//     DEPLOY  11    STANDS  21    ERROR  0
+//
+// The arms below enrol that measurement. It existed as a number in a chat
+// message and nowhere in this repository, which is the failure mode where
+// every visible signal says the work was done and nothing can contradict it.
+//
+// These use real tags on purpose. CI checks out with `fetch-depth: 0`, so the
+// tags are present; if they are ever absent these arms FAIL rather than skip,
+// for the reason already written into .github/workflows/ci.yml about
+// merge-base -- a guard that cannot resolve its input must say so loudly
+// instead of reporting a vacuous green.
+// ---------------------------------------------------------------------------
+
+const HISTORY = [
+  // MUST-FIND CONTROLS, chosen because `git diff --numstat` shows large
+  // server-side change across them. If the rule ever answers `stands` here it
+  // has stopped discriminating, and every `stands` below becomes worthless.
+  ['v5.5.1', 'v5.5.2', 'deploy', 'seven runtime files including server.js'],
+  ['v5.4.24', 'v5.5.0', 'deploy', 'seven runtime files'],
+  ['v5.5.0', 'v5.5.1', 'deploy', 'server.js and lib/publicPayloadGuard.js'],
+  // A build input that is not in the runtime image at all: the rule has to
+  // classify by what a file DOES, not by whether it ships.
+  ['v5.7.0', 'v5.7.1', 'deploy', '.dockerignore alone -- a build input'],
+  // A single front-end file, so the runtime-image test is doing the work.
+  ['v5.7.2', 'v5.7.3', 'deploy', 'public/index.html alone'],
+
+  // SUPPRESSIONS. A false `deploy` costs a redundant build; a false `stands`
+  // leaves production behind a fix. So these are the direction that hurts, and
+  // each one was re-derived by hand against the runtime COPY set before being
+  // written down here.
+  ['v5.5.2', 'v5.5.3', 'stands', 'a version bump and an eight-line comment block above /api/health'],
+  ['v5.5.6', 'v5.5.7', 'stands', 'docs, tests and a version bump'],
+  ['v5.6.1', 'v5.7.0', 'stands', 'docs, tests and a version bump'],
+  ['v5.7.3', 'v5.7.4', 'stands', 'scripts/, tests/ and a version bump'],
+];
+
+for (const [from, to, want, why] of HISTORY) {
+  check(`REAL HISTORY: ${from}..${to} is ${want.toUpperCase()} -- ${why}`, () => {
+    const targets = loadRuntimeTargetsForRef(to);
+    const files = collectDiff(from, to);
+    // Anti-vacuity per arm. An empty file list also returns `stands`, and a
+    // missing tag is the realistic way to get one.
+    assert.ok(files.length > 0,
+      `${from}..${to} produced no files at all -- the tags are missing or the `
+      + 'range is empty, so this arm would have passed by classifying nothing');
+    const r = classifyDrift(files, { runtime: targets });
+    assert.strictEqual(r.verdict, want,
+      `${from}..${to} classified ${r.verdict}; executable was `
+      + `[${r.executable.map((e) => e.path).join(', ')}]`);
+  });
+}
+
+// The one arm in the set that would notice a re-inversion of
+// PKG_INERT_SCRIPT_RE against real data. v5.5.4..v5.5.5 adds `test:drift` and
+// `test:drift-mutations` to package.json and nothing else that could execute;
+// it is inert ONLY because those keys match the inert-script pattern. Substitute
+// a lifecycle hook for one of them -- npm runs `postinstall` during the image
+// build -- and the same real diff must flip.
+check('REAL HISTORY: v5.5.4..v5.5.5 stands on added test: scripts, and flips when one becomes a lifecycle hook', () => {
+  const targets = loadRuntimeTargetsForRef('v5.5.5');
+  const files = collectDiff('v5.5.4', 'v5.5.5');
+  const pkg = files.find((f) => f.path === 'package.json');
+  assert.ok(pkg && typeof pkg.after === 'string',
+    'the fixture requires the real package.json change to be readable');
+  assert.match(pkg.after, /"test:drift"/,
+    'and requires that change to be the addition of a test: script');
+  assert.strictEqual(classifyDrift(files, { runtime: targets }).verdict, 'stands');
+
+  // MUST-FAIL half, on the SAME real diff.
+  const hooked = files.map((f) => (f.path !== 'package.json' ? f : {
+    ...f,
+    after: f.after.replace('"test:drift"', '"postinstall"'),
+    changedLines: f.changedLines.map((l) => l.replace('"test:drift"', '"postinstall"')),
+  }));
+  const r = classifyDrift(hooked, { runtime: targets });
+  assert.strictEqual(r.verdict, 'deploy',
+    'a lifecycle hook added to package.json runs during the image build and '
+    + 'cannot be inert; the inert-script pattern has been inverted');
+  assert.ok(r.executable.some((e) => e.path === 'package.json'),
+    'and package.json must be the file named as executable');
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -3893,6 +3893,76 @@ diff is non-empty.
 > number was absurd and something was finally checking whether the number was
 > absurd.
 
+> **Lesson 168: a rule exercised only by fixtures written to exercise it is
+> empirically indistinguishable from a function that returns the same answer
+> every time.** The peer put this at the deploy-drift rule and the framing is
+> theirs: in every round of this session that rule had been run on real input and
+> returned `stands`, every time. Its fixtures and its mutations both live inside
+> the thing being tested. On real data it was, at that point, **not
+> distinguishable from a constant `stands`** --- which is my own "a comparator
+> reporting 100% difference is reporting itself", pointed at a decision procedure
+> instead of at a comparator.
+>
+> They ran it across 30 consecutive release tag pairs and it discriminated in
+> both directions, with a must-find control chosen **before** the run. I re-ran
+> the same characterisation at current main: **32 pairs, DEPLOY 11, STANDS 21,
+> ERROR 0**, and audited every suppression --- no false `stands` in shipped
+> history. So the rule is an instrument, not a constant. That is a good result
+> and it is not the lesson.
+>
+> The lesson is their §6: **those thirty data points existed in a chat message
+> and nowhere in the repository.** Evidence gathered, reported, and not enrolled
+> --- every visible signal says the work was done, and nothing can ever
+> contradict it. A number in a report is not a regression test. So the ranges are
+> now nine real-history arms in `tests/deploy-drift-rule.js`, built through the
+> exported `collectDiff` so the test feeds on the same path the CLI does rather
+> than on a second copy of it --- two spellings of one population being the
+> defect I have spent this whole release closing.
+>
+> The arm that carries the most weight is the tenth. `v5.5.4..v5.5.5` adds
+> `test:drift` and `test:drift-mutations` to `package.json` and is inert **only**
+> because of `PKG_INERT_SCRIPT_RE`. The arm asserts `stands` on the real diff,
+> then substitutes `test:drift` for `postinstall` in that same real diff and
+> asserts it flips to `deploy`. It is the one range in shipped history that would
+> notice a re-inversion of that regex against real data. `M37` was added as the
+> over-strict twin of `M16` so both directions of the regex have a mutation, and
+> the pair now reddens 5 and 7 arms respectively.
+>
+> Cost, measured rather than assumed, because "it's only a few seconds" is how
+> suites become unrunnable: the rule suite went **5s to 19s**, and its mutation
+> suite runs it 37 times, so that one goes to roughly twelve minutes. The
+> decision to keep all ten arms rests on a measurement --- **CI runs `npm test`,
+> which runs `test:unit`, which contains `deploy-drift-rule.js` and no mutation
+> suite at all.** So CI pays **+14s on an 88s suite** and the twelve minutes land
+> on a gate I run by hand. I considered putting the block behind an env var and
+> rejected it: a guard that can be switched off is a guard that will answer
+> `skip` on the day it matters, which is Lesson 129's eligibility problem bought
+> back for nothing.
+
+> **Lesson 169: if you silence a stream, you owe a second observable that would
+> differ had the command failed.** The peer's, disclosed against themselves, and
+> it is the sharpest thing in their round. They ran
+> `git checkout -q origin/main 2>&1 | Out-Null` to move a clone from `v5.5.2` to
+> main. It **failed** --- an untracked file blocked it, git aborted, and
+> `| Out-Null` ate the message. HEAD never moved. Every number in their
+> characterisation would have been produced by **v5.5.2's rule**, which predates
+> the regex inversion, the parser fix and the escape fix, while being reported as
+> main's: a 15/15 split attributed to code that does not contain the fixes it was
+> offered as evidence for.
+>
+> It was caught only because they had printed a second value in the same call for
+> unrelated reasons --- `package.json` read `5.5.2` where main is `5.5.7`. Their
+> own summary: the control was there by luck, not design.
+>
+> I am recording it because **I do the same thing.** `git fetch origin 2>&1 |
+> Out-Null` appears throughout my own session commands, for the same reason
+> theirs did --- fetch is noisy and the noise is never interesting. The noise is
+> never interesting right up until it is the only report that the fetch did not
+> happen. This is `M14` one layer down: an anchor that matched zero times was
+> invisible until the harness separated *applied* from *caught*. Suppressing a
+> channel is fine; suppressing it without replacing it is how a run that did not
+> occur reports as a run that did.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
