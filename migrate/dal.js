@@ -191,6 +191,8 @@ function mapPostRow(row) {
     excerpt: formatter.normalizeForLinkedIn(row.excerpt || '') || formatter.deriveExcerpt(content),
     content: content,
     image: metadata.image || '',
+    ...(metadata.imageWebp ? { imageWebp: String(metadata.imageWebp) } : {}),
+    ...(metadata.imageWebpThumb ? { imageWebpThumb: String(metadata.imageWebpThumb) } : {}),
     // Site-only inline images. Read through the shared validator rather than
     // handed out raw: metadata is a jsonb document that predates every rule in
     // postGallery.js, so an entry stored before a rule tightened must not reach
@@ -533,5 +535,9 @@ module.exports = {
   posts,
   audit,
   frost,
+  // Exported for tests only: lets a test call the real row->API-object mapper
+  // with a synthetic Postgres row, so a test can catch a field silently
+  // dropped by this function without needing a live database connection.
+  mapPostRow,
   get pgAvailable() { return pgAvailable; },
 };
