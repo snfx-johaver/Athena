@@ -3121,6 +3121,68 @@ diff is non-empty.
 > read-only plumbing that answers the same question.* Trees over commits, always,
 > when a tree will do.
 
+> **Lesson 136: a manifest has to declare what it did not measure, because an
+> undeclared exclusion and a silently dropped tree produce byte-identical
+> files.** The generator excludes two trees for real reasons --- `node_modules`
+> is an `npm ci` product with no ref to compare shas against, and `data/` is the
+> bind-mounted live content that deliberately is not from the image. Both
+> exclusions are correct and both were invisible. The output said `checked 305`
+> and never said that 2380 files had been skipped.
+>
+> I measured the exposure before claiming it, having been caught claiming
+> exposure without measuring it earlier the same night: `node_modules` holds
+> 2380 files, **952 of them `.js`**, and `require.resolve('express')` inside the
+> running container returns `/app/node_modules/express/index.js`. That is live,
+> reachable code. A hand patch in there changes the running program, and this
+> tool called the artefact a match --- the same shape as scoring an empty
+> manifest as a pass, which is the defect this tool was built to fix. *A number
+> that means "the instrument did not look" must never render as a number that
+> means "nothing was wrong."*
+>
+> The fix is a declaration rather than a comparison, because there is nothing
+> honest to compare against: each excluded tree emits a count and a digest over
+> its own sorted listing, and a manifest carrying no declaration at all is
+> refused. Nothing is claimed about those files against a ref. But two manifests
+> of the same image are comparable to each other, so a patch inside
+> `node_modules` moves the digest even though no tag can say what it should be.
+>
+> Three guards can now reject a manifest, so `compareManifest` returns a
+> `reasons` array and not just a boolean. Redundant guards reported as one
+> yes/no are how a guard stops working while its neighbour covers for it: the
+> suite stays green and nobody learns which one answered. Each check asserts the
+> mechanism it was written for, and one check exists purely to prove the two can
+> fire independently.
+
+> **Lesson 137: a guard that reads its own trigger condition through a failing
+> command can inverse on exactly the input it exists to catch.** The row-count
+> floor in the deploy script warns when a manifest is implausibly small. Adding
+> the `#excluded` directives meant counting non-directive rows, and the obvious
+> spelling was `"$(grep -vc '^#' "$MANIFEST" || echo 0)"`.
+>
+> `grep -c` **exits 1 when the count is zero**. So on the one input the floor
+> exists for --- a manifest with no file rows --- the `||` also fires and the
+> substitution yields the two-line string `"0\n0"`. `[ "0\n0" -lt 200 ]` is then
+> not false, it is an *error*, and an erroring test takes the `else` branch:
+> `recorded 0\n0 files`. The guard reported success precisely when it should
+> have warned, and only then.
+>
+> I found it by reading, but I did not trust the reading --- the whole point of
+> Lesson 119 is that a correct-looking argument in prose is the weakest evidence
+> in the file. So the verification prints both spellings against a manifest of
+> exactly one directive row and no file rows:
+>
+> ```
+> old form yields : 0  \n  0     old: reports OK  <-- guard inverted
+> new form yields : 0            new: warns
+> ```
+>
+> The correction is to assign and then correct on failure ---
+> `X=$(grep -vc ...) || X=0` --- so the value is always a single integer.
+> *Any command substitution whose command fails on the boundary case is a guard
+> that stops working at the boundary.* `grep -c`, `grep -q`, `diff`, `cmp` and
+> `test` all exit non-zero for outcomes that are perfectly ordinary, and every
+> one of them is a candidate.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had

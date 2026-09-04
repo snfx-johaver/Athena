@@ -429,6 +429,107 @@ fi
 
 say "Deployed ${VERSION}"
 
+# ---------------------------------------------------------------------------
+# Record what actually shipped
+# ---------------------------------------------------------------------------
+#
+# The reason this lives in the repo rather than in someone's shell history: the
+# manifest format was undocumented, so it got reinvented during each incident,
+# and `sha1sum`, `shasum` and `git hash-object` all emit `<sha>  <path>` while
+# the comparator was written for `<path>\t<sha>`. Guessed one way, every row
+# read as "not in the ref", every counter said zero disagreement, and the tool
+# exited 0 reporting a match on a measurement that had not happened. The
+# comparator now detects the order either way -- but the durable fix is to stop
+# the format being a question, which means the producer has to live next to the
+# consumer.
+#
+# The sha is computed the way git computes a blob sha, `sha1("blob <len>\0" +
+# bytes)`, so a row can be compared against `git ls-tree <tag>` with no
+# conversion step in between. Two exclusions, and both are here because they are
+# NOT build outputs: node_modules is produced by `npm ci` in the deps stage and
+# has no ref to compare against, and data/ is the bind-mounted live content.
+# Everything else in /app came from a COPY and must be answerable for.
+#
+# This never fails the deploy. The container is already healthy and serving by
+# the time we get here; refusing to finish because a record could not be written
+# would trade a working site for a bookkeeping error. It warns instead, and an
+# implausibly small manifest warns specifically -- a truncated record is the one
+# failure that would otherwise read as a clean comparison later.
+#
+# The trailing `#excluded` rows are not decoration. node_modules is 2380 files,
+# 952 of them .js, and `require.resolve('express')` lands inside it -- so those
+# are live, reachable code that this manifest does not compare. Stating a count
+# and a digest keeps "not measured" from reading as "nothing wrong": the
+# comparator refuses a manifest with no declaration at all, because an
+# undeclared exclusion and a generator that silently dropped a tree produce
+# byte-identical files. Nothing here is compared to a ref -- there is none -- but
+# two manifests of the same image ARE comparable to each other, so a hand patch
+# in node_modules moves the digest even though no tag can say what it should be.
+MANIFEST_DIR="${DEPLOY_DIR}/.deploy-manifest"
+MANIFEST="${MANIFEST_DIR}/${VERSION}-$(date +%Y%m%d-%H%M%S).txt"
+mkdir -p "$MANIFEST_DIR" 2>/dev/null || true
+
+if docker exec -i "$CONTAINER" sh <<'MANIFEST_GEN' > "$MANIFEST" 2>/dev/null
+cd /app || exit 1
+find . -type f ! -path './node_modules/*' ! -path './data/*' -exec sh -c '
+  for f do
+    p=${f#./}
+    size=$(wc -c < "$f")
+    printf "%s\t" "$p"
+    { printf "blob %d\000" "$size"; cat "$f"; } | sha1sum | cut -d" " -f1
+  done
+' _ {} +
+# Declare the trees this manifest did not measure. `sort` before the digest
+# because find(1) order is not guaranteed stable across runs and an unstable
+# digest is a digest nobody can compare. A missing tree declares 0 and a digest
+# over nothing, which is still a declaration -- absence of the directive means
+# "the generator did not say", not "there was nothing to say".
+for t in node_modules data; do
+  if [ -d "/app/$t" ]; then
+    n=$(find "/app/$t" -type f | wc -l)
+    d=$(find "/app/$t" -type f -exec sha1sum {} + | sort | sha1sum | cut -d" " -f1)
+  else
+    n=0
+    d=$(printf '' | sha1sum | cut -d" " -f1)
+  fi
+  printf '#excluded %s %s %s\n' "$t" "$n" "$d"
+done
+MANIFEST_GEN
+then
+  # `grep -c` exits 1 when the count is zero, so the obvious
+  # `$(grep -c ... || echo 0)` yields the two-line string "0\n0" -- and then
+  # `[ "$x" -lt 200 ]` is not false, it is an ERROR, which takes the else branch
+  # and reports a truncated manifest as recorded. The guard inverts on precisely
+  # the input it exists to catch. Assign, then correct on failure, so the value
+  # is always a single integer.
+  MANIFEST_ROWS=$(grep -vc '^#' "$MANIFEST" 2>/dev/null) || MANIFEST_ROWS=0
+  # 200 is a floor, not a target. The image carried 305 files at 5.5.2, and the
+  # smallest plausible build is still in the high hundreds; anything under this
+  # means find(1) or the container walk stopped early, which is exactly the
+  # shape that later reads as "checked: 12, DIFFER: 0, artefact matches".
+  if [ "$MANIFEST_ROWS" -lt 200 ]; then
+    warn "manifest has only ${MANIFEST_ROWS} rows, which is too few to be a whole
+    image. Treat it as a failed measurement, not as a small deploy."
+  else
+    ok "recorded ${MANIFEST_ROWS} files to ${MANIFEST}"
+  fi
+  # The declaration is the one part a later reader cannot reconstruct, so its
+  # absence is called out here rather than only at comparison time.
+  MANIFEST_DECL=$(grep -c '^#excluded ' "$MANIFEST" 2>/dev/null) || MANIFEST_DECL=0
+  if [ "$MANIFEST_DECL" -lt 1 ]; then
+    warn "manifest declares no exclusions; deploy-drift.js will refuse it, and it
+    should -- an undeclared exclusion cannot be told apart from a dropped tree."
+  else
+    ok "  declared ${MANIFEST_DECL} unmeasured tree(s): $(grep '^#excluded ' "$MANIFEST" | awk '{print $2" ("$3" files)"}' | tr '\n' ' ')"
+  fi
+  ok "  verify from the workstation, against the tag this was built from:"
+  ok "    scp -P 2201 root@192.168.1.5:${MANIFEST} ."
+  ok "    node scripts/deploy-drift.js --manifest \$(basename ${MANIFEST}) --head v${VERSION}"
+else
+  warn "could not record a file manifest for this deploy. The site is up; this
+    only means there is no artefact record to compare against v${VERSION} later."
+fi
+
 # This line is read in an emergency, by someone restoring the database, so it has
 # to be a path they can paste. It used to be built as ${DB_BACKUP_OK:+${DB_BACKUP}}
 # followed by ${DB_BACKUP_OK:-...}, which reads like a ternary and is not one:

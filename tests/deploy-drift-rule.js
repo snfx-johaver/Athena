@@ -785,7 +785,20 @@ function writeManifest(name, lines) {
 const MTARGETS = loadRuntimeTargets();
 const M_IMAGE = refTree('HEAD').filter(r => isInRuntimeImage(r.path, MTARGETS));
 const M_TMP = [];
-const manifest = (name, lines) => { const f = writeManifest(name, lines); M_TMP.push(f); return f; };
+
+// Every fixture below declares its exclusions, because every fixture below was
+// written to test something else -- coverage, column order, hot patches. Making
+// them carry the declaration keeps each check about the mechanism it was
+// written for. The undeclared case gets its own checks, further down, which
+// assert on `reasons` so they cannot pass by accident through a neighbouring
+// guard.
+const M_DECL = '#excluded node_modules 2380 e27a25ae49698d72ffa8220ff279c0a09405ed4a';
+const manifest = (name, lines, opts = {}) => {
+  const body = opts.undeclared ? lines : [...lines, M_DECL];
+  const f = writeManifest(name, body);
+  M_TMP.push(f);
+  return f;
+};
 
 check('the synthesised manifest is non-trivial and matches HEAD', () => {
   assert.ok(M_IMAGE.length > 200, `expected a real image tree, got ${M_IMAGE.length}`);
@@ -1007,6 +1020,61 @@ check('the ref accessor and the filesystem accessor agree on the real tree', () 
   assert.ok(ref.names('').includes('server.js'), 'refTree lists the root');
   assert.ok(ref.names('lib').some(n => n.endsWith('.js')), 'refTree lists a subdirectory');
   assert.ok(!ref.names('lib').some(n => n.includes('/')), 'refTree lists immediate names, not paths');
+});
+
+// A manifest that excludes a tree must say so. `node_modules` is excluded for a
+// real reason -- there is no ref to compare its shas against -- but 2380 files
+// live there, 952 of them `.js`, and `require.resolve('express')` lands inside
+// it, so they are reachable code. Without a declaration, `checked 305` reads as
+// "everything" and a hand patch in there is certified as a match.
+check('an undeclared exclusion is not a measurement', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+
+  const bad = compareManifest(manifest('undecl', rows, { undeclared: true }), 'HEAD', MTARGETS);
+  assert.strictEqual(bad.trustworthy, false, 'an undeclared manifest must be refused');
+  // Assert the MECHANISM, not just the boolean. Three guards can reject here,
+  // and a check that only reads `trustworthy` would keep passing if this one
+  // were deleted and coverage happened to fail for its own reasons.
+  assert.deepStrictEqual(bad.reasons, ['undeclared-exclusions'],
+    'and refused for THIS reason, with the other two guards silent');
+
+  // MUST-PASS control: the identical rows with a declaration are accepted, so
+  // the rejection above is about the declaration and nothing else.
+  const good = compareManifest(manifest('decl', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(good.trustworthy, true);
+  assert.deepStrictEqual(good.reasons, []);
+  assert.strictEqual(good.excluded.length, 1);
+  assert.strictEqual(good.excluded[0].tree, 'node_modules');
+  assert.strictEqual(good.excluded[0].count, 2380);
+
+  // The two guards must be able to fire independently, or they are one guard
+  // reported twice: a declared-but-uncovered manifest names only coverage.
+  const uncovered = compareManifest(manifest('declshort', rows.slice(0, 5)), 'HEAD', MTARGETS);
+  assert.deepStrictEqual(uncovered.reasons, ['unmeasured'],
+    'declaring exclusions must not excuse missing coverage');
+});
+
+check('a malformed directive is an unreadable row, not a comment', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+
+  // A generator that guessed the directive format is the same failure class as
+  // one that guessed the column order, and it must not read as a declaration.
+  const r = compareManifest(
+    manifest('baddecl', [...rows, '#excluded node_modules lots-of-them'], { undeclared: true }),
+    'HEAD', MTARGETS);
+  assert.strictEqual(r.untrusted, 1, 'the malformed directive is counted, not ignored');
+  assert.strictEqual(r.trustworthy, false);
+  assert.deepStrictEqual(r.reasons.sort(), ['undeclared-exclusions', 'untrusted'],
+    'it fails as unreadable AND leaves the exclusion undeclared');
+
+  // MUST-FAIL control for the parser split: without the `#` branch, this line
+  // ends in a 40-hex and parses as a file row named "#excluded node_modules
+  // 2380", which would inflate `checked` and declare nothing.
+  const decl = compareManifest(manifest('declrow', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(decl.checked, rows.length,
+    'the directive must not be counted as a file row');
+  assert.ok(!decl.hotPatched.some(p => p.includes('excluded')),
+    'and must not be reported as a hot patch');
 });
 
 for (const f of M_TMP) { try { fs.unlinkSync(f); } catch { /* best effort */ } }

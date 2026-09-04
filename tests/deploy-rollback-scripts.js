@@ -203,6 +203,47 @@ if (bash.status === 0) {
     check(`the ${label} script parses`, result.status === 0,
       (result.stderr || '').trim());
   }
+
+  // The row-count floor warns when the recorded manifest is implausibly small,
+  // and it is the one guard that inverted on exactly the input it exists for.
+  // `grep -c` exits 1 when the count is zero, so the obvious
+  // `"$(grep -vc '^#' "$M" || echo 0)"` yields the two-line string "0\n0" on a
+  // manifest with no file rows -- and `[ "0\n0" -lt 200 ]` is not false, it is
+  // an ERROR, which takes the else branch and reports a truncated manifest as
+  // recorded.
+  //
+  // This runs the line that actually ships rather than a copy of it, and pairs
+  // it with the old spelling as a must-fail control. Asserting "the script
+  // contains X" would be re-grading my own reading of the construct that fooled
+  // me; the two spellings have to be seen behaving differently on one input.
+  const floorFixture = path.join(require('node:os').tmpdir(), `drift-floor-${process.pid}.txt`);
+  fs.writeFileSync(floorFixture, '#excluded node_modules 3 abc\n');
+
+  const verdict = assignment => {
+    const r = spawnSync('bash', ['-c',
+      `MANIFEST="$1"\n${assignment}\n` +
+      'if [ "$MANIFEST_ROWS" -lt 200 ] 2>/dev/null; then echo WARN; else echo OK; fi',
+      'bash', floorFixture], { encoding: 'utf8' });
+    return (r.stdout || '').trim();
+  };
+
+  const shipped = deploy.split('\n').map(l => l.trim())
+    .find(l => l.startsWith('MANIFEST_ROWS='));
+
+  check('the deploy script counts manifest rows at all', Boolean(shipped),
+    'no MANIFEST_ROWS assignment found -- the floor cannot fire');
+
+  if (shipped) {
+    check('MUST-FAIL: the naive count inverts the floor on an empty manifest',
+      verdict("MANIFEST_ROWS=\"$(grep -vc '^#' \"$MANIFEST\" 2>/dev/null || echo 0)\"") === 'OK',
+      'the control no longer reproduces the bug, so the check below proves nothing');
+
+    check('the shipped count warns on a manifest with no file rows',
+      verdict(shipped) === 'WARN',
+      `shipped line: ${shipped}`);
+  }
+
+  fs.unlinkSync(floorFixture);
 } else {
   // Not having bash locally must not silently skip a real check, so say so.
   //

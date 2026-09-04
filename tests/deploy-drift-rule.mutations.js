@@ -142,6 +142,17 @@ const MUTATIONS = [
     'function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(ref)) {',
     'function compareManifest(manifestPath, ref, targets = loadRuntimeTargets()) {'],
 
+  // M28-M29 cover the exclusion declaration. `node_modules` is 2380 files and
+  // 952 of them are reachable `.js`, so "not compared" has to be stated in the
+  // artefact rather than known by whoever wrote the generator.
+  ['M28 an undeclared exclusion is silently accepted',
+    "if (!excluded.length) reasons.push('undeclared-exclusions');",
+    ''],
+
+  ['M29 directives are parsed as file rows, inflating checked and declaring nothing',
+    "    if (l.startsWith('#')) {",
+    '    if (false) {'],
+
   ['M20 workflows are judged by where they sit, not what they do',
     'const hits = workflowDeployCapability(text);',
     'const hits = [];'],
