@@ -2692,6 +2692,89 @@ added to this report cuts one --- and the version gap will widen without ever
 becoming a reason to act. A widening gap is only evidence when the excluded-path
 diff is non-empty.
 
+> ### Correction, within the hour: that rule had a hole, and it was the worst one available
+>
+> The paragraph above says `package*.json`. That glob also matches
+> **`package-lock.json`**, and `Dockerfile:18` is
+> `npm ci --omit=dev`. The lockfile therefore *is* the set of 479 packages that
+> execute in production.
+>
+> `npm audit fix` produces a diff that touches nothing else. Under the rule as
+> written that diff is empty after exclusion, the verdict is "drift stands", and
+> a vulnerable dependency keeps serving. **The rule reproduces the exact failure
+> it was written to prevent** --- a security fix sitting undeployed --- through
+> the one path it had been told to ignore. Found by the peer session, not by me,
+> and not by the reviewer of the commit that introduced it.
+>
+> `package.json` is not safe to exclude either: `scripts.start` is
+> `node server.js`. (`engines` is absent in this repo, so only half the peer's
+> objection applies --- worth stating precisely rather than accepting the whole
+> claim, which is the discipline of lesson 116 applied to a correction I agree
+> with.)
+>
+> **The fix is to exclude the version *field*, not the files.** That preserves
+> the termination property, which is the only reason the exclusion existed:
+> release bumps still cannot trigger a deploy, forever, while dependency and
+> script changes stop being invisible.
+>
+> **Lesson 119. A rule stated as prose cannot have a must-fail control.** Nobody
+> can run a paragraph against a hostile input and watch it return the wrong
+> answer. I have spent this whole release insisting that a control must be able
+> to fail; I then wrote the deploy criterion as three lines of English and
+> shipped it, and the hole survived because there was no way to fail it. The
+> rule now lives in `scripts/deploy-drift.js` with `tests/deploy-drift-rule.js`
+> feeding it the lockfile-only diff and asserting it says DEPLOY. Reinstating
+> the exclusion turns two checks red.
+>
+> **Lesson 120. Writing a rule down as code is itself a measurement.** Making it
+> executable immediately exposed a *second* defect that the prose had concealed
+> from both of us. The prose said "or is comments only" as though that were a
+> decidable property of a line. It is not. My first implementation classified
+> each changed line and bailed out if the diff contained a backtick --- and that
+> guard was wrong in both directions at once:
+>
+> * It **missed the real hazard.** A line added inside an *already existing*
+>   template literal puts no backtick in the diff at all. The added line begins
+>   `//`, every line-based heuristic calls it a comment, and it is shipped
+>   output.
+> * It **fired on the harmless case.** The actual 5.5.3 comment says `` `uptime` ``
+>   in backticks. The whole file was ruled executable because of two grave
+>   accents inside a `//` line.
+>
+> The rule now strips comments from the whole file with a scanner that tracks
+> string and template state, and compares. A `//` inside any quoted context is
+> simply never seen as a comment. Where the scanner can lose sync --- running
+> off the end still inside a string or comment, which is the one way this could
+> produce a false "stands" --- it reports unsafe and the verdict resolves to
+> deploy.
+>
+> **Lesson 121, and this is the one I would keep.** The mutation harness caught
+> a defect the suite did not, at 24/24 green: breaking template handling was
+> MISSED. The fixture *did* reach the mutated code --- so the usual explanation,
+> lesson 118, did not apply. What actually happened is that the defect
+> desynchronised the scanner, and the **lost-sync guard** returned the correct
+> verdict for an entirely unrelated reason. **Two mechanisms could answer, the
+> wrong one did, and the assertion I believed was load-bearing was decorative.**
+> Defence in depth makes a suite lie: it is precisely redundancy that lets a
+> broken mechanism keep passing. The isolating fixture puts the comment
+> terminator on the same line as the closing backtick, so the broken scanner
+> still ends in `code` and still reports safe --- and only correct template
+> tracking gives the right answer. 8/8 caught after that.
+>
+> Verified against the real gap: the classifier now reads `v5.5.2..HEAD` as
+> `server.js` **identical once comments are stripped**, and the scanner stays in
+> sync across all 3,500 lines of it. The original decision stands, but it now
+> rests on a whole-file measurement instead of my judgement about a line.
+>
+> **On the rule's input.** The peer's other point is correct and unaddressed by
+> any of the above: the rule says "the deployed commit" without saying how that
+> is obtained, so it silently inherits the belief-versus-artefact failure that
+> cost us three releases. `deploy-drift.js --manifest` compares `git hash-object`
+> values taken **inside the running container** against a ref, which turns "what
+> is deployed" into a measurement. The peer did that by hand tonight --- 277
+> files, 273 identical, 2 differing, both accounted for. It should not have
+> depended on someone volunteering.
+
 ### Three things for Joris, none of them urgent
 
 1. **The two remaining LAN links.** `content.json` still carries
