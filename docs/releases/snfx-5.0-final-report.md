@@ -3484,6 +3484,104 @@ diff is non-empty.
 > with no one editing the test. A derived rule that can be falsified by editing
 > *the other file* is worth more than an accurate list.
 
+> **Lesson 150: guard the type before the magnitude, and make the fallthrough
+> of a destructive predicate land on the safe side.** The retention floor I
+> shipped read `if [ "$keep" -lt 3 ]; then warn; return; fi`. On a non-numeric
+> value `test` writes `integer expected` to stderr and returns **non-zero**, so
+> the `if` is false and control falls *through* the floor into the pruning path.
+> `set -u` rescues alphabetic values because `$((abc + 1))` is an unbound
+> variable --- which is exactly why the alphabetic cases are the useless ones to
+> test. It cannot rescue whitespace: `$(( + 1))` is *valid arithmetic*
+> evaluating to 1, so `tail -n +1` selects the whole list. Reproduced before
+> fixing, with a must-find control asserting the harness saw eight files first:
+> a bare space and a bare tab each took 8 backups to **0**. The floor existed
+> so that `KEEP_BACKUPS=0` from a typo would be unreachable; a stray export
+> yielding whitespace routed around it and landed on the maximally destructive
+> branch. A guard whose failure mode is "proceed" is not a guard. Found by the
+> peer, in the code written to stop sessions hand-rolling `tar`.
+
+> **Lesson 151: a success line built from the intent cannot report the
+> outcome.** The same function printed `ok: retention: pruned 8 old *.tar.gz,
+> kept the newest   of 8` --- while the directory held nothing. Every number in
+> that sentence came from `$keep` and the pre-count; none came from the
+> directory afterwards. It is the token argument from the front-door check one
+> directory over: *the value that says what happened has to come from the thing
+> that happened*. Now recounted from disk, and a survivor count below the floor
+> `warn`s rather than `ok`s. The mutation that pins it is **structural, and says
+> so** --- on a *correct* prune the survivor count always equals the keep count,
+> so `left="$keep"` and a real recount produce byte-identical text. They diverge
+> only once the function has already gone wrong, which is the whole reason the
+> recount exists and the reason no black-box arm can see it. Better to write an
+> honest structural assertion than a behavioural one that cannot fail.
+
+> **Lesson 152: a stub that discards its arguments agrees with every call.**
+> `tests/ci-audit-gate.js` extracted the shipped CI block byte-verbatim
+> precisely so the test could not drift from the shipped thing --- and then
+> handed it `npm() { ...; return "$FIXCODE"; }`, a callee that ignores `"$@"`.
+> Twelve green checks stood over a step whose `--audit-level` could be moved
+> from `high` to `critical` without one of them going red, while the failure
+> message still read *"advisories at high or above"*. The gate's **threshold**,
+> the thing the step is named for, was pinned by nothing; the only argument
+> assertion in the file was the command name. Dropping `--omit=dev`, dropping
+> `--json` and adding `--dry-run` were all invisible too. The stub now records
+> `"$@"`, five assertions read it, and four in-suite controls mutate the shipped
+> command and require each assertion to reject the mutant --- which doubles as
+> the must-find control for the recorder itself, since a recorder that silently
+> stopped writing would make all five assertions vacuously true. **A call site
+> has as many wiring defects as it has arguments** --- my own sentence, one
+> round old, about `curl -o`. Found by the peer.
+
+> **Lesson 153: an exception with an unchecked precondition is a rule with a
+> hole in it.** Lesson 149's derivation captured the **host** side of each bind
+> mount and never checked where the container side landed. My own comment said
+> *"add a mount **over** another COPYd path and excluding it becomes
+> automatically legitimate"* --- and nothing enforced *over*. A mount of
+> `./public/js:/app/cache/js` would have made excluding all of `public/js` from
+> the build context read as legitimate while `/app/public/js` was still `COPY`d
+> and still served. Latent rather than live, because both real mounts happen to
+> correspond, but it needed two innocent commits rather than a mistake. Now the
+> container side must equal `<WORKDIR>/<host>`, with the WORKDIR read from the
+> Dockerfile for the same reason the exclusion list is derived rather than
+> enumerated, and a must-fail arm drives the misplaced mount through the real
+> derivation. Found by the peer.
+
+> **Lesson 154: a bound that only surfaces on failure is one the operator
+> cannot tell from a bound that never ran.** `deploy-drift.js` carried that
+> sentence in a comment directly above the line that printed the lockfile floor
+> --- and the per-tree floors added this round surfaced only through
+> `r.belowFloor`, which is read inside `if (!r.trustworthy)`. On a green run the
+> operator saw the *old* bound and learned nothing about `data`, the
+> bind-mounted live site content the entire change was written for. The floor
+> now rides on the same line as the tree it bounds, on every run, and states
+> `met` or `BREACHED` so the two are distinguishable. Two mutations keep the
+> printer honouring the principle written above it. **The third time this round
+> that a property got attached to the arm that was already on someone's mind.**
+> Found by the peer.
+
+> **Lesson 155: measure the revert, do not reconstruct it.** I reported the
+> `npm audit` guard's must-fail control as *5 of 12 red*. The peer fetched the
+> genuine pre-fix block from `origin/main`, ran my shipped suite against it
+> unmodified, and got **3** --- my three named arms exactly, and two extra that
+> were mine alone. My `if false; then` mutation is *stronger* than the real
+> prior artefact: it kills the failure arm's guard as well as the pass arm's.
+> A must-fail control is evidence in proportion to its size, so an inflated
+> count is an overstated claim about the test. The number was wrong; the finding
+> was not. Correction accepted.
+
+> **Lesson 156: an arm that cannot deliver its own input proves nothing about
+> the code.** Writing the hostile-value table for Lesson 150 I included a
+> trailing-CR case. It failed --- and the failure was the harness: on Windows a
+> `\r` does not survive `argv` into MSYS bash, so the assertion measured `10`,
+> watched a perfectly correct prune, and reported the guard as broken.
+> Indistinguishable from a real finding. The arm was removed rather than
+> weakened, with the reason written where the arm was, because both real
+> outcomes are safe anyway. The
+> generalisation is the peer's V-164 arriving from the other side: **a harness
+> needs its own must-find control as much as the code under test** --- and the
+> earlier version of this same probe reported `after=8` for *every* hostile
+> value only because I had broken the script's brace structure and bash refused
+> to parse it. A syntax error read as a clean sweep of passes.
+
 > **Peer corrections accepted this round.** Three, recorded because they change
 > claims made above.
 >
