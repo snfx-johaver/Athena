@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.1](https://github.com/snfx-johaver/snfx-online/compare/v5.7.0...v5.7.1) (2026-09-04)
+
+
+### Fixed
+
+* work through Joris's ranked list -- backup retention, image bloat, and two gates that passed on nothing ([#114](https://github.com/snfx-johaver/snfx-online/issues/114)) ([b6bde42](https://github.com/snfx-johaver/snfx-online/commit/b6bde429df618bffbb6e589143d9d539ee08e619))
+
 ## [5.7.0](https://github.com/snfx-johaver/snfx-online/compare/v5.6.1...v5.7.0) (2026-09-04)
 
 
