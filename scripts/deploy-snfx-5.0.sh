@@ -56,6 +56,30 @@
 set -uo pipefail
 
 PAYLOAD="${1:-}"
+
+# BACKUP-ONLY MODE. `deploy-snfx-5.0.sh --backup-only [label]` runs the Backing
+# up section and stops: no extraction, no rebuild, no container restart.
+#
+# It exists because of what the .deploy-backup directory actually contained. Of
+# 73 tarballs, 21 followed this script's naming and averaged ~2.6 MB; the rest
+# were hand-rolled `tar -czf` calls made by other sessions, and three of those
+# were 437 MB each -- 8x larger, because a bespoke tar has none of the excludes
+# below and swallows public/models, public/audio and public/models-alternative.
+# Those three trees are ~585 MB of ONNX graphs and mesh data that are identical
+# in every backup and recoverable from git in any case.
+#
+# So the fix is not another warning in a comment nobody reads: it is making the
+# correct thing the easy thing. Anyone who needs a safety copy before touching
+# the deploy dir now has one command that already knows the excludes, the naming
+# convention, the pruning policy, and -- unlike every hand-rolled tar taken so
+# far -- also captures the DATABASE, which none of the 73 contained.
+BACKUP_ONLY=""
+if [ "$PAYLOAD" = "--backup-only" ]; then
+  BACKUP_ONLY=1
+  PAYLOAD=""
+  DEPLOY_LABEL="${2:-${DEPLOY_LABEL:-adhoc}}"
+fi
+
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
@@ -71,10 +95,16 @@ die()  { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 say "Preflight"
 # ---------------------------------------------------------------------------
 
-[ -n "$PAYLOAD" ] || die "usage: $0 /path/to/snfx-payload.tar"
-[ -f "$PAYLOAD" ] || die "payload $PAYLOAD not found"
 [ -d "$DEPLOY_DIR" ] || die "deploy dir $DEPLOY_DIR is missing"
 cd "$DEPLOY_DIR" || die "cannot enter $DEPLOY_DIR"
+
+if [ -n "$BACKUP_ONLY" ]; then
+  ok "backup-only: no payload, nothing will be extracted, rebuilt or restarted"
+else
+
+[ -n "$PAYLOAD" ] || die "usage: $0 /path/to/snfx-payload.tar
+       or: $0 --backup-only [label]"
+[ -f "$PAYLOAD" ] || die "payload $PAYLOAD not found"
 ok "payload $(du -h "$PAYLOAD" | cut -f1) at $PAYLOAD"
 
 # Refuse a payload that would overwrite live content. This is the single most
@@ -103,6 +133,8 @@ if [ -n "$FIRST_SH" ]; then
   fi
   ok "line endings are LF"
 fi
+
+fi   # end of the payload-only preflight (see BACKUP_ONLY above)
 
 command -v docker >/dev/null 2>&1 || die "docker is not on PATH"
 
@@ -193,6 +225,88 @@ else
     DB_BACKUP_OK=1
     ok "database $(du -h "$DB_BACKUP" | cut -f1) at $DB_BACKUP ($POSTS blog_posts rows counted inside it)"
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# Retention. Measured before this existed: 73 tarballs, 2.7 GB, spanning six
+# days, growing 33 -> 73 in about 26 hours. No rm, no `find -mtime`, no
+# `tail -n +N` anywhere in either script -- the directory had no upper bound at
+# all and never had.
+#
+# Severity, stated accurately because it would be easy to overstate: this is
+# NOT a disk-fill risk. The pool has 1.7 TB free. It is hygiene, and the reason
+# to fix it anyway is that an unbounded directory of near-identical archives
+# makes the one you actually want harder to find at the moment you are least
+# able to look carefully.
+#
+# Two safety properties, both deliberate:
+#
+#   1. NEVER PRUNE ON THE STRENGTH OF AN UNVERIFIED BACKUP. The whole argument
+#      for deleting the old ones is that a newer one exists, so if the newest
+#      is not a readable archive that argument is simply false. `gzip -t` is
+#      cheap and turns "we have 10 backups" into "we have 10 backups and the
+#      one we would reach for first opens".
+#   2. A FLOOR UNDER THE POLICY ITSELF. KEEP_BACKUPS=0 from a typo or a stray
+#      export would otherwise mean "delete everything, including the one taken
+#      four seconds ago, immediately before an extraction". The floor of 3
+#      makes the destructive setting unreachable rather than merely unlikely.
+# ---------------------------------------------------------------------------
+
+KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
+
+prune_backups() {
+  local suffix="$1" keep="$2" list count newest doomed n f
+
+  if [ "$keep" -lt 3 ]; then
+    warn "KEEP_BACKUPS=$keep is below the floor of 3 -- pruning nothing"
+    return 0
+  fi
+
+  # Newest-first BY MTIME. The names carry timestamps, but only the 21 taken by
+  # this script share its prefix; the rest are hand-named (pre-5.4.7-,
+  # crlf-normalize-, gallery-, ...), so a lexical sort would interleave several
+  # unrelated naming schemes and call the result chronological. mtime is the
+  # only ordering here that actually means "newest".
+  list="$(ls -1t "$BACKUP_DIR"/*"$suffix" 2>/dev/null || true)"
+  [ -n "$list" ] || return 0
+
+  count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
+  if [ "$count" -le "$keep" ]; then
+    ok "retention: $count *$suffix, at or under the $keep kept"
+    return 0
+  fi
+
+  newest="$(printf '%s\n' "$list" | head -n1)"
+  if ! gzip -t "$newest" 2>/dev/null; then
+    warn "the newest *$suffix ($newest) is not a valid gzip stream -- pruning
+         NOTHING. Deleting old backups is only justified by a good new one."
+    return 0
+  fi
+
+  doomed="$(printf '%s\n' "$list" | tail -n +"$((keep + 1))")"
+  n=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rm -f "$f" && n=$((n + 1))
+  done <<PRUNE_LIST
+$doomed
+PRUNE_LIST
+  ok "retention: pruned $n old *$suffix, kept the newest $keep of $count"
+}
+
+prune_backups '.tar.gz' "$KEEP_BACKUPS"
+prune_backups '.sql.gz' "$KEEP_BACKUPS"
+ok "backup dir is now $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
+
+if [ -n "$BACKUP_ONLY" ]; then
+  say "Backup complete -- backup-only mode, nothing was deployed"
+  printf '
+  files     %s
+  db dump   %s
+
+  Nothing was extracted, rebuilt or restarted. The container is untouched.
+' "$BACKUP" "$(if [ -n "$DB_BACKUP_OK" ]; then printf '%s' "$DB_BACKUP"; else printf '*** NONE TAKEN ***'; fi)"
+  exit 0
 fi
 
 # Preserve the currently-running image before we replace it. This is what makes

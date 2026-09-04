@@ -75,6 +75,32 @@ const MUTATIONS = [
   ['M-f  the caller starves the classifier of the response body',
     'case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in',
     'case "$(front_door_verdict "$FRONT_CODE" /dev/null)" in'],
+
+  // --- retention: the only code here whose success case is `rm` -------------
+  //
+  // Every mutation above makes the script report something wrong. These make it
+  // DELETE something, so the bar for believing the checks is higher: each one
+  // below is a plausible edit that leaves the function readable, leaves
+  // `bash -n` happy, and quietly widens what gets removed.
+  ['M-g  retention no longer verifies the newest backup before deleting',
+    'if ! gzip -t "$newest" 2>/dev/null; then',
+    'if false; then'],
+
+  ['M-h  the floor under the keep count is lowered to nothing',
+    'if [ "$keep" -lt 3 ]; then',
+    'if [ "$keep" -lt 0 ]; then'],
+
+  ['M-i  retention deletes the whole list instead of the tail past keep',
+    '| tail -n +"$((keep + 1))")"',
+    '| tail -n +1)"'],
+
+  ['M-j  retention orders by name instead of mtime',
+    'ls -1t "$BACKUP_DIR"',
+    'ls -1 "$BACKUP_DIR"'],
+
+  ['M-k  the database dumps are never pruned',
+    "prune_backups '.sql.gz' \"$KEEP_BACKUPS\"",
+    ':'],
 ];
 
 function run() {
@@ -93,7 +119,7 @@ function run() {
 }
 
 const base = run();
-console.log('\ndeploy-script front-door mutations\n');
+console.log('\ndeploy-script mutations: front door and backup retention\n');
 console.log(`  line endings on disk           ${isCRLF ? 'CRLF (anchors normalised)' : 'LF'}`);
 console.log(`  baseline                       passed=${base.passed} failed=${base.failed}`);
 
