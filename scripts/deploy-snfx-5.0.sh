@@ -256,6 +256,23 @@ KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
 
 prune_backups() {
   local suffix="$1" keep="$2" list count newest doomed n f left sig
+  # IDENTITY. The population a retention policy may delete has to be the
+  # population the policy created. `.deploy-backup` on the NAS holds 34 archives
+  # across 23 label families, and only 11 belong to this script's series; the
+  # rest are one-off checkpoints taken by hand before risky work -- pre-4.23.0,
+  # pre-5.4.7, files-511, pre-5.5.2. Globbing `*.tar.gz` counts all 34 toward
+  # `count`, and since retention keeps the NEWEST, the deliberate checkpoints
+  # are precisely the ones it deletes first. At KEEP_BACKUPS=10 the next deploy
+  # would remove 24 archives, every hand-made checkpoint among them, and print
+  # `ok: retention: pruned 24 old *.tar.gz, 10 remain of 34` -- with all three
+  # numbers correct.
+  #
+  # Scope the glob to the label this run owns, so what retention may delete
+  # equals what this run would have created. Each family is then retained
+  # independently and a singleton checkpoint is never in scope at all. The
+  # prefix is a parameter so the tests drive the same code path production
+  # does, rather than a permissive default that only they ever see.
+  local prefix="${3-${LABEL}-}"
 
   # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
   # "integer expected" to stderr and returns NON-ZERO, so the floor's `if` is
@@ -339,7 +356,36 @@ prune_backups() {
   # crlf-normalize-, gallery-, ...), so a lexical sort would interleave several
   # unrelated naming schemes and call the result chronological. mtime is the
   # only ordering here that actually means "newest".
-  list="$(ls -1t "$BACKUP_DIR"/*"$suffix" 2>/dev/null || true)"
+  #
+  # `ls -1t` is NOT a total order: on equal mtimes GNU ls falls back to name
+  # ASCENDING, and the fallback runs in the wrong direction for these names.
+  # Measured on six backups sharing one mtime, keep=3:
+  #
+  #   survivors: predeploy-20260901, -20260902, -20260903
+  #   i.e. the three OLDEST kept and the three NEWEST deleted, under
+  #   `ok: retention: pruned 3 old *.tar.gz, 3 remain of 6` -- every number true.
+  #
+  # A tie is not exotic here: two labels taken in the same second tie, coarse
+  # filesystem timestamp granularity ties, and anything that copies a backup
+  # set without preserving mtimes ties the whole directory at once. The one
+  # backup you want after a bad deploy is the newest, and that is precisely the
+  # one this deletes.
+  #
+  # So make the order total: mtime descending, then name descending, which for
+  # timestamp-bearing names puts the later one first and for the hand-named
+  # strays is at least deterministic. `stat` is required rather than fallen back
+  # from -- a fallback that silently orders differently is how this defect got
+  # here.
+  if ! command -v stat >/dev/null 2>&1; then
+    warn "stat is unavailable, so backups cannot be ordered by mtime -- pruning nothing."
+    return 0
+  fi
+  list="$(
+    for f in "$BACKUP_DIR"/"$prefix"*"$suffix"; do
+      [ -e "$f" ] || continue
+      printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
+    done | sort -k1,1nr -k2,2r | cut -f2-
+  )"
   [ -n "$list" ] || return 0
 
   count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
@@ -371,7 +417,10 @@ PRUNE_LIST
   #
   # This is the same token argument as the front door: the value that says
   # what happened has to come from the thing that happened.
-  left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
+  # The recount must be scoped exactly as the deletion was, or it reports on a
+  # population the prune never touched and the floor below it fires on files
+  # this run had no say over.
+  left="$(ls -1 "$BACKUP_DIR"/"$prefix"*"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
   if [ "${left:-0}" -lt 3 ]; then
     warn "retention: pruned $n *$suffix and only ${left:-0} remain -- expected at
          least 3. Something routed around the floor; investigate before the

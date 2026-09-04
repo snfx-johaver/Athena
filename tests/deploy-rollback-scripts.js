@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 66;
+const BASH_BLOCK_CHECKS = 73;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -457,27 +457,52 @@ if (bash.status === 0) {
   if (pruneFn) {
     // Returns the surviving basenames, sorted, so an assertion can name WHICH
     // files were kept rather than only how many.
-    const runPrune = (files, keep, suffix) => {
+    const runPrune = (files, keep, suffix, prefix = '') => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-prune-'));
       files.forEach((f, i) => {
         const abs = path.join(dir, f.name);
         fs.writeFileSync(abs, f.corrupt
           ? Buffer.from('this is not a gzip stream at all')
           : zlib.gzipSync(Buffer.from('fixture')));
-        // Explicit, distinct mtimes: `ls -t` on ties has no defined order, and
-        // a test whose ordering is undefined is a test that will flap.
-        const t = 1000000 + i * 60;
+        // Distinct mtimes by default, because an undefined ordering makes a
+        // flapping test. A fixture may override with an explicit `mtime` --
+        // which is how the tie case below gets tested at all, and the reason
+        // this default hid a real defect for four rounds: every fixture the
+        // suite had ever run was constructed to avoid the tie.
+        const t = typeof f.mtime === 'number' ? f.mtime : 1000000 + i * 60;
         fs.utimesSync(abs, t, t);
       });
-      const r = spawnSync('bash', ['-c',
-        // The stubs ECHO rather than swallow. A stub that discards its argument
-        // makes every assertion about what the operator is TOLD unwritable, and
-        // "pruned everything" printing as success is the defect that made this
-        // block necessary in the first place.
-        'warn() { printf "WARN %s\\n" "$*"; }\nok() { printf "OK %s\\n" "$*"; }\n'
+      // The stubs ECHO rather than swallow. A stub that discards its argument
+      // makes every assertion about what the operator is TOLD unwritable, and
+      // "pruned everything" printing as success is the defect that made this
+      // block necessary in the first place.
+      const script = 'warn() { printf "WARN %s\\n" "$*"; }\n'
+        + 'ok() { printf "OK %s\\n" "$*"; }\n'
         + `BACKUP_DIR=${JSON.stringify(dir)}\n`
-        + `${pruneFn}\nprune_backups "$1" "$2"`,
-        'bash', suffix, String(keep)], { encoding: 'utf8' });
+        + `${pruneFn}\nprune_backups "$1" "$2" "$3"`;
+      const r = (() => {
+        // TRANSPORT. `bash -c "$script"` is not the same instrument as
+        // `bash script.sh` on Windows: MSYS re-parses the argv string, so a
+        // lone apostrophe inside a bash COMMENT -- "the script's own series"
+        // -- makes the whole program an unterminated quote. It exits 2 with
+        // empty stdout, which every assertion below reads as a real
+        // behavioural failure rather than as a program that never ran. That
+        // is exactly how it presented: 31 arms went red at once, including
+        // arms whose subject matter had not been touched.
+        //
+        // `bash -n` on the deploy script stayed green throughout, because the
+        // file transport does not have this hole. The checker I have leaned
+        // on since the first round of this work does not cover the path the
+        // tests actually use. So run the script the way production runs it,
+        // from a file, and the class is gone rather than merely avoided.
+        const runner = path.join(dir, 'run.sh');
+        fs.writeFileSync(runner, `${script}\n`, { encoding: 'utf8' });
+        const res = spawnSync('bash', [runner, suffix, String(keep), prefix],
+          { encoding: 'utf8' });
+        fs.rmSync(runner, { force: true });
+        return res;
+      })();
+
       const left = fs.readdirSync(dir).sort();
       fs.rmSync(dir, { recursive: true, force: true });
       return { left, status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
@@ -608,6 +633,92 @@ if (bash.status === 0) {
       padded.left.length === 10,
       `${padded.left.length} of 15 survived a padded keep of 10 -- the width `
       + 'bound counted the padding');
+
+    // FOURTH defect of the same signature in this function: an accurate `ok:`
+    // line over a destructive act. `ls -1t` is not a total order -- on equal
+    // mtimes GNU ls falls back to name ASCENDING, and for timestamp-bearing
+    // backup names that treats the OLDEST as newest. Measured before the fix,
+    // six backups sharing one mtime, keep=3: the three oldest survived and the
+    // three newest were deleted, under `pruned 3 old, 3 remain of 6`.
+    //
+    // Ties are not exotic. Two labels taken in the same second tie, coarse
+    // filesystem timestamp granularity ties, and copying a backup set without
+    // preserving mtimes ties the whole directory at once. The backup wanted
+    // after a bad deploy is the newest, which is exactly the one this deleted.
+    const tied = Array.from({ length: 6 }, (_, i) =>
+      ({ name: `predeploy-2026090${i + 1}-100000.tar.gz`, mtime: 1700000000 }));
+    const tie = runPrune(tied, 3, '.tar.gz');
+    check('an mtime tie keeps the newest backups, not the alphabetically first',
+      tie.left.join(',') === tied.slice(3).map((f) => f.name).join(','),
+      `survivors were ${tie.left.join(',')} -- on a tie the ordering fell back `
+      + 'to ascending name, which for timestamped names deletes the newest');
+
+    // The same fixture with mtimes that agree with the names must be unchanged,
+    // or the tie fix would be indistinguishable from a name sort that happens
+    // to look right.
+    const untied = tied.map((f, i) => ({ name: f.name, mtime: 1700000000 + i * 86400 }));
+    check('ordering by mtime still wins when mtime and name disagree',
+      runPrune(untied.map((f, i) => ({ name: untied[untied.length - 1 - i].name, mtime: f.mtime })),
+        3, '.tar.gz').left.join(',')
+        === untied.slice(0, 3).map((f) => f.name).sort().join(','),
+      'reversing the mtimes against the names did not reverse the survivors, '
+      + 'so the order is coming from the name rather than from the mtime');
+
+    // IDENTITY, the fifth property and the only one of the five that is live
+    // on the NAS today. `.deploy-backup` holds 34 archives across 23 label
+    // families; 11 belong to this script and the rest are one-off checkpoints
+    // taken by hand before risky work. Globbing `*.tar.gz` counts all of them,
+    // and because retention keeps the NEWEST, the deliberate checkpoints are
+    // exactly what it deletes first. Modelled at the real proportions.
+    const families = [
+      ...Array.from({ length: 11 }, (_, i) =>
+        ({ name: `snfx-5.0-2026090${i % 9 + 1}-10000${i % 10}.tar.gz`, mtime: 1700009000 + i })),
+      { name: 'pre-4.23.0-20260801-100000.tar.gz', mtime: 1700000001 },
+      { name: 'pre-5.4.7-20260810-100000.tar.gz', mtime: 1700000002 },
+      { name: 'files-511-20260815-100000.tar.gz', mtime: 1700000003 },
+      { name: 'pre-5.5.2-20260820-100000.tar.gz', mtime: 1700000004 },
+    ];
+    const scoped = runPrune(families, 10, '.tar.gz', 'snfx-5.0-');
+    const survivedNames = scoped.left.join(',');
+    check('retention never deletes a backup from a label family it does not own',
+      ['pre-4.23.0', 'pre-5.4.7', 'files-511', 'pre-5.5.2']
+        .every((fam) => survivedNames.includes(fam)),
+      `survivors were ${survivedNames} -- a hand-made checkpoint from another `
+      + 'label family was inside the retention population');
+
+    check('retention prunes its own family down to the keep count',
+      scoped.left.filter((nm) => nm.startsWith('snfx-5.0-')).length === 10,
+      `${scoped.left.filter((nm) => nm.startsWith('snfx-5.0-')).length} of the `
+      + "script's own 11 survived a keep of 10");
+
+    // The count on the ok: line has to describe the scoped population too, or
+    // the operator is told about files the prune could never have touched.
+    check('the retention report counts only the family it pruned',
+      /OK [^\n]*of 11\b/.test(scoped.out),
+      `the run said "${(scoped.out.match(/OK[^\n]*/) || ['(nothing)'])[0]}" -- `
+      + 'expected a total of 11, the size of the population actually in scope');
+
+    // ...and so does the survivor recount. This needs a directory holding more
+    // files than the prune's own population, which is why the single-family
+    // fixtures above cannot detect it: there, scoped and unscoped counts are
+    // the same number and the arm passes whichever one is read. A report on a
+    // population the prune never touched is the first defect in this function
+    // wearing a different hat -- the numbers stay true and stop describing the
+    // act. 15 files on disk, 11 in scope, 10 kept: only a scoped recount says
+    // 10, an unscoped one says 14.
+    check('the survivor count is read back from the population that was pruned',
+      /OK [^\n]*\b10 remain of 11\b/.test(scoped.out),
+      `the run said "${(scoped.out.match(/OK[^\n]*/) || ['(nothing)'])[0]}" -- `
+      + 'expected "10 remain of 11"; a recount scoped differently from the '
+      + 'deletion reports on files this run had no say over');
+
+    // A singleton family must be left entirely alone rather than "pruned to
+    // the floor", which is what an unscoped glob plus a shared keep does.
+    const singleton = runPrune(families, 10, '.tar.gz', 'pre-5.4.7-');
+    check('a label family below the keep count is left untouched',
+      singleton.left.length === families.length,
+      `${singleton.left.length} of ${families.length} survived -- pruning one `
+      + "family removed files belonging to another");
 
     // A type guard is not a value guard. Every character being a digit does not
     // make the readers of the string agree about the number: `[ "$keep" -lt 3 ]`

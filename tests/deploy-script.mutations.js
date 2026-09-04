@@ -95,8 +95,8 @@ const MUTATIONS = [
     '| tail -n +1)"'],
 
   ['M-j  retention orders by name instead of mtime',
-    'ls -1t "$BACKUP_DIR"',
-    'ls -1 "$BACKUP_DIR"'],
+    'sort -k1,1nr -k2,2r',
+    'sort -k2,2'],
 
   ['M-k  the database dumps are never pruned',
     "prune_backups '.sql.gz' \"$KEEP_BACKUPS\"",
@@ -115,7 +115,7 @@ const MUTATIONS = [
   // is what let total destruction print as success -- the number that says what
   // happened has to be read back from the directory it happened to.
   ['M-m  the survivor recount is replaced by the intended count',
-    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
     'left="$keep"'],
 
   // Two readers of one variable must agree about its value. Without base-10
@@ -138,6 +138,27 @@ const MUTATIONS = [
   ['M-p  the leading-zero strip before the width check is removed',
     'while [ "${#sig}" -gt 1 ] && [ "${sig#0}" != "$sig" ]; do sig="${sig#0}"; done',
     ':'],
+
+  // `ls -1t` is not a total order: on equal mtimes GNU ls falls back to name
+  // ascending, which for timestamp-bearing backup names treats the OLDEST as
+  // newest and deletes the newest three.
+  ['M-q  the total ordering reverts to ls -1t',
+    'done | sort -k1,1nr -k2,2r | cut -f2-',
+    "done | sort -k1,1nr -k2,2 | cut -f2-"],
+
+  // The destructive set has to equal the creating set. An unscoped glob puts
+  // every label family in the directory into one retention population, and
+  // since retention keeps the newest, the hand-made checkpoints are what it
+  // deletes. Two arms, because the prune and the recount must be scoped
+  // together -- a report on a population the prune never touched is the first
+  // defect in this function all over again.
+  ['M-r  the prune glob loses its label scoping',
+    'for f in "$BACKUP_DIR"/"$prefix"*"$suffix"; do',
+    'for f in "$BACKUP_DIR"/*"$suffix"; do'],
+
+  ['M-s  the survivor recount is scoped differently from the prune',
+    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"'],
 ];
 
 function run() {
