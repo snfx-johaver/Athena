@@ -1009,9 +1009,14 @@ snfx-online/
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
-    deploy-drift-rule.mutations.js  Mutation harness for the above; 8 defects, all caught
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 34 defects, all caught
+    ci-audit-gate.js          The CI dependency-audit step, extracted from ci.yml and
+                             run against stubbed npm output: an exit code of 0 with
+                             no report behind it is an instrument failure, not a
+                             clean audit
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door
-                             check; 6 defects, all caught. Separate from the one
+                             and backup-retention checks; 11 defects, all caught.
+                             Separate from the one
                              above because that mutates pure functions, where a
                              dead function and a dead call site look identical;
                              this one reaches the caller, which is where a real
