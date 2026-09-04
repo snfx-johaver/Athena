@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.5](https://github.com/snfx-johaver/snfx-online/compare/v5.5.4...v5.5.5) (2026-09-04)
+
+
+### Fixed
+
+* make the deploy-drift rule executable and close the lockfile hole ([#104](https://github.com/snfx-johaver/snfx-online/issues/104)) ([522470e](https://github.com/snfx-johaver/snfx-online/commit/522470e029d04166683c2c6efb6801032bf61afb))
+
 ## [5.5.4](https://github.com/snfx-johaver/snfx-online/compare/v5.5.3...v5.5.4) (2026-09-04)
 
 
