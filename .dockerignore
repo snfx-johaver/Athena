@@ -105,3 +105,28 @@ tests/
 bin/
 .env
 .env.*
+# public/uploads is bind-mounted at runtime (docker-compose.yml, the
+# `./public/uploads:/app/public/uploads` line), and a bind mount REPLACES
+# whatever the image holds at that path. So every byte the build bakes in here
+# is unreachable by definition: it cannot be served, it cannot be read, it can
+# only be carried. Measured on the NAS before this rule existed: 11,101,171
+# bytes across 17 files, in every image layer, serving nothing.
+#
+# WHY A CLEAN CHECKOUT CANNOT SEE THIS, which is the part worth keeping. The
+# files do not come from git -- .gitignore:67 ignores `public/uploads/*` and
+# tracks only .gitkeep, so this directory is empty in every checkout. They come
+# from the BUILD CONTEXT, which on the NAS is the deploy directory, where the
+# live uploads sit next to the source because the same path is both. The
+# directory walk in tests/docker-build-context.js re-checks every file under
+# every COPYd tree and would have named these instantly -- had it ever run
+# somewhere they exist. It runs in CI and on a developer checkout, where the
+# directory is empty and the walk passes honestly. The defect was invisible
+# from every vantage point except the one machine that builds the image.
+#
+# The negation below keeps the directory itself in the image. It is not needed
+# when the mount is present (Docker creates the mount point) nor when the app
+# boots (server.js:720 mkdirs UPLOADS_DIR recursively), but it costs nothing
+# and it means a run without the mount still finds the path where it expects.
+# It must stay BELOW the exclusion: last-match-wins.
+public/uploads/**
+!public/uploads/.gitkeep
