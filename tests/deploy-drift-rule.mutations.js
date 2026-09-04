@@ -250,6 +250,24 @@ const MUTATIONS = [
     'if (!(p.startsWith(\'"\') && p.endsWith(\'"\'))) return p;',
     'return p;'],
 
+  // M26 switches the whole function off, which is the easy half. The defect this
+  // repo ACTUALLY shipped was narrower and survives M26 untouched: the quotes
+  // were stripped and the octal escapes were left as literal text, so the key
+  // looked like a clean relative path and matched nothing. A wrong key that is
+  // still obviously quoted gets noticed; a wrong key that looks right does not --
+  // it just quietly fails to match, and `absent` is a free pass.
+  //
+  // Re-derived, not remembered: this exact defect was reconstructed by hand in a
+  // throwaway script while auditing something else, ten minutes after reading the
+  // comment in deploy-drift.js that explains it. The fix lives in the artefact;
+  // the wrong model lives in whoever writes the next instrument.
+  //
+  // 92 is the backslash byte, written numerically so this line carries no
+  // escaping of its own to be misread.
+  ['M41 a C-quoted path is stripped of quotes but its bytes are never decoded',
+    '    if (/^[0-7]{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue; }',
+    '    if (/^[0-7]{3}$/.test(oct)) { bytes.push(92, ...Buffer.from(oct, \'utf8\')); i += 3; continue; }'],
+
   // A bound the operator only sees when it has already failed cannot be told
   // apart from a bound that never ran -- the distinction this whole file
   // exists to preserve. The principle was already written above the printer;
