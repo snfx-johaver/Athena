@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.5](https://github.com/snfx-johaver/snfx-online/compare/v5.7.4...v5.7.5) (2026-09-04)
+
+
+### Fixed
+
+* **server:** return a real 404 for unmatched paths instead of the homepage ([#118](https://github.com/snfx-johaver/snfx-online/issues/118)) ([ab7cdd8](https://github.com/snfx-johaver/snfx-online/commit/ab7cdd839e57efba5689c0e016bbe079294cae15))
+
 ## [5.7.4](https://github.com/snfx-johaver/snfx-online/compare/v5.7.3...v5.7.4) (2026-09-04)
 
 
