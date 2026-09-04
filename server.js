@@ -2934,17 +2934,38 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     // same row, and `client: null` cannot be read. See lib/turnAcoustics.js.
     const turnSource = sanitiseTurnSource(req.body.source);
 
-    console.log(
-      '[AI] Whisper turn:',
-      JSON.stringify({
-        source: turnSource,
-        verdict: verdict.keep ? 'keep' : verdict.reason,
-        chars: String(verdict.text || '').length,
-        text: String(data.text || '').slice(0, 120),
-        server: verdict.evidence || null,
-        client: clientAcoustics,
-      })
-    );
+    const turnRow = {
+      source: turnSource,
+      verdict: verdict.keep ? 'keep' : verdict.reason,
+      chars: String(verdict.text || '').length,
+      text: String(data.text || '').slice(0, 120),
+      server: verdict.evidence || null,
+      client: clientAcoustics,
+    };
+
+    console.log('[AI] Whisper turn:', JSON.stringify(turnRow));
+
+    // --- THE CORPUS IS THE ARTEFACT, AND `docker logs` IS NOT STORAGE. ---
+    //
+    // SPEECH_LEVEL_THRESHOLD was chosen from 20 measured turns, and its
+    // docstring calls that "the first evidence this constant has ever had".
+    // Those 20 rows existed only in the container's log buffer, so the next
+    // `docker compose up --build` destroyed them. The constant now has a
+    // justification that cannot be re-derived, and the next person to tune it
+    // starts from nothing -- which is how a measured number quietly becomes a
+    // magic one.
+    //
+    // Same row, durable store. This is deliberately the EXISTING logger and the
+    // EXISTING logs table rather than a new file or a new table: a parallel
+    // corpus store would be duplicate infrastructure for data the log pipeline
+    // already batches, retains for 30 days, caps at 50k rows, and exposes
+    // through the admin log views. Nothing new to back up, rotate or secure.
+    //
+    // No new exposure class: every field here is already written to a log the
+    // admin can read. What changes is that it survives a container recreate.
+    // It is fire-and-forget -- `logger.info` buffers and flushes on a timer, so
+    // a database that is down delays the corpus and never the response.
+    logger.info('voice', 'whisper-turn', turnRow);
 
     if (!verdict.keep && verdict.reason !== 'empty') {
       // Logged with the numbers that produced the decision. "Filtered" on its
@@ -3498,6 +3519,7 @@ initData().then(async () => {
       httpWhisper: 'POST /api/ai/transcribe -> "[AI] Whisper turn:"',
       realtimeWs: '/api/ai/realtime -> "[WS] Realtime pipeline connected"',
       note: 'the client chooses; a silent corpus is only evidence against this line',
+      corpus: "logs table, category 'voice', message 'whisper-turn' -- survives a container recreate, which docker logs does not",
     });
 
     // Ollama evicts an idle model; the first request afterwards was measured at
