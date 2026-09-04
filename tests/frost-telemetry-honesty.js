@@ -188,8 +188,8 @@ async function run() {
     assert.notStrictEqual(rowsDown.__state.uptime.text, '0s');
     assert.notStrictEqual(rowsDown.__state.uptime.text, '-');
   });
-  check('an unreachable telemetry route reports the database as unreachable, flagged bad', function () {
-    assert.strictEqual(rowsDown.__state.db.text, 'unreachable');
+  check('an unreachable telemetry route reports the database with no data, flagged bad', function () {
+    assert.strictEqual(rowsDown.__state.db.text, 'no data');
     assert.strictEqual(rowsDown.__state.db.bad, true);
   });
   check('the down-state text never claims a measurement ("connected")', function () {

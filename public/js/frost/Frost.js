@@ -980,7 +980,7 @@ async function setupVoice() {
       rows.version.set(null);
       rows.node.set(null);
       rows.uptime.set(null);
-      rows.db.set('unreachable', true);
+      rows.db.set('no data', true);
     }
   }
 
