@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.4](https://github.com/snfx-johaver/snfx-online/compare/v5.8.3...v5.8.4) (2026-09-04)
+
+
+### Documentation
+
+* **report:** record Lesson 184 -- recorded knowledge that did not reach the moment of use ([#137](https://github.com/snfx-johaver/snfx-online/issues/137)) ([22c1584](https://github.com/snfx-johaver/snfx-online/commit/22c158492edfb9704003f7e7063e9c0d0f200f4f)), closes [#133](https://github.com/snfx-johaver/snfx-online/issues/133) [#133](https://github.com/snfx-johaver/snfx-online/issues/133) [#134](https://github.com/snfx-johaver/snfx-online/issues/134) [#135](https://github.com/snfx-johaver/snfx-online/issues/135)
+
 ## [5.8.3](https://github.com/snfx-johaver/snfx-online/compare/v5.8.2...v5.8.3) (2026-09-04)
 
 
