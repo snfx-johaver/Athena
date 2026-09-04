@@ -3404,6 +3404,116 @@ diff is non-empty.
 > to a file, assert `$LASTEXITCODE`, and grep the file afterwards for detail.
 > The exit code is the only part of a test run that cannot be filtered away.
 
+> **Lesson 144: a covered path pinned to the wrong answer is stronger than an
+> uncovered one.** The peer found that `deploy-drift.js` gated its file-count
+> floor on `e.tree === 'node_modules'`, so `#excluded data 0 <sha1("")>` was
+> accepted and the audit exited 0 --- while `data/` is the bind-mounted live site
+> content, and a failed mount produces exactly that row. That is bad enough. What
+> made it survive being read was `tests/deploy-drift-rule.js`, which asserted the
+> row **stands**, with a comment explaining that *"an absent `data/` is a
+> legitimate declaration"*. The code and its control agreed. Every reader who
+> checked whether the case was covered found that it was.
+>
+> An uncovered path is visibly missing; someone eventually notices the gap. A
+> covered path with the wrong expectation is *evidence of correctness pointing at
+> a defect*, and it takes an outsider with a different question to dislodge it.
+> When a control is the only thing defending a surprising behaviour, the control
+> is the thing to re-derive --- not re-read.
+
+> **Lesson 145: when two mechanisms guard one input, widening either one
+> destroys the isolation of the other's test --- and that is the mechanism
+> working.** Generalising the floor from `node_modules` to every declared tree
+> turned `data` into a tree with a floor. The coherence test used a `data 0` row
+> *precisely because* the floor could not answer for it (Lesson 121: name which
+> mechanism fired). Widening the floor made both fire, and the isolation
+> assertion went red --- correctly. The fix is not to relax the assertion but to
+> move the fixture to a tree the ref tracks nothing under, so it still has no
+> derivable floor. **The isolation has to be re-derived whenever either mechanism
+> moves, because it is a claim about the boundary between them, not about
+> either.**
+
+> **Lesson 146: an allowlist reports what someone thought of; a denylist reports
+> what is demonstrably inert.** `HOTPATCH_EXT` enumerated `.js .mjs .cjs .sh
+> .json .ts`. A `.wasm`, a `.node`, a `conf.yml`, an `.env`, a `Dockerfile` or an
+> extensionless script found in the artefact and absent from the ref was "not on
+> the list" and scored as a clean absence --- the exact hot-patch signature the
+> comparison exists to surface. Inverted to `INERT_EXT`: everything is a
+> signature unless proven otherwise. The load-bearing half is the exclusion of
+> runtime-state prefixes (`kometa/logs/`, `public/uploads/`, `data/`), because
+> those were the entire content of the 29 legitimate absences on the real image,
+> and a denylist that cried wolf on every honest artefact would be switched off
+> within a week.
+
+> **Lesson 147: guard the arm that lets things through, not the arm that stops
+> them.** The CI audit step already discriminated a registry outage from a real
+> advisory --- on the *failure* arm. The *pass* arm read `exit 0` and printed
+> "audit clean". Both zeros mean different things: "no advisories at or above the
+> threshold" and "I did not produce a report". A stub `npm` on `PATH`, a wrapper
+> that swallows its child, or a future change in exit semantics would have shipped
+> a release on the strength of an instrument that never ran. The guard is now
+> hoisted **above** the branch so no outcome can route around it, and both shapes
+> were measured before anything was made to depend on them: a clean report is
+> exit 0 / 380 B / `auditReportVersion 2` with `metadata.total 0`; the proxy's
+> 500 is exit 1 / 2385 B with no `"metadata"` anywhere. The second was
+> reproduced live while writing the fix.
+>
+> The general form: when one predicate protects two outcomes, put it before the
+> split. Guards attached to individual branches protect the branch that was on
+> someone's mind at the time.
+
+> **Lesson 148: when an extraction assumes uniqueness, assert it.** A check read
+> the deploy script's summary with `deploy.match(/^\s*database\s+(\S.*)$/m)` ---
+> first match, silent about a second. A new backup-only summary added its own
+> `database` line *above* it, and four checks re-pointed at the new line without
+> any of them mentioning that they had. They failed, which was lucky; the report
+> was `got "%s"`, which is the symptom of the collision and says nothing about
+> its cause. Renaming the new line fixed the run; adding a check that exactly one
+> line matches is what makes the *next* collision name itself.
+
+> **Lesson 149: deriving legitimacy from a mount couples in both directions.**
+> Excluding `public/uploads/**` from the build context broke
+> `docker-build-context.js`, which asserts that no file inside a `COPY`d
+> directory is stripped by `.dockerignore`. Special-casing the path would have
+> added exactly the hand-maintained list that file argues against twice. Instead
+> the test now parses `docker-compose.yml`: a context-relative `./host:/container`
+> bind mount is itself proof that the image copy is unreachable, so the exclusion
+> is legitimate *because the mount exists*. Verified by must-fail in both
+> directions --- deleting the `.gitkeep` negation goes red, and **deleting the
+> mount from compose goes red too**. Add a mount and the exclusion becomes
+> legitimate automatically; remove one and the exclusion becomes a defect again,
+> with no one editing the test. A derived rule that can be falsified by editing
+> *the other file* is worth more than an accurate list.
+
+> **Peer corrections accepted this round.** Three, recorded because they change
+> claims made above.
+>
+> First, **the `REDIRECT` fixture-only caveat is retired.** I wrote that nothing
+> reachable from the NAS returns a real 30x, and the counterexample was in my own
+> output table: `https://snfx.nl/` returns `301` to `https://www.snfx.nl/`, and
+> the peer measured it from the deploy host by the same hairpin I had already
+> established. All four front-door verdicts are now observed with real `curl`
+> against the shipped code: `github.com → REDIRECT`, `snfx.nl → DSM`,
+> `example.com → UNEXPECTED`, `no-such-host-zzz.invalid → NOT_MEASURED`, with
+> zero `/tmp` leftovers across sixteen invocations. `example.com` is the
+> discrimination arm I was missing: a real `200` that is *not* DSM lands on
+> `UNEXPECTED`, which proves the DSM branch has not degenerated into "any 200".
+>
+> Second, their **V-155 --- a search space narrowed to your own infrastructure
+> cannot bound a check that reaches outside it.** I swept the app port, DSM's
+> ports and all sixteen published container ports hunting for a test host, all
+> of them *inside* the perimeter, for a check whose entire purpose is to look
+> *outside* it. That is my own Lesson 139 (*a check inside the perimeter cannot
+> verify the perimeter*) recurring one section after I wrote it. The capability
+> under test defines the search space; `FRONT_DOOR_HOST` being overridable is
+> what made the whole thing measurable in five minutes.
+>
+> Third, an environment fact that costs a silent failure every time: **`/boot`
+> on the NAS is FAT and cannot carry the exec bit.** A cron entry naming a script
+> path directly fires on schedule and dies on permission denied, weekly, without
+> a trace anyone reads. Anything added to `snfx-custom.cron` must use the
+> `/bin/bash <path>` form. This had already eaten every Sunday of the full
+> Postgres backup until 08/31.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
