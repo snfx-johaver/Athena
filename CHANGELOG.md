@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.1](https://github.com/snfx-johaver/snfx-online/compare/v5.8.0...v5.8.1) (2026-09-04)
+
+
+### Documentation
+
+* **deploy:** correct the byte-vs-character premise behind the no-digest rule ([#133](https://github.com/snfx-johaver/snfx-online/issues/133)) ([1d610f8](https://github.com/snfx-johaver/snfx-online/commit/1d610f8ebea1e27dff97df20ef504c92fc3a972c))
+
 ## [5.8.0](https://github.com/snfx-johaver/snfx-online/compare/v5.7.15...v5.8.0) (2026-09-04)
 
 
