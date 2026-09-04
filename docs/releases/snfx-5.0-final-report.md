@@ -3366,6 +3366,25 @@ diff is non-empty.
 > session that the freshly-corrected artefact was the least-examined thing in
 > the repo --- and the first time something automatic said so instead of me.
 
+> **Lesson 143: a filter that matched nothing and a run that found nothing
+> produce the same output.** I validated the commit above with
+> `npm test 2>&1 | Select-String '✗|failed [1-9]|Error'`, saw no hits, wrote
+> *"no output above = clean"*, and pushed. `npm test` had in fact failed:
+> `readme-layout.js` correctly rejected the new harness for not being described
+> in `readme.txt`, the `&&` chain stopped there, and the suites after it never
+> ran. The failure text was `missing from the tree:` --- which my pattern did
+> not contain --- and the `\u2717` glyph does not survive a PowerShell pipe
+> intact, so the one anchor that would have caught it could not match either.
+>
+> The shape is worth naming because it is the front-door token exactly, one
+> level up and in my own process. I built `NOT_MEASURED` so that *"the probe
+> never ran"* could never read as *"fine"*, and then two hours later read *"my
+> grep matched nothing"* as *"the suite is fine"* --- **a silent instrument
+> scored as a clean result.** The correction is the same correction: take the
+> value the tool already reports rather than inferring it from absence. Redirect
+> to a file, assert `$LASTEXITCODE`, and grep the file afterwards for detail.
+> The exit code is the only part of a test run that cannot be filtered away.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
