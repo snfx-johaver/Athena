@@ -1558,5 +1558,62 @@ check('REAL HISTORY: v5.5.4..v5.5.5 stands on added test: scripts, and flips whe
     'and package.json must be the file named as executable');
 });
 
+// REF SPELLING.
+//
+// Every arm above is tag..tag, and both endpoints are immutable. That is not
+// the shape the rule is actually used in: `--deployed <ref>` compares a
+// deployed ref against HEAD, so the destination is normally a MOVING ref --- a
+// branch tip, or HEAD itself. Nothing in this suite exercised that, which meant
+// the suite could be entirely green while the production call shape was
+// unexercised. That is the same gap as the deploy script's retention function
+// being tested with three arguments and called with two.
+//
+// Measured before writing these: moving refs already work. `v5.7.4..HEAD`
+// collects correctly and `loadRuntimeTargetsForRef` resolves tags, branches and
+// HEAD alike. So this is a negative result being enrolled so it stays negative,
+// not a bug being fixed.
+//
+// Both arms assert the same property --- how a destination is SPELLED must not
+// change what is collected --- once on immutable endpoints and once on a moving
+// one. Neither pins content, so neither goes stale as the branch advances.
+check('REF SPELLING: a tag and the sha it points at collect identically', () => {
+  const cwd = path.join(__dirname, '..');
+  // `rev-list -n 1`, NOT `rev-parse`. The release tags are ANNOTATED, so
+  // `git rev-parse v5.7.4` returns the tag OBJECT sha (b9d968d5...) rather than
+  // the commit it points at (6554174...). Both are 40 hex characters, so a
+  // shape check cannot tell them apart and the substitution would leave this
+  // arm quietly comparing a tag against its own tag object -- a weaker claim
+  // than the one in the title, passing for the wrong reason.
+  const sha = execFileSync('git', ['rev-list', '-n', '1', 'v5.7.4'], { cwd, encoding: 'utf8' }).trim();
+  assert.match(sha, /^[0-9a-f]{40}$/, 'v5.7.4 did not resolve to a commit sha');
+  assert.strictEqual(
+    execFileSync('git', ['cat-file', '-t', sha], { cwd, encoding: 'utf8' }).trim(),
+    'commit',
+    'v5.7.4 resolved to something that is not a commit -- if this is a tag '
+    + 'object, rev-list has been replaced by rev-parse',
+  );
+  const byTag = collectDiff('v5.7.3', 'v5.7.4').map((f) => f.path).sort();
+  const bySha = collectDiff('v5.7.3', sha).map((f) => f.path).sort();
+  assert.ok(byTag.length > 0, 'v5.7.3..v5.7.4 collected nothing, so this arm compares two empties');
+  assert.deepStrictEqual(bySha, byTag,
+    `spelling the destination as ${sha.slice(0, 7)} instead of v5.7.4 changed `
+    + 'what was collected');
+});
+
+check('REF SPELLING: a moving ref and its sha collect identically', () => {
+  const cwd = path.join(__dirname, '..');
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+  assert.match(sha, /^[0-9a-f]{40}$/, 'HEAD did not resolve to a commit sha');
+  // Deliberately not pinned: the content of this range changes with every
+  // commit. The assertion is that the two spellings agree, not what they say.
+  const byRef = collectDiff('v5.7.2', 'HEAD').map((f) => f.path).sort();
+  const bySha = collectDiff('v5.7.2', sha).map((f) => f.path).sort();
+  assert.ok(byRef.length > 0,
+    'v5.7.2..HEAD collected nothing -- either the tag is missing or HEAD is at '
+    + 'the tag, and this arm would be comparing two empty lists');
+  assert.deepStrictEqual(bySha, byRef,
+    'HEAD and the sha it points at collected different file sets');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

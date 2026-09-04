@@ -4003,6 +4003,34 @@ diff is non-empty.
 > --- without it the must-fail half of the sentinel would have been asserting
 > `deploy` about the *unmodified* diff, and passing, forever.
 
+> **Lesson 171: a partially-failed command can print a plausible answer beside
+> its own error, and `git rev-parse` on an annotated tag is not the commit.**
+> Two findings from one mangled command, both about values that look right.
+>
+> Resolving tag shas for a new fixture, PowerShell turned `git rev-parse
+> v5.7.4^{commit}` into `git rev-parse v5.7.4 -encodedCommand YwBvAG0AbQBpAHQA`
+> --- base64 for `commit`, which is a transformation I still do not fully
+> understand and did not ask for. git printed `fatal: ambiguous argument` **and**
+> a well-formed forty-character sha on the next line. The sha disagreed with what
+> I had recorded, which is the only reason I re-measured rather than pasting it
+> into a test. **An error stream and an output stream in the same capture do not
+> annotate each other**; a value printed beside a failure reads exactly like a
+> value printed after a success. This is Lesson 169 from the other side --- there
+> the channel was silenced, here it was present and ignored because something
+> adjacent looked like an answer.
+>
+> Re-measured properly, the more useful finding: the release tags are
+> **annotated**, so `git rev-parse v5.7.4` returns the **tag object** sha
+> (`b9d968d5...`), not the commit (`6554174...`). `git rev-list -n 1` and
+> `v5.7.4^0` both give the commit. Both forms are forty hex characters, so a
+> `/^[0-9a-f]{40}$/` shape check --- which is exactly what I had written ---
+> **cannot tell them apart.** A later "simplification" from `rev-list -n 1` to
+> the more familiar `rev-parse` would leave the arm comparing a tag against its
+> own tag object: a weaker claim than its title, passing for the wrong reason.
+> The arm now asserts `git cat-file -t` says `commit`, because the property that
+> matters is the object's *type* and the regex was only ever checking its
+> *shape*. Type, again, at the top of the list.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
