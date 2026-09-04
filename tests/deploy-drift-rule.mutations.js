@@ -294,6 +294,21 @@ const MUTATIONS = [
   ['M43 duplicate detection runs but never records anything',
     'if (firstSeen.has(r.path)) duplicates.push(r.path);',
     'if (false) duplicates.push(r.path);'],
+
+  // M44-M45 cover the in-image probe. It is the guard on a premise that CANNOT
+  // be asserted here -- find(1) in the image is BusyBox, and any measurement
+  // taken on the authoring machine would be a true result about a different
+  // binary. So these two mutations are the only thing standing between "the
+  // premise is re-measured every run" and "the premise is assumed".
+  ['probe: a non-ok status is accepted',
+    "    if (p.status !== 'ok') {",
+    '    if (false) {'],
+  // The silent direction. A missing probe reads as a clean manifest, which is
+  // exactly how an older generator -- or one that dropped the probe -- would
+  // present itself.
+  ['probe: a missing probe is no longer required',
+    "  const REQUIRED_PROBES = ['type-disjoint'];",
+    '  const REQUIRED_PROBES = [];'],
 ];
 
 function runSuite() {

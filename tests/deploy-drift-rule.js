@@ -800,8 +800,18 @@ const M_TMP = [];
 // assert on `reasons` so they cannot pass by accident through a neighbouring
 // guard.
 const M_DECL = '#excluded node_modules 2380 e27a25ae49698d72ffa8220ff279c0a09405ed4a';
+// Every fixture also carries the generator's in-image self-test, for the same
+// reason it carries the exclusion declaration: the probe is REQUIRED, so a
+// fixture omitting it would fail for a reason unrelated to what it was written
+// to test. `opts.noProbe` opts out, and the probe's own checks use it.
+const M_PROBE = '#probe type-disjoint ok f=1 l=1 both=2';
 const manifest = (name, lines, opts = {}) => {
-  const body = opts.undeclared ? lines : [...lines, M_DECL];
+  // Copy rather than alias. `opts.undeclared ? lines : [...lines, M_DECL]` hands
+  // back the CALLER'S array in the undeclared branch, so appending the probe to
+  // it would mutate a fixture the caller may reuse -- a test harness quietly
+  // editing its own inputs, which is the defect class this suite exists to catch.
+  const body = opts.undeclared ? [...lines] : [...lines, M_DECL];
+  if (!opts.noProbe) body.push(M_PROBE);
   const f = writeManifest(name, body);
   M_TMP.push(f);
   return f;
@@ -1744,6 +1754,76 @@ check('REF SPELLING: a moving ref and its sha collect identically', () => {
 // Reading it for the first time found a real defect, which arms 2 and 3 hold
 // shut. Population is 1 -- one file, one deploy, one generator version. That is
 // 0 -> 1, not a solved problem.
+// The generator's in-image self-test. It exists because the symlink walk rests
+// on `-type f` and `-type l` being disjoint, that premise could not be measured
+// on the authoring machine, and the obvious workaround -- measure it on any
+// Linux to hand -- would have produced a TRUE RESULT ABOUT THE WRONG BINARY.
+// find(1) in this image is BusyBox v1.37.0, not GNU findutils: a different
+// program sharing a name and a standard. The only measurement that transfers is
+// the one taken in the image.
+//
+// So the premise is neither documented nor asserted in JavaScript. It is
+// re-measured on every manifest, in the image, and this side refuses the
+// manifest if the answer is not `ok`. That also covers the hazard nothing else
+// would notice: `FROM node:...` is a moving target, so a base bump can change
+// find's behaviour with no commit in this repository to hang a test on.
+check('the in-image probe is required, and a non-ok result is refused', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+
+  // MUST-PASS FIRST, so a comparator that simply refused everything could not
+  // satisfy the arms below.
+  const ok = compareManifest(manifest('probeok', rows), 'HEAD', MTARGETS);
+  assert.deepStrictEqual(ok.reasons, [], 'the ok probe must leave the manifest standing');
+  assert.deepStrictEqual(ok.probeFailures, [], 'and record no failures');
+  assert.strictEqual(ok.probes.length, 1, 'and the probe must actually be parsed');
+  assert.strictEqual(ok.probes[0].name, 'type-disjoint');
+  assert.strictEqual(ok.probes[0].detail, 'f=1 l=1 both=2',
+    'the evidence is carried through, not just the conclusion');
+
+  // MUST-FAIL: the probe ran and said no. This is what the generator emits if
+  // BusyBox ever reports the regular file under BOTH -type f and -type l.
+  const bad = compareManifest(
+    manifest('probebad', [...rows, '#probe type-disjoint FAILED f=2 l=1 both=2'],
+      { noProbe: true }), 'HEAD', MTARGETS);
+  assert.strictEqual(bad.trustworthy, false, 'a failing probe must be refused');
+  assert.ok(bad.reasons.includes('probe-failed'),
+    `the probe rule must fire, got ${bad.reasons.join(',')}`);
+  assert.ok(bad.probeFailures.some(m => /f=2/.test(m)),
+    'and it must carry the evidence, not just the word FAILED');
+
+  // MUST-FAIL: the probe could not run at all. Distinct from FAILED -- this is
+  // "the setup broke", not "find is wrong" -- and it must still be refused,
+  // because an unrun premise and a satisfied one are the two states that matter.
+  const unavail = compareManifest(
+    manifest('probeunavail', [...rows, '#probe type-disjoint UNAVAILABLE f=- l=- both=-'],
+      { noProbe: true }), 'HEAD', MTARGETS);
+  assert.ok(unavail.reasons.includes('probe-failed'),
+    'UNAVAILABLE is not ok, and must not read as ok');
+
+  // MUST-FAIL: no probe at all. Identical argument to an undeclared exclusion --
+  // a manifest without it is indistinguishable from a generator that dropped it.
+  const missing = compareManifest(manifest('probemissing', rows, { noProbe: true }),
+    'HEAD', MTARGETS);
+  assert.ok(missing.reasons.includes('probe-failed'),
+    'a manifest with no probe must be refused');
+  assert.ok(missing.probeFailures.some(m => /NOT DECLARED/.test(m)),
+    'and must say the generator did not run it');
+
+  // A malformed directive is a generator that guessed the format: untrusted, not
+  // a comment to be skipped and not a probe to be believed.
+  const malformed = compareManifest(
+    manifest('probemalformed', [...rows, '#probe'], { noProbe: true }), 'HEAD', MTARGETS);
+  assert.ok(malformed.untrusted > 0, 'a malformed probe directive is untrusted');
+
+  // ISOLATION: prove the probe row is the ONLY difference between the standing
+  // manifest and the refused one, so `ok` is not passing because some
+  // neighbouring rule happens to be quiet.
+  assert.strictEqual(ok.checked, missing.checked,
+    'the probe directive must not change the measured population');
+  assert.strictEqual(ok.identical, missing.identical,
+    'nor what the comparison found');
+});
+
 // ---------------------------------------------------------------------------
 const PROD_MANIFEST = path.join(__dirname, 'fixtures', 'prod-manifest-5.7.5.txt');
 
@@ -1779,7 +1859,22 @@ check('REAL ARTEFACT: production 5.7.5 is byte-identical to the tag it was built
   // the artefact differed while every count said it matched.
   assert.deepStrictEqual(r.hotPatched, [],
     'a bind-mounted path is not a hot patch');
-  assert.ok(r.trustworthy, `manifest refused: ${JSON.stringify(r.reasons)}`);
+  // This fixture was captured BEFORE the generator emitted `#probe`, and before
+  // the symlink pass existed at all -- its walk was `-type f` only. So it is
+  // refused, and that refusal is correct: the manifest cannot testify to its own
+  // symlink coverage. Asserting the exact reason set is strictly stronger than
+  // the `assert.ok(r.trustworthy)` this replaces, because it pins that the
+  // MISSING PROBE is the one and only complaint -- any new defect in this real
+  // artefact still fails the check.
+  //
+  // The alternative was to append a passing probe row to the fixture. Refused:
+  // writing `type-disjoint ok` into a manifest whose generator never ran the
+  // probe is a fabricated measurement, the same defect as declaring a package
+  // count nothing counted. A fixture's value here IS that it is real.
+  assert.deepStrictEqual(r.reasons, ['probe-failed'],
+    `the only complaint about this artefact must be the absent probe: ${JSON.stringify(r.reasons)}`);
+  assert.ok(r.probeFailures.some(m => /NOT DECLARED/.test(m)),
+    'and it must say the generator did not run it, not that find is broken');
 });
 
 check('REAL ARTEFACT: the fourth bind mount, and a control that still fires', () => {

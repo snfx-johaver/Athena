@@ -1016,7 +1016,7 @@ snfx-online/
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
-    deploy-drift-rule.mutations.js  Mutation harness for the above; 43 defects, all caught
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 45 defects, all caught
     release-workflow-guard.js  The release workflow is serialised: ref-keyed
                              concurrency, queueing rather than cancelling, so
                              two pushes to main cannot interleave and tag a
