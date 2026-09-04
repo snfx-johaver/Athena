@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.6.0](https://github.com/snfx-johaver/snfx-online/compare/v5.5.11...v5.6.0) (2026-09-04)
+
+
+### Added
+
+* **deploy:** make the manifest declare what it did not measure ([#111](https://github.com/snfx-johaver/snfx-online/issues/111)) ([292fc08](https://github.com/snfx-johaver/snfx-online/commit/292fc08ce593625cec76c76f87bdca7b4fee27e5))
+
 ## [5.5.11](https://github.com/snfx-johaver/snfx-online/compare/v5.5.10...v5.5.11) (2026-09-04)
 
 
