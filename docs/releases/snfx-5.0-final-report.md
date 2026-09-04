@@ -2643,6 +2643,79 @@ the assertion, mutation reads the path.** The general form: when a function has
 a guard clause, a fixture must satisfy the clause or it is exercising the
 `return`, not the body.
 
+## 13b. Deploy decision for 5.5.3, and when drift is allowed to stand
+
+**5.5.3 is deliberately not deployed. Production stays on 5.5.2.**
+
+Measured, not assumed --- the complete set of files that differ between the
+deployed commit and `main`:
+
+```
+CHANGELOG.md                             7 +
+docs/releases/snfx-5.0-final-report.md 294 +
+package.json                             2 +-
+server.js                                8 +
+tests/public-surface-guard.js          117 +
+```
+
+and the whole of the `server.js` delta is an eight-line **comment** above
+`/api/health` warning that it is not a valid byte-comparison input. There is no
+executable difference between 5.5.2 and 5.5.3. A deploy would rebuild the
+container, re-run the `data/` exclusion, the uploads reconciliation and the CRLF
+verification --- three enumerated ways to damage live content --- to ship a
+comment.
+
+**Live state at the time of writing:**
+
+```
+https://www.snfx.nl/api/version   {"version":"5.5.2","frostCommandCenterEnabled":true}
+https://www.snfx.nl/api/health    {"status":"ok","uptime":3220}
+```
+
+### The rule, because "production tracks main" is not quite the rule
+
+The single most expensive discovery tonight was production sitting **three
+releases behind without anyone noticing** --- and it mattered because one of
+those releases carried a security fix. The lesson people take from that is
+"always deploy", which is wrong and would have us rebuilding a production
+container for prose.
+
+The actual rule: **deploy when `main` carries a change that can execute.**
+Diff the deployed commit against `main` excluding `docs/`, `tests/`,
+`CHANGELOG.md` and `package*.json`; if what remains is empty, or is comments
+only, the drift is cosmetic and should stand. If anything remains that a
+running process would do differently, deploy.
+
+This is a rule about the *diff*, not about the version number, and it
+terminates cleanly: docs-only releases will keep accumulating --- every entry
+added to this report cuts one --- and the version gap will widen without ever
+becoming a reason to act. A widening gap is only evidence when the excluded-path
+diff is non-empty.
+
+### Three things for Joris, none of them urgent
+
+1. **The two remaining LAN links.** `content.json` still carries
+   `http://192.168.1.2:8002` and `:8003` as raw private hosts; the other five
+   infra links are already public hostnames. They need two DSM reverse-proxy
+   rules, and DSM is on the do-not-touch list, so they are left alone. Note the
+   counter-intuitive consequence: landing those rules does **not** make the
+   payload guard redundant, it removes the last real data that could ever
+   exercise it.
+2. **The blanking hazard (lesson 117).** The guard discards an entire text field
+   to remove one address, and the loss is invisible to an author previewing
+   while logged in. Latent today --- 10 posts, 0 empty text fields. It fires the
+   first time a post mentions a private IP, which on a homelab blog is a matter
+   of when. Redacting the substring instead of the field is probably right and
+   is deliberately left as a decision for daylight.
+3. **The three voice calibration arms.** Unblocked --- the corpus now has a
+   durable home that survives a container rebuild, proven by an actual rebuild
+   rather than by argument. Arm 1 at normal volume is the control and should run
+   first. The `polls: 51` qualifier in the `VoiceController.js` docstring matters
+   before reading any of it, and `SPEECH_LEVEL_THRESHOLD` still rests on
+   **n=1** of post-fix evidence sitting exactly on the boundary. It has not been
+   moved and should not be until the corpus has rows.
+
+
 ## 14. Honest summary
 
 ~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
