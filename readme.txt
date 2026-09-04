@@ -1059,6 +1059,22 @@ snfx-online/
                              mutated the workflow's own comment, which quotes
                              the push command verbatim, and then accused a
                              working guard
+    release-version-monotonic.js  package.json must never fall behind the newest
+                             tag. release.yml reads the version from package.json,
+                             bumps it and tags the result -- package.json IS the
+                             pipeline's only memory of what shipped, so a stale
+                             branch replaying an older version over a bump makes
+                             every later merge die on "tag already exists". #136
+                             did exactly that: branched before the 5.8.4 release
+                             commit, its squash reverted the bump, the CHANGELOG
+                             section and a lesson from another PR, and the next
+                             two releases failed. #141 repaired the state; this
+                             is the part that stops it recurring. Invisible in
+                             review -- relative to its own base #136's version
+                             line was correct and untouched, so only a comparison
+                             against the tags shows it. Refuses to run on an
+                             empty tag list rather than report the green a
+                             shallow checkout would produce
     ci-audit-gate.js          The CI dependency-audit step, extracted from ci.yml and
                              run against stubbed npm output: an exit code of 0 with
                              no report behind it is an instrument failure, not a
