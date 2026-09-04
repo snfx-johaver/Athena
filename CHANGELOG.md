@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.8](https://github.com/snfx-johaver/snfx-online/compare/v5.5.7...v5.5.8) (2026-09-04)
+
+
+### Fixed
+
+* **drift:** stop the lost-sync guard answering for other guards ([#107](https://github.com/snfx-johaver/snfx-online/issues/107)) ([5d5ab33](https://github.com/snfx-johaver/snfx-online/commit/5d5ab33a79b15630e03bf3634c21bc1abbeed12b))
+
 ## [5.5.7](https://github.com/snfx-johaver/snfx-online/compare/v5.5.6...v5.5.7) (2026-09-04)
 
 
