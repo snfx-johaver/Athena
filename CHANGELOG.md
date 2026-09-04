@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.1](https://github.com/snfx-johaver/snfx-online/compare/v5.5.0...v5.5.1) (2026-09-04)
+
+
+### Fixed
+
+* **security:** guard every unauthenticated API response, not one route ([#100](https://github.com/snfx-johaver/snfx-online/issues/100)) ([1aedfa5](https://github.com/snfx-johaver/snfx-online/commit/1aedfa52997d9e07839a001ff470422c957670e7))
+
 ## [5.5.0](https://github.com/snfx-johaver/snfx-online/compare/v5.4.24...v5.5.0) (2026-09-03)
 
 
