@@ -3582,6 +3582,59 @@ diff is non-empty.
 > value only because I had broken the script's brace structure and bash refused
 > to parse it. A syntax error read as a clean sweep of passes.
 
+> **Lesson 157: a must-fail control that re-implements the logic pins the copy,
+> not the shipped code.** The peer reverted the container-side correspondence
+> check in `tests/docker-build-context.js` --- the line that stops a bind mount
+> landing *anywhere* from justifying an exclusion --- and the must-fail control
+> written to catch exactly that stayed green. It stayed green while printing the
+> sentence *"a bind mount that lands somewhere OTHER than where the files are
+> COPYd does not justify excluding them."* The control had its own copy of the
+> derivation loop, so it tested the copy. The other assertions could not cover:
+> with a correct compose, `misplaced.length === 0` passes *vacuously* once the
+> check is gone, and the positive arm only reddens when the defect is actually
+> present --- the suite detected the regression only in the presence of the
+> defect it existed to prevent. Thirty lines below sat my own comment, *"uses the
+> real predicate, not a re-implementation,"* applied to one helper and not to the
+> one above it. Fixed by hoisting `deriveShadowed(text, workdir)` and having the
+> product path and all three controls call the same function; reverting the
+> shipped line now yields two failures where it yielded zero. The general form:
+> **two implementations agree until one is edited, and the one that gets edited
+> is the shipped one.**
+
+> **Lesson 158: a type guard is not a value guard.** `case "$keep" in ''|*[!0-9]*)`
+> establishes that every character is a digit. It does not establish that the two
+> things which go on to read the variable agree about what number it is --- and
+> they didn't. `[ "$keep" -lt 3 ]` parses decimal; `$((keep + 1))` parses a
+> leading zero as **octal**. Measured against twelve real backups: `0012` was read
+> as 12 by the floor (octal would have read 10 and pruned two), `010` silently
+> kept 8 when the operator asked for 10, and `08`/`09` --- not valid octal at all
+> --- raised `value too great for base`, stopped retention running *forever*, and
+> still printed `ok:`. Both directions are non-destructive, which is precisely why
+> it survived the round that fixed the destructive path: severity hid it. But it
+> is the same reporting failure one layer down, something failed and the operator
+> was told ok. Fixed with `keep=$((10#$keep))` placed **before the floor**, so
+> there is exactly one reading of the value before anything reads it.
+
+> **Lesson 159: a second defence behind a guard can make the guard's own test
+> vacuous --- assert the message, not just the outcome.** Adding the base-10
+> normalisation turned mutation M-l, *remove the type guard*, from CAUGHT to
+> MISSED overnight. The instinct was that I had opened a hole the suite could no
+> longer see; measuring said otherwise. `keep=$((10#$keep))` is a **fatal
+> expansion error** in non-interactive bash, so every hostile value now aborts
+> before reaching the prune: 8 of 8 backups survive with the guard *and* without
+> it. The survivor count --- the only thing the arm asserted --- genuinely cannot
+> distinguish them any more. What still differs is what the operator is told.
+> Shipped: `KEEP_BACKUPS=[ ] is not a whole number -- pruning nothing.` Without
+> the guard: `bash: 10#: invalid integer constant`, and the deploy script dies at
+> the prune step, before the deploy it was called for. Asserting the named warning
+> restored M-l to CAUGHT at 6 failures. This is Lesson 148's shape from the far
+> side: there the recount and `$keep` were byte-identical on every correct run, so
+> the honest instrument was structural; here two defences are outcome-identical on
+> every hostile run, so the honest instrument is the message. **When defence in
+> depth makes two arms agree on the outcome, the observable that remains is the
+> diagnosis** --- and a raw arithmetic abort mid-deploy is a materially worse one
+> than a named refusal.
+
 > **Peer corrections accepted this round.** Three, recorded because they change
 > claims made above.
 >
