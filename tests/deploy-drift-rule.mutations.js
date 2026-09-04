@@ -1,0 +1,129 @@
+// Mutation harness for tests/deploy-drift-rule.js.
+//
+// A mutation harness, not a suite. It writes deliberate defects into
+// scripts/deploy-drift.js, runs the real suite against each one, and reverts.
+// Never wired into test:unit: CI would be mutating tracked source on every
+// push, and a crash mid-run would leave the tree corrupted. Run it by hand
+// when deploy-drift.js or its suite changes.
+//
+// It has already earned its place twice.
+//
+//   The FIRST version of the classifier judged each changed line on its own
+//   and bailed out if the diff contained a backtick. Writing the suite killed
+//   that design; writing this harness killed what replaced it.
+//
+//   M4 -- honour `//` inside a template literal -- was MISSED on the first
+//   run, while the suite showed 24/24 green. The fixture did reach the mutated
+//   code, so the usual explanation did not apply. What actually happened is
+//   that the defect desynchronised the scanner, and the lost-sync guard
+//   returned the correct verdict for an unrelated reason. Two mechanisms could
+//   answer, the wrong one did, and the assertion I believed was load-bearing
+//   was not.
+//
+//   The fixture that isolates it puts the comment terminator on the same line
+//   as the closing backtick, so the broken scanner still ends in 'code' and
+//   still reports safe. Only correct template tracking gives the right answer.
+//
+// Run: npm run test:drift-mutations
+'use strict';
+
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const TARGET = path.join(ROOT, 'scripts', 'deploy-drift.js');
+const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
+const original = fs.readFileSync(TARGET, 'utf8');
+
+const MUTATIONS = [
+  ['M1 reinstate the package-lock exclusion (the original prose bug)',
+    "const NON_EXECUTABLE_FILES = ['CHANGELOG.md'];",
+    "const NON_EXECUTABLE_FILES = ['CHANGELOG.md', 'package-lock.json'];"],
+
+  ['M2 stripComments blanks everything',
+    'function stripComments(source) {',
+    'function stripComments(source) { if (source) return { text: "", safe: true };'],
+
+  ['M3 drop the lost-sync guard',
+    "if (!a.safe || !b.safe) return { commentsOnly: false, reason: 'comment scan lost sync (unterminated string or comment)' };",
+    ''],
+
+  ['M4 honour // inside a template literal',
+    "if (state === 'template') {",
+    "if (state === 'template') { if (c === '/' && d === '/') { state = 'line'; i += 2; continue; }"],
+
+  ['M5 package.json is always version-only',
+    'function packageJsonChangeIsVersionOnly(changedLines) {',
+    'function packageJsonChangeIsVersionOnly(changedLines) { if (changedLines) return true;'],
+
+  ['M6 code files with no blobs are assumed inert',
+    "executable.push({ path: p, reason: 'file contents unavailable -- cannot prove comments-only' });",
+    "inert.push({ path: p, reason: 'assumed inert' });"],
+
+  ['M7 docs exclusion swallows every path',
+    "return NON_EXECUTABLE_PREFIXES.some(d => p.startsWith(d)) ||",
+    "return true || NON_EXECUTABLE_PREFIXES.some(d => p.startsWith(d)) ||"],
+
+  ['M8 quoted state ignores the closing quote',
+    `if (state === 'single' && c === "'") { state = 'code'; out += c; i += 1; continue; }`,
+    ''],
+];
+
+function runSuite() {
+  try {
+    execFileSync(process.execPath, [SUITE], { encoding: 'utf8', cwd: ROOT, stdio: 'pipe' });
+    return { failed: 0 };
+  } catch (e) {
+    const out = (e.stdout || '') + (e.stderr || '');
+    const m = out.match(/(\d+) passed, (\d+) failed/);
+    return { failed: m ? Number(m[2]) : -1, raw: out.slice(-300) };
+  }
+}
+
+let caught = 0;
+let applied = 0;
+
+console.log('\ndeploy-drift mutation harness\n' + '\u2500'.repeat(52));
+
+try {
+  const base = runSuite();
+  console.log(`  baseline (unmutated): ${base.failed} failed`);
+  if (base.failed !== 0) {
+    // A broken baseline makes every "CAUGHT" below meaningless -- the suite
+    // would be red regardless of the mutation.
+    console.log('\nBASELINE IS NOT GREEN -- no mutation result below would mean anything.');
+    process.exit(2);
+  }
+
+  for (const [label, from, to] of MUTATIONS) {
+    const occurrences = original.split(from).length - 1;
+    if (occurrences !== 1) {
+      // A mutation that never applied is not a passed mutation. Reported as an
+      // error, never counted as caught.
+      console.log(`  \u2717 ANCHOR  ${label}  -- occurs ${occurrences}x, mutation never applied`);
+      continue;
+    }
+    applied += 1;
+    fs.writeFileSync(TARGET, original.replace(from, to), 'utf8');
+    const r = runSuite();
+    if (r.failed > 0) {
+      caught += 1;
+      console.log(`  \u2713 CAUGHT  ${label}  (${r.failed} failed)`);
+    } else if (r.failed === 0) {
+      console.log(`  \u2717 MISSED  ${label}  -- suite stayed green`);
+    } else {
+      console.log(`  \u2717 ERROR   ${label}  -- suite crashed: ${r.raw}`);
+    }
+    fs.writeFileSync(TARGET, original, 'utf8');
+  }
+} finally {
+  // Unconditional. An earlier harness in this repo was aborted by a stray
+  // stderr write and left the target mutated on disk.
+  fs.writeFileSync(TARGET, original, 'utf8');
+}
+
+const clean = fs.readFileSync(TARGET, 'utf8') === original;
+console.log(`\n  reverted cleanly : ${clean}`);
+console.log(`  ${caught}/${applied} applied mutations caught (${MUTATIONS.length} defined)\n`);
+process.exit(clean && caught === applied && applied === MUTATIONS.length ? 0 : 1);

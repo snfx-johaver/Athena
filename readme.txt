@@ -888,6 +888,7 @@ snfx-online/
   scripts/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
+    deploy-drift.js           Decides if the production gap contains anything that can execute
     deploy-snfx-5.0.sh        Deploys to the NAS, refusing payloads that would eat live data
     rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
@@ -1006,6 +1007,9 @@ snfx-online/
                              addresses, over real HTTP; asserts no unauthenticated
                              route exits by a path the guard cannot see
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
+    deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
+                             never inert, a version bump always is
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 8 defects, all caught
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary

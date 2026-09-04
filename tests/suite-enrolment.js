@@ -113,6 +113,19 @@ const EXCLUDED = {
     'the verdict is then about a defect nobody chose. Run it by hand when ' +
     '_attachWorklet or micPermissionFromDeviceError changes: ' +
     'npm run test:attribution-mutations',
+  'deploy-drift-rule.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into scripts/deploy-drift.js and reverts them, ' +
+    'which CI must not do to tracked source on every push. It measures whether ' +
+    'deploy-drift-rule.js is worth anything (8/8 killed). One mutant is the ' +
+    'original prose bug itself -- reinstating package-lock.json in the ' +
+    'exclusion list, which is how the rule once answered "drift stands" to an ' +
+    'npm audit fix. Its most valuable finding was a MISS: honouring // inside ' +
+    'a template literal survived the first run at 24/24 green, because the ' +
+    'defect desynchronised the scanner and the lost-sync guard returned the ' +
+    'right verdict for an unrelated reason. Two mechanisms could answer and ' +
+    'the wrong one did, so the assertion that looked load-bearing was not. ' +
+    'Run it by hand when the classifier changes: npm run test:drift-mutations',
   'timeout-error-attribution.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'three above: it writes defects into errors.js AND VoiceController.js and ' +
