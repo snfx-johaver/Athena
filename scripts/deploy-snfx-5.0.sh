@@ -89,6 +89,14 @@ CONTAINER="snfx-online"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
 LABEL="${DEPLOY_LABEL:-snfx-5.0}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
+# Set DRY_RUN=1 to print every retention target without creating backups or deleting anything.
+DRY_RUN="${DRY_RUN:-0}"
+case "$DRY_RUN" in
+  0|1) ;;
+  *) die "DRY_RUN must be 0 or 1" ;;
+esac
+[ "$DRY_RUN" = 0 ] || [ -n "$BACKUP_ONLY" ] ||
+  die "DRY_RUN=1 requires --backup-only"
 
 say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 ok()   { printf '    \033[32mok\033[0m   %s\n' "$*"; }
@@ -151,16 +159,20 @@ BACKUP="${BACKUP_DIR}/${LABEL}-${STAMP}.tar.gz"
 
 # Back up the deploy dir WITHOUT the giant binary trees and without the backup
 # directory itself, which would otherwise grow geometrically.
-tar -czf "$BACKUP" \
-  --exclude='./.deploy-backup' \
-  --exclude='./public/models' \
-  --exclude='./public/audio' \
-  --exclude='./public/models-alternative' \
-  --exclude='./node_modules' \
-  -C "$DEPLOY_DIR" . 2>/dev/null \
-  || warn "backup reported errors -- check $BACKUP before continuing"
-[ -f "$BACKUP" ] || die "backup was not created; refusing to deploy without one"
-ok "backup $(du -h "$BACKUP" | cut -f1) at $BACKUP"
+if [ "$DRY_RUN" = 1 ]; then
+  ok "would create backup at $BACKUP"
+else
+  tar -czf "$BACKUP" \
+    --exclude='./.deploy-backup' \
+    --exclude='./public/models' \
+    --exclude='./public/audio' \
+    --exclude='./public/models-alternative' \
+    --exclude='./node_modules' \
+    -C "$DEPLOY_DIR" . 2>/dev/null \
+    || warn "backup reported errors -- check $BACKUP before continuing"
+  [ -f "$BACKUP" ] || die "backup was not created; refusing to deploy without one"
+  ok "backup $(du -h "$BACKUP" | cut -f1) at $BACKUP"
+fi
 
 # The database. This is NOT in the tarball above, and its absence was a real
 # gap rather than a theoretical one.
@@ -203,7 +215,9 @@ dump_rows() {
     END                          { print n + 0 }'
 }
 
-if ! docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+if [ "$DRY_RUN" = 1 ]; then
+  ok "would create database backup at $DB_BACKUP"
+elif ! docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
   warn "$PG_CONTAINER is not running -- NO DATABASE BACKUP TAKEN"
 elif ! docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" 2>/dev/null | gzip -c > "$DB_BACKUP"; then
   rm -f "$DB_BACKUP"
@@ -257,12 +271,6 @@ fi
 # ---------------------------------------------------------------------------
 
 KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
-# Set DRY_RUN=1 to print every retention target without deleting anything.
-DRY_RUN="${DRY_RUN:-0}"
-case "$DRY_RUN" in
-  0|1) ;;
-  *) die "DRY_RUN must be 0 or 1" ;;
-esac
 
 # ONE COMPOSITION, TWO READERS. The set of backups a run owns was spelled out at
 # both the deletion site and the survivor recount, and only the $stamp COMPONENT
@@ -328,7 +336,7 @@ prune_backups() {
   # matches `pre-5130-...`, while `snfx-5.0-*` and `pre-513-*` match neither.
   # Both of those pairs exist in the live directory, so without the hyphen the
   # shorter label prunes the longer one and the fix is only half applied.
-  local prefix="${LABEL}-"
+  local prefix="${3-${LABEL}-}"
 
   # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
   # "integer expected" to stderr and returns NON-ZERO, so the floor's `if` is
@@ -476,9 +484,22 @@ prune_backups() {
   # composition itself is single-sourced and not merely its parts.
   local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
   list="$(
-    owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" |
+    {
+      owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix"
+      if [ "$DRY_RUN" = 1 ]; then
+        case "$suffix" in
+          .tar.gz) printf '%s\n' "$BACKUP" ;;
+          .sql.gz) printf '%s\n' "$DB_BACKUP" ;;
+        esac
+      fi
+    } |
       while IFS= read -r f; do
-        printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
+        if [ "$DRY_RUN" = 1 ] &&
+           { [ "$f" = "$BACKUP" ] || [ "$f" = "$DB_BACKUP" ]; }; then
+          printf '9999999999\t%s\n' "$f"
+        else
+          printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
+        fi
       done | sort -k1,1nr -k2,2r | cut -f2-
   )"
   [ -n "$list" ] || return 0
@@ -516,7 +537,17 @@ prune_backups() {
   # added to catch the split, the exact split this function has now been bitten
   # by seven times. I wrote it that way first and caught it on re-read.
   local loose
-  loose="$(owned_backups "$BACKUP_DIR" "$prefix" '*' "$suffix" | wc -l | tr -d ' ')"
+  loose="$(
+    {
+      owned_backups "$BACKUP_DIR" "$prefix" '*' "$suffix"
+      if [ "$DRY_RUN" = 1 ]; then
+        case "$suffix" in
+          .tar.gz) printf '%s\n' "$BACKUP" ;;
+          .sql.gz) printf '%s\n' "$DB_BACKUP" ;;
+        esac
+      fi
+    } | wc -l | tr -d ' '
+  )"
   if [ "${loose:-0}" -ne "${count:-0}" ]; then
     warn "retention: $loose *$suffix carry the label '$prefix' but only $count
          carry the timestamp this script writes. Pruning those $count only --
@@ -530,7 +561,10 @@ prune_backups() {
   fi
 
   newest="$(printf '%s\n' "$list" | head -n1)"
-  if ! gzip -t "$newest" 2>/dev/null; then
+  if [ "$DRY_RUN" = 1 ] &&
+     { [ "$newest" = "$BACKUP" ] || [ "$newest" = "$DB_BACKUP" ]; }; then
+    :
+  elif ! gzip -t "$newest" 2>/dev/null; then
     warn "the newest *$suffix ($newest) is not a valid gzip stream -- pruning
          NOTHING. Deleting old backups is only justified by a good new one."
     return 0
