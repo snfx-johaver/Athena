@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.2](https://github.com/snfx-johaver/snfx-online/compare/v5.5.1...v5.5.2) (2026-09-04)
+
+
+### Fixed
+
+* **voice:** persist the turn corpus so a container rebuild cannot destroy it ([#101](https://github.com/snfx-johaver/snfx-online/issues/101)) ([c59af27](https://github.com/snfx-johaver/snfx-online/commit/c59af27722383c8a5073d05902763c26eb2dcb25))
+
 ## [5.5.1](https://github.com/snfx-johaver/snfx-online/compare/v5.5.0...v5.5.1) (2026-09-04)
 
 
