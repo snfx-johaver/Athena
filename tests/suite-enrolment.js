@@ -128,6 +128,21 @@ const EXCLUDED = {
     'MISSING M-f -- passing /dev/null instead of the response body left every ' +
     'function correct, every fixture green, and the DSM finding invisible. ' +
     'Run it when the front-door block changes: npm run test:deploy-script-mutations',
+  'release-workflow-guard.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into .github/workflows/release.yml and reverts ' +
+    'them, which CI must not do to tracked source on every push -- and least of ' +
+    'all to the workflow that would be interpreting the edit as it ran. It ' +
+    'measures whether release-workflow-guard.js is worth anything (6/6 killed). ' +
+    'Its first draft carries the lesson: one mutation replaced the workflow\'s ' +
+    'own COMMENT rather than its code, because that comment quotes `git push ' +
+    '--follow-tags origin main` verbatim while explaining why the guard exists, ' +
+    'and a first-match replace found the prose first. It reported MISSED -- a ' +
+    'real guard accused by an instrument that had measured documentation. Every ' +
+    'anchor here now asserts it matches exactly once before applying, which is ' +
+    'the only cheap defence against prose that quotes code. Run it when the ' +
+    'concurrency block or the push step changes: ' +
+    'npm run test:release-workflow-mutations',
   'deploy-drift-rule.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into scripts/deploy-drift.js and reverts them, ' +
