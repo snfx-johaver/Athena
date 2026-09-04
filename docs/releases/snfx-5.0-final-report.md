@@ -18,14 +18,15 @@ honestly be made here. Those are listed rather than omitted.
 
 | | |
 |---|---|
-| Version live | **5.0.7** |
-| Feature flag | `FROST_COMMAND_CENTER_ENABLED` unset → **false** |
-| `/api/version` | `{"version":"5.0.7","frostCommandCenterEnabled":false}` |
-| Container | `running`, `healthy`, 0 restarts |
-| Commit on `main` | `3b37954` (`chore(release): 5.0.7`) |
-| Image id | `sha256:eaf350637754…` |
+| Version live | **5.5.2** |
+| Feature flag | enabled in `data/settings.json` → **true** |
+| `/api/version` | `{"version":"5.5.2","frostCommandCenterEnabled":true}` |
+| Container | `running`, `healthy`, 0 errors in the log buffer |
+| Commit on `main` | `639742d` (`chore(release): 5.5.2`) |
+| Image id | `sha256:15a61e8400a3…` |
 | Image name | `snfx-online-snfx-online` |
-| Deploy backup | `.deploy-backup/snfx-5.0.7-20260903-072007.tar.gz` |
+| Deploy backup | `.deploy-backup/pre-5.5.2-20260904-031339.tar.gz` |
+| Deployed | 2026-09-04, from 5.4.24 — three releases at once |
 
 **Read the version in this table as a snapshot, not a fact about the future.**
 `release.yml` cuts a patch release on every push to `main`, and the settled
@@ -2362,6 +2363,26 @@ permission boundary, because a control that cannot be overridden becomes a
 permanently undeletable table. `tests/log-corpus-durability.js` exercises the
 real query strings through pure plan functions, with must-fail controls in both
 directions, and all seven mutations are caught.
+
+**112. A check that measures the artefact in memory does not measure what
+crossed the wire.** Deploying 5.5.2 I piped a bash script into
+`ssh ... 'bash -s'`, and because the CRLF trap is well documented in this
+project I guarded it: `CR count in script: 0`, printed before the pipe, and it
+was honestly zero. The remote answered `bash: line 6: $'\r': command not
+found`. **PowerShell re-encodes line endings when it pipes a string to a native
+command**, so the string I measured and the bytes the shell received were
+different objects, and my guard was structurally incapable of noticing --- it
+inspected the variable, and the corruption happened downstream of the variable.
+This is a *second* CRLF producer in this project, unrelated to the `git archive`
+/ `core.autocrlf` one already recorded, and the existing mitigation does not
+cover it. The fix is to stop piping: `scp` the script and run it as a file, or
+redirect through `cmd /c`. The general form is the sharper lesson and it is the
+same shape as the six zero-readings this release collected, one step further
+out: **a control is only as good as its placement, and a control placed before
+the transformation certifies the input to a step it does not observe.** Where
+possible, measure at the destination --- the extract was verified by running
+`git hash-object` on the NAS against `git ls-tree` in the repo, which compares
+what actually landed rather than what was sent.
 
 ## 14. Honest summary
 
