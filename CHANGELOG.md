@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.2](https://github.com/snfx-johaver/snfx-online/compare/v5.7.1...v5.7.2) (2026-09-04)
+
+
+### Fixed
+
+* **deploy:** make one reading of the keep count, and one derivation for the control to pin ([#115](https://github.com/snfx-johaver/snfx-online/issues/115)) ([ec9bdee](https://github.com/snfx-johaver/snfx-online/commit/ec9bdee355300d09b3c34d2660d2ac272c0bd151)), closes [#114](https://github.com/snfx-johaver/snfx-online/issues/114)
+
 ## [5.7.1](https://github.com/snfx-johaver/snfx-online/compare/v5.7.0...v5.7.1) (2026-09-04)
 
 
