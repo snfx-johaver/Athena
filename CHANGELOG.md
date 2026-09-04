@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.6](https://github.com/snfx-johaver/snfx-online/compare/v5.5.5...v5.5.6) (2026-09-04)
+
+
+### Fixed
+
+* derive the deploy rule's runtime set from the Dockerfile ([#105](https://github.com/snfx-johaver/snfx-online/issues/105)) ([33ea822](https://github.com/snfx-johaver/snfx-online/commit/33ea82278183f1693aec96a633fc6199ab05d851))
+
 ## [5.5.5](https://github.com/snfx-johaver/snfx-online/compare/v5.5.4...v5.5.5) (2026-09-04)
 
 
