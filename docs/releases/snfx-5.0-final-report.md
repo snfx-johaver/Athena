@@ -3082,6 +3082,45 @@ diff is non-empty.
 > answer is "none, they read the same upstream", the agreement is one instrument
 > reported twice.
 
+> **Lesson 135: a check whose outcome depends on ambient global state has a
+> hidden input, and the hidden input is always the one that is missing
+> somewhere else.** The check that proves the manifest predicate comes from the
+> ref needs a ref whose Dockerfile differs from disk. Hunting one out of history
+> would break in CI's shallow clone, so I synthesised one with plumbing:
+> `git mktree` to build a tree with no Dockerfile in it, then `git commit-tree`
+> to make it a ref. It passed here, 85/85, and failed in CI with
+> `fatal: empty ident name` --- `commit-tree` writes a commit and a commit needs
+> a committer, which my machine has and a fresh runner does not.
+>
+> The interesting part is not the error, it is where the deciding fact lived.
+> My identity is in `.git/config`; the runner's is nowhere. So the check's
+> outcome was a function of a file that is **neither in the repo nor in the ref**
+> --- outside everything the suite can see, and therefore outside everything it
+> can control for. That is the same shape as the npm-lifecycle-hooks argument
+> from earlier tonight: when the deciding fact is not in the repo, you cannot
+> derive it, and pretending otherwise just moves the assumption somewhere less
+> visible.
+>
+> The fix was to stop needing the fact. `ls-tree -r <tree>` and
+> `show <tree>:path` answer identically for a tree and for a commit, and neither
+> needs an identity, so the synthesised ref is now a bare tree. Its SHA is
+> content-addressed and comes out `6d3bc6c5...` on every machine, including the
+> runner that rejected the commit --- the check now depends only on things that
+> travel with the checkout.
+>
+> I proved the fix rather than re-running it here, because "it passes on my
+> machine" was the original defect and re-running it on my machine is the same
+> claim again. The probe strips identity with `-c user.name= -c user.email=`
+> and shows both sides: `commit-tree` refused with CI's exact message
+> (`empty ident name`), `ls-tree` on the same tree returned `package.json`.
+> A must-fail control and a must-pass control in one environment, which is what
+> makes it a measurement instead of a hope.
+>
+> The general rule I would apply going forward: *if a test invokes a tool that
+> writes, ask what identity or configuration that write requires, and prefer the
+> read-only plumbing that answers the same question.* Trees over commits, always,
+> when a tree will do.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had

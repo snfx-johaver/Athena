@@ -942,30 +942,36 @@ check('a git C-quoted path is covered using its real on-disk name', () => {
 //
 // Catching that needs a ref whose Dockerfile differs from disk, and a check
 // that hunts one out of history would break in CI's shallow clone and would be
-// a hand-picked ref besides. So synthesise one with plumbing: a commit whose
-// tree has no Dockerfile at all. Deriving the predicate from THAT ref must be
-// refused; deriving it from disk cannot notice.
+// a hand-picked ref besides. So synthesise one with plumbing: a TREE with no
+// Dockerfile in it. Deriving the predicate from that ref must be refused;
+// deriving it from disk cannot notice.
+//
+// A tree, deliberately, and not a commit. The first version used
+// `git commit-tree`, which passed here and failed in CI with "Author identity
+// unknown" -- commit-tree needs a committer, my machine has one in global
+// config and a fresh runner does not. The test's outcome was being decided by
+// ~/.gitconfig: a file that is in neither the repo nor the ref, so nothing the
+// suite could see. A tree object answers `ls-tree -r` and `show <ref>:path`
+// exactly as a commit does, and needs no identity, so the check now depends
+// only on things that travel with the checkout.
 check('the manifest predicate is derived from the ref, not the working checkout', () => {
   const cwd = path.join(__dirname, '..');
   const g = a => execFileSync('git', a, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
 
   const readmeSha = g(['rev-parse', 'HEAD:package.json']);
-  const treeSha = execFileSync('git', ['mktree'], {
+  const noDockerRef = execFileSync('git', ['mktree'], {
     cwd, encoding: 'utf8', input: `100644 blob ${readmeSha}\tpackage.json\n`,
-  }).trim();
-  const commitSha = execFileSync('git', ['commit-tree', treeSha, '-m', 'drift-test: a ref with no Dockerfile'], {
-    cwd, encoding: 'utf8',
   }).trim();
 
   // Control: the synthesised ref is real and readable, so a failure below is
   // about the Dockerfile and not about the plumbing.
-  assert.match(commitSha, /^[0-9a-f]{40}$/, 'the synthesised commit exists');
-  const names = g(['ls-tree', '-r', '--name-only', commitSha]).split('\n').filter(Boolean);
+  assert.match(noDockerRef, /^[0-9a-f]{40}$/, 'the synthesised tree exists');
+  const names = g(['ls-tree', '-r', '--name-only', noDockerRef]).split('\n').filter(Boolean);
   assert.deepStrictEqual(names, ['package.json'], 'the synthesised tree has exactly one file');
   assert.ok(!names.includes('Dockerfile'), 'and it is not a Dockerfile');
 
   assert.throws(
-    () => loadRuntimeTargetsForRef(commitSha),
+    () => loadRuntimeTargetsForRef(noDockerRef),
     /no Dockerfile/,
     'a ref with no Dockerfile must be refused rather than silently described by the disk one');
 
@@ -973,7 +979,7 @@ check('the manifest predicate is derived from the ref, not the working checkout'
   // If the default reverts to loadRuntimeTargets(), this call succeeds and the
   // manifest is certified against a Dockerfile the container never saw.
   assert.throws(
-    () => compareManifest(manifest('norefdock', ['package.json\t' + readmeSha]), commitSha),
+    () => compareManifest(manifest('norefdock', ['package.json\t' + readmeSha]), noDockerRef),
     /no Dockerfile/,
     'compareManifest must take its predicate from the ref it was given');
 
