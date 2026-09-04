@@ -152,11 +152,11 @@ async function main() {
     'the guard is mounted AFTER the last real /api route (otherwise it swallows the API)'
   );
 
-  const spaIdx = src.indexOf("res.sendFile(path.join(__dirname, 'public', 'index.html'))");
-  ok(spaIdx > -1, 'server.js still has the SPA fallback sendFile');
+  const spaIdx = src.indexOf("sendFile(path.join(__dirname, 'public', '404.html'))");
+  ok(spaIdx > -1, 'server.js still has the terminal catch-all sendFile');
   ok(
     guardIdx > -1 && guardIdx < spaIdx,
-    'the guard is mounted BEFORE the SPA fallback (otherwise the fallback wins)'
+    'the guard is mounted BEFORE the catch-all (otherwise the catch-all wins and /api gets HTML)'
   );
 
   // The guard must be terminal. The other '/api' mount calls next(); if the
@@ -191,7 +191,7 @@ async function main() {
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
   app.use((req, res) => {
     if (path.extname(req.path)) return res.status(404).end();
-    res.type('html').send('<!DOCTYPE html><html></html>');
+    res.status(404).type('html').send('<!DOCTYPE html><html></html>');
   });
 
   const real = await request(app, 'GET', '/api/real');
@@ -209,8 +209,8 @@ async function main() {
   }
 
   const spa = await request(app, 'GET', '/some/deep/spa/route');
-  eq(spa.status, 200, 'a non-API deep link still reaches the SPA fallback');
-  eq(spa.type, 'text/html', 'a non-API deep link still gets HTML');
+  eq(spa.status, 404, 'an unmatched non-API deep link falls past the /api guard to the catch-all');
+  eq(spa.type, 'text/html', 'and the catch-all answers HTML, not JSON -- the guard did not claim it');
 
   const asset = await request(app, 'GET', '/missing.png');
   eq(asset.status, 404, 'a missing static asset still 404s');

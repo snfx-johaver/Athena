@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>404 — Page not found | SNFX</title>
+  <!--
+    Deliberately self-contained: inline CSS, system fonts, no images, no
+    scripts, no external origins. This page is what every unmatched path gets,
+    including the /wp-admin and /.env probes that arrive continuously, so it
+    must cost effectively nothing to serve. Returning the homepage here used to
+    cost ~11.5 MB of resources per probe.
+
+    Consequence worth keeping in mind before adding anything to this file: a
+    subresource here is a subresource on every 404, and any external origin
+    would also have to be added to the CSP in server.js.
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+      background: #0b0d10;
+      color: #e6e8eb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                   Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      text-align: center;
+    }
+    main { max-width: 32rem; }
+    .code {
+      margin: 0;
+      font-size: clamp(3.5rem, 14vw, 6rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      color: #4da3ff;
+    }
+    h1 {
+      margin: 0.75rem 0 0;
+      font-size: 1.375rem;
+      font-weight: 600;
+    }
+    p {
+      margin: 0.75rem 0 0;
+      color: #9aa3ad;
+      font-size: 1rem;
+    }
+    a.home {
+      display: inline-block;
+      margin-top: 1.75rem;
+      padding: 0.7rem 1.5rem;
+      border: 1px solid #2a3340;
+      border-radius: 0.5rem;
+      color: #e6e8eb;
+      background: #151a21;
+      text-decoration: none;
+      font-size: 0.95rem;
+    }
+    a.home:hover, a.home:focus-visible { border-color: #4da3ff; color: #4da3ff; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="code">404</p>
+    <h1>Page not found</h1>
+    <p>This page doesn&rsquo;t exist. It may have been moved or removed.</p>
+    <a class="home" href="/">Back to snfx.nl</a>
+  </main>
+</body>
+</html>

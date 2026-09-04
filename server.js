@@ -3297,12 +3297,37 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
-// SPA fallback — only for routes without file extensions (not static assets)
-app.use((req, res, next) => {
+// Anything that reaches here matched no route and no static file. It is a 404,
+// and it must say so.
+//
+// It previously did not. `res.sendFile` sends an implicit 200, so every
+// extensionless unmatched path answered `200 OK` with the full homepage -- a
+// soft 404. Measured against production: /zzz-no-such-path-9182,
+// /admin-does-not-exist, /a/b/c/d/e, /wp-admin and /.env all returned 200 with
+// a byte-identical 37,696-byte body. `/.env` reaches this branch because
+// path.extname('/.env') is '' -- a leading-dot name is a dotfile, not an
+// extension -- so scanner probes took the homepage path too and pulled its
+// ~11.5 MB of resources (a 6.61 MB fox.glb among them).
+//
+// This is the same defect the /api guard directly above already fixes, and its
+// comment describes the mechanism exactly. That guard runs first and keeps
+// answering JSON; this one only ever sees non-/api requests.
+//
+// The fallback was never load-bearing: no route is reached through it. The only
+// non-API routes are '/', '/sitemap.xml', '/robots.txt', '/myspace', '/admin',
+// '/myspace/:path' and the '/tubeqr' and '/social' routers, and the public
+// client does no path-based routing at all -- no location.pathname dispatch, no
+// pushState, no popstate handler. Serving 404.html rather than index.html is
+// therefore not a downgrade of a working page; it is a correct answer replacing
+// a misleading one, on a page that costs a fraction of the homepage to send.
+//
+// Extension-bearing paths keep their empty-bodied 404: a missing .png or .css
+// should not be answered with an HTML document.
+app.use((req, res) => {
   if (path.extname(req.path)) {
     return res.status(404).end();
   }
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
 });
 
 // --- LOGGING: Express error handler — logs to PG before responding ---
