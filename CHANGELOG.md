@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.0](https://github.com/snfx-johaver/snfx-online/compare/v5.6.1...v5.7.0) (2026-09-04)
+
+
+### Added
+
+* **deploy:** measure the front door, not just the container ([#113](https://github.com/snfx-johaver/snfx-online/issues/113)) ([3f0fbec](https://github.com/snfx-johaver/snfx-online/commit/3f0fbec29560e625d07a0be1a91987454103bd96))
+
 ## [5.6.1](https://github.com/snfx-johaver/snfx-online/compare/v5.6.0...v5.6.1) (2026-09-04)
 
 
