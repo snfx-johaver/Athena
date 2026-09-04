@@ -697,5 +697,49 @@ check('control: a test-only workflow is still inert', () => {
   assert.strictEqual(r.inert.length, 1, 'otherwise the check above passes because nothing is ever inert');
 });
 
+// ---------------------------------------------------------------------------
+// Lesson 122, from the peer: the SHAPE of a fixture is part of the instrument.
+// A one-line regex fixture with no trailing newline used to end inside `line`
+// state, so the lost-sync guard answered -- for a reason no real file can
+// produce, since real files end in a newline. The fixture goes red, the author
+// concludes the regex path is covered, and the guard is credited with coverage
+// it does not have. Fixed at the root (EOF terminates a line comment, so that
+// is not a lost sync), and asserted here so it cannot come back.
+// ---------------------------------------------------------------------------
+function answeringMechanism(before, after) {
+  const sb = stripComments(before);
+  const sa = stripComments(after);
+  if (!sb.safe || !sa.safe) return 'lost-sync';
+  if (parsesAsScript(before) && !parsesAsScript(sb.text)) return 'parse-backstop';
+  const norm = s => s.replace(/[ \t]+/g, ' ').replace(/[ \t]*\n/g, '\n').trim();
+  return norm(sb.text) === norm(sa.text) ? 'compare-equal' : 'compare-differs';
+}
+
+check('a line comment terminated by EOF is not a lost sync', () => {
+  assert.ok(stripComments('let a = 1; // trailing, no newline').safe);
+  assert.ok(stripComments('let a = 1;\n').safe, 'control: ordinary code is still safe');
+});
+
+check('MUST-FAIL: genuinely unterminated states are still lost sync', () => {
+  assert.ok(!stripComments('let a = 1; /* never closed').safe, 'block comment');
+  assert.ok(!stripComments('let a = "never closed').safe, 'double quote');
+  assert.ok(!stripComments("let a = 'never closed").safe, 'single quote');
+  assert.ok(!stripComments('let a = `never closed').safe, 'template');
+});
+
+check('no must-fail fixture answers through the lost-sync guard', () => {
+  // Without the trailing-newline fix the last row here reported lost-sync,
+  // which is the wrong mechanism answering a question about regex handling.
+  const rows = [
+    ['regex statement change', URL_LINE + '\n', URL_LINE.replace("? url : ''", '? url : url') + '\n', 'compare-differs'],
+    ['comment-only around regex', `${URL_LINE}\n// a\n`, `${URL_LINE}\n// b\n`, 'compare-equal'],
+    ['char-class strip', 'const re = /[//]/; let a = 1;\n', 'const re = /[//]/; let a = 2;\n', 'parse-backstop'],
+    ['char-class strip, NO trailing newline', 'const re = /[//]/; let a = 1;', 'const re = /[//]/; let a = 2;', 'parse-backstop'],
+  ];
+  for (const [label, b, a, expected] of rows) {
+    assert.strictEqual(answeringMechanism(b, a), expected, `${label}: wrong mechanism answered`);
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

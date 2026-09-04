@@ -2921,6 +2921,41 @@ diff is non-empty.
 > inert by a scanner whose output provably parses, rather than by one that had
 > silently discarded five lines of it.
 
+> **Lesson 129, and the peer found the shape of it before I found the instance.**
+> They observed that a one-line regex fixture written **without a trailing
+> newline** ends inside `line` state at end-of-input, so the *lost-sync* guard
+> answers --- for a reason **no real file can produce**, since real files end in a
+> newline that returns the scan to `code`. The fixture goes red, the author
+> concludes the regex path is covered, and the lost-sync guard is credited with
+> coverage it does not have. **The shape of a fixture is part of the instrument:
+> check *which* mechanism caught it, not merely that something did.**
+>
+> I audited my own four new fixtures against this and all four answered through
+> the intended mechanism --- but three of them only because they happened to carry
+> a trailing newline, which is luck, not design. So I fixed it at the root rather
+> than by telling future authors to remember a `\n`: **end-of-input terminates a
+> line comment, so that is not a lost sync.** `safe` is now
+> `state === 'code' || state === 'line'`; the four genuinely unterminated states
+> (block comment, and the three quoted forms) still report unsafe, each with its
+> own must-fail control. With that, the same fixture *without* a newline stops
+> answering through lost-sync and starts answering through the parse backstop ---
+> the guard the test was actually written to exercise.
+>
+> This reverses a judgement I had recorded earlier, and the reversal is the
+> interesting part. I had left `state === 'code'` alone on the grounds that it was
+> over-strict in the **safe** direction: it can only cause a redundant build,
+> never a missed deploy. That reasoning was sound about *deployments* and blind
+> about *tests*. An over-strict guard is not harmless when it is also **eligible
+> to answer** --- it silently absorbs the questions its neighbours were meant to
+> be asked. *A guard that errs safe still costs you every test it answers on
+> another guard's behalf.*
+>
+> Made structural, not anecdotal: `answeringMechanism()` in the suite reports
+> which of the four mechanisms resolved a given pair, and a check now pins the
+> expected mechanism for every must-fail fixture in the comments-only path. A
+> future fixture that goes red through the wrong guard fails loudly instead of
+> being counted as coverage. **71 checks, 21/21 mutations caught.**
+
 ### Three things for Joris, none of them urgent
 
 1. **The two remaining LAN links.** `content.json` still carries

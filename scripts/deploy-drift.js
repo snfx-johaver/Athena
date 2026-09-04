@@ -424,7 +424,14 @@ function stripComments(source) {
   // Both versions would then be truncated at the same place and could compare
   // equal while differing in the discarded tail -- the one way this can produce
   // a false "stands". Report it and let the caller resolve to executable.
-  return { text: out, safe: state === 'code' };
+  // A line comment is TERMINATED by end-of-input; that is not a lost sync.
+  // Reporting it as unsafe was not merely over-strict, it was a second
+  // mechanism that could answer a question meant for another guard: a one-line
+  // regex fixture with no trailing newline goes red through THIS branch, for a
+  // reason no real file can produce, and its author concludes the regex path is
+  // covered. Only genuinely unterminated states -- block comments and the three
+  // quoted forms -- mean the scan lost sync.
+  return { text: out, safe: state === 'code' || state === 'line' };
 }
 
 // An independent instrument for the scanner, because a scanner should not be
