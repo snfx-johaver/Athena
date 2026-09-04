@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.3](https://github.com/snfx-johaver/snfx-online/compare/v5.5.2...v5.5.3) (2026-09-04)
+
+
+### Documentation
+
+* record the 5.5.2 deploy, lessons 112-118, and pin the payload carriers in tests ([#102](https://github.com/snfx-johaver/snfx-online/issues/102)) ([07b6449](https://github.com/snfx-johaver/snfx-online/commit/07b6449bded01dfee47f16bf5596ae89ace3f8a1)), closes [#100](https://github.com/snfx-johaver/snfx-online/issues/100) [#101](https://github.com/snfx-johaver/snfx-online/issues/101) [#100](https://github.com/snfx-johaver/snfx-online/issues/100)
+
 ## [5.5.2](https://github.com/snfx-johaver/snfx-online/compare/v5.5.1...v5.5.2) (2026-09-04)
 
 
