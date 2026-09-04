@@ -991,6 +991,14 @@ snfx-online/
     tts-reveal-timer.js       Runs the real reveal against a fake clip: no text is ever lost
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
+    voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
+                             underruns instead of swallowing them; _stopAudioPlayback
+                             stops every already-scheduled BufferSource on barge-in,
+                             one throwing node cannot block the rest, and onended is
+                             neutralised first so a stale handler cannot corrupt a
+                             later generation. Behavioural, against a fake
+                             AudioContext; must-fail controls for the stop loop, the
+                             lead, and the underrun counter
     state-tiers-agree.js     CSS, STATES and stateFromFlags must reconcile; unreachable states are named
     state-tiers-agree.mutations.js  Mutation harness for the above; 13 defects, all caught
     mic-denied-surfaces.js   A denied microphone must be reported as denied, not idle
