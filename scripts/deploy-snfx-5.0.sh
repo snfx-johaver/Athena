@@ -6,6 +6,10 @@
 #
 #     bash /mnt/user/appdata/snfx-online/scripts/deploy-snfx-5.0.sh /tmp/snfx-payload.tar
 #
+# Before a real deploy, validate retention without deleting anything:
+#
+#     DRY_RUN=1 KEEP_BACKUPS=10 bash /mnt/user/appdata/snfx-online/scripts/deploy-snfx-5.0.sh --backup-only snfx-5.0
+#
 # The archive is built on the workstation. That command is not incidental --
 # every part of it is load-bearing, and three of the parts cost real time to
 # learn:
@@ -253,6 +257,12 @@ fi
 # ---------------------------------------------------------------------------
 
 KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
+# Set DRY_RUN=1 to print every retention target without deleting anything.
+DRY_RUN="${DRY_RUN:-0}"
+case "$DRY_RUN" in
+  0|1) ;;
+  *) die "DRY_RUN must be 0 or 1" ;;
+esac
 
 # ONE COMPOSITION, TWO READERS. The set of backups a run owns was spelled out at
 # both the deletion site and the survivor recount, and only the $stamp COMPONENT
@@ -318,7 +328,7 @@ prune_backups() {
   # matches `pre-5130-...`, while `snfx-5.0-*` and `pre-513-*` match neither.
   # Both of those pairs exist in the live directory, so without the hyphen the
   # shorter label prunes the longer one and the fix is only half applied.
-  local prefix="${3-${LABEL}-}"
+  local prefix="${LABEL}-"
 
   # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
   # "integer expected" to stderr and returns NON-ZERO, so the floor's `if` is
@@ -530,10 +540,19 @@ prune_backups() {
   n=0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    rm -f "$f" && n=$((n + 1))
+    if [ "$DRY_RUN" = 1 ]; then
+      printf '    would delete %s\n' "$f"
+      n=$((n + 1))
+    else
+      rm -f "$f" && n=$((n + 1))
+    fi
   done <<PRUNE_LIST
 $doomed
 PRUNE_LIST
+  if [ "$DRY_RUN" = 1 ]; then
+    ok "retention dry-run: would prune $n old *$suffix, $((count - n)) remain of $count"
+    return 0
+  fi
   # Report what SURVIVED, counted from the directory, rather than what $keep
   # claimed would survive. The line this replaces printed "kept the newest
   # $keep of $count" -- so on the whitespace path it announced "kept the
