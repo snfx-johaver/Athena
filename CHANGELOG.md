@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.6](https://github.com/snfx-johaver/snfx-online/compare/v5.8.5...v5.8.6) (2026-09-04)
+
+
+### Documentation
+
+* **report:** record Lesson 188 -- a control planted in the matched form ([#143](https://github.com/snfx-johaver/snfx-online/issues/143)) ([ad91db1](https://github.com/snfx-johaver/snfx-online/commit/ad91db108158c18500dfc2db331b6e56f8956397))
+
 ## [5.8.5](https://github.com/snfx-johaver/snfx-online/compare/v5.8.4...v5.8.5) (2026-09-04)
 
 
