@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.11](https://github.com/snfx-johaver/snfx-online/compare/v5.7.10...v5.7.11) (2026-09-04)
+
+
+### Fixed
+
+* **deploy:** measure symlinks in the deploy manifest, and refuse duplicate rows ([#127](https://github.com/snfx-johaver/snfx-online/issues/127)) ([64c277e](https://github.com/snfx-johaver/snfx-online/commit/64c277e7ad3d45fdc0aebd1b2321deb30d10ded1))
+
 ## [5.7.10](https://github.com/snfx-johaver/snfx-online/compare/v5.7.9...v5.7.10) (2026-09-04)
 
 ## [5.7.9](https://github.com/snfx-johaver/snfx-online/compare/v5.7.8...v5.7.9) (2026-09-04)
