@@ -254,6 +254,41 @@ fi
 
 KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
 
+# ONE COMPOSITION, TWO READERS. The set of backups a run owns was spelled out at
+# both the deletion site and the survivor recount, and only the $stamp COMPONENT
+# was shared between them. Sharing the parts is not sharing the composition: the
+# separator, the label, the shape and the suffix were still assembled twice, so
+# an edit to one site gives the recount a different population than the deletion
+# had, and the `ok:` line then describes a set the prune never touched.
+#
+# That is not hypothetical here. It has already happened once in this function,
+# when the first version declared $stamp inside `list="$(`, which is a subshell,
+# so the recount in the parent read an EMPTY pattern and reported "0 remain"
+# while ten files sat on disk. A variable introduced to stop two sites
+# disagreeing can still be scoped so that only one of them can see it -- and the
+# fix for that was to move the declaration, which left the two compositions
+# standing. This removes them.
+#
+# The two readers had also drifted in MECHANISM, not just in text: the deletion
+# globbed with `for` and skipped non-existent matches with `[ -e ]`, while the
+# recount piped the same glob through `ls -1`. On an unmatched pattern those
+# differ -- `for` iterates the literal unexpanded pattern and the guard drops it,
+# `ls` errors to /dev/null -- so the two sites agreed by arithmetic coincidence
+# rather than by construction. Now there is one traversal and one guard.
+#
+# Parameters rather than the caller's locals. Bash would let this read $prefix
+# and $stamp straight out of prune_backups' scope, but then the helper silently
+# picks up whatever happens to be in scope, and the day prune_backups stops
+# declaring one it reads a global instead. Passed explicitly, a caller that
+# forgets an argument trips `set -u` at the assignment, loudly, on the first run.
+owned_backups() {
+  local dir="$1" label="$2" shape="$3" suffix="$4" f
+  for f in "$dir"/"$label"$shape"$suffix"; do
+    [ -e "$f" ] || continue
+    printf '%s\n' "$f"
+  done
+}
+
 prune_backups() {
   local suffix="$1" keep="$2" list count newest doomed n f left sig
   # IDENTITY. The population a retention policy may delete has to be the
@@ -406,28 +441,79 @@ prune_backups() {
   # colliding names would encode the current directory into a rule someone has
   # to maintain, which is the failure this whole sequence has been about.
   #
-  # Verified against the real set: all 46 archives and dumps carry the stamp,
-  # none is an exception, so the partition is clean today and stays clean for
+  # Verified against the real set: every archive and dump present carried the
+  # stamp, none was an exception, so the partition is clean and stays clean for
   # anything this script creates tomorrow.
   #
-  # Held in a variable, unquoted at the glob site, so the pattern cannot drift
-  # between the deletion and the recount. Declared HERE, outside the command
-  # substitution below: the first version of this declared it inside `list="$(`,
-  # which is a subshell, so the recount in the parent read an empty pattern and
-  # reported "0 remain" while ten files sat on disk. The floor added two rounds
-  # ago is what caught it -- it printed a warning instead of a confident `ok`,
-  # which is the whole point of it. A variable introduced to stop two sites
-  # disagreeing can still be scoped so that only one of them can see it.
+  # That count is deliberately not written here as a number. Two of us measured
+  # this directory hours apart and got 46 and 48; neither was stale, because a
+  # deploy ran between the readings and wrote exactly one archive and one dump.
+  # A bare total in a comment is a claim about an INSTANT, recorded without the
+  # instant, in a place nothing re-derives it -- a cache with no invalidation,
+  # which later reads as a contradiction between two correct measurements. The
+  # standing property is what belongs in prose; the count belongs to whoever
+  # runs `ls` and says when.
+  #
+  # Held in a variable, unquoted where the glob is composed, so the shape cannot
+  # drift between the deletion and the recount. Declared HERE, outside the
+  # command substitution below: the first version of this declared it inside
+  # `list="$(`, which is a subshell, so the recount in the parent read an empty
+  # pattern and reported "0 remain" while ten files sat on disk. The floor added
+  # two rounds ago is what caught it -- it printed a warning instead of a
+  # confident `ok`, which is the whole point of it. A variable introduced to stop
+  # two sites disagreeing can still be scoped so that only one of them can see
+  # it. Both sites now reach the pattern through owned_backups(), so the
+  # composition itself is single-sourced and not merely its parts.
   local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
   list="$(
-    for f in "$BACKUP_DIR"/"$prefix"$stamp"$suffix"; do
-      [ -e "$f" ] || continue
-      printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
-    done | sort -k1,1nr -k2,2r | cut -f2-
+    owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" |
+      while IFS= read -r f; do
+        printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
+      done | sort -k1,1nr -k2,2r | cut -f2-
   )"
   [ -n "$list" ] || return 0
 
   count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
+
+  # A PRODUCTION ORACLE FOR THE SHAPE FILTER. Measured on the live directory,
+  # every real archive and dump already carries the stamp -- so the REJECTING
+  # branch of this filter is never taken by a real file, and on today's data the
+  # filter is a no-op. That leaves it tested exclusively by fixtures, with no
+  # production oracle at all, and BOTH of its failure directions are symptomless:
+  # a pattern bug that wrongly ACCEPTS is invisible, because nothing is present
+  # for it to wrongly accept; a pattern bug that wrongly REJECTS shows up only as
+  # under-pruning, which is silent, non-destructive, and indistinguishable from
+  # "the threshold has not been reached yet". Neither direction produces a
+  # symptom, so neither direction produces a report.
+  #
+  # The collision this filter exists for is a property of the LABEL SET, and the
+  # label set is a handful of hand-chosen strings that grow whenever someone
+  # types `--backup-only <something>`. The next collision arrives exactly the way
+  # the last one did, and no test written today anticipates the string.
+  #
+  # So compare the two readers on every run: files this label owns by SHAPE
+  # against files it owns by NAME alone. They are equal on today's data, cost one
+  # glob, and the first time they differ is the first time a file exists that the
+  # two readers disagree about -- which is the whole class, caught by the run
+  # rather than by a test written in advance of imagining it.
+  #
+  # Never fatal. It reports and the prune proceeds on the SHAPED set, which is
+  # the smaller and therefore conservative one. A divergence means files are out
+  # of scope, never that extra files came into it.
+  # $count IS the shaped count -- the same value the deletion slices against and
+  # the `ok:` line reports, not a second reading of the same set. A `wc -l` on
+  # $list written out again here would have reintroduced, inside the very guard
+  # added to catch the split, the exact split this function has now been bitten
+  # by seven times. I wrote it that way first and caught it on re-read.
+  local loose
+  loose="$(owned_backups "$BACKUP_DIR" "$prefix" '*' "$suffix" | wc -l | tr -d ' ')"
+  if [ "${loose:-0}" -ne "${count:-0}" ]; then
+    warn "retention: $loose *$suffix carry the label '$prefix' but only $count
+         carry the timestamp this script writes. Pruning those $count only --
+         the rest are out of scope by shape. If they are this script's, the
+         shape filter is wrong; if they are not, the label collides."
+  fi
+
   if [ "$count" -le "$keep" ]; then
     ok "retention: $count *$suffix, at or under the $keep kept"
     return 0
@@ -456,10 +542,16 @@ PRUNE_LIST
   #
   # This is the same token argument as the front door: the value that says
   # what happened has to come from the thing that happened.
-  # The recount must be scoped exactly as the deletion was, or it reports on a
-  # population the prune never touched and the floor below it fires on files
-  # this run had no say over.
-  left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
+  #
+  # So this stays a SECOND, INDEPENDENT read of the directory -- deliberately
+  # not `count - n`, which would be arithmetic about the deletion rather than
+  # evidence of it, and would agree with itself no matter what `rm` did. What it
+  # must NOT be independent about is WHICH FILES it looks at: scoped differently
+  # from the deletion, it reports on a population the prune never touched and the
+  # floor below fires on files this run had no say over. Same composition via
+  # owned_backups(), same traversal, same existence guard -- one reader, run
+  # twice, which is the only kind of independence worth having here.
+  left="$(owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" | wc -l | tr -d ' ')"
   if [ "${left:-0}" -lt 3 ]; then
     warn "retention: pruned $n *$suffix and only ${left:-0} remain -- expected at
          least 3. Something routed around the floor; investigate before the

@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 80;
+const BASH_BLOCK_CHECKS = 87;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -445,14 +445,41 @@ if (bash.status === 0) {
   // is `ls -t`, `wc`, `tail -n +N` and `rm` -- a mock would be a
   // reimplementation of the thing under test, and it would agree with itself.
   // -------------------------------------------------------------------------
-  const pruneStart = deploy.indexOf('prune_backups() {');
+  // Extraction starts at the HELPER, not at prune_backups. owned_backups() is
+  // where the backup-set glob is composed, and prune_backups calls it three
+  // times; slicing from `prune_backups() {` yields a program that parses, runs,
+  // and quietly lists nothing, because the helper is simply absent from it.
+  //
+  // Measured, when this suite still sliced from prune_backups after the helper
+  // was extracted out of it: 20 arms went red at once, reporting "15 files
+  // survived a keep of 10" and a report of "(nothing)". Every one of those is
+  // the shape of a REAL retention defect, and not one of them was about
+  // retention. An instrument that addresses code by its spelling breaks when
+  // the code is re-spelled, and it breaks by describing the artefact as broken.
+  //
+  // The end anchor is prune_backups' closing brace rather than the first `\n}\n`
+  // after the start, which would now close the helper instead and truncate the
+  // slice before the function under test.
+  const helperStart = deploy.indexOf('owned_backups() {');
+  const pruneStart = deploy.indexOf('prune_backups() {', helperStart >= 0 ? helperStart : 0);
   const pruneEnd = pruneStart >= 0 ? deploy.indexOf('\n}\n', pruneStart) : -1;
-  const pruneFn = pruneEnd > 0 ? deploy.slice(pruneStart, pruneEnd + 3) : '';
+  const pruneFn = (helperStart >= 0 && pruneEnd > 0)
+    ? deploy.slice(helperStart, pruneEnd + 3) : '';
 
   check('the retention function is present and extractable',
     pruneFn.includes('gzip -t') && pruneFn.includes('tail -n +'),
     'extraction found no function -- every retention check below would run '
     + 'against an empty program and pass');
+
+  // Separate from the check above ON PURPOSE. A missing helper does not make the
+  // slice empty, so the emptiness control cannot see it: the program still has
+  // `gzip -t` and `tail -n +` and still runs. This names the other way the same
+  // extraction can go wrong -- complete enough to execute, incomplete enough to
+  // be about nothing.
+  check('the extracted program defines the glob helper it calls',
+    pruneFn.includes('owned_backups() {') && pruneFn.includes('owned_backups "$BACKUP_DIR"'),
+    'the slice calls owned_backups but does not define it -- the arms below '
+    + 'would run against a program whose file listing is always empty');
 
   if (pruneFn) {
     // Returns the surviving basenames, sorted, so an assertion can name WHICH
@@ -524,7 +551,18 @@ if (bash.status === 0) {
 
       const left = fs.readdirSync(dir).sort();
       fs.rmSync(dir, { recursive: true, force: true });
-      return { left, status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
+      const out = `${r.stdout || ''}${r.stderr || ''}`;
+      // A shell that cannot find a function writes one line to stderr and CARRIES
+      // ON. The listing then comes back empty, every arm reads that as "retention
+      // deleted nothing", and the suite reports a fleet of plausible retention
+      // defects in a program that never ran. Refuse it once, here, where the
+      // cause is still visible -- rather than letting twenty arms each describe
+      // the symptom in the vocabulary of the thing they were written to test.
+      if (/command not found/.test(out)) {
+        throw new Error('the extracted retention program is incomplete -- '
+          + `bash could not resolve a function it calls: ${out.trim()}`);
+      }
+      return { left, status: r.status, out };
     };
 
     // Names are the shape production writes: ${LABEL}-%Y%m%d-%H%M%S. The old
@@ -561,6 +599,77 @@ if (bash.status === 0) {
       corrupt.left.length === 15,
       `${corrupt.left.length} of 15 survived -- old backups were deleted on the `
       + 'strength of a new one that is not a valid archive');
+
+    // ---------------------------------------------------------------------
+    // THE SHAPE FILTER'S ORACLE.
+    //
+    // The stamp bound exists because `pre-` is a prefix of `pre-4.23.0-`, so one
+    // label pulls another label's hand-made checkpoints into scope. A peer then
+    // measured the live directory and found the thing that makes this filter
+    // hard to trust: EVERY real archive and dump already carries the stamp, so
+    // the rejecting branch is never taken by a real file. On production data the
+    // filter is a no-op, and both of its failure directions are symptomless -- a
+    // pattern that wrongly ACCEPTS has nothing present to wrongly accept, and one
+    // that wrongly REJECTS shows only as under-pruning, which is silent,
+    // non-destructive and looks exactly like "the threshold is not reached yet".
+    //
+    // So the function now compares its two readers on every run and reports a
+    // divergence. These arms drive that comparison in both directions, because a
+    // warning that fires for everything is the same as one that fires for
+    // nothing.
+    const shaped6 = Array.from({ length: 6 }, (_, i) =>
+      ({ name: `pre-2026090${i + 1}-120000.tar.gz` }));
+
+    const shapeCollide = runPrune(
+      [...shaped6, { name: 'pre-4.23.0-handmade.tar.gz' }], 3, '.tar.gz', 'pre-');
+    check('the shape filter reports when a labelled file falls outside the stamp',
+      /7 \*\.tar\.gz carry the label 'pre-' but only 6/.test(shapeCollide.out),
+      `expected a divergence report for 7 labelled vs 6 stamped, got "${shapeCollide.out.trim()}"`);
+
+    // The report is worth little on its own; what matters is that the file it
+    // reports on is still there afterwards. A filter that warned and deleted
+    // anyway would satisfy the arm above.
+    check('a labelled file outside the stamp is reported AND left on disk',
+      shapeCollide.left.includes('pre-4.23.0-handmade.tar.gz'),
+      `survivors were ${shapeCollide.left.join(',')} -- the hand-made checkpoint the `
+      + 'shape filter exists to protect was deleted anyway');
+
+    check('the divergence report does not stop the shaped set being pruned',
+      shapeCollide.left.filter((f) => /^pre-2026/.test(f)).length === 3,
+      `${shapeCollide.left.filter((f) => /^pre-2026/.test(f)).length} of the 6 stamped `
+      + 'files survived -- the oracle is non-fatal and must not suppress the prune');
+
+    // The recount must count the population that was PRUNED, not every file
+    // wearing the label. This arm exists because a mutation caught the suite
+    // rather than the other way round: scoping the survivor recount loosely
+    // while the prune stayed shaped went GREEN across every other arm, since
+    // every other fixture is entirely stamped and the two scopes then return the
+    // same number. It is only visible in a directory that contains a labelled
+    // file outside the stamp -- which is this fixture, and which had no
+    // assertion on its report line. The survivor figure is the number that
+    // justifies deleting the others, so counting a file the prune could never
+    // have touched is the report agreeing with a population it did not act on.
+    check('the survivor recount ignores labelled files outside the stamp',
+      /OK .*retention: pruned 3 old \*\.tar\.gz, 3 remain of 6/.test(shapeCollide.out),
+      `the run reported "${(shapeCollide.out.match(/OK [^\n]*/) || ['(nothing)'])[0]}" `
+      + '-- the recount must be scoped exactly as the prune was');
+
+    // MUST-FAIL arm. Same unshaped file, a DIFFERENT label. If this warns, the
+    // comparison is measuring the directory rather than the label's own scope,
+    // and the report would cry on every hand-made checkpoint anyone ever took.
+    const shapeForeign = runPrune(
+      [...shaped6, { name: 'other-4.23.0-handmade.tar.gz' }], 3, '.tar.gz', 'pre-');
+    check('the shape filter is silent about files under a different label',
+      !/out of scope by shape/.test(shapeForeign.out),
+      `a foreign label triggered the divergence report: "${shapeForeign.out.trim()}"`);
+
+    // CONTROL. Both arms above read the same output channel, so a run that
+    // printed nothing at all would satisfy the must-fail arm for the wrong
+    // reason. Prove the quiet case is quiet because it agrees, not because it is
+    // mute.
+    check('CONTROL: the silent case still reports a completed prune',
+      /OK .*retention: pruned 3 old/.test(shapeForeign.out),
+      `the no-divergence run produced no ok line: "${shapeForeign.out.trim()}"`);
 
     // The floor. KEEP_BACKUPS=0 from a typo would otherwise mean "delete the
     // backup taken four seconds ago, immediately before an extraction".
@@ -907,7 +1016,20 @@ if (bash.status === 0) {
     // the recount is there and the reason no black-box arm can see it. So this
     // one is structural, and says so rather than pretending otherwise: the
     // figure in the report must be read back from the directory.
-    const reportsRecount = /left="\$\(ls -1 "\$BACKUP_DIR"/.test(pruneFn)
+    // Spelled against owned_backups rather than `ls -1`, which is what this
+    // line used to quote. That is not a loosening: the property is "the
+    // survivor figure comes from a directory read", and the recount now shares
+    // one composition with the deletion instead of hand-assembling the glob a
+    // second time. The negative clause is the load-bearing half -- it refuses
+    // the failure this check exists for, a survivor figure synthesised by
+    // ARITHMETIC (`$((count - n))`), which would agree with itself no matter
+    // what `rm` actually did.
+    //
+    // Worth naming: this check fired the moment the mechanism was re-spelled,
+    // which is correct behaviour and cost one edit. A vaguer assertion would
+    // have stayed green through a change to the very line it guards.
+    const reportsRecount = /left="\$\(owned_backups "\$BACKUP_DIR"/.test(pruneFn)
+      && !/left="?\$\(\(/.test(pruneFn)
       && /\$left remain of/.test(pruneFn);
     check('the retention report is derived from a directory read, not from $keep',
       reportsRecount,

@@ -115,7 +115,7 @@ const MUTATIONS = [
   // is what let total destruction print as success -- the number that says what
   // happened has to be read back from the directory it happened to.
   ['M-m  the survivor recount is replaced by the intended count',
-    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" | wc -l | tr -d \' \')"',
     'left="$keep"'],
 
   // Two readers of one variable must agree about its value. Without base-10
@@ -152,13 +152,18 @@ const MUTATIONS = [
   // deletes. Two arms, because the prune and the recount must be scoped
   // together -- a report on a population the prune never touched is the first
   // defect in this function all over again.
-  ['M-r  the prune glob loses its label scoping',
-    'for f in "$BACKUP_DIR"/"$prefix"$stamp"$suffix"; do',
-    'for f in "$BACKUP_DIR"/*"$suffix"; do'],
+  //
+  // M-r now bites at the SHARED composition, so it de-scopes the prune, the
+  // recount and the shape oracle in one edit. That is a stronger mutation than
+  // the one it replaces, and it is the point of the helper: there is no longer
+  // a way to de-scope only one of the three.
+  ['M-r  the shared glob composition loses its label scoping',
+    'for f in "$dir"/"$label"$shape"$suffix"; do',
+    'for f in "$dir"/*"$suffix"; do'],
 
   ['M-s  the survivor recount is scoped differently from the prune',
-    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
-    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"'],
+    'left="$(owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" | wc -l | tr -d \' \')"',
+    'left="$(owned_backups "$BACKUP_DIR" "$prefix" \'*\' "$suffix" | wc -l | tr -d \' \')"'],
 
   // A prefix partitions a directory only when no label is a prefix of another,
   // and `pre-` is a prefix of `pre-4.23.0-`. The stamp is what makes the
@@ -167,6 +172,24 @@ const MUTATIONS = [
   ['M-u  the name-shape bound is removed, leaving only the label prefix',
     "local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'",
     "local stamp='*'"],
+
+  // The shape filter's only production oracle. A peer measured that on the live
+  // directory every real archive already carries the stamp, so the REJECTING
+  // branch is never taken by a real file: the filter is a no-op on production
+  // data and both its failure directions are symptomless. The divergence report
+  // is what gives it an oracle at all, so these two arms are the difference
+  // between an instrument and a decoration.
+  ['M-v  the shape divergence is computed but never reported',
+    'if [ "${loose:-0}" -ne "${count:-0}" ]; then',
+    'if false; then'],
+
+  // The subtler one, and the reason the arm above is not sufficient. Comparing
+  // the shaped set against itself always agrees, so the report survives, stays
+  // silent forever, and looks exactly like a directory with nothing to report.
+  // A guard that cannot disagree is not a guard.
+  ['M-w  the loose count is taken with the stamp, so it can never diverge',
+    'loose="$(owned_backups "$BACKUP_DIR" "$prefix" \'*\' "$suffix" | wc -l | tr -d \' \')"',
+    'loose="$(owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" | wc -l | tr -d \' \')"'],
 
   // The trailing hyphen makes the prefix a token boundary. Without it
   // `snfx-5.0*` matches `snfx-5.0.8-...`, and both labels exist in the live
