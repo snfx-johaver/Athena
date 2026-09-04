@@ -17,6 +17,31 @@ const REALTIME_CONSUMER_ID = 'realtime';
 // starts speaking.
 const AUDIO_SCHEDULE_LEAD_SEC = 0.12;
 
+// Reports a real tool call to the command centre's Activity rail (Frost.js,
+// spec 264-266). Same event, same shape, same honesty rule as app.js's
+// `recordActivity`: only ever dispatched around a request that actually
+// happened, carrying a duration actually measured with `performance.now()`.
+// A DOM event rather than a shared global for the same reason app.js uses
+// one -- no listener means one no-op dispatch, and the two independent
+// pipelines (typed chat and voice) cannot collide on a global's name.
+function recordVoiceActivity(kind, label, detail, ms, ok) {
+  try {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('frost:activity', {
+      detail: {
+        kind: kind,
+        label: label,
+        detail: detail,
+        ms: typeof ms === 'number' && isFinite(ms) ? Math.round(ms) : null,
+        ok: ok !== false,
+        at: Date.now(),
+      },
+    }));
+  } catch (e) {
+    // Instrumentation must never break the feature it observes.
+  }
+}
+
 /**
  * What a microphone acquisition failure says about permission.
  *
@@ -1540,6 +1565,7 @@ export class VoiceController {
       this._setState('isProcessing', true);
 
       const base64 = await this._blobToBase64(audioBlob);
+      const transcribeStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
       const res = await this._fetchWithRetry(this.config.WHISPER_ENDPOINT, {
         method: 'POST',
@@ -1574,6 +1600,7 @@ export class VoiceController {
 
       const data = await res.json();
       const text = (data.text || '').trim();
+      const transcribeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transcribeStarted;
 
       this._setState('isProcessing', false);
 
@@ -1606,6 +1633,7 @@ export class VoiceController {
           console.log('[Frost] No speech detected:', data.filtered,
             JSON.stringify({ server: data.speech || null, client: this._turnAcoustics || null }));
         }
+        recordVoiceActivity('transcribe', 'Transcribe', 'no speech detected', transcribeMs, false);
         this._turnAcoustics = null;
         this.onTranscript('');
         if (!this._continueConversation(300, false)) this.resumeListening();
@@ -1645,6 +1673,7 @@ export class VoiceController {
       this._turnAcoustics = null;
 
       console.log('[Frost] Transcript:', text);
+      recordVoiceActivity('transcribe', 'Transcribe', text, transcribeMs, true);
       this.onTranscript(text);
 
       // Full pipeline: if conversation is active, run chat → TTS → resume listening
@@ -1653,6 +1682,7 @@ export class VoiceController {
         await this._doChat(text);
       }
     } catch (err) {
+      recordVoiceActivity('transcribe', 'Transcribe', 'failed', null, false);
       this.onError('Transcription failed.');
       this._setState('isProcessing', false);
       this.resumeListening();
@@ -1670,6 +1700,8 @@ export class VoiceController {
   // ---- LLM Chat (Dolphin via server proxy) ----
 
   async _doChat(userText) {
+    const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    let tokenCount = 0;
     try {
       this._setState('isProcessing', true);
       this._setState('isStreaming', true);
@@ -1722,6 +1754,7 @@ export class VoiceController {
               const delta = json.choices?.[0]?.delta;
               if (delta?.content) {
                 assistantText += delta.content;
+                tokenCount++;
                 speech.feed(delta.content);
                 // In voice conversation mode the text is revealed in sync with
                 // the audio instead, so it is not echoed here.
@@ -1737,6 +1770,13 @@ export class VoiceController {
       this._setState('isStreaming', false);
       this.chatHistory.push({ role: 'assistant', content: assistantText });
       this._setState('isProcessing', false);
+      recordVoiceActivity(
+        'model',
+        this.config.CHAT_MODEL,
+        tokenCount + (tokenCount === 1 ? ' token' : ' tokens'),
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+        true,
+      );
 
       // Resolves once everything queued has been spoken, and takes care of
       // returning to listening.
@@ -1747,6 +1787,13 @@ export class VoiceController {
       // connection" -- a service that is not on this network -- and it fires on
       // ANY throw in this block, including an expired session, so it could not
       // have known the connection was the problem either.
+      recordVoiceActivity(
+        'model',
+        this.config.CHAT_MODEL,
+        'failed',
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+        false,
+      );
       this.onError('Chat failed. See the console for details.');
       this._setState('isProcessing', false);
       this._setState('isStreaming', false);

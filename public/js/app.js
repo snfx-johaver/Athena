@@ -4936,6 +4936,7 @@
                 // without it these turns -- which carry no acoustics, because
                 // this button has no analyser -- look exactly like a Frost turn
                 // whose analyser broke. See lib/turnAcoustics.js.
+                var transcribeStarted = performance.now();
                 fetch('/api/ai/transcribe', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -4943,13 +4944,19 @@
                 })
                   .then(function(r) { return r.json(); })
                   .then(function(data) {
-                    if (data && data.text && data.text.trim()) {
-                      inputEl.value = data.text.trim();
+                    var transcribeMs = performance.now() - transcribeStarted;
+                    var text = data && data.text ? data.text.trim() : '';
+                    recordActivity('transcribe', 'Transcribe', text ? null : 'no speech detected', transcribeMs, !!text);
+                    if (text) {
+                      inputEl.value = text;
                       sendMessage();
                     } else {
                       inputEl.value = '';
                     }
-                  }).catch(function() { inputEl.value = ''; });
+                  }).catch(function() {
+                    recordActivity('transcribe', 'Transcribe', 'failed', performance.now() - transcribeStarted, false);
+                    inputEl.value = '';
+                  });
               };
               reader.readAsDataURL(blob);
             };
