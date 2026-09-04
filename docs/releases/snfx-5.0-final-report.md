@@ -3963,6 +3963,46 @@ diff is non-empty.
 > channel is fine; suppressing it without replacing it is how a run that did not
 > occur reports as a run that did.
 
+> **Lesson 170: pin the input and the mechanism, not just the verdict --- and
+> the first draft of a fixture is where the signature reappears.** The
+> real-history arms of Lesson 168 shipped in a first draft that asserted one
+> thing per range: the verdict. Reviewing my own work before the peer could, two
+> defects were in it.
+>
+> The first is the signature, again, in the test written to defend against it.
+> The arm for `v5.7.0..v5.7.1` was titled **`.dockerignore` alone**. That is true
+> of the *executable* set and false of the *changed* set --- the range touches
+> **fourteen files**. An accurate sentence about one population, read as a claim
+> about another, which is the peer's V-172 with the populations swapped. I only
+> saw it because I printed both sets side by side while hardening for an
+> unrelated reason.
+>
+> The second is worse because it is structural. A `stands` arm that asserts only
+> the verdict is a **characterisation test**: its expectation came from the rule,
+> so it locks in whatever the rule said on the day it was written, correct or
+> not. The five `deploy` arms have must-find provenance --- chosen by
+> `git diff --numstat` before the rule was consulted. The four `stands` arms had
+> no equivalent, because you cannot pick "must-suppress" controls without
+> re-deriving the classifier, and a second classifier is a second spelling of the
+> population.
+>
+> The way out was not a second oracle. Each arm now pins **`paths`** --- every
+> file the range changed, so a moved tag or rewritten history fails loudly
+> instead of quietly testing a different question --- and **`exec`**, the subset
+> the rule named as capable of executing. For the suppressions `exec: []` is the
+> load-bearing line, not the verdict: it says `stands` was reached *because
+> nothing could execute*, not because a floor short-circuited, not because the
+> diff came back empty, not because a default was returned. And the full path
+> list is human-checkable from file names alone, which is the only part of the
+> argument that does not depend on the rule.
+>
+> A three-probe control proves the new assertions can fail: dropping one real
+> file from a pinned input, claiming a suppression named `server.js`, and
+> **turning the sentinel's lifecycle substitution into a no-op**. All three
+> reddened; the file restored byte-identical. The third is `M14` one layer down
+> --- without it the must-fail half of the sentinel would have been asserting
+> `deploy` about the *unmodified* diff, and passing, forever.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had

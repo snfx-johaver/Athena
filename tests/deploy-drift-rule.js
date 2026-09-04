@@ -1383,26 +1383,110 @@ const HISTORY = [
   // MUST-FIND CONTROLS, chosen because `git diff --numstat` shows large
   // server-side change across them. If the rule ever answers `stands` here it
   // has stopped discriminating, and every `stands` below becomes worthless.
-  ['v5.5.1', 'v5.5.2', 'deploy', 'seven runtime files including server.js'],
-  ['v5.4.24', 'v5.5.0', 'deploy', 'seven runtime files'],
-  ['v5.5.0', 'v5.5.1', 'deploy', 'server.js and lib/publicPayloadGuard.js'],
+  //
+  // Each arm pins TWO populations, because naming only one is the defect this
+  // whole release has been about. `paths` is every file the range changed --
+  // that is the INPUT, and pinning it means a moved tag or a rewritten history
+  // fails loudly instead of quietly testing a different question. `exec` is the
+  // subset the rule judged capable of executing -- that is the MECHANISM, and
+  // pinning it means the arm fails if the right verdict is ever reached by the
+  // wrong route. A verdict alone would assert neither.
+  //
+  // Note what the first draft of this block got wrong: it described
+  // v5.7.0..v5.7.1 as `.dockerignore alone`, which is true of `exec` and false
+  // of `paths` -- the range changes fourteen files. An accurate sentence about
+  // one population, read as a claim about another.
+  {
+    from: 'v5.5.1',
+    to: 'v5.5.2',
+    want: 'deploy',
+    why: 'seven executable files including server.js',
+    paths: ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'lib/logger.js', 'package.json', 'public/admin/index.html', 'public/index.html', 'public/js/admin.js', 'public/js/frost/Frost.js', 'public/js/frost/VoiceController.js', 'readme.txt', 'server.js', 'tests/log-corpus-durability.js', 'tests/public-surface-guard.js', 'tests/turn-acoustics.js'],
+    exec: ['lib/logger.js', 'public/admin/index.html', 'public/index.html', 'public/js/admin.js', 'public/js/frost/Frost.js', 'public/js/frost/VoiceController.js', 'server.js'],
+  },
+  {
+    from: 'v5.4.24',
+    to: 'v5.5.0',
+    want: 'deploy',
+    why: 'seven executable files',
+    paths: ['CHANGELOG.md', 'lib/publicPayloadGuard.js', 'package.json', 'public/apps/tubeqr/index.html', 'public/css/style.css', 'public/index.html', 'public/js/app.js', 'public/js/frost/Frost.js', 'readme.txt', 'server.js', 'tests/frost-empty-tabs.js', 'tests/frost-orb-state.js', 'tests/frost-staleness-and-boundaries.js'],
+    exec: ['lib/publicPayloadGuard.js', 'public/apps/tubeqr/index.html', 'public/css/style.css', 'public/index.html', 'public/js/app.js', 'public/js/frost/Frost.js', 'server.js'],
+  },
+  {
+    from: 'v5.5.0',
+    to: 'v5.5.1',
+    want: 'deploy',
+    why: 'server.js and lib/publicPayloadGuard.js, out of eight changed',
+    paths: ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'lib/publicPayloadGuard.js', 'package.json', 'readme.txt', 'server.js', 'tests/frost-staleness-and-boundaries.js', 'tests/public-surface-guard.js'],
+    exec: ['lib/publicPayloadGuard.js', 'server.js'],
+  },
   // A build input that is not in the runtime image at all: the rule has to
-  // classify by what a file DOES, not by whether it ships.
-  ['v5.7.0', 'v5.7.1', 'deploy', '.dockerignore alone -- a build input'],
+  // classify by what a file DOES, not by whether it ships. Fourteen files
+  // change here and exactly one of them can execute.
+  {
+    from: 'v5.7.0',
+    to: 'v5.7.1',
+    want: 'deploy',
+    why: '.dockerignore is the only executable of fourteen changed',
+    paths: ['.dockerignore', '.github/workflows/ci.yml', 'CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'package.json', 'readme.txt', 'scripts/deploy-drift.js', 'scripts/deploy-snfx-5.0.sh', 'tests/ci-audit-gate.js', 'tests/deploy-drift-rule.js', 'tests/deploy-drift-rule.mutations.js', 'tests/deploy-rollback-scripts.js', 'tests/deploy-script.mutations.js', 'tests/docker-build-context.js'],
+    exec: ['.dockerignore'],
+  },
   // A single front-end file, so the runtime-image test is doing the work.
-  ['v5.7.2', 'v5.7.3', 'deploy', 'public/index.html alone'],
+  {
+    from: 'v5.7.2',
+    to: 'v5.7.3',
+    want: 'deploy',
+    why: 'public/index.html is the only executable of five changed',
+    paths: ['CHANGELOG.md', 'package.json', 'public/index.html', 'readme.txt', 'tests/homepage-font-payload.js'],
+    exec: ['public/index.html'],
+  },
 
   // SUPPRESSIONS. A false `deploy` costs a redundant build; a false `stands`
-  // leaves production behind a fix. So these are the direction that hurts, and
-  // each one was re-derived by hand against the runtime COPY set before being
-  // written down here.
-  ['v5.5.2', 'v5.5.3', 'stands', 'a version bump and an eight-line comment block above /api/health'],
-  ['v5.5.6', 'v5.5.7', 'stands', 'docs, tests and a version bump'],
-  ['v5.6.1', 'v5.7.0', 'stands', 'docs, tests and a version bump'],
-  ['v5.7.3', 'v5.7.4', 'stands', 'scripts/, tests/ and a version bump'],
+  // leaves production behind a fix. So these are the direction that hurts.
+  //
+  // `exec: []` is the load-bearing assertion here, not the verdict. It says the
+  // rule reached `stands` because it found nothing that could execute -- not
+  // because a floor short-circuited, not because the diff came back empty, and
+  // not because the classifier returned a default. The paths are listed in full
+  // so the suppression can be checked by a human reading file names, which is
+  // the only part of this argument that does not depend on the rule itself.
+  {
+    from: 'v5.5.2',
+    to: 'v5.5.3',
+    want: 'stands',
+    why: 'a version bump and an eight-line comment block above /api/health',
+    paths: ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'package.json', 'server.js', 'tests/public-surface-guard.js'],
+    exec: [],
+  },
+  {
+    from: 'v5.5.6',
+    to: 'v5.5.7',
+    want: 'stands',
+    why: 'docs, tests and a version bump',
+    paths: ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'package.json', 'scripts/deploy-drift.js', 'tests/deploy-drift-rule.js', 'tests/deploy-drift-rule.mutations.js'],
+    exec: [],
+  },
+  {
+    from: 'v5.6.1',
+    to: 'v5.7.0',
+    want: 'stands',
+    why: 'docs, tests, scripts and a version bump',
+    paths: ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'package.json', 'readme.txt', 'scripts/deploy-snfx-5.0.sh', 'tests/deploy-rollback-scripts.js', 'tests/deploy-script.mutations.js', 'tests/suite-enrolment.js'],
+    exec: [],
+  },
+  {
+    from: 'v5.7.3',
+    to: 'v5.7.4',
+    want: 'stands',
+    why: 'scripts/, tests/ and a version bump',
+    paths: ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'package.json', 'scripts/deploy-snfx-5.0.sh', 'tests/deploy-rollback-scripts.js', 'tests/deploy-script.mutations.js'],
+    exec: [],
+  },
 ];
 
-for (const [from, to, want, why] of HISTORY) {
+for (const {
+  from, to, want, why, paths, exec,
+} of HISTORY) {
   check(`REAL HISTORY: ${from}..${to} is ${want.toUpperCase()} -- ${why}`, () => {
     const targets = loadRuntimeTargetsForRef(to);
     const files = collectDiff(from, to);
@@ -1411,7 +1495,18 @@ for (const [from, to, want, why] of HISTORY) {
     assert.ok(files.length > 0,
       `${from}..${to} produced no files at all -- the tags are missing or the `
       + 'range is empty, so this arm would have passed by classifying nothing');
+    // The INPUT is pinned, so this arm cannot silently start testing a
+    // different range. Without this, the expectations below are assertions
+    // about whatever the tags happen to point at today.
+    assert.deepStrictEqual(files.map((f) => f.path).sort(), paths,
+      `${from}..${to} changed a different set of files than this arm was `
+      + 'written against; re-derive the expectation before editing the list');
     const r = classifyDrift(files, { runtime: targets });
+    // The MECHANISM is pinned, so a right verdict reached by a wrong route
+    // fails. For the suppressions this is the whole assertion: `stands` with a
+    // non-empty executable set would be a contradiction the verdict hides.
+    assert.deepStrictEqual(r.executable.map((e) => e.path).sort(), exec,
+      `${from}..${to} named a different executable set than expected`);
     assert.strictEqual(r.verdict, want,
       `${from}..${to} classified ${r.verdict}; executable was `
       + `[${r.executable.map((e) => e.path).join(', ')}]`);
@@ -1427,12 +1522,20 @@ for (const [from, to, want, why] of HISTORY) {
 check('REAL HISTORY: v5.5.4..v5.5.5 stands on added test: scripts, and flips when one becomes a lifecycle hook', () => {
   const targets = loadRuntimeTargetsForRef('v5.5.5');
   const files = collectDiff('v5.5.4', 'v5.5.5');
+  assert.deepStrictEqual(files.map((f) => f.path).sort(),
+    ['CHANGELOG.md', 'docs/releases/snfx-5.0-final-report.md', 'package.json', 'readme.txt', 'scripts/deploy-drift.js', 'tests/deploy-drift-rule.js', 'tests/deploy-drift-rule.mutations.js', 'tests/suite-enrolment.js'],
+    'v5.5.4..v5.5.5 changed a different set of files than this arm was written '
+    + 'against; the sentinel depends on package.json being the only candidate');
   const pkg = files.find((f) => f.path === 'package.json');
   assert.ok(pkg && typeof pkg.after === 'string',
     'the fixture requires the real package.json change to be readable');
   assert.match(pkg.after, /"test:drift"/,
     'and requires that change to be the addition of a test: script');
-  assert.strictEqual(classifyDrift(files, { runtime: targets }).verdict, 'stands');
+  const base = classifyDrift(files, { runtime: targets });
+  assert.deepStrictEqual(base.executable.map((e) => e.path), [],
+    'the unmodified range must suppress because nothing can execute, not '
+    + 'because something executable was judged harmless');
+  assert.strictEqual(base.verdict, 'stands');
 
   // MUST-FAIL half, on the SAME real diff.
   const hooked = files.map((f) => (f.path !== 'package.json' ? f : {
@@ -1440,6 +1543,13 @@ check('REAL HISTORY: v5.5.4..v5.5.5 stands on added test: scripts, and flips whe
     after: f.after.replace('"test:drift"', '"postinstall"'),
     changedLines: f.changedLines.map((l) => l.replace('"test:drift"', '"postinstall"')),
   }));
+  // The substitution has to have actually happened. A no-op replace would
+  // leave this half asserting `deploy` about the unmodified diff, which is the
+  // anchor-matched-zero-times failure one layer up.
+  const hookedPkg = hooked.find((f) => f.path === 'package.json');
+  assert.match(hookedPkg.after, /"postinstall"/,
+    'the lifecycle-hook substitution did not apply, so the must-fail half '
+    + 'would be testing the unmodified diff');
   const r = classifyDrift(hooked, { runtime: targets });
   assert.strictEqual(r.verdict, 'deploy',
     'a lifecycle hook added to package.json runs during the image build and '
