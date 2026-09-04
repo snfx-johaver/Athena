@@ -132,5 +132,27 @@ console.log('\n  a row with no metadata at all does not crash and adds neither k
   ok(!threw && !('imageWebpThumb' in mapped), 'imageWebpThumb is absent when metadata is null');
 }
 
+// ---------------------------------------------------------------------------
+// E. A stored value that fails the shared URL validator (same rule `image`
+// and `gallery` are already routed through) must not reach the API at all --
+// absent, same as an unset key, never a raw String() passthrough. This is the
+// one URL rule in the project; a second unvalidated path around it would let
+// a stored javascript:/data: payload survive intact into an <img>/<source>.
+// ---------------------------------------------------------------------------
+console.log('\n  a stored value that fails the shared URL validator is dropped, not passed through raw');
+
+{
+  const row = makeRow({
+    image: '/uploads/1779892112716-AI_business_platform.png',
+    imageWebp: 'javascript:alert(1)',
+    imageWebpThumb: 'not a url at all',
+  });
+  const mapped = dal.mapPostRow(row);
+  ok(!('imageWebp' in mapped), 'imageWebp is absent, not the raw javascript: string',
+    `got: ${JSON.stringify(mapped.imageWebp)}`);
+  ok(!('imageWebpThumb' in mapped), 'imageWebpThumb is absent, not the raw invalid string',
+    `got: ${JSON.stringify(mapped.imageWebpThumb)}`);
+}
+
 console.log(`\n${'\u2500'.repeat(52)}\n${pass} passed, ${fail} failed\n`);
 process.exit(fail === 0 ? 0 : 1);
