@@ -75,6 +75,48 @@ const MUTATIONS = [
   ['M-f  the caller starves the classifier of the response body',
     'case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in',
     'case "$(front_door_verdict "$FRONT_CODE" /dev/null)" in'],
+
+  // --- retention: the only code here whose success case is `rm` -------------
+  //
+  // Every mutation above makes the script report something wrong. These make it
+  // DELETE something, so the bar for believing the checks is higher: each one
+  // below is a plausible edit that leaves the function readable, leaves
+  // `bash -n` happy, and quietly widens what gets removed.
+  ['M-g  retention no longer verifies the newest backup before deleting',
+    'if ! gzip -t "$newest" 2>/dev/null; then',
+    'if false; then'],
+
+  ['M-h  the floor under the keep count is lowered to nothing',
+    'if [ "$keep" -lt 3 ]; then',
+    'if [ "$keep" -lt 0 ]; then'],
+
+  ['M-i  retention deletes the whole list instead of the tail past keep',
+    '| tail -n +"$((keep + 1))")"',
+    '| tail -n +1)"'],
+
+  ['M-j  retention orders by name instead of mtime',
+    'ls -1t "$BACKUP_DIR"',
+    'ls -1 "$BACKUP_DIR"'],
+
+  ['M-k  the database dumps are never pruned',
+    "prune_backups '.sql.gz' \"$KEEP_BACKUPS\"",
+    ':'],
+
+  // The defect a peer proved, pinned so it cannot return. `[ "$keep" -lt 3 ]`
+  // on a non-numeric value returns non-zero, so the `if` is FALSE and control
+  // falls through the floor into the pruning path -- and `$(( + 1))` for a
+  // whitespace value is valid arithmetic evaluating to 1, so the tail is the
+  // whole list. Measured: a bare space took 8 backups to 0 under an `ok:` line.
+  ['M-l  the type guard is removed, leaving only the magnitude floor',
+    "    ''|*[!0-9]*)",
+    "    '__never__')"],
+
+  // The post-condition. Reporting the keep count instead of the survivor count
+  // is what let total destruction print as success -- the number that says what
+  // happened has to be read back from the directory it happened to.
+  ['M-m  the survivor recount is replaced by the intended count',
+    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$keep"'],
 ];
 
 function run() {
@@ -93,7 +135,7 @@ function run() {
 }
 
 const base = run();
-console.log('\ndeploy-script front-door mutations\n');
+console.log('\ndeploy-script mutations: front door and backup retention\n');
 console.log(`  line endings on disk           ${isCRLF ? 'CRLF (anchors normalised)' : 'LF'}`);
 console.log(`  baseline                       passed=${base.passed} failed=${base.failed}`);
 

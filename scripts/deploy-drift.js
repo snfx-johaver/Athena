@@ -844,11 +844,69 @@ function parseManifestRow(line) {
   return p ? { path: p, sha } : null;
 }
 
+// A floor for ANY declared tree, not only the one whose collapse happened to be
+// imagined first.
+//
+// The original keyed on `e.tree === 'node_modules'`, which left every other
+// declared tree with no floor at all -- and `data` is the one that matters most,
+// because it is bind-mounted LIVE SITE CONTENT. A failed mount presents an empty
+// directory, the generator emits `#excluded data 0 da39a3ee...`, and that row is
+// perfectly COHERENT: zero files really does agree with the empty digest. So the
+// coherence check passes it, the floor never looks at it, and an audit of a site
+// whose content has vanished exits 0.
+//
+// Derived per tree rather than declared, for the reason that keeps recurring: a
+// name in a condition covers the offender already known. node_modules gets its
+// floor from the lockfile; every other tree gets it from the ref, which is the
+// only repo-local fact about how full a directory ought to be. A tree the ref
+// tracks nothing under gets no floor and is bounded only by coherence.
+//
+// Measured at main rather than assumed: node_modules 158 (from the lockfile),
+// data 3, public/uploads 1. That last one is not the exception it looks like --
+// .gitkeep IS tracked and IS extracted by a deploy, so a floor of 1 there is
+// correct. An earlier draft of this comment claimed uploads got no floor, which
+// was a guess about a number the code was already able to print.
+function treeFloor(tree, ref) {
+  if (tree === 'node_modules') return lockfileFloor(ref);
+  let out;
+  try { out = git(['ls-tree', '-r', '--name-only', ref, '--', tree]); } catch { return null; }
+  const n = out.split('\n').map(s => s.trim()).filter(Boolean).length;
+  return n > 0 ? n : null;
+}
+
 // Files that must never appear in the container without appearing in the ref.
 // A .js present in the artefact and absent from the tag is the signature of a
 // hand patch, which is precisely what this comparison exists to detect -- and
 // it used to be counted into `absent` and scored as a pass.
-const HOTPATCH_EXT = new Set([...CODE_EXT, '.sh', '.json', '.ts']);
+//
+// INVERTED to a denylist, because an allowlist of dangerous extensions answers
+// the wrong question. `.mjs` was covered and `.cjs` was covered, but `.wasm`,
+// `.node`, `.yml`, `.env`, a Dockerfile and any extensionless script were all
+// "not on the list" and therefore silently fine. The list enumerated what
+// someone had thought of; the artefact contains whatever it contains.
+//
+// So: everything is a hot-patch signature UNLESS it is inert. The inert set is
+// the one that can be justified item by item -- images, fonts, audio, meshes and
+// sourcemaps do not execute -- and an extension nobody has considered now errs
+// toward reporting a file that turns out to be harmless rather than staying
+// quiet about one that is not.
+const INERT_EXT = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.ico', '.bmp',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot',
+  '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.mp4', '.webm',
+  '.glb', '.gltf', '.bin', '.onnx',
+  '.map', '.txt', '.log', '.md', '.csv', '.pdf',
+]);
+
+function isHotPatchSignature(p) {
+  const base = path.basename(p);
+  // Runtime state, not a patch: these are the directories the artefact is
+  // EXPECTED to carry beyond the ref, and they were the entire content of the
+  // 29 `absent` rows on the real image.
+  if (/^(kometa\/logs|public\/uploads|data)\//.test(p)) return false;
+  const ext = path.extname(base).toLowerCase();
+  return !INERT_EXT.has(ext);
+}
 
 function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(ref)) {
   const raw = fs.readFileSync(manifestPath, 'utf8');
@@ -884,7 +942,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   for (const r of rows) {
     if (!tree.has(r.path)) {
       absent += 1;
-      if (HOTPATCH_EXT.has(path.extname(r.path))) hotPatched.push(r.path);
+      if (isHotPatchSignature(r.path)) hotPatched.push(r.path);
       continue;
     }
     if (tree.get(r.path) === r.sha) identical += 1;
@@ -942,8 +1000,17 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
     if ((e.count === 0) !== empty) {
       incoherent.push(`${e.tree}: count ${e.count} disagrees with ${empty ? 'an empty' : 'a non-empty'} digest`);
     }
-    if (e.tree === 'node_modules' && floor !== null && e.count < floor) {
-      belowFloor.push(`${e.tree}: ${e.count} files, but ${ref} requires ${floor} packages`);
+    const treeFl = treeFloor(e.tree, ref);
+    // Carried on the entry so the PASSING path can print it. A bound that only
+    // ever surfaces through `belowFloor` -- which is only read inside the
+    // not-trustworthy branch -- is a bound the operator sees exactly when it
+    // has already failed, which is the state this file exists to distinguish
+    // from "the check ran and was satisfied". The comment at the printer said
+    // so before the printer did.
+    e.floor = treeFl;
+    if (treeFl !== null && e.count < treeFl) {
+      belowFloor.push(`${e.tree}: ${e.count} files, but ${ref} requires `
+        + `${treeFl} ${e.tree === 'node_modules' ? 'packages' : 'tracked files'}`);
     }
   }
 
@@ -952,7 +1019,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   if (untrusted) reasons.push('untrusted');
   if (!excluded.length) reasons.push('undeclared-exclusions');
   if (incoherent.length) reasons.push('incoherent-exclusion');
-  if (belowFloor.length) reasons.push('below-lockfile-floor');
+  if (belowFloor.length) reasons.push('below-tree-floor');
 
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
@@ -988,7 +1055,13 @@ function main(argv) {
     if (r.excluded.length) {
       console.log(`  NOT measured   : ${r.excluded.length} declared tree(s)`);
       for (const e of r.excluded) {
-        console.log(`      ~ ${e.tree}  ${e.count} files  agg ${e.digest.slice(0, 16)}  -- no ref to compare against`);
+        // The floor rides on the same line as the tree it bounds, on every run.
+        // "no floor" and "floor satisfied" are different facts and printing
+        // neither made them the same fact.
+        const fl = e.floor === null || e.floor === undefined
+          ? 'no floor derivable from the ref'
+          : `floor ${e.floor}, ${e.count >= e.floor ? 'met' : 'BREACHED'}`;
+        console.log(`      ~ ${e.tree}  ${e.count} files  agg ${e.digest.slice(0, 16)}  -- no ref to compare against; ${fl}`);
       }
       // Print the floor even when it passes. A derived bound that only ever
       // appears on failure is a bound nobody can tell ran, and "the check was
@@ -1067,6 +1140,8 @@ module.exports = {
   parseManifestRow,
   parseExclusionRow,
   lockfileFloor,
+  treeFloor,
+  isHotPatchSignature,
   runtimeInstallsNodeModules,
   EMPTY_SHA1,
   unquoteGitPath,

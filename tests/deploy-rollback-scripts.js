@@ -12,6 +12,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 let passed = 0;
@@ -212,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 17;
+const BASH_BLOCK_CHECKS = 39;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -431,6 +432,205 @@ if (bash.status === 0) {
 
     fs.unlinkSync(bodyFixture);
   }
+
+  // -------------------------------------------------------------------------
+  // Retention, and the modes that must NOT delete anything
+  //
+  // Pruning is the only code in either script whose normal, successful,
+  // expected behaviour is `rm`. Everything else here defends against losing
+  // data by accident; this one loses it on purpose, so the interesting
+  // assertions are the ones about when it declines to.
+  //
+  // Driven against real files in a real directory, because the whole function
+  // is `ls -t`, `wc`, `tail -n +N` and `rm` -- a mock would be a
+  // reimplementation of the thing under test, and it would agree with itself.
+  // -------------------------------------------------------------------------
+  const pruneStart = deploy.indexOf('prune_backups() {');
+  const pruneEnd = pruneStart >= 0 ? deploy.indexOf('\n}\n', pruneStart) : -1;
+  const pruneFn = pruneEnd > 0 ? deploy.slice(pruneStart, pruneEnd + 3) : '';
+
+  check('the retention function is present and extractable',
+    pruneFn.includes('gzip -t') && pruneFn.includes('tail -n +'),
+    'extraction found no function -- every retention check below would run '
+    + 'against an empty program and pass');
+
+  if (pruneFn) {
+    // Returns the surviving basenames, sorted, so an assertion can name WHICH
+    // files were kept rather than only how many.
+    const runPrune = (files, keep, suffix) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-prune-'));
+      files.forEach((f, i) => {
+        const abs = path.join(dir, f.name);
+        fs.writeFileSync(abs, f.corrupt
+          ? Buffer.from('this is not a gzip stream at all')
+          : zlib.gzipSync(Buffer.from('fixture')));
+        // Explicit, distinct mtimes: `ls -t` on ties has no defined order, and
+        // a test whose ordering is undefined is a test that will flap.
+        const t = 1000000 + i * 60;
+        fs.utimesSync(abs, t, t);
+      });
+      const r = spawnSync('bash', ['-c',
+        // The stubs ECHO rather than swallow. A stub that discards its argument
+        // makes every assertion about what the operator is TOLD unwritable, and
+        // "pruned everything" printing as success is the defect that made this
+        // block necessary in the first place.
+        'warn() { printf "WARN %s\\n" "$*"; }\nok() { printf "OK %s\\n" "$*"; }\n'
+        + `BACKUP_DIR=${JSON.stringify(dir)}\n`
+        + `${pruneFn}\nprune_backups "$1" "$2"`,
+        'bash', suffix, String(keep)], { encoding: 'utf8' });
+      const left = fs.readdirSync(dir).sort();
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { left, status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
+    };
+
+    const many = Array.from({ length: 15 }, (_, i) =>
+      ({ name: `b${String(i).padStart(2, '0')}.tar.gz` }));
+
+    const over = runPrune(many, 10, '.tar.gz');
+    check('retention prunes down to the keep count',
+      over.left.length === 10,
+      `${over.left.length} files survived a keep of 10 out of 15`);
+
+    // Count alone would be satisfied by deleting the five NEWEST, which is the
+    // one outcome that would matter and the one a count cannot see.
+    check('retention keeps the newest, not merely the right number',
+      over.left.join(',') === many.slice(5).map((f) => f.name).join(','),
+      `survivors were ${over.left.join(',')} -- expected the five oldest gone`);
+
+    const under = runPrune(many.slice(0, 5), 10, '.tar.gz');
+    check('retention deletes nothing when under the keep count',
+      under.left.length === 5,
+      `${under.left.length} of 5 survived, so it deleted below the threshold`);
+
+    // The safety property. The argument for deleting the old backups is that a
+    // newer one exists; if the newest will not open, that argument is false.
+    const corrupt = runPrune(
+      many.map((f, i) => (i === 14 ? { ...f, corrupt: true } : f)), 10, '.tar.gz');
+    check('retention deletes nothing when the newest backup is not readable',
+      corrupt.left.length === 15,
+      `${corrupt.left.length} of 15 survived -- old backups were deleted on the `
+      + 'strength of a new one that is not a valid archive');
+
+    // The floor. KEEP_BACKUPS=0 from a typo would otherwise mean "delete the
+    // backup taken four seconds ago, immediately before an extraction".
+    for (const bad of [0, 1, 2]) {
+      const floored = runPrune(many, bad, '.tar.gz');
+      check(`retention refuses to act on a keep count of ${bad}`,
+        floored.left.length === 15,
+        `${floored.left.length} of 15 survived with keep=${bad} -- the floor `
+        + 'that makes the destructive setting unreachable is not holding');
+    }
+
+    // The floor validated MAGNITUDE and nothing else, and a peer proved what
+    // that costs. `[ "$keep" -lt 3 ]` on a non-numeric value writes "integer
+    // expected" to stderr and returns NON-ZERO, so the `if` is false and
+    // execution falls THROUGH the floor into the pruning path. For whitespace
+    // it is not even loud: `$(( + 1))` is valid arithmetic evaluating to 1, so
+    // `tail -n +1` selects the entire list. Reproduced before fixing -- a bare
+    // space and a bare tab each took 8 backups to 0 while printing
+    // `ok: pruned 8 old, kept the newest   of 8`. A success line for total
+    // destruction, on the owner's only backups.
+    //
+    // `set -u` rescues the alphabetic cases because `$((abc + 1))` is an
+    // unbound variable, which is exactly why the alphabetic cases are the
+    // useless ones to test. The whitespace values are the load-bearing arms.
+    for (const [label, bad] of [
+      ['a single space', ' '], ['a tab', '\t'], ['an empty string', ''],
+      ['a decimal', '2.5'], ['a negative', '-4'], ['letters', 'abc'],
+    ]) {
+      const hostile = runPrune(many, bad, '.tar.gz');
+      check(`retention prunes nothing when KEEP_BACKUPS is ${label}`,
+        hostile.left.length === 15,
+        `${hostile.left.length} of 15 survived -- a non-numeric keep reached the `
+        + 'destructive branch, which is where a guard that fails open lands');
+    }
+
+    // NOT tested here: a keep value with a trailing CR. The arm was written and
+    // then removed, because on Windows the CR does not survive argv on the way
+    // into MSYS bash -- the assertion measured `10`, passed the prune, and
+    // reported the guard as broken. An arm that cannot deliver its own input
+    // proves nothing about the code, only about the harness. Both real
+    // outcomes are safe anyway: `test` tolerates a trailing CR and treats the
+    // value as 10, and if it ever were delivered intact the `case` guard above
+    // rejects it as non-numeric.
+
+    // The success LINE, not just the outcome. `ok: pruned 8 old, kept the
+    // newest   of 8` was printed while the directory held zero files -- the
+    // report was built from the intent (`$keep`) instead of the outcome, so
+    // total destruction and a correct prune were textually indistinguishable.
+    // Assert the number the operator reads is the number on disk.
+    check('the retention report states the survivor count read back from disk',
+      /OK .*\b10 remain of 15\b/.test(over.out),
+      `pruning 15 down to 10 said "${(over.out.match(/OK [^\n]*/) || ['(nothing)'])[0]}" `
+      + '-- a count taken from the requested keep cannot report what was kept');
+
+    // The must-fail direction cannot be reached by behaviour: on a CORRECT
+    // prune the survivor count always equals the keep count, so reporting
+    // `$keep` and reporting a recount produce byte-identical text. They diverge
+    // only when the function has already gone wrong, which is the whole reason
+    // the recount is there and the reason no black-box arm can see it. So this
+    // one is structural, and says so rather than pretending otherwise: the
+    // figure in the report must be read back from the directory.
+    const reportsRecount = /left="\$\(ls -1 "\$BACKUP_DIR"/.test(pruneFn)
+      && /\$left remain of/.test(pruneFn);
+    check('the retention report is derived from a directory read, not from $keep',
+      reportsRecount,
+      'the survivor figure is computed from the requested keep count -- when the '
+      + 'prune misbehaves the report will agree with the intent instead of the disk');
+
+    // Suffix isolation: the two kinds are pruned independently, so a run that
+    // trimmed tarballs must not touch the database dumps.
+    const mixed = runPrune(
+      [...many, ...Array.from({ length: 4 }, (_, i) => ({ name: `d${i}.sql.gz` }))],
+      10, '.tar.gz');
+    check('retention leaves the other backup kind alone',
+      mixed.left.filter((f) => f.endsWith('.sql.gz')).length === 4,
+      'pruning tarballs removed database dumps');
+  }
+
+  // A correct function nobody calls is the defect this suite found once
+  // already, one argument over. Assert the call sites, and assert they sit
+  // BEFORE the backup-only exit -- a prune placed after it would run on
+  // deploys and never on the ad-hoc backups that caused the growth.
+  const callTar = deploy.indexOf("prune_backups '.tar.gz'");
+  const callSql = deploy.indexOf("prune_backups '.sql.gz'");
+  const exitIdx = deploy.indexOf('backup-only mode, nothing was deployed');
+  check('retention is called for both backup kinds',
+    callTar > 0 && callSql > 0,
+    'the function exists but is never invoked for one or both suffixes');
+  check('retention runs before the backup-only exit',
+    callTar > 0 && exitIdx > 0 && callTar < exitIdx && callSql < exitIdx,
+    'the prune sits after the early exit, so ad-hoc backups -- the ones that '
+    + 'grew the directory -- would never be pruned');
+
+  // -------------------------------------------------------------------------
+  // Argument parsing for --backup-only, run rather than read
+  // -------------------------------------------------------------------------
+  const argStart = deploy.indexOf('BACKUP_ONLY=""');
+  const argEnd = deploy.indexOf('\nfi\n', argStart);
+  const argBlock = argStart >= 0 && argEnd > 0 ? deploy.slice(argStart, argEnd + 4) : '';
+  check('the backup-only argument block is extractable',
+    argBlock.includes('--backup-only'),
+    'no argument block found -- the two checks below would prove nothing');
+
+  if (argBlock) {
+    const parseArgs = (a1, a2) => {
+      const r = spawnSync('bash', ['-c',
+        `PAYLOAD="$1"\n${argBlock}\n`
+        + 'printf "%s|%s|%s" "${BACKUP_ONLY:-}" "$PAYLOAD" "${DEPLOY_LABEL:-}"',
+        'bash', a1, a2], { encoding: 'utf8' });
+      return (r.stdout || '').trim();
+    };
+    check('--backup-only sets the flag, clears the payload and takes a label',
+      parseArgs('--backup-only', 'my-label') === '1||my-label',
+      `parsed as ${parseArgs('--backup-only', 'my-label')}`);
+    // Control: an ordinary payload must be left completely alone, or the flag
+    // would swallow real deploys.
+    check('an ordinary payload is untouched by the backup-only parser',
+      parseArgs('/tmp/payload.tar', '') === '|/tmp/payload.tar|',
+      `parsed as ${parseArgs('/tmp/payload.tar', '')}`);
+  }
+
 } else {
   // Not having bash locally must not silently skip a real check, so say so.
   //
@@ -748,6 +948,18 @@ check('CONTROL: the deploy script really is the text being searched',
 if (bash.status === 0) {
   const condMatch = deploy.match(/if \[ -n "\$\{DB_BACKUP_OK\}" \][\s\S]*?\nfi\n/);
   const lineMatch = deploy.match(/^\s*database\s+(\S.*)$/m);
+
+  // `.match(/…/m)` takes the FIRST line that matches and says nothing about a
+  // second. A backup-only summary added later printed its own `database  %s`
+  // line ABOVE this one, and the two checks below silently re-pointed at it --
+  // they went red, but reporting `got "%s"`, which names the symptom and hides
+  // the cause. The extraction is only meaningful while the line it finds is the
+  // only candidate, so assert that rather than assume it.
+  const databaseLines = (deploy.match(/^\s*database\s+\S.*$/gm) || []);
+  check('exactly one summary line begins with `database`',
+    databaseLines.length === 1,
+    `${databaseLines.length} lines match, so the two checks below are testing `
+    + `whichever came first: ${databaseLines.map((l) => l.trim()).join(' | ')}`);
 
   check('the summary block still prints a database line', Boolean(lineMatch));
 

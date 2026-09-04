@@ -37,6 +37,8 @@ const {
   compareManifest,
   parseManifestRow,
   lockfileFloor,
+  treeFloor,
+  isHotPatchSignature,
   runtimeInstallsNodeModules,
   EMPTY_SHA1,
   unquoteGitPath,
@@ -1107,13 +1109,13 @@ check('a floor derived from the lockfile refuses an empty node_modules claim', (
   // MUST-FIND: the exact row the shipped generator emits when the tree is gone.
   const gone = decl(0, EMPTY_SHA1);
   assert.strictEqual(gone.trustworthy, false, 'a zero-file node_modules must be refused');
-  assert.ok(gone.reasons.includes('below-lockfile-floor'),
+  assert.ok(gone.reasons.includes('below-tree-floor'),
     `the floor is the mechanism that must fire, got ${gone.reasons.join(',')}`);
 
   // BOUNDARY, both sides, so the comparison is `<` and not `<=` by accident.
-  assert.ok(decl(floor - 1, real).reasons.includes('below-lockfile-floor'),
+  assert.ok(decl(floor - 1, real).reasons.includes('below-tree-floor'),
     'one below the floor is refused');
-  assert.ok(!decl(floor, real).reasons.includes('below-lockfile-floor'),
+  assert.ok(!decl(floor, real).reasons.includes('below-tree-floor'),
     'exactly the floor is accepted -- a package can be a single file');
 
   // MUST-PASS: the real artefact. A floor that rejects the truth is worse than
@@ -1145,15 +1147,22 @@ check('count and digest are two descriptions of one tree and must agree', () => 
 
   // This one needs no ref at all, which is why it is a separate mechanism: a
   // hand-edited row, or one assembled from two different runs, disagrees with
-  // itself. Checked on `data` so it cannot be the floor answering instead --
-  // Lesson 121, two mechanisms and the wrong one replying.
-  const nonEmptyZero = build(`#excluded node_modules 2380 ${real}`, `#excluded data 0 ${real}`);
+  // itself. Lesson 121 -- two mechanisms and the wrong one replying -- so the
+  // isolation has to be a tree only coherence can answer about.
+  //
+  // That used to be `data`, and it stopped being true the moment `data` gained
+  // a floor of its own: a `data 0` row now trips BOTH, and the isolation
+  // assertion below went red. Which is the mechanism working. The fixture moved
+  // to a tree the ref tracks nothing under, so it has no derivable floor and
+  // coherence is once again the only thing that can fire.
+  const nonEmptyZero = build(`#excluded node_modules 2380 ${real}`, `#excluded runtime-cache 0 ${real}`);
   assert.ok(nonEmptyZero.reasons.includes('incoherent-exclusion'),
     `zero files with a non-empty digest must be refused, got ${nonEmptyZero.reasons.join(',')}`);
-  assert.ok(!nonEmptyZero.reasons.includes('below-lockfile-floor'),
-    'and the floor must NOT be what fired -- node_modules is fine in this fixture');
+  assert.ok(!nonEmptyZero.reasons.includes('below-tree-floor'),
+    'and the floor must NOT be what fired -- this tree has no floor at all, so '
+    + 'coherence is the only mechanism that can answer');
 
-  const emptyNonZero = build(`#excluded node_modules 2380 ${real}`, `#excluded data 15 ${EMPTY_SHA1}`);
+  const emptyNonZero = build(`#excluded node_modules 2380 ${real}`, `#excluded runtime-cache 15 ${EMPTY_SHA1}`);
   assert.ok(emptyNonZero.reasons.includes('incoherent-exclusion'),
     'fifteen files hashing to sha1("") must be refused');
 
@@ -1161,9 +1170,125 @@ check('count and digest are two descriptions of one tree and must agree', () => 
   assert.deepStrictEqual(
     build(`#excluded node_modules 2380 ${real}`, `#excluded data 15 ${'4'.repeat(40)}`).reasons, [],
     'a coherent non-empty pair stands');
+
+  // This assertion used to read `data 0 EMPTY -> stands`, with the comment "an
+  // absent data/ is a legitimate declaration". It is not. `data` is the
+  // BIND-MOUNTED LIVE SITE CONTENT, so an empty one means the mount failed, and
+  // the row a failed mount produces is perfectly coherent -- zero really does
+  // agree with sha1(""). Coherence was never going to catch it and the floor
+  // only looked at node_modules, so the audit of a site whose content had
+  // vanished exited 0.
+  //
+  // The test asserting that was the strongest form of the defect: not an
+  // uncovered path, but a covered one pinned to the wrong answer. Both the code
+  // and its control agreed, which is exactly how it survived being read.
+  const emptyData = build(`#excluded node_modules 2380 ${real}`, `#excluded data 0 ${EMPTY_SHA1}`);
+  assert.ok(emptyData.reasons.includes('below-tree-floor'),
+    `an empty data/ must now be refused BY THE FLOOR, got ${emptyData.reasons.join(',')}`);
+  assert.ok(!emptyData.reasons.includes('incoherent-exclusion'),
+    'and coherence must NOT be what fired -- the row is coherent, which is the '
+    + 'whole reason it got through');
+
+  // MUST-PASS kept alive on a tree the ref tracks nothing under, so the
+  // coherence check still has a case where an empty declaration stands. Without
+  // this, "reject everything" would satisfy the two assertions above.
   assert.deepStrictEqual(
-    build(`#excluded node_modules 2380 ${real}`, `#excluded data 0 ${EMPTY_SHA1}`).reasons, [],
-    'a coherent EMPTY pair stands -- an absent data/ is a legitimate declaration');
+    build(`#excluded node_modules 2380 ${real}`, `#excluded runtime-cache 0 ${EMPTY_SHA1}`).reasons, [],
+    'a coherent EMPTY pair still stands for a tree with no derivable floor');
+});
+
+check('every declared tree gets a floor, not just the one we thought of', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  const real = 'e27a25ae49698d72ffa8220ff279c0a09405ed4a';
+  const dataFloor = treeFloor('data', 'HEAD');
+
+  // Guard the guard: derived from the ref, so if data/ stops being tracked the
+  // checks below would pass while measuring nothing.
+  assert.ok(dataFloor !== null && dataFloor >= 1,
+    `data must have a derivable floor at HEAD, got ${dataFloor}`);
+
+  const withData = (count, digest) => compareManifest(
+    manifest(`dataf${count}${digest.slice(0, 4)}`,
+      [...rows, `#excluded node_modules 2380 ${real}`, `#excluded data ${count} ${digest}`],
+      { undeclared: true }),
+    'HEAD', MTARGETS).reasons;
+
+  // BOUNDARY on the new floor, both sides, so it is `<` and not `<=`.
+  assert.ok(withData(dataFloor - 1, real).includes('below-tree-floor'),
+    'one file below the tracked count is refused');
+  assert.ok(!withData(dataFloor, real).includes('below-tree-floor'),
+    'exactly the tracked count is accepted');
+
+  // The derivation itself, against an independent count of the same fact.
+  const tracked = require('node:child_process')
+    .execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'data'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf8' })
+    .split('\n').filter(Boolean).length;
+  assert.strictEqual(dataFloor, tracked,
+    'the floor is the number of files the ref tracks under data/');
+
+  // MUST-FAIL control: a tree the ref knows nothing about gets no floor, or
+  // this would reject every legitimately-variable directory.
+  assert.strictEqual(treeFloor('no-such-tree-here', 'HEAD'), null,
+    'an untracked tree has no derivable floor');
+});
+
+check('the derived floor is visible on a run that PASSES, not only one that fails', () => {
+  // The file already carried the principle in a comment: "a derived bound that
+  // only ever appears on failure is a bound nobody can tell ran". It then
+  // printed one bound -- the lockfile's -- and surfaced the per-tree floors
+  // only through `belowFloor`, which is read inside `if (!r.trustworthy)`. On
+  // a green run the operator learned nothing about `data`, the bind-mounted
+  // live site content the whole mechanism was written for. Assert against the
+  // shipped source so the principle and the printer cannot drift apart again.
+  const src = fs.readFileSync(
+    path.join(__dirname, '..', 'scripts', 'deploy-drift.js'), 'utf8');
+
+  const printer = src.split('\n').find(
+    (l) => l.includes('no ref to compare against'));
+  assert.ok(printer, 'the excluded-tree line is still printed');
+  assert.ok(/\$\{fl\}|e\.floor/.test(printer),
+    'the per-tree floor is printed alongside the tree it bounds, on every run '
+    + '-- not only from inside the failure branch');
+
+  // And the value it prints has to be carried out of the comparison, or the
+  // line above would render `undefined` for every tree and still look fine.
+  assert.ok(/e\.floor\s*=\s*treeFl/.test(src),
+    'the computed floor is attached to the excluded entry, so the printer has '
+    + 'a real number rather than a blank');
+
+  // MUST-FAIL direction: "met" and "BREACHED" must be distinguishable, because
+  // a floor that prints the same thing either way is decoration.
+  assert.ok(src.includes('BREACHED') && /\bmet\b/.test(src),
+    'the printed floor states whether it was satisfied');
+});
+
+check('a hot patch is anything not demonstrably inert', () => {
+  // The allowlist covered .js/.mjs/.cjs/.sh/.json/.ts. Everything below was
+  // "not on the list" and therefore silently scored as a clean absence -- which
+  // is the exact failure mode this comparison exists to prevent.
+  for (const p of ['x.wasm', 'a.node', 'conf.yml', 'Dockerfile', '.env',
+    'lib/patched.mjs', 'run', 'server.js']) {
+    assert.strictEqual(isHotPatchSignature(p), true, `${p} must be reported`);
+  }
+
+  // MUST-PASS, and it is the load-bearing half: the 29 absent rows on the real
+  // image were all logs and uploads. A denylist that reported those would cry
+  // wolf on every honest artefact and get switched off.
+  for (const p of ['logo.png', 'f.woff2', 'scene.glb', 'app.js.map',
+    'public/uploads/a.png', 'kometa/logs/x.log', 'data/content.json']) {
+    assert.strictEqual(isHotPatchSignature(p), false, `${p} must NOT be reported`);
+  }
+
+  // End to end, through the real comparison rather than the predicate alone: a
+  // .yml present in the artefact and absent from the ref is a hot patch.
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  const r = compareManifest(
+    manifest('hotyml', [...rows, `config/injected.yml\t${'a'.repeat(40)}`],
+      { undeclared: true }),
+    'HEAD', MTARGETS);
+  assert.ok(r.hotPatched.includes('config/injected.yml'),
+    `a .yml absent from the ref must be flagged, got ${r.hotPatched.join(',')}`);
 });
 
 check('the floor follows the Dockerfile, not this file', () => {

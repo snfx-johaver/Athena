@@ -78,29 +78,42 @@ jobs:
       # exit code that could mean either.
       #
       # A real report always carries "metadata"; the endpoint-error response
-      # never does. That is the discriminator, and it errs toward FAILING: an
-      # unrecognised shape is treated as an instrument failure and still exits
-      # non-zero, so this can never turn an advisory into a pass.
+      # never does. That is the discriminator, and it is applied BEFORE the
+      # exit-code branch so that no outcome can route around it.
+      #
+      # It used to sit only on the failure arm, which is the wrong half. The
+      # arm that needed it most is the one that lets a release through: `exit 0`
+      # was read off the exit code alone, so an npm that answered 0 while
+      # emitting nothing -- a stub on PATH, a wrapper, a future change in exit
+      # semantics -- printed "audit clean" and passed. The same zero means "no
+      # advisories" and "the instrument did not run", and only one of those is
+      # a reason to ship.
+      #
+      # Both shapes measured before relying on either (2025-09-03): a clean
+      # report is exit 0 / 380 B / auditReportVersion 2 with "metadata" and
+      # total 0; the proxy's 500 is exit 1 / 2385 B with no "metadata" at all.
       - name: Audit production dependencies
         run: |
           set +e
           for attempt in 1 2 3; do
             OUT=$(npm audit --omit=dev --audit-level=high --json 2>audit.err)
             CODE=$?
+            if ! printf '%s' "$OUT" | grep -q '"metadata"'; then
+              echo "audit endpoint did not answer (attempt $attempt of 3, exit $CODE):"
+              cat audit.err
+              printf '%s' "$OUT" | head -c 2000
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 20))
+              continue
+            fi
             if [ "$CODE" -eq 0 ]; then
               echo "audit clean (attempt $attempt)"
               rm -f audit.err
               exit 0
             fi
-            if printf '%s' "$OUT" | grep -q '"metadata"'; then
-              echo "::error::npm audit found advisories at high or above"
-              printf '%s' "$OUT" | head -c 20000
-              rm -f audit.err
-              exit 1
-            fi
-            echo "audit endpoint did not answer (attempt $attempt of 3):"
-            cat audit.err
-            sleep $((attempt * 20))
+            echo "::error::npm audit found advisories at high or above"
+            printf '%s' "$OUT" | head -c 20000
+            rm -f audit.err
+            exit 1
           done
           rm -f audit.err
           echo "::error::npm audit could not run -- the registry was unreachable after 3 attempts. This is an INSTRUMENT failure and NOT a clean audit; re-run when the registry recovers."

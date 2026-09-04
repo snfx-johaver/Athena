@@ -426,11 +426,150 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'the COPY directory walk visited a realistic number of files (anti-vacuous: '
     + 'a walk that found nothing would report no stripped files either)');
 
-  const strippedReport = stripped.length === 0
+  // -- Which strips are legitimate, DERIVED rather than listed ---------------
+  //
+  // The assertion below used to read "no file inside a COPYd directory is
+  // excluded", which was true while every such exclusion was an accident. It is
+  // not true any more: public/uploads is excluded ON PURPOSE, because compose
+  // bind-mounts over it and a bind mount REPLACES what the image holds, so
+  // every byte baked there is unreachable by construction.
+  //
+  // The tempting fix is to special-case that one path. That is the hand list
+  // this file already argues against twice -- it would cover the offender
+  // someone just tripped over and nothing else. So the legitimate set is
+  // DERIVED from docker-compose.yml: a context-relative bind mount is itself
+  // the proof that the image copy is unreachable. This has the coupling that
+  // matters in both directions. Add a mount over another COPYd path and
+  // excluding it becomes automatically legitimate; DELETE the mount and the
+  // exclusion becomes a defect again -- the files would then genuinely need to
+  // ship -- and the walk starts failing without anyone editing this test.
+  //
+  // Only `./host:/container` entries count. The Kometa mounts take their host
+  // side from an env var, which is outside the build context entirely and so
+  // can never justify excluding something from it.
+  //
+  // And the container side is checked, not merely matched. A peer found that
+  // capturing the host path alone blesses the wrong direction: `./public/js:
+  // /app/cache/js` would have made excluding all of `public/js` from the build
+  // context read as legitimate, while `/app/public/js` is still COPYd and
+  // still served. The word doing the work in the paragraph above is "OVER" --
+  // a mount only proves the image copy unreachable if it lands ON the path the
+  // image copy occupies. The runtime prefix is read from the Dockerfile's final
+  // WORKDIR rather than hardcoded, for the same reason the exclusion list is
+  // derived rather than enumerated: a rule keyed to a constant survives the
+  // constant changing.
+  const wd = (fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8')
+    .match(/^\s*WORKDIR\s+(\S+)\s*$/gm) || []).pop();
+  const workdir = wd ? wd.replace(/^\s*WORKDIR\s+/, '').trim().replace(/\/+$/, '') : '';
+  eq(workdir !== '', true,
+    'the image WORKDIR was read from the Dockerfile, so "where a COPY lands" '
+    + 'is derived rather than assumed');
+
+  const shadowCompose = path.join(ROOT, 'docker-compose.yml');
+  const shadowed = [];
+  const misplaced = [];
+  if (fs.existsSync(shadowCompose)) {
+    const composeText = fs.readFileSync(shadowCompose, 'utf8');
+    for (const line of composeText.split(/\r?\n/)) {
+      if (/^\s*#/.test(line)) continue;
+      const m = line.match(/^\s*-\s+\.\/([^:\s]+):(\/[^:\s]+)/);
+      if (!m) continue;
+      const host = m[1].replace(/\/+$/, '');
+      const container = m[2].replace(/\/+$/, '');
+      // The mount must cover exactly the place the build context lands.
+      if (container === `${workdir}/${host}`) shadowed.push(host);
+      else misplaced.push(`${host} -> ${container}`);
+    }
+  }
+
+  // A mount that lands somewhere other than where the COPY put it is not a
+  // defect in itself -- it is simply not evidence for an exclusion. Report it
+  // so the reason a path stayed out of `shadowed` is visible, rather than the
+  // path merely being absent.
+  eq(misplaced.length === 0, true,
+    'every context-relative bind mount lands on the path its files are COPYd to '
+    + `(mounts that do not: ${misplaced.join('; ') || 'none'})`);
+
+  // Anti-vacuous, and it is doing more work than it looks like: an empty
+  // `shadowed` would make the partition below classify every strip as
+  // unexpected, which fails loudly rather than quietly -- but it would fail
+  // with a confusing message. This names the real cause instead.
+  eq(shadowed.length >= 2, true,
+    'context-relative bind mounts were parsed from docker-compose.yml '
+    + `(found: ${shadowed.join(', ') || 'none'})`);
+  eq(shadowed.includes('public/uploads'), true,
+    'public/uploads is bind-mounted, which is what makes excluding it from the '
+    + 'build context correct rather than destructive');
+
+  const underShadow = (file) => shadowed.some(
+    (s) => file === s || file.startsWith(s + '/'));
+
+  // MUST-FAIL for the direction a peer proved was unchecked. Run the same
+  // derivation over a synthetic compose whose mount lands somewhere else, and
+  // require that it refuses to treat the host path as shadowed. Without the
+  // container-side check this returns TRUE and excluding a still-served
+  // directory from the build context reads as legitimate.
+  const deriveFrom = (text) => {
+    const out = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (/^\s*#/.test(line)) continue;
+      const m = line.match(/^\s*-\s+\.\/([^:\s]+):(\/[^:\s]+)/);
+      if (!m) continue;
+      const h = m[1].replace(/\/+$/, '');
+      if (m[2].replace(/\/+$/, '') === `${workdir}/${h}`) out.push(h);
+    }
+    return out;
+  };
+  eq(deriveFrom('      - ./public/js:/app/cache/js').length, 0,
+    'MUST-FAIL control: a bind mount that lands somewhere OTHER than where the '
+    + 'files are COPYd does not justify excluding them -- /app/public/js would '
+    + 'still be in the image and still be served');
+  eq(deriveFrom('      - ./public/uploads:/app/public/uploads').length, 1,
+    'CONTROL: the same derivation still accepts a mount that does land on the '
+    + 'COPY target, so the check above is not rejecting everything');
+
+  const unexpected = stripped.filter((f) => !underShadow(f));
+  const unexpectedReport = unexpected.length === 0
     ? 'none'
-    : stripped.length + ' stripped, e.g. ' + stripped.slice(0, 5).join(', ');
-  eq(strippedReport, 'none',
-    'no file inside a COPYd directory is excluded by .dockerignore');
+    : unexpected.length + ' stripped, e.g. ' + unexpected.slice(0, 5).join(', ');
+  eq(unexpectedReport, 'none',
+    'no file inside a COPYd directory is excluded by .dockerignore, except '
+    + 'under a path compose bind-mounts over');
+
+  // MUST-FAIL control. Everything above stays green on a partition that simply
+  // swallows its input, so prove the filter still reports a strip that is NOT
+  // covered by a mount. Uses the real predicate, not a re-implementation.
+  eq(underShadow('public/js/app.js'), false,
+    'MUST-FAIL control: an ordinary public/ asset is NOT shadowed, so a rule '
+    + 'that stripped it would still be reported');
+  eq(underShadow('public/uploads/1788385914721-patterns_deepdive.png'), true,
+    'a real upload filename is recognised as shadowed');
+
+  // -- The decision itself, independent of what happens to be on disk --------
+  //
+  // This is the load-bearing part, because the walk above CANNOT see this
+  // defect in this repo. .gitignore:67 tracks nothing here but .gitkeep, so the
+  // directory is empty in every checkout and in CI. The 17 real files exist
+  // only in the NAS deploy directory, which is where the build context comes
+  // from -- the one machine that builds the image is the one place the walk
+  // never runs. Path decisions hold regardless.
+  eq(isExcluded('public/uploads/1788385914721-patterns_deepdive.png', guardRules), true,
+    'an uploaded file is excluded from the build context (it is bind-mounted '
+    + 'over at runtime, so the baked copy can never be served)');
+  eq(isExcluded('public/uploads/nested/deep.png', guardRules), true,
+    'an upload at any depth is excluded');
+  eq(isExcluded('public/uploads/.gitkeep', guardRules), false,
+    'the .gitkeep negation survives, so the directory itself still ships');
+  eq(isExcluded('public/js/app.js', guardRules), false,
+    'the uploads rule is scoped to uploads: the rest of public/ still ships');
+
+  // Ordering, the trap this file documents for THIRD_PARTY_NOTICES.md, applied
+  // to the second negation now in the ruleset.
+  const gitkeepWinner = lastRuleMatching('public/uploads/.gitkeep', guardRules);
+  eq(gitkeepWinner ? gitkeepWinner.raw : '(no rule matched)', '!public/uploads/.gitkeep',
+    'the LAST rule matching public/uploads/.gitkeep is its negation (a rule '
+    + 'added below it would silently drop the directory)');
+
 }
 
 console.log('\u2500'.repeat(52));
