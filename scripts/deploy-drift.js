@@ -931,6 +931,31 @@ function parseMountRow(line) {
   return p;
 }
 
+// `#probe <name> <status> <detail...>` records a self-test the GENERATOR ran
+// inside the image, on the binary that actually does the work. It exists because
+// of a specific near-miss: the symlink walk rests on `-type f` and `-type l`
+// being disjoint, that could not be measured on the authoring machine, and the
+// obvious workaround -- measure it on any Linux to hand -- would have produced a
+// TRUE RESULT ABOUT THE WRONG BINARY. The find(1) in this image is BusyBox, not
+// GNU findutils: a different program sharing a name and a standard. The only
+// measurement that transfers is the one taken in the image.
+//
+// So the premise is not documented, and not asserted here. It is re-measured on
+// every manifest, and this side refuses the manifest if the answer is not `ok`.
+// That also covers the hazard nothing else would notice: `FROM node:...` is a
+// moving target, so a base bump can change find's behaviour with no commit in
+// this repository to hang a test on.
+//
+// Returns null for "not a probe directive" and a row with status 'MALFORMED'
+// for one that is, but does not parse -- the same distinction the mount parser
+// draws, because a generator guessing the format is untrusted, not a comment.
+function parseProbeRow(line) {
+  if (!/^#probe(\s|$)/.test(line)) return null;
+  const m = line.match(/^#probe\s+(\S+)\s+(\S+)(?:\s+(\S.*?))?\s*$/);
+  if (!m) return { name: null, status: 'MALFORMED', detail: '' };
+  return { name: m[1], status: m[2], detail: m[3] || '' };
+}
+
 function isHotPatchSignature(p, mounts = []) {
   const base = path.basename(p);
   // Runtime state, not a patch: paths the artefact is EXPECTED to carry beyond
@@ -977,6 +1002,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const rows = [];
   const excluded = [];
   const mounts = [];
+  const probes = [];
   let untrusted = 0;
   for (const l of lines) {
     // Directives are read before rows, because `#excluded node_modules 2380
@@ -991,6 +1017,11 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
       const mt = parseMountRow(l);
       if (mt !== null) {
         if (mt) mounts.push(mt); else untrusted += 1;
+        continue;
+      }
+      const pr = parseProbeRow(l);
+      if (pr !== null) {
+        if (pr.status === 'MALFORMED') untrusted += 1; else probes.push(pr);
         continue;
       }
       const e = parseExclusionRow(l);
@@ -1105,10 +1136,38 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
     }
   }
 
+  // Adjudicate the generator's in-image self-tests. `type-disjoint` is REQUIRED,
+  // not merely honoured when present: a manifest that does not carry it is
+  // indistinguishable from one produced by a generator that dropped the probe,
+  // which is the identical argument that makes an undeclared exclusion a
+  // refusal. There are no stored manifests predating this directive -- measured,
+  // no .deploy-manifest directory exists anywhere on the host -- so requiring it
+  // strands nothing.
+  //
+  // A failing probe is the interesting case and it must not read as a lesser
+  // problem than a missing one. If `-type f` and `-type l` ever overlap, every
+  // symlink is emitted TWICE, `checked` and `identical` both inflate, and the
+  // comparison reads as BROADER rather than broken. More agreement out of the
+  // same evidence, which is the direction that gets believed.
+  const REQUIRED_PROBES = ['type-disjoint'];
+  const probeFailures = [];
+  for (const p of probes) {
+    if (p.status !== 'ok') {
+      probeFailures.push(`${p.name}: ${p.status}${p.detail ? ` (${p.detail})` : ''}`);
+    }
+  }
+  for (const name of REQUIRED_PROBES) {
+    if (!probes.some(p => p.name === name)) {
+      probeFailures.push(`${name}: NOT DECLARED -- the generator did not run it, `
+        + 'or ran an older generator that could not');
+    }
+  }
+
   const reasons = [];
   if (unmeasured.length) reasons.push('unmeasured');
   if (untrusted) reasons.push('untrusted');
   if (duplicates.length) reasons.push('duplicate-row');
+  if (probeFailures.length) reasons.push('probe-failed');
   if (!excluded.length) reasons.push('undeclared-exclusions');
   if (incoherent.length) reasons.push('incoherent-exclusion');
   if (belowFloor.length) reasons.push('below-tree-floor');
@@ -1116,6 +1175,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
     excluded, mounts, reasons, floor, incoherent, belowFloor, duplicates,
+    probes, probeFailures,
     trustworthy: reasons.length === 0,
   };
 }
@@ -1163,6 +1223,19 @@ function main(argv) {
     } else {
       console.log('  NOT measured   : UNDECLARED');
     }
+    // Print the probes on a PASSING run, for the same reason the floor is
+    // printed when it is met: a self-test that only ever surfaces on failure
+    // cannot be distinguished from one that never ran, and those are the two
+    // states this file exists to keep apart. The detail is carried through
+    // rather than summarised, because `f=1 l=1 both=2` is the evidence and "ok"
+    // is only the conclusion.
+    if (r.probes.length) {
+      for (const p of r.probes) {
+        console.log(`  probe          : ${p.name} ${p.status}${p.detail ? `  ${p.detail}` : ''}`);
+      }
+    } else {
+      console.log('  probe          : NONE DECLARED');
+    }
     console.log('');
     if (!r.trustworthy) {
       console.log(`VERDICT: NOT A MEASUREMENT -- ${r.reasons.join(', ')}`);
@@ -1177,6 +1250,12 @@ function main(argv) {
         console.log(`         ! ${p} appears more than once  -- two walks overlapped, so`);
         console.log('           `checked` and `identical` are both inflated and the comparison');
         console.log('           reads as broader than it was');
+      }
+      for (const m of r.probeFailures) {
+        console.log(`         ! probe ${m}`);
+        console.log('           the generator self-tests this premise INSIDE the image, because');
+        console.log('           find(1) here is BusyBox and a result from any other host would');
+        console.log('           be a true answer about the wrong binary');
       }
       process.exit(2);
     }

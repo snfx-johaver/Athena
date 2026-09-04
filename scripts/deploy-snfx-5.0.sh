@@ -907,6 +907,55 @@ for t in node_modules data; do
   fi
   printf '#excluded %s %s %s\n' "$t" "$n" "$d"
 done
+# Self-test the premise the two walks above rest on, IN THE IMAGE, on every run.
+#
+# The walks assume `-type f` and `-type l` are disjoint. POSIX says so, but the
+# find(1) here is BusyBox, not GNU findutils -- a different program sharing a
+# name and a standard. That distinction is not academic: a measurement taken on
+# a workstation would have been a true result about the WRONG BINARY. The only
+# measurement that transfers is the one taken in the image, so this takes it in
+# the image, and takes it again every time a manifest is written.
+#
+# A base-image bump is the specific hazard. `FROM node:...` is a moving target;
+# nothing else here would notice BusyBox changing behaviour underneath it, and
+# the failure would be silent in the dangerous direction -- non-disjoint types
+# emit every link TWICE, inflating both `checked` and `identical`, so the
+# comparison reads as BROADER rather than broken.
+#
+# `f=1` is the MUST-FIND control, built into the probe rather than left to the
+# reader: if find cannot see an ordinary file it just created, then `l=...` is a
+# statement about the invocation and not about symlinks, and the probe says so
+# by failing rather than by reporting a reassuring zero. `both=2` is the third
+# arm -- it catches a find that sees each type alone but loses one under `-o`.
+#
+# Never fatal. This runs after the container is healthy and serving; refusing to
+# finish a working deploy over a bookkeeping probe would trade the site for a
+# record. It states the result and lets the COMPARATOR refuse, which is the same
+# division of labour as `#excluded`: the generator declares, the gate adjudicates.
+# Scratch lives in /tmp, never under /app: creating files inside the artefact at
+# the moment we are certifying it unmodified would show up as `A /app/...` rows
+# in `docker diff`, corrupting an instrument that is deliberately independent of
+# this manifest. /tmp is tmpfs while the walk runs on the image layer, and that
+# difference is immaterial here on purpose -- `-type` reads st_mode from lstat(),
+# so S_IFREG and S_IFLNK being distinct is a kernel/VFS invariant, not a
+# filesystem property. What is being re-measured is find(1)'s BEHAVIOUR, which is
+# what a base-image bump changes.
+probe=/tmp/.manifest-typeprobe.$$
+rm -rf "$probe" 2>/dev/null
+if mkdir -p "$probe" 2>/dev/null && : > "$probe/regular" 2>/dev/null \
+   && ln -s regular "$probe/link" 2>/dev/null; then
+  pf=$(find "$probe" -type f 2>/dev/null | wc -l | tr -d ' ')
+  pl=$(find "$probe" -type l 2>/dev/null | wc -l | tr -d ' ')
+  pb=$(find "$probe" \( -type f -o -type l \) 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$pf" = 1 ] && [ "$pl" = 1 ] && [ "$pb" = 2 ]; then
+    printf '#probe type-disjoint ok f=%s l=%s both=%s\n' "$pf" "$pl" "$pb"
+  else
+    printf '#probe type-disjoint FAILED f=%s l=%s both=%s\n' "$pf" "$pl" "$pb"
+  fi
+else
+  printf '#probe type-disjoint UNAVAILABLE f=- l=- both=-\n'
+fi
+rm -rf "$probe" 2>/dev/null
 MANIFEST_GEN
 then
   # Bind mounts are declared from the HOST, because the container cannot see
