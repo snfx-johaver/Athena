@@ -310,13 +310,61 @@ check('every turn is logged, not only the dropped ones', () => {
 });
 
 check('the log carries both sources, labelled', () => {
-  const idx = serverCode.indexOf("'[AI] Whisper turn:'");
-  const end = serverCode.indexOf(');', idx);
-  assert.ok(end > idx, 'could not bound the log call');
-  const call = serverCode.slice(idx, end);
-  assert.ok(/server\s*:/.test(call), 'the log does not label the server-side evidence');
-  assert.ok(/client\s*:/.test(call), 'the log does not carry the client acoustics');
-  assert.ok(/verdict\s*:/.test(call), 'the log does not record what was decided');
+  // Anchored on the ROW, not on the console call. The row is built once and
+  // handed to both the console line and the durable corpus, so bounding the
+  // console call would inspect a construct that no longer holds the fields --
+  // and would report "the log does not label the server-side evidence" about a
+  // log that labels it perfectly well.
+  const idx = serverCode.indexOf('const turnRow = {');
+  assert.ok(idx > 0, 'the per-turn row is gone');
+  const end = serverCode.indexOf('};', idx);
+  assert.ok(end > idx, 'could not bound the row');
+  const row = serverCode.slice(idx, end);
+  assert.ok(/server\s*:/.test(row), 'the log does not label the server-side evidence');
+  assert.ok(/client\s*:/.test(row), 'the log does not carry the client acoustics');
+  assert.ok(/verdict\s*:/.test(row), 'the log does not record what was decided');
+});
+
+check('CONTROL: that anchor can actually fail', () => {
+  // Without this the check above passes on any file containing the three words
+  // anywhere between the anchor and the next '};'.
+  const idx = serverCode.indexOf('const turnRow = {');
+  const row = serverCode.slice(idx, serverCode.indexOf('};', idx));
+  assert.ok(!/noSuchField\s*:/.test(row),
+    'the row-bounding is not discriminating between fields');
+  assert.ok(row.length < 600,
+    'the bounded region is too large to be the row -- the closing brace was ' +
+    'not found where expected, so this check is reading the rest of the file');
+});
+
+// --- THE CORPUS MUST OUTLIVE THE CONTAINER -------------------------------
+// SPEECH_LEVEL_THRESHOLD was chosen from 20 measured turns whose only home was
+// `docker logs`. A rebuild destroyed them, so a constant whose docstring calls
+// itself "the first evidence this constant has ever had" now has evidence that
+// cannot be re-derived.
+
+check('the turn row is also written somewhere a rebuild cannot destroy', () => {
+  assert.ok(/logger\.info\(\s*'voice',\s*'whisper-turn',\s*turnRow\s*\)/.test(serverCode),
+    'the turn row reaches only the container log, so the next `docker compose ' +
+    'up --build` deletes the corpus behind the threshold');
+});
+
+check('the durable row and the console row cannot drift apart', () => {
+  // Two producers of the same record is the defect that keeps recurring here.
+  // Both must read the SAME object, so a field added to one is in the other by
+  // construction rather than by remembering.
+  assert.ok(/console\.log\('\[AI\] Whisper turn:',\s*JSON\.stringify\(turnRow\)\)/.test(serverCode),
+    'the console line builds its own object, so it can gain a field the ' +
+    'durable corpus silently lacks');
+});
+
+check('the corpus write cannot delay or fail the response', () => {
+  const idx = serverCode.indexOf("logger.info('voice', 'whisper-turn'");
+  assert.ok(idx > 0, 'the corpus write is gone');
+  const before = serverCode.slice(Math.max(0, idx - 12), idx);
+  assert.ok(!/await\s*$/.test(before),
+    'the corpus write is awaited, so a slow or down database delays a voice ' +
+    'turn -- the corpus is diagnostic and must never be on the hot path');
 });
 
 check('nothing branches on the acoustics', () => {

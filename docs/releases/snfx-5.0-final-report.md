@@ -2280,8 +2280,90 @@ The peer's, and worth carrying. They read `server.js` through PowerShell's
 because nobody re-derives it.** They caught it with a shape check on the
 surrounding lines before publishing. Verify the shape of an artefact before
 making any claim keyed to position in it.
-## 14. Honest summary
 
+**108. Verifying a fix by grepping for the implementation you recommended
+scores a better implementation as missing.** The peer's, and they did it twice
+in a single command while verifying a merged PR. They searched `server.js` for
+`WeakSet` --- their own word from the round where they described the circular-
+input defect --- and for `scrubPrivateHosts`, the library's *internal* function
+rather than the exported `publicPayloadMiddleware` that `server.js` actually
+mounts. Both came back `False`. Had they stopped at either, they would have
+reported a merged PR as missing its central mechanism. **The cycle detection is
+there and is better than what they suggested** --- an ancestor `Set`, not a
+visited set --- which is precisely why searching for the suggested name failed.
+The correct checks are properties, not names: *is a cycle detected without
+dropping repeated references*, and *is a guard mounted ahead of every `/api`
+route*. This is the line-284 defect --- a source substring standing in for a
+property --- committed by the person verifying the fix for it, in the same hour.
+
+**109. The corpus is the artefact; a container log buffer is not storage.** The
+20 turns that justified `SPEECH_LEVEL_THRESHOLD = 10` were destroyed by a
+container recreate, and the constant's own docstring calls them "the first
+evidence this constant has ever had". Nothing was deleted carelessly: `docker
+logs` simply *is* per-instance, and every rebuild is a silent `rm` of the
+evidence base. The asymmetry is what makes this a lesson --- **the reasoning was
+written down and survived; the measurements were not and did not**, so a
+constant that was empirical is now, in practice, asserted. It cost nothing to
+fix once noticed: the row already existed, and routing it through the logger
+that was already running put it somewhere a rebuild cannot reach. Ask of every
+number you defend: *where does the thing that justifies it live, and what
+routine operation erases that place?*
+
+**110. A list of limits reads as depth of defence, but only the tightest is ever
+exercised --- order them, don't average them.** The peer's, and it caught a
+defect in the fix for 109. Having moved the voice corpus into the `logs` table,
+I defended it by citing two bounds: the pipeline "retains for 30 days" and
+"caps at 50k rows". Both were true. But the peer measured the live table --- 373
+rows over 9 days, **~41 per day** --- and did the division: 50,000 rows at that
+rate is **3.3 years away and will never fire**. The cap was decoration. The
+only eviction that table will ever perform is retention, and retention was
+exactly the one that was wrong for this payload. Two limits stated together
+read as redundancy; in operation they are a `min()`, and every limit that is
+not the minimum contributes nothing but the *impression* of margin. State which
+one binds, or you are quoting the number that will never be reached as evidence
+about the number that will.
+
+**111. The property that makes a store correct for one payload is the same
+property that makes it wrong for another; a policy is only right relative to
+what it holds.** I chose the `logs` table *because* it already had batching,
+retention and a cap --- a maintained pipeline rather than a new file to babysit.
+That reasoning was sound for `app`, `security` and `scheduler` rows, where
+30-day retention is not a limitation but the point: you want old noise gone.
+For a corpus that justifies a tuning constant, the identical mechanism **is**
+deletion. `SPEECH_LEVEL_THRESHOLD` lives for years; its justification would
+have expired in 30 days. The store was picked for its retention policy, and its
+retention policy is what made it the wrong store.
+
+Two things make this worth more than the fix. First, **the new failure is
+worse in kind than the one it replaced**, which is not what a fix is supposed
+to do. A rebuild wiping the corpus is discrete and noticeable --- it happened,
+and it was found, and that is how lesson 109 got written. A 30-day rolling
+window **always returns rows and never reports that it is truncated**: the next
+person to tune the threshold queries the table, gets data, and has no signal
+they are looking at a month instead of the history. I traded a loud failure for
+a quiet one and called it durability.
+
+Second, **the peer found it by asking lesson 109's own question of lesson 109's
+own fix** --- *what routine operation erases that place?* --- and it had two
+answers I had not looked for: a 6-hourly `DELETE ... INTERVAL '30 days'` with
+no category exemption, and an admin **Clear** button whose empty body produces
+`DELETE FROM logs RETURNING id`. Neither is a bug in the log pipeline; both are
+correct behaviour for what that table used to hold. The lesson generalised one
+step further than the sentence that recorded it, which is the argument for
+writing lessons as *questions* rather than as conclusions: a conclusion is
+checked once, against the case that produced it, and a question can be asked
+again of the answer.
+
+The fix keeps the store and inverts the policy for one category: retention and
+the operational cap now exclude `DURABLE_CATEGORIES`, a separate 5,000-row cap
+bounds the corpus so "keep forever" cannot become a disk-space incident, and an
+*explicit* `category=voice` clear still deletes --- a footgun guard, not a
+permission boundary, because a control that cannot be overridden becomes a
+permanently undeletable table. `tests/log-corpus-durability.js` exercises the
+real query strings through pure plan functions, with must-fail controls in both
+directions, and all seven mutations are caught.
+
+## 14. Honest summary
 
 ~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
 did~~ — the first clause was true when written and the second no longer is. The

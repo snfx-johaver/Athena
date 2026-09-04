@@ -1017,7 +1017,7 @@
         <div class="panel-header-sticky">
           <div>
             <h2>System Logs</h2>
-            <p class="panel-desc">Application, security, scheduler, and AI event logs. Auto-retained for 30 days.</p>
+            <p class="panel-desc">Application, security, scheduler, AI and voice event logs. Auto-retained for 30 days &mdash; except the voice corpus, which is kept as measurement evidence.</p>
           </div>
           <div class="panel-header-actions">
             <button class="btn btn-danger btn-sm" id="logs-clear-btn">🗑️ Clear All</button>
@@ -1038,6 +1038,7 @@
             <option value="security">Security</option>
             <option value="scheduler">Scheduler</option>
             <option value="ai">AI</option>
+            <option value="voice">Voice corpus</option>
           </select>
           <select id="logs-filter-level" class="input input-sm" title="Filter by level">
             <option value="">All levels</option>
@@ -1255,7 +1256,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=42"></script>
+  <script src="/js/admin.js?v=43"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

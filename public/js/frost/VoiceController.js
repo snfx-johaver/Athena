@@ -126,6 +126,15 @@ const SILENCE_AFTER_SPEECH_MS = 900;
  *      The 10s `maxTimer` below could never fire. `polls` pinned at exactly
  *      50-51 on all 20 turns (2500ms / 50ms) is the arithmetic proof.
  *
+ *      READ THAT PROOF ONLY ACROSS TURNS CONTAINING SPEECH. On a genuinely
+ *      silent turn a CORRECTLY fixed pipeline also reports 51, because nothing
+ *      legitimately exceeds the gate, so `lastSoundTime` correctly never
+ *      refreshes and the "nothing heard yet" window correctly runs to
+ *      completion. A single quiet turn is consistent with the fix working and
+ *      with it having failed, and cannot separate them. A corpus of quiet turns
+ *      will pin at 51 with a perfect fix and read as a regression -- which is
+ *      why the calibration run below starts with a normal-volume arm.
+ *
  * CHOOSING 10. An order of magnitude above the measured floor of 1, and ~1.7x
  * below the quietest speech that transcribed successfully. The two failure
  * directions are not symmetric, which is what picks the value:

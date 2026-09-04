@@ -974,6 +974,8 @@ snfx-online/
     turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it
     turn-acoustics.mutations.js  Mutation harness for the above; 12 defects, all caught
     transcribe-source-census.js  Every caller of the transcribe route names itself in the log
+    log-corpus-durability.js  The voice corpus survives log retention, the row cap and
+                             the admin Clear All button; must-fail controls both ways
     log-preview.js            Log previews keep both chunk boundaries, escape control chars
     tts-reveal-timer.js       Runs the real reveal against a fake clip: no text is ever lost
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable

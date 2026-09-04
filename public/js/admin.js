@@ -4119,7 +4119,13 @@
   document.getElementById('logs-next-btn').addEventListener('click', () => { logsPage++; loadLogs(); });
 
   document.getElementById('logs-clear-btn').addEventListener('click', async () => {
-    if (!confirm('Delete ALL log entries? This cannot be undone.')) return;
+    // The prompt says what the server will actually do. It used to say "ALL",
+    // which was true then and would be a lie now: an unfiltered clear spares the
+    // voice corpus, because those rows are the measured evidence behind
+    // SPEECH_LEVEL_THRESHOLD rather than operational noise. A confirm dialog
+    // that overstates the damage is the mirror of one that understates it --
+    // both leave the operator with a wrong model of what they just did.
+    if (!confirm('Delete all operational log entries?\n\nThe voice corpus is kept — select the "Voice corpus" category and clear that if you really want it gone.\n\nThis cannot be undone.')) return;
     try {
       const res = await fetch('/api/admin/logs', {
         method: 'DELETE',
