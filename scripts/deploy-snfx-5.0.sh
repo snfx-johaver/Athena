@@ -1046,6 +1046,26 @@ mkdir -p "$MANIFEST_DIR" 2>/dev/null || true
 
 if docker exec -i "$CONTAINER" sh <<'MANIFEST_GEN' > "$MANIFEST" 2>/dev/null
 cd /app || exit 1
+# State what is being hashed, because the rows alone do not say. A path and a
+# 40-hex is equally consistent with a hash of the working tree, the git index,
+# the tarball payload or this container, and those are four different claims
+# about what a later match PROVES. This line is emitted from inside the same
+# `docker exec ... cd /app` that produces the rows, so its first field cannot
+# drift from the object actually walked -- the two are the same shell.
+#
+# Second field names the ROW construction below, and it is `git-blob-sha1`
+# because of what that construction is, not because of what this comment says.
+# `{ printf "blob %d\000" size; cat f; } | sha1sum` is the definition of a git
+# blob sha, which is why these rows compare to `git ls-tree` with no conversion.
+# Verified against the live container rather than asserted: /app/package.json
+# hashes to 303cbb55e83af68a658b576f6d7decbdf33dd64a this way, matches the
+# manifest row, and matches `git rev-parse v5.7.5:package.json` -- while plain
+# `sha1sum` gives 74b4e5dc..., a different answer, so the check discriminates.
+#
+# If the loop below is ever changed to plain sha1sum, THIS LINE MUST CHANGE TO
+# raw-sha1. The comparator knows both names and refuses the mismatch rather than
+# reporting every row as drift.
+printf '#source container-fs git-blob-sha1\n'
 find . -type f ! -path './node_modules/*' ! -path './data/*' -exec sh -c '
   for f do
     p=${f#./}

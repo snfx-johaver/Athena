@@ -39,6 +39,7 @@ const {
   parseManifestRow,
   parseMountRow,
   parseBaseRow,
+  parseSourceRow,
   lockfileFloor,
   treeFloor,
   isHotPatchSignature,
@@ -806,12 +807,19 @@ const M_DECL = '#excluded node_modules 2380 e27a25ae49698d72ffa8220ff279c0a09405
 // fixture omitting it would fail for a reason unrelated to what it was written
 // to test. `opts.noProbe` opts out, and the probe's own checks use it.
 const M_PROBE = '#probe type-disjoint ok f=1 l=1 both=2';
+// Same rationale as M_DECL, for the same reason it was written: a fixture
+// built to test column order or hot-patch detection must not fail on a
+// missing #source, or every arm below starts asserting on two mechanisms and
+// stops isolating either. The `undeclared` fixtures deliberately omit BOTH
+// (M_SOURCE and M_DECL) and assert on `reasons`, so the source guard keeps
+// its own dedicated arms rather than riding along on these.
+const M_SOURCE = '#source container-fs git-blob-sha1';
 const manifest = (name, lines, opts = {}) => {
   // Copy rather than alias. `opts.undeclared ? lines : [...lines, M_DECL]` hands
   // back the CALLER'S array in the undeclared branch, so appending the probe to
   // it would mutate a fixture the caller may reuse -- a test harness quietly
   // editing its own inputs, which is the defect class this suite exists to catch.
-  const body = opts.undeclared ? [...lines] : [...lines, M_DECL];
+  const body = opts.undeclared ? [...lines] : [M_SOURCE, ...lines, M_DECL];
   if (!opts.noProbe) body.push(M_PROBE);
   const f = writeManifest(name, body);
   M_TMP.push(f);
@@ -1048,7 +1056,7 @@ check('the ref accessor and the filesystem accessor agree on the real tree', () 
 check('an undeclared exclusion is not a measurement', () => {
   const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
 
-  const bad = compareManifest(manifest('undecl', rows, { undeclared: true }), 'HEAD', MTARGETS);
+  const bad = compareManifest(manifest('undecl', [M_SOURCE, ...rows], { undeclared: true }), 'HEAD', MTARGETS);
   assert.strictEqual(bad.trustworthy, false, 'an undeclared manifest must be refused');
   // Assert the MECHANISM, not just the boolean. Three guards can reject here,
   // and a check that only reads `trustworthy` would keep passing if this one
@@ -1078,7 +1086,7 @@ check('a malformed directive is an unreadable row, not a comment', () => {
   // A generator that guessed the directive format is the same failure class as
   // one that guessed the column order, and it must not read as a declaration.
   const r = compareManifest(
-    manifest('baddecl', [...rows, '#excluded node_modules lots-of-them'], { undeclared: true }),
+    manifest('baddecl', [M_SOURCE, ...rows, '#excluded node_modules lots-of-them'], { undeclared: true }),
     'HEAD', MTARGETS);
   assert.strictEqual(r.untrusted, 1, 'the malformed directive is counted, not ignored');
   assert.strictEqual(r.trustworthy, false);
@@ -1193,7 +1201,7 @@ check('a floor derived from the lockfile refuses an empty node_modules claim', (
 
   const decl = (count, digest) => compareManifest(
     manifest(`floor${count}${digest.slice(0, 4)}`,
-      [...rows, `#excluded node_modules ${count} ${digest}`,
+      [M_SOURCE, ...rows, `#excluded node_modules ${count} ${digest}`,
         `#excluded data 15 ${'4'.repeat(40)}`],
       { undeclared: true }),
     'HEAD', MTARGETS);
@@ -1236,7 +1244,7 @@ check('count and digest are two descriptions of one tree and must agree', () => 
   const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
   const real = 'e27a25ae49698d72ffa8220ff279c0a09405ed4a';
   const build = (nm, dataRow) => compareManifest(
-    manifest(`coh${nm.replace(/\W/g, '')}`, [...rows, nm, dataRow], { undeclared: true }),
+    manifest(`coh${nm.replace(/\W/g, '')}`, [M_SOURCE, ...rows, nm, dataRow], { undeclared: true }),
     'HEAD', MTARGETS);
 
   // This one needs no ref at all, which is why it is a separate mechanism: a
@@ -1863,19 +1871,224 @@ check('REAL ARTEFACT: production 5.7.5 is byte-identical to the tag it was built
   // This fixture was captured BEFORE the generator emitted `#probe`, and before
   // the symlink pass existed at all -- its walk was `-type f` only. So it is
   // refused, and that refusal is correct: the manifest cannot testify to its own
-  // symlink coverage. Asserting the exact reason set is strictly stronger than
-  // the `assert.ok(r.trustworthy)` this replaces, because it pins that the
-  // MISSING PROBE is the one and only complaint -- any new defect in this real
-  // artefact still fails the check.
+  // symlink coverage.
   //
   // The alternative was to append a passing probe row to the fixture. Refused:
   // writing `type-disjoint ok` into a manifest whose generator never ran the
   // probe is a fabricated measurement, the same defect as declaring a package
   // count nothing counted. A fixture's value here IS that it is real.
-  assert.deepStrictEqual(r.reasons, ['probe-failed'],
-    `the only complaint about this artefact must be the absent probe: ${JSON.stringify(r.reasons)}`);
+  //
+  // The coverage contradiction check, on the one real input there is. Every one
+  // of those 278 identical rows is a file the artefact PROVES was in the
+  // container, and the Dockerfile parse claims all 278. Two independent sources,
+  // no disagreement.
+  assert.deepStrictEqual(r.underclaimed, [],
+    'the artefact and the Dockerfile must agree about what is in the image');
+
+  // This artefact was generated before #source OR #probe existed, so it states
+  // neither. A legacy allowance ("has #source OR is the known 5.7.5 artefact")
+  // would have made this line green and the guard untestable in the same
+  // stroke: this file is the only real manifest in existence, so it would have
+  // been accepted by the legacy arm and the new arm would never have run on the
+  // one input anyone would cite as evidence. Instead the real artefact's
+  // verdict CHANGES observably, and that change is the evidence.
+  //
+  // Asserting the exact two-element reason set is strictly stronger than
+  // `assert.ok(!r.trustworthy)`, because it pins that MISSING PROBE and
+  // UNSTATED SOURCE are the ONLY two complaints -- any new defect in this real
+  // artefact still fails the check, and neither guard is silently masking the
+  // other.
+  assert.strictEqual(r.trustworthy, false,
+    'a manifest missing its probe and its source is not a measurement');
+  assert.deepStrictEqual(r.reasons, ['probe-failed', 'source-unstated'],
+    `these must be the ONLY two complaints: ${JSON.stringify(r.reasons)}`);
   assert.ok(r.probeFailures.some(m => /NOT DECLARED/.test(m)),
     'and it must say the generator did not run it, not that find is broken');
+
+  // MUST-FIND CONTROL for the other verdict. Without this the guard emits one
+  // answer on every input in the repo, and "always says source-unstated" is
+  // indistinguishable from "correctly says source-unstated". The rows are
+  // untouched; only the header and a passing probe are added.
+  const stated = manifest('realsrc',
+    [M_SOURCE, ...fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd().split('\n')],
+    { undeclared: true });
+  const s = compareManifest(stated, 'v5.7.5');
+  assert.ok(s.trustworthy, `stating the source and probe must clear it: ${JSON.stringify(s.reasons)}`);
+  assert.deepStrictEqual(s.reasons, []);
+  assert.strictEqual(s.identical, r.identical,
+    'the header must not change what was compared -- same rows, same result');
+  assert.strictEqual(s.source.object, 'container-fs');
+  assert.strictEqual(s.source.construction, 'git-blob-sha1');
+});
+
+check('REAL ARTEFACT: the rows are git blob shas, and the header cannot lie about it', () => {
+  // The #source header's second field is a claim about how the rows were built,
+  // and a claim nobody checks is worse than no claim -- it reads as evidence.
+  // This was caught by running the control, not by review: a manifest declaring
+  // `raw-sha1` over the real rows was accepted as trustworthy, while all 278 of
+  // those rows had just matched git blob shas, which raw sha1sum cannot produce.
+  //
+  // MEASURED against the live container, /app/package.json:
+  //   { printf "blob %d\000" size; cat f; } | sha1sum -> 303cbb55e83af68a...
+  //   sha1sum f                                       -> 74b4e5dc54b06572...
+  //   the manifest row                                -> 303cbb55e83af68a...
+  //   git rev-parse v5.7.5:package.json               -> 303cbb55e83af68a...
+  // Three-way agreement, and the two constructions DISAGREE, so this could have
+  // failed. That is what makes it a control rather than a restatement.
+  const lines = fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd().split('\n');
+  const row = lines.find((l) => l.startsWith('package.json\t'));
+  assert.ok(row, 'the fixture no longer carries the row this arm is about');
+  assert.strictEqual(row.split('\t')[1],
+    execFileSync('git', ['rev-parse', 'v5.7.5:package.json'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf8' }).trim(),
+    'the manifest row must equal the git blob sha, or the header is misnamed');
+
+  const lying = compareManifest(
+    manifest('lyingsrc', ['#source container-fs raw-sha1', ...lines], { undeclared: true }),
+    'v5.7.5');
+  assert.strictEqual(lying.source.construction, 'raw-sha1', 'the claim is parsed...');
+  assert.ok(lying.reasons.includes('source-misdeclared'),
+    '...and contradicted by the rows themselves');
+  assert.strictEqual(lying.trustworthy, false);
+
+  // Only one direction is checkable, and saying so is part of the check. A
+  // declared git-blob-sha1 with zero matches is NOT evidence of a lie: it is
+  // equally consistent with a correct manifest of a different ref. That case
+  // belongs to DIFFER and unmeasured, and this guard must stay out of it.
+  const elsewhere = compareManifest(
+    manifest('othersrc', [M_SOURCE, `nope/absent.js\t${'a'.repeat(40)}`], { undeclared: true }),
+    'v5.7.5');
+  assert.ok(!elsewhere.reasons.includes('source-misdeclared'),
+    'a git-blob-sha1 claim with no matches must not be called a misdeclaration');
+
+  // An unrecognised value is refused rather than carried through as a string
+  // nobody validated -- same direction as an unknown `#` directive.
+  //
+  // `tarball` with a VALID construction, deliberately. The first version of this
+  // arm used `#source tarball md5`, which is rejected by the object check and
+  // the construction check independently -- so deleting either one left the
+  // suite green and M47 MISSED. Lesson 173 in my own test: an input both halves
+  // cover cannot tell you which half answered. Each arm now gets an input only
+  // it can reject.
+  const unknownObject = compareManifest(
+    manifest('unkobj', ['#source tarball git-blob-sha1', ...lines], { undeclared: true }),
+    'v5.7.5');
+  assert.strictEqual(unknownObject.source, null,
+    'an unrecognised object is not a source, even with a valid construction');
+  assert.strictEqual(unknownObject.untrusted, 1);
+  assert.strictEqual(unknownObject.trustworthy, false);
+
+  const unknownConstruction = compareManifest(
+    manifest('unkcon', ['#source container-fs md5', ...lines], { undeclared: true }),
+    'v5.7.5');
+  assert.strictEqual(unknownConstruction.source, null,
+    'an unrecognised construction is not a source, even with a valid object');
+  assert.strictEqual(unknownConstruction.untrusted, 1);
+  assert.strictEqual(unknownConstruction.trustworthy, false);
+});
+
+check('MUST-FAIL: coverage derived from the Dockerfile alone is vacuous, and is caught', () => {
+  // `unmeasured` asks "did the manifest cover everything the Dockerfile says is
+  // in the image", and BOTH SIDES come from the Dockerfile parse. It is circular:
+  // a Dockerfile claiming a two-file image is satisfied by a manifest covering
+  // two files, and zero is true for free.
+  //
+  // The final stage below is legitimate in every way the existing guards check.
+  // Both COPY sources exist at the ref, so verifyRuntimeTargets is silent; the
+  // parse is non-empty and contains server.js, so the sentinel is satisfied.
+  const df = execFileSync('git', ['show', 'v5.7.5:Dockerfile'],
+    { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const froms = [...df.matchAll(/^FROM\s+/gm)].map((m) => m.index);
+  const collapsed = df.slice(0, froms[froms.length - 1])
+    + 'FROM node:20-alpine\nWORKDIR /app\nCOPY server.js ./\nCOPY package.json ./\n';
+  const ct = verifyRuntimeTargets(parseRuntimeTargets(collapsed), refTreeAccessor('v5.7.5'));
+  assert.deepStrictEqual(ct.sources, ['server.js', 'package.json'],
+    'the collapsed parse must be accepted by the existing guards, or this proves nothing');
+
+  const stated = manifest('collapse',
+    [M_SOURCE, ...fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd().split('\n')],
+    { undeclared: true });
+  const r = compareManifest(stated, 'v5.7.5', ct);
+
+  // The old counters all report agreement. This is the failure being caught.
+  assert.strictEqual(r.differ.length, 0, 'DIFFER still says zero...');
+  assert.strictEqual(r.unmeasured.length, 0, '...and so does the coverage counter, vacuously');
+  assert.ok(r.identical > 200, 'over 200 files still compared equal');
+
+  // The manifest proves those files were in the container -- their shas equal
+  // the ref blobs -- while the Dockerfile says they are not. Two independent
+  // sources contradict each other.
+  assert.ok(r.underclaimed.length > 200,
+    `expected the contradiction to be loud, got ${r.underclaimed.length}`);
+  assert.ok(r.underclaimed.includes('config.js'));
+  assert.deepStrictEqual(r.reasons, ['coverage-contradiction'],
+    'and it must be THIS mechanism rejecting, not a neighbour');
+  assert.strictEqual(r.trustworthy, false);
+
+  // MUST-PASS control, same rows, real Dockerfile: silent. A check that fires on
+  // both inputs is not discriminating between them.
+  const honest = compareManifest(stated, 'v5.7.5');
+  assert.deepStrictEqual(honest.underclaimed, []);
+  assert.ok(honest.trustworthy);
+});
+
+check('MUST-FAIL: only a MATCHING, IN-REF row is evidence the file was in the container', () => {
+  // The evidence filter guarding this check was MISSED by the mutation harness
+  // (M42) because every fixture above satisfies it twice over: its rows match
+  // AND are in the ref, so removing the filter changed nothing. That is the
+  // union problem in my own tests -- an input covered by both halves passes on
+  // the strength of the half not under test.
+  //
+  // Running that harness also found the code had TWO guards where one is
+  // load-bearing: a separate `tree.has()` check was an equivalent mutant, since
+  // tree.get() returns undefined for a missing path. It was deleted rather than
+  // given a test it could not fail. Both cases below still matter and are still
+  // asserted -- they are now answered by one comparison instead of two.
+  //
+  // Why the filter matters: `underclaimed` means "the artefact proves this file
+  // was in the container, the Dockerfile says it is not". Only a row whose sha
+  // EQUALS the ref blob proves presence. A differing row proves the file exists
+  // under some other content; an absent row proves nothing about the ref at all.
+  // Treating either as proof would manufacture a contradiction out of a file the
+  // Dockerfile is right to exclude.
+  const df = execFileSync('git', ['show', 'v5.7.5:Dockerfile'],
+    { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const froms = [...df.matchAll(/^FROM\s+/gm)].map((m) => m.index);
+  const twoFile = df.slice(0, froms[froms.length - 1])
+    + 'FROM node:20-alpine\nWORKDIR /app\nCOPY server.js ./\n';
+  const ct = verifyRuntimeTargets(parseRuntimeTargets(twoFile), refTreeAccessor('v5.7.5'));
+  // config.js is tracked at the ref and NOT claimed by this collapsed parse,
+  // which is what makes it the discriminating path for both arms below.
+  assert.strictEqual(isInRuntimeImage('config.js', ct), false,
+    'the fixture Dockerfile must not claim config.js, or neither arm isolates anything');
+  const realSha = execFileSync('git', ['rev-parse', 'v5.7.5:config.js'],
+    { cwd: path.join(__dirname, '..'), encoding: 'utf8' }).trim();
+
+  // POSITIVE control first. A matching, in-ref, unclaimed row IS the
+  // contradiction -- if this stops firing, both arms below pass for free.
+  const proof = compareManifest(
+    manifest('ucproof', [M_SOURCE, `config.js\t${realSha}`], { undeclared: true }),
+    'v5.7.5', ct);
+  assert.deepStrictEqual(proof.underclaimed, ['config.js'],
+    'a matching unclaimed row must be reported, or the control is dead');
+
+  // ISOLATES M42, differing half: in the ref, unclaimed, but the sha DIFFERS.
+  // Same path, same Dockerfile, only the sha changed.
+  const differing = compareManifest(
+    manifest('ucdiffer', [M_SOURCE, `config.js\t${'b'.repeat(40)}`], { undeclared: true }),
+    'v5.7.5', ct);
+  assert.strictEqual(differing.differ.length, 1, 'the row must be scored as a difference...');
+  assert.deepStrictEqual(differing.underclaimed, [],
+    '...and a differing row is not evidence the ref content was in the container');
+
+  // ISOLATES M42, absent half: unclaimed and not a difference either, because
+  // the path is ABSENT from the ref. A well-formed sha on a path no ref knows.
+  const absent = compareManifest(
+    manifest('ucabsent', [M_SOURCE, `nope/not-tracked.js\t${realSha}`], { undeclared: true }),
+    'v5.7.5', ct);
+  assert.strictEqual(absent.absent, 1, 'the row must be scored as absent...');
+  assert.deepStrictEqual(absent.underclaimed, [],
+    '...and an absent row proves nothing about what the image contains');
 });
 
 check('REAL ARTEFACT: the fourth bind mount, and a control that still fires', () => {
@@ -1903,6 +2116,7 @@ check('REAL ARTEFACT: the fourth bind mount, and a control that still fires', ()
 check('REAL ARTEFACT: declared mounts are read, and unknown directives are refused', () => {
   const raw = fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd();
   const withMounts = manifest('mounted', [
+    M_SOURCE,
     ...raw.split('\n'),
     '#mounted data',
     '#mounted kometa/logs',
@@ -1922,7 +2136,7 @@ check('REAL ARTEFACT: declared mounts are read, and unknown directives are refus
   // generator carrying a directive this comparator does not know must be
   // REFUSED, not silently read as a comment -- ignoring the half it cannot
   // parse is how a smaller population reads as a clean comparison.
-  const future = manifest('future', [...raw.split('\n'), '#signature deadbeef'], { undeclared: true });
+  const future = manifest('future', [M_SOURCE, ...raw.split('\n'), '#signature deadbeef'], { undeclared: true });
   const f = compareManifest(future, 'v5.7.5');
   assert.strictEqual(f.untrusted, 1, 'an unknown directive must count as untrusted');
   assert.strictEqual(f.trustworthy, false);

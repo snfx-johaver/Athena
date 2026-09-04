@@ -754,6 +754,69 @@ function unquoteGitPath(p) {
 // dropped a tree, which is what it always was.
 const EXCLUSION_RE = /^#excluded\s+(\S+)\s+(\d+)\s+([0-9a-f]{40})$/;
 
+// `#source <object> <construction>` records WHAT WAS HASHED. Without it a
+// manifest is a list of paths and shas with no statement of what the shas are
+// shas OF, and a reader supplies the missing half from context: working tree,
+// git index, the tarball payload, or the running container are all plausible and
+// they are not the same claim. "Every row matches the tag" means something
+// different for each. The artefact could not distinguish them, so two readers
+// could agree on the bytes and disagree on the finding.
+//
+// Both fields are DERIVED FROM THE GENERATOR, not described in prose. The
+// distinction is not pedantic: the exclusion digest at deploy-snfx-5.0.sh:863
+// was documented as hashing a sorted listing and in fact hashes file CONTENTS
+// (`sha1sum {} +` over found files, then sort, then sha1sum). The description
+// and the artefact disagreed, and a #source header that misdescribes its own
+// construction is worse than no header -- it converts an unstated assumption
+// into a stated falsehood, which is harder to catch because it reads as evidence.
+//
+// So the two values this parser accepts were settled by MEASUREMENT against the
+// live container, not by reading either the code comments or anyone's summary:
+//
+//   docker exec snfx-online, /app/package.json
+//     blob-prefixed  { printf "blob %d\000" size; cat f; } | sha1sum
+//                                       -> 303cbb55e83af68a658b576f6d7decbdf33dd64a
+//     plain          sha1sum f          -> 74b4e5dc54b06572a34972d4442b0df2f1a6bdaf
+//     manifest row   package.json       -> 303cbb55e83af68a658b576f6d7decbdf33dd64a
+//     git rev-parse  v5.7.5:package.json-> 303cbb55e83af68a658b576f6d7decbdf33dd64a
+//
+// Three-way agreement, and the control DISCRIMINATES: the plain construction
+// gives a different answer, so this is a test that could have failed. The rows
+// are git-blob-equal, which is why compareManifest can compare them to
+// `git ls-tree` output with no conversion -- a property the file relied on
+// before anything asserted it.
+const SOURCE_RE = /^#source\s+(\S+)\s+(\S+)\s*$/;
+
+// The object the generator read. `container-fs` is the only value the shipped
+// generator can produce -- it runs `find .` under `docker exec ... cd /app`, so
+// it reads the CONTAINER FILESYSTEM, which is the union of image layers and bind
+// mounts. That union is exactly why `#mounted` has to exist, and stating the
+// object here is what makes that non-obvious fact legible rather than folklore.
+//
+// The set is closed. An unrecognised value is refused rather than passed through
+// as a string nobody validates, for the same reason an unrecognised `#` line is
+// untrusted: accepting a directive from a newer generator while not understanding
+// it reads as a clean comparison over a population you cannot describe.
+const SOURCE_OBJECTS = new Set(['container-fs', 'image', 'worktree', 'index', 'payload']);
+
+// The row construction. `git-blob-sha1` is the shipped one, measured above.
+// `raw-sha1` is named because it is the plausible WRONG answer -- it is what
+// `sha1sum` alone produces, and a generator rewritten to use it would still emit
+// 40-hex rows that parse perfectly and compare to nothing. Naming it means such
+// a manifest is REFUSED with a reason rather than scoring 306 rows as DIFFER,
+// which is the failure that reads as catastrophic drift when it is a format
+// change.
+const SOURCE_CONSTRUCTIONS = new Set(['git-blob-sha1', 'raw-sha1']);
+
+function parseSourceRow(line) {
+  const m = line.match(SOURCE_RE);
+  if (!m) return null;
+  const [, object, construction] = m;
+  if (!SOURCE_OBJECTS.has(object)) return { object, construction, ok: false };
+  if (!SOURCE_CONSTRUCTIONS.has(construction)) return { object, construction, ok: false };
+  return { object, construction, ok: true };
+}
+
 function parseExclusionRow(line) {
   const m = line.match(EXCLUSION_RE);
   return m ? { tree: m[1], count: Number(m[2]), digest: m[3] } : null;
@@ -1046,6 +1109,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const mounts = [];
   const probes = [];
   const base = [];
+  let source = null;
   let untrusted = 0;
   for (const l of lines) {
     // Directives are read before rows, because `#excluded node_modules 2380
@@ -1070,6 +1134,15 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
       const br = parseBaseRow(l);
       if (br !== null) {
         if (br.malformed) untrusted += 1; else base.push(br);
+        continue;
+      }
+      // `#source` before `#excluded`: both start with `#` and only the regexes
+      // tell them apart, so order is documentation rather than logic -- but a
+      // malformed #source must not fall through to parseExclusionRow and be
+      // counted as a malformed EXCLUSION, which would name the wrong mechanism.
+      const s = parseSourceRow(l);
+      if (s) {
+        if (s.ok) source = s; else untrusted += 1;
         continue;
       }
       const e = parseExclusionRow(l);
@@ -1137,6 +1210,65 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const unmeasured = [];
   for (const p of tree.keys()) {
     if (isInRuntimeImage(p, targets) && !seen.has(p)) unmeasured.push(p);
+  }
+
+  // `unmeasured` is derived from the Dockerfile parse, and so is the set it is
+  // measured against -- which makes it CIRCULAR. It answers "did the manifest
+  // cover everything the Dockerfile says is in the image", and a Dockerfile that
+  // says almost nothing is in the image is satisfied by a manifest that covers
+  // almost nothing. Zero is then vacuously true rather than earned.
+  //
+  // This is not hypothetical and it is not caught by anything upstream. MEASURED
+  // against the real v5.7.5 artefact, replacing the final stage with
+  //
+  //   FROM node:20-alpine
+  //   WORKDIR /app
+  //   COPY server.js ./
+  //   COPY package.json ./
+  //
+  // yields: every COPY source exists in the ref, so verifyRuntimeTargets has no
+  // complaint; the parse is non-empty and contains server.js, so the sentinel in
+  // parseRuntimeTargets is satisfied; required collapses 278 -> 2; unmeasured is
+  // 0; reasons is empty; trustworthy is TRUE. A manifest certified against a
+  // description of a two-file image. Every existing guard passes.
+  //
+  // The fix is not a threshold. A ratio or a minimum count would be another
+  // number written here by the same person who wrote the parser, and it would
+  // have to be re-tuned every time the image legitimately shrinks. The fix is to
+  // find a SECOND, INDEPENDENT source of truth about what the image contains and
+  // check the two against each other.
+  //
+  // That source is the artefact. A manifest row whose sha equals the ref's blob
+  // for that path is POSITIVE EVIDENCE that the file was in the container -- the
+  // generator read it out of /app and it hashed to the tracked content. If the
+  // predicate simultaneously says that path is NOT in the image, the two sources
+  // contradict each other, and coverage computed from the predicate is not a
+  // measurement of anything.
+  //
+  // Note the asymmetry, because it is what makes this sound rather than merely
+  // symmetrical: `identical` is evidence of PRESENCE only. A path the predicate
+  // includes and the artefact lacks is already `unmeasured`; this is the other
+  // direction, which nothing checked. Neither direction is a ratio, and neither
+  // needs a tuned constant -- both are exact disagreements between two sources.
+  //
+  // MEASURED, real v5.7.5 artefact: real Dockerfile -> 0 under-claimed.
+  // Collapsed Dockerfile -> 276, naming package-lock.json, config.js,
+  // THIRD_PARTY_NOTICES.md, apps/tubeqr/router.js. So it is silent on the true
+  // input and loud on the degenerate one, which is the discrimination a floor
+  // has to demonstrate before it is worth having.
+  const underclaimed = [];
+  for (const r of rows) {
+    // ONE condition, deliberately, and it is worth saying why there is not a
+    // separate `tree.has(r.path)` guard above it. The first version had both.
+    // The mutation harness scored the `has` check as an EQUIVALENT MUTANT --
+    // deleting it changed no behaviour and no test could tell, because
+    // `tree.get()` on a missing path returns undefined and undefined never
+    // equals a 40-hex sha. Two lines, one of them decorative, reading as two
+    // independent guards. Absent rows and differing rows are both excluded by
+    // this single comparison, which is the whole predicate: only a row that
+    // EQUALS the ref blob is evidence the file was in the container.
+    if (tree.get(r.path) !== r.sha) continue;
+    if (!isInRuntimeImage(r.path, targets)) underclaimed.push(r.path);
   }
 
   // Three independent mechanisms can reject, and they are reported separately
@@ -1213,16 +1345,59 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
 
   const reasons = [];
   if (unmeasured.length) reasons.push('unmeasured');
+  if (underclaimed.length) reasons.push('coverage-contradiction');
   if (untrusted) reasons.push('untrusted');
   if (duplicates.length) reasons.push('duplicate-row');
   if (probeFailures.length) reasons.push('probe-failed');
   if (!excluded.length) reasons.push('undeclared-exclusions');
   if (incoherent.length) reasons.push('incoherent-exclusion');
   if (belowFloor.length) reasons.push('below-tree-floor');
+  // ONE arm, deliberately. The obvious design was "has #source OR is the known
+  // legacy artefact", and it is unfalsifiable on the only real sample that
+  // exists: the v5.7.5 manifest is the legacy artefact, so it would be accepted
+  // by the legacy arm and the new arm would never be exercised by the input
+  // cited as evidence the guard works. A union of two predicates cannot be
+  // tested through an input both halves cover -- every such input passes on the
+  // strength of the half you were not testing.
+  //
+  // So there is no legacy arm. Every manifest without a well-formed #source gets
+  // this reason, including the real one, whose output CHANGES OBSERVABLY as a
+  // result: it goes from `reasons: []` to `reasons: ['source-unstated']`. That
+  // change is the evidence the guard runs, and it is visible on the sample in
+  // hand rather than on a hypothetical future one.
+  //
+  // Non-fatal by construction. This does not mean the artefact is wrong; it
+  // means the artefact does not say what it is, which is a defect of the RECORD
+  // and is fixed by regenerating with the current script. It routes to exit 2
+  // (NOT A MEASUREMENT) alongside the other declaration checks, never to exit 1
+  // (ARTEFACT DIFFERS) -- calling an unstated source a difference would be the
+  // same category error the exit codes exist to prevent.
+  if (!source) reasons.push('source-unstated');
+
+  // A declaration nobody checks is not better than no declaration; it is worse,
+  // because it reads as evidence. This was caught by my own must-find control
+  // rather than by review: a manifest carrying `#source container-fs raw-sha1`
+  // in front of the real v5.7.5 rows was ACCEPTED, trustworthy, 278 identical --
+  // while every one of those 278 rows had just been proven equal to a git blob
+  // sha, which raw sha1sum cannot produce. The header was decorative.
+  //
+  // The evidence is already computed. `identical` counts rows whose sha equals
+  // `git ls-tree`'s blob sha for that path, so any non-zero `identical` is a
+  // demonstration that the rows ARE git-blob-sha1, whatever the header claims.
+  //
+  // Only one direction is checkable and the asymmetry is stated rather than
+  // papered over. `identical > 0` disproves `raw-sha1`. The converse does not
+  // hold: `identical === 0` is equally consistent with raw-sha1 rows and with a
+  // git-blob-sha1 manifest of a completely different ref, so a declared
+  // `git-blob-sha1` with no matches is NOT contradicted here -- it is left to
+  // the DIFFER and unmeasured counters, which is their job.
+  if (source && source.construction === 'raw-sha1' && identical > 0) {
+    reasons.push('source-misdeclared');
+  }
 
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
-    excluded, mounts, reasons, floor, incoherent, belowFloor, duplicates,
+    excluded, mounts, source, underclaimed, reasons, floor, incoherent, belowFloor, duplicates,
     probes, probeFailures, base,
     trustworthy: reasons.length === 0,
   };
@@ -1250,6 +1425,20 @@ function main(argv) {
     for (const p of r.unmeasured.slice(0, 10)) console.log(`      ? ${p}`);
     if (r.unmeasured.length > 10) console.log(`      ? ... and ${r.unmeasured.length - 10} more`);
     console.log(`  unreadable rows: ${r.untrusted}`);
+    // Printed on every run, pass or fail. "The manifest did not say what it
+    // hashed" and "the manifest said container-fs/git-blob-sha1" are different
+    // facts and a reader who sees neither cannot tell which run they had.
+    console.log(`  source         : ${r.source
+      ? `${r.source.object}, rows are ${r.source.construction}`
+      : 'UNSTATED -- the manifest does not say what it hashed'}`);
+    // Same discipline as the tree floors below: a coverage control that only
+    // surfaces when it fires is one nobody can distinguish from a coverage
+    // control that was never reached.
+    console.log(`  coverage       : ${r.underclaimed.length === 0
+      ? `consistent -- ${r.identical} file(s) proven present, all claimed by the Dockerfile`
+      : `CONTRADICTED -- ${r.underclaimed.length} file(s) proven present but not claimed`}`);
+    for (const p of r.underclaimed.slice(0, 10)) console.log(`      x ${p}`);
+    if (r.underclaimed.length > 10) console.log(`      x ... and ${r.underclaimed.length - 10} more`);
     console.log(`  hot-patched    : ${r.hotPatched.length}`);
     for (const p of r.hotPatched) console.log(`      ! ${p}  -- in the container, not in the ref`);
     if (r.excluded.length) {
@@ -1320,6 +1509,22 @@ function main(argv) {
         console.log('           find(1) here is BusyBox and a result from any other host would');
         console.log('           be a true answer about the wrong binary');
       }
+      if (r.reasons.includes('coverage-contradiction')) {
+        console.log('         The manifest proves these files were in the container -- their');
+        console.log('         shas equal the ref blobs -- while the Dockerfile parse says they');
+        console.log('         are not in the image. Two sources disagree, so the coverage');
+        console.log('         figure derived from one of them is not a measurement.');
+      }
+      if (r.reasons.includes('source-unstated')) {
+        console.log('         No #source directive. A list of shas with no statement of what');
+        console.log('         was hashed lets two readers agree on the bytes and disagree on');
+        console.log('         the finding. Regenerate with the current deploy script.');
+      }
+      if (r.reasons.includes('source-misdeclared')) {
+        console.log(`         #source declares raw-sha1, but ${r.identical} row(s) equal the ref's`);
+        console.log('         git blob shas, which raw sha1sum cannot produce. The header and');
+        console.log('         the rows describe different constructions; one of them is wrong.');
+      }
       process.exit(2);
     }
     if (r.differ.length || r.hotPatched.length) {
@@ -1381,6 +1586,9 @@ module.exports = {
   parseExclusionRow,
   parseMountRow,
   parseBaseRow,
+  parseSourceRow,
+  SOURCE_OBJECTS,
+  SOURCE_CONSTRUCTIONS,
   lockfileFloor,
   treeFloor,
   isHotPatchSignature,
