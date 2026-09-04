@@ -116,7 +116,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // ONE number, used by the skip path and audited by the run path below, for the
 // same reason deploy-rollback-scripts.js carries one: a hand-kept count that is
 // never compared against reality drifts in the flattering direction.
-const BASH_BLOCK_CHECKS = 9;
+const BASH_BLOCK_CHECKS = 18;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0 && block) {
@@ -127,12 +127,23 @@ if (bash.status === 0 && block) {
   // having elapsed, only on the loop having gone round.
   const run = (stdout, code) => {
     const counter = path.join(dir, 'calls');
+    const argv = path.join(dir, 'argv');
     fs.writeFileSync(counter, '');
+    fs.writeFileSync(argv, '');
     const preamble = [
       `CTR=${JSON.stringify(counter)}`,
+      `ARGV=${JSON.stringify(argv)}`,
       `FIX=${JSON.stringify(stdout)}`,
       `FIXCODE=${code}`,
-      'npm() { printf x >> "$CTR"; printf \'%s\' "$FIX"; return "$FIXCODE"; }',
+      // The stub RECORDS "$@". A peer proved what the previous one cost: a
+      // callee that discards its arguments agrees with every call, so twelve
+      // green checks stood over a step whose --audit-level could be changed
+      // from `high` to `critical` without a single one going red -- while the
+      // failure message still read "advisories at high or above". The gate's
+      // threshold, the thing the step is named for, was pinned by nothing.
+      // A call site has as many wiring defects as it has arguments.
+      'npm() { printf x >> "$CTR"; printf \'%s\\n\' "$*" >> "$ARGV"; '
+        + 'printf \'%s\' "$FIX"; return "$FIXCODE"; }',
       'sleep() { :; }',
       '',
     ].join('\n');
@@ -142,7 +153,8 @@ if (bash.status === 0 && block) {
       status: r.status,
       out: `${r.stdout || ''}${r.stderr || ''}`,
       calls: fs.readFileSync(counter, 'utf8').length,
-      leftovers: fs.readdirSync(dir).filter(f => f !== 'calls'),
+      argv: fs.readFileSync(argv, 'utf8').trim().split('\n').filter(Boolean),
+      leftovers: fs.readdirSync(dir).filter(f => f !== 'calls' && f !== 'argv'),
     };
   };
 
@@ -156,6 +168,81 @@ if (bash.status === 0 && block) {
   check('a real report with a high advisory fails',
     advisory.status === 1 && /found advisories/.test(advisory.out),
     `exit ${advisory.status}: ${advisory.out.trim().slice(0, 200)}`);
+
+  // --- what the step actually invokes ------------------------------------
+  // Each of these corresponds to a mutation that the old stub let through.
+  // They are separate checks rather than one combined predicate so that a
+  // failure names the flag that moved.
+  check('the audit runs at the threshold the failure message claims',
+    clean.argv.every(a => / --audit-level=high(\s|$)/.test(` ${a} `)),
+    `npm was called as [${clean.argv.join(' | ')}] -- the step prints "advisories `
+    + 'at high or above" and must not be able to say that while auditing at '
+    + 'critical, or none');
+
+  check('the audit is scoped to production dependencies',
+    clean.argv.every(a => a.includes('--omit=dev')),
+    `npm was called as [${clean.argv.join(' | ')}] -- dropping --omit=dev turns a `
+    + 'production gate into a devDependency gate without changing its name');
+
+  check('the audit asks for the machine-readable report the guard parses',
+    clean.argv.every(a => a.includes('--json')),
+    `npm was called as [${clean.argv.join(' | ')}] -- the "metadata" discriminator `
+    + 'is a claim about JSON, and without --json it is a claim about nothing');
+
+  check('the audit is not neutered by a no-op flag',
+    clean.argv.every(a => !/--dry-run|--no-audit/.test(a)),
+    `npm was called as [${clean.argv.join(' | ')}]`);
+
+  check('the subcommand is audit, and the recorder saw a call at all',
+    clean.argv.length === 1 && /^audit(\s|$)/.test(clean.argv[0]),
+    `recorded ${clean.argv.length} call(s): [${clean.argv.join(' | ')}] -- an empty `
+    + 'recording makes every assertion above vacuously true');
+
+  // --- are the argument assertions load-bearing? -------------------------
+  // The assertions above are worth exactly as much as their ability to go red.
+  // Rather than trust that, mutate the shipped command IN MEMORY and confirm
+  // each predicate rejects the mutant. This is the must-find control for the
+  // recorder itself: if the stub silently stopped recording, every assertion
+  // above would pass vacuously and this block would fail loudly.
+  const mutantArgv = (from, to) => {
+    if (!block.includes(from)) return null;
+    const counter = path.join(dir, 'calls');
+    const argv = path.join(dir, 'argv');
+    fs.writeFileSync(counter, '');
+    fs.writeFileSync(argv, '');
+    const pre = [
+      `CTR=${JSON.stringify(counter)}`, `ARGV=${JSON.stringify(argv)}`,
+      `FIX=${JSON.stringify(CLEAN)}`, 'FIXCODE=0',
+      'npm() { printf x >> "$CTR"; printf \'%s\\n\' "$*" >> "$ARGV"; '
+        + 'printf \'%s\' "$FIX"; return "$FIXCODE"; }',
+      'sleep() { :; }', '',
+    ].join('\n');
+    spawnSync('bash', ['-c', pre + block.split(from).join(to)],
+      { cwd: dir, encoding: 'utf8' });
+    return fs.readFileSync(argv, 'utf8').trim().split('\n').filter(Boolean);
+  };
+
+  for (const [label, from, to, pred] of [
+    ['the threshold is quietly lowered to critical',
+      '--audit-level=high', '--audit-level=critical',
+      (a) => a.every(x => / --audit-level=high(\s|$)/.test(` ${x} `))],
+    ['the production scope is dropped',
+      ' --omit=dev', '', (a) => a.every(x => x.includes('--omit=dev'))],
+    ['the report stops being machine-readable',
+      ' --json', '', (a) => a.every(x => x.includes('--json'))],
+    ['the command is turned into a no-op',
+      'npm audit', 'npm audit --dry-run', (a) => a.every(x => !/--dry-run/.test(x))],
+  ]) {
+    const got = mutantArgv(from, to);
+    check(`CONTROL: the argument assertions reject a step where ${label}`,
+      got !== null && got.length > 0 && !pred(got),
+      got === null
+        ? `the anchor ${JSON.stringify(from)} is not in the shipped block, so this `
+          + 'control never applied its mutation -- an unapplied mutation reads '
+          + 'exactly like a caught one'
+        : `the mutated step recorded [${got.join(' | ')}] and the assertion still `
+          + 'accepted it');
+  }
 
   // --- the arm this change is about --------------------------------------
   //
