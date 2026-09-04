@@ -279,6 +279,26 @@ prune_backups() {
       ;;
   esac
 
+  # A type guard is not a value guard. The `case` above establishes that every
+  # character is a digit; it does NOT establish that the two things which go on
+  # to read this variable agree about what number it is. They don't:
+  # `[ "$keep" -lt 3 ]` parses decimal, and `$((keep + 1))` parses a leading
+  # zero as OCTAL. Measured against 12 real backups:
+  #
+  #   KEEP_BACKUPS=0012  ->  `[ ]` read 12 and skipped the prune. Octal would
+  #                          have read 10 and pruned two. So the two readers
+  #                          genuinely disagree, in the same function.
+  #   KEEP_BACKUPS=010   ->  kept 8 when the operator asked for 10, and said so
+  #                          in an `ok:` line with honest-looking numbers.
+  #   KEEP_BACKUPS=08    ->  "value too great for base" on stderr, retention
+  #                          silently stops running FOREVER, still prints `ok:`.
+  #
+  # Neither direction destroys anything -- 08/09 make backups accumulate rather
+  # than vanish -- but the reporting failure is the same one fixed below, one
+  # layer down: something failed and the operator was told ok. Force base 10 so
+  # there is exactly one reading of the value, before anything reads it.
+  keep=$((10#$keep))
+
   if [ "$keep" -lt 3 ]; then
     warn "KEEP_BACKUPS=$keep is below the floor of 3 -- pruning nothing"
     return 0
