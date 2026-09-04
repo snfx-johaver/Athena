@@ -3820,6 +3820,79 @@ diff is non-empty.
 > `/bin/bash <path>` form. This had already eaten every Sunday of the full
 > Postgres backup until 08/31.
 
+> **Lesson 165: identity has two layers, and only the outer one is a glob.**
+> Scoping retention to `"${LABEL}-"*` was the right correction and it was not the
+> whole one. A prefix partitions a directory only when no label is a prefix of
+> another, and on the real backup set one is: `pre-` is a prefix of `pre-4.23.0-`,
+> `pre-5.4.7-`, `pre-513-` and thirteen more. A `--backup-only pre` run therefore
+> pulls **17 files into scope, 16 of them deliberate checkpoints under other
+> labels**, and at `KEEP_BACKUPS=10` deletes 7 of them while printing three true
+> numbers. It needs no hostile input --- just the word `pre`, which is the most
+> natural thing anyone would type before risky work, and which is already on disk
+> as a label because someone already typed it.
+>
+> *"Belongs to this run"* and *"starts with this run's label"* are different sets.
+> I had fixed the second and written the comment as though I had fixed the first.
+> The correction is to bound the **shape** as well as the prefix: match the
+> `-YYYYMMDD-HHMMSS` stamp this script itself writes at `:87`/`:146`/`:188`, so
+> `pre-` matches `pre-20260904-004958` and not `pre-4.23.0-...`, because the
+> latter has no eight digits where the stamp requires them. Measured against the
+> real directory: `pre-` drops from 8 files in scope to 1, `pre-5.5.2-` correctly
+> still collects both of its runs, every other family is unchanged, and all 46
+> archives and dumps carry the stamp so nothing legitimate falls out.
+>
+> The rule that generalises: derive the pattern from the code that writes the
+> names, never from the names currently on disk. A blocklist of colliding labels
+> would have passed today's directory and encoded it into a rule someone has to
+> maintain --- which is the failure this entire sequence has been about.
+
+> **Lesson 166: a character class where a shape was needed, twice in the same
+> hour, one line apart.** The peer found the `pre-` collision above with a probe
+> that also printed a second column meant to separate a label's own backups from
+> its prefix-neighbours. That column used `pre-[0-9]*` and reported **17** ---
+> identical to the total, which would have meant *no collision at all*, the exact
+> opposite of the finding. `pre-4.23.0-` starts with `4`; `pre-513-` starts with
+> `5`. The control matched almost everything it was written to exclude. The
+> finding survived only because they also printed the seventeen filenames and read
+> them.
+>
+> That is the same mistake as the defect it was measuring, at the same time, in
+> the same directory: a one-character class standing in for a full shape. Mine was
+> `${LABEL}-` where `${LABEL}-<stamp>` was needed; theirs was `[0-9]` where
+> `[0-9]{8}-[0-9]{6}` was needed. Neither of us was careless --- the class is
+> *nearly* right, which is precisely why it produces a plausible number instead of
+> an obvious error.
+>
+> The operational form: **a control that can be satisfied by a prefix of the thing
+> it is checking is not a control.** When a probe's answer agrees suspiciously
+> well with "nothing to see here", check whether its pattern is capable of
+> disagreeing.
+
+> **Lesson 167: a variable introduced to stop two sites disagreeing can be scoped
+> so that only one of them can see it.** The stamp fix above put the pattern in a
+> `local stamp=` specifically so the deletion glob and the survivor recount could
+> not drift apart --- two sites reading two spellings of "the same population" is
+> the defect that started this whole sequence. I then declared it **inside**
+> `list="$( ... )"`, which is a subshell. The deletion loop, also inside, saw it.
+> The recount, in the parent, read an empty pattern, matched nothing, and reported
+> **"0 remain"** with ten files on disk.
+>
+> Sixth instance of the signature this function has now produced, and the first I
+> authored myself --- while fixing the fifth, in the change whose stated purpose
+> was making this class impossible. The mechanism is inverted from the other five:
+> instead of a destructive act reported as success, it is a harmless act reported
+> as catastrophe. Same root, which is that the report is computed from a different
+> expression than the action.
+>
+> **What caught it was the post-prune floor**, added two rounds earlier for an
+> unrelated reason. `0 remain` tripped it, so the run printed a warning instead of
+> a confident `ok:`, and the warning is the only reason I looked. A defence added
+> against defect *n* catching defect *n+2* is the entire argument for adding them
+> when the specific case seems already covered --- and it is worth writing down
+> that it did not catch this by understanding anything. It caught it because the
+> number was absurd and something was finally checking whether the number was
+> absurd.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
