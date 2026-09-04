@@ -447,16 +447,48 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   // Only `./host:/container` entries count. The Kometa mounts take their host
   // side from an env var, which is outside the build context entirely and so
   // can never justify excluding something from it.
+  //
+  // And the container side is checked, not merely matched. A peer found that
+  // capturing the host path alone blesses the wrong direction: `./public/js:
+  // /app/cache/js` would have made excluding all of `public/js` from the build
+  // context read as legitimate, while `/app/public/js` is still COPYd and
+  // still served. The word doing the work in the paragraph above is "OVER" --
+  // a mount only proves the image copy unreachable if it lands ON the path the
+  // image copy occupies. The runtime prefix is read from the Dockerfile's final
+  // WORKDIR rather than hardcoded, for the same reason the exclusion list is
+  // derived rather than enumerated: a rule keyed to a constant survives the
+  // constant changing.
+  const wd = (fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8')
+    .match(/^\s*WORKDIR\s+(\S+)\s*$/gm) || []).pop();
+  const workdir = wd ? wd.replace(/^\s*WORKDIR\s+/, '').trim().replace(/\/+$/, '') : '';
+  eq(workdir !== '', true,
+    'the image WORKDIR was read from the Dockerfile, so "where a COPY lands" '
+    + 'is derived rather than assumed');
+
   const shadowCompose = path.join(ROOT, 'docker-compose.yml');
   const shadowed = [];
+  const misplaced = [];
   if (fs.existsSync(shadowCompose)) {
     const composeText = fs.readFileSync(shadowCompose, 'utf8');
     for (const line of composeText.split(/\r?\n/)) {
       if (/^\s*#/.test(line)) continue;
-      const m = line.match(/^\s*-\s+\.\/([^:\s]+):\/[^:\s]+/);
-      if (m) shadowed.push(m[1].replace(/\/+$/, ''));
+      const m = line.match(/^\s*-\s+\.\/([^:\s]+):(\/[^:\s]+)/);
+      if (!m) continue;
+      const host = m[1].replace(/\/+$/, '');
+      const container = m[2].replace(/\/+$/, '');
+      // The mount must cover exactly the place the build context lands.
+      if (container === `${workdir}/${host}`) shadowed.push(host);
+      else misplaced.push(`${host} -> ${container}`);
     }
   }
+
+  // A mount that lands somewhere other than where the COPY put it is not a
+  // defect in itself -- it is simply not evidence for an exclusion. Report it
+  // so the reason a path stayed out of `shadowed` is visible, rather than the
+  // path merely being absent.
+  eq(misplaced.length === 0, true,
+    'every context-relative bind mount lands on the path its files are COPYd to '
+    + `(mounts that do not: ${misplaced.join('; ') || 'none'})`);
 
   // Anti-vacuous, and it is doing more work than it looks like: an empty
   // `shadowed` would make the partition below classify every strip as
@@ -471,6 +503,30 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
 
   const underShadow = (file) => shadowed.some(
     (s) => file === s || file.startsWith(s + '/'));
+
+  // MUST-FAIL for the direction a peer proved was unchecked. Run the same
+  // derivation over a synthetic compose whose mount lands somewhere else, and
+  // require that it refuses to treat the host path as shadowed. Without the
+  // container-side check this returns TRUE and excluding a still-served
+  // directory from the build context reads as legitimate.
+  const deriveFrom = (text) => {
+    const out = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (/^\s*#/.test(line)) continue;
+      const m = line.match(/^\s*-\s+\.\/([^:\s]+):(\/[^:\s]+)/);
+      if (!m) continue;
+      const h = m[1].replace(/\/+$/, '');
+      if (m[2].replace(/\/+$/, '') === `${workdir}/${h}`) out.push(h);
+    }
+    return out;
+  };
+  eq(deriveFrom('      - ./public/js:/app/cache/js').length, 0,
+    'MUST-FAIL control: a bind mount that lands somewhere OTHER than where the '
+    + 'files are COPYd does not justify excluding them -- /app/public/js would '
+    + 'still be in the image and still be served');
+  eq(deriveFrom('      - ./public/uploads:/app/public/uploads').length, 1,
+    'CONTROL: the same derivation still accepts a mount that does land on the '
+    + 'COPY target, so the check above is not rejecting everything');
 
   const unexpected = stripped.filter((f) => !underShadow(f));
   const unexpectedReport = unexpected.length === 0
