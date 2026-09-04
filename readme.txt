@@ -1119,6 +1119,8 @@ snfx-online/
     infra-link-migration.js   Systems links move stores without losing data
     escape-html-attributes.js  escapeHtml escapes quotes, not just & < and >
     vad-default.js            Voice-activity model has a stated default
+    blog-image-webp-fields.js  imageWebp/imageWebpThumb cross the DB row -> API
+                              object boundary; validated, absent when unset
     fixtures/                 Byte-identical excerpts of real Kometa output
     helpers/                  Shared parsing scaffolding (string-aware CSS
                               comment stripper)
