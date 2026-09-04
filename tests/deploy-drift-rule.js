@@ -29,7 +29,11 @@ const {
   packageJsonChangeIsVersionOnly,
   packageJsonExecutableKeys,
   parseRuntimeTargets,
+  verifyRuntimeTargets,
   isInRuntimeImage,
+  parsesAsScript,
+  scriptIsInert,
+  workflowDeployCapability,
   DEFAULT_PREPARE_ENTRY,
 } = require('../scripts/deploy-drift.js');
 
@@ -500,6 +504,197 @@ check('MUST-FAIL: COPY flags are not mistaken for source paths', () => {
   assert.ok(!t.files.has('--chown=a:b'));
   assert.ok(t.dirs.has('lib/'));
   assert.ok(!t.everything, 'a --chown COPY must not be read as a whole-context copy');
+});
+
+// ---------------------------------------------------------------------------
+// The regex tail. A comment in this file used to claim regex literals were
+// safe to ignore because any misparse would make the two stripped texts
+// DIFFER. That was false on live code: escaped delimiters presented a bare
+// `//` and the rest of the line was eaten from BOTH versions identically, so a
+// real statement change compared equal and read "comments only".
+// The fixture is the literal line from server.js, not a reconstruction.
+// ---------------------------------------------------------------------------
+const URL_LINE = `    updated.localaiUrl = url && /^https?:\\/\\//i.test(url) ? url : '';`;
+
+check('MUST-FAIL: a statement change hidden behind a regex literal is not comments-only', () => {
+  const after = URL_LINE.replace("? url : ''", '? url : url');
+  assert.notStrictEqual(URL_LINE, after, 'fixture must actually differ');
+  const v = codeChangeIsCommentsOnly(URL_LINE + '\n', after + '\n');
+  assert.strictEqual(v.commentsOnly, false, 'the tail after an escaped regex delimiter must not be discarded');
+});
+
+check('control: the same edit on a line with no regex is also not comments-only', () => {
+  const before = `    updated.localaiUrl = url && isHttp(url) ? url : '';\n`;
+  const after = before.replace("? url : ''", '? url : url');
+  assert.strictEqual(codeChangeIsCommentsOnly(before, after).commentsOnly, false);
+});
+
+check('MUST-PASS: a comment-only edit around that same regex line still reads comments-only', () => {
+  // Without this the test above passes for the wrong reason -- a scanner that
+  // called EVERYTHING executable would satisfy it and break the rule's purpose.
+  const v = codeChangeIsCommentsOnly(`${URL_LINE}\n// a\n`, `${URL_LINE}\n// b\n`);
+  assert.strictEqual(v.commentsOnly, true, v.reason || '');
+});
+
+check('escaped regex delimiters survive stripping byte-for-byte', () => {
+  assert.strictEqual(stripComments(URL_LINE).text, URL_LINE);
+});
+
+check('the real server.js still parses after stripping', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const st = stripComments(src);
+  assert.ok(st.safe, 'scan must not lose sync on server.js');
+  assert.ok(parsesAsScript(src), 'control: the source itself must parse');
+  assert.ok(parsesAsScript(st.text), 'stripping server.js must not break the grammar');
+});
+
+check('MUST-FAIL: a strip that breaks the parse is reported, not compared', () => {
+  // The escape fix alone does not cover an unescaped `/` inside a character
+  // class. Put the edit INSIDE the eaten tail, or the test passes for the
+  // wrong reason: with the change on its own line it survives stripping and
+  // the naive comparison already says "differs", so the backstop is never
+  // exercised. Here both texts strip to the SAME mangled prefix.
+  const before = 'const re = /[//]/; let a = 1;\n';
+  const after = 'const re = /[//]/; let a = 2;\n';
+  const norm = s => s.replace(/[ \t]+/g, ' ').replace(/[ \t]*\n/g, '\n').trim();
+  assert.strictEqual(
+    norm(stripComments(before).text), norm(stripComments(after).text),
+    'non-vacuity: the stripped texts must be EQUAL here, or the backstop is not what answers');
+  assert.ok(stripComments(before).safe, 'and the lost-sync guard must not be what answers either');
+  const v = codeChangeIsCommentsOnly(before, after);
+  assert.strictEqual(v.commentsOnly, false, 'a mangled strip must never resolve to comments-only');
+  assert.match(v.reason, /broke the parse/);
+});
+
+check('control: the backstop does not fire on ordinary code', () => {
+  const v = codeChangeIsCommentsOnly('let a = 1; // x\n', 'let a = 1; // y\n');
+  assert.strictEqual(v.commentsOnly, true, 'otherwise the backstop has made every file executable');
+});
+
+// ---------------------------------------------------------------------------
+// Lifecycle scripts. `npm ci --omit=dev` fires five root hooks in
+// node:24-alpine -- preinstall, install, postinstall, prepublish, prepare.
+// The rule used to name two of them, which inverted the enclosing default from
+// "unknown is executable" to "unknown is inert" one level down.
+// ---------------------------------------------------------------------------
+const REAL_PKG = fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8');
+const withScript = (name, val) => {
+  const o = JSON.parse(REAL_PKG);
+  o.scripts[name] = val;
+  return JSON.stringify(o, null, 2);
+};
+
+for (const hook of ['preinstall', 'install', 'postinstall', 'prepublish', 'prepare']) {
+  check(`MUST-FAIL: adding scripts.${hook} is executable (npm runs it during npm ci)`, () => {
+    const { keys } = packageJsonExecutableKeys(REAL_PKG, withScript(hook, 'node evil.js'));
+    assert.deepStrictEqual(keys, [`scripts.${hook}`]);
+  });
+}
+
+check('MUST-FAIL: an npm hook nobody has heard of is executable by default', () => {
+  const { keys } = packageJsonExecutableKeys(REAL_PKG, withScript('postpack', 'node x.js'));
+  assert.deepStrictEqual(keys, ['scripts.postpack'], 'the default must point at executable, not inert');
+});
+
+check('MUST-PASS: adding a test script is still inert (this is what #105 fixed)', () => {
+  const { keys } = packageJsonExecutableKeys(REAL_PKG, withScript('test:probe', 'node tests/probe.js'));
+  assert.deepStrictEqual(keys, [], 'undoing this re-breaks the termination property');
+});
+
+check('control: scriptIsInert names only things that never run in or build the image', () => {
+  for (const n of ['test', 'test:unit', 'pretest', 'lint', 'lint:fix', 'format', 'dev', 'watch', 'coverage']) {
+    assert.ok(scriptIsInert(n), `${n} should be inert`);
+  }
+  for (const n of ['start', 'prepare', 'postinstall', 'build', 'release', 'migrate:run', 'preinstall']) {
+    assert.ok(!scriptIsInert(n), `${n} must NOT be inert`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The parser reopened the #104 hole through two ordinary spellings, and the
+// server.js sentinel could not see either because it only fires on an EMPTY
+// parse. Non-empty is not evidence.
+// ---------------------------------------------------------------------------
+const DF2 = (copies) => `FROM node:24-alpine AS deps\nRUN npm ci\n\nFROM node:24-alpine\nWORKDIR /app\n${copies}\nCMD ["node","server.js"]\n`;
+
+check('MUST-FAIL: a glob COPY still puts package-lock.json in the image', () => {
+  const t = parseRuntimeTargets(DF2('COPY package*.json server.js config.js ./'));
+  assert.ok(isInRuntimeImage('package-lock.json', t), 'COPY package*.json must match the lockfile');
+  assert.ok(isInRuntimeImage('package.json', t));
+  assert.ok(!isInRuntimeImage('packages.json.bak', t), 'control: the glob must not match everything');
+});
+
+check('MUST-FAIL: a directory COPY without a trailing slash still covers its contents', () => {
+  const t = parseRuntimeTargets(DF2('COPY server.js ./\nCOPY lib ./lib'));
+  assert.ok(isInRuntimeImage('lib/frost.js', t), 'COPY lib ./lib must not blank a runtime directory');
+  assert.ok(!isInRuntimeImage('docs/x.md', t), 'control: it must not cover unrelated paths');
+});
+
+check('MUST-FAIL: package-lock.json is executable even when the parser cannot see it', () => {
+  // The ordering fix. The explicit lockfile guard used to sit BELOW the
+  // runtime-image test, so a parser that missed the lockfile sent it inert
+  // without the guard ever being reached.
+  const blind = { files: new Set(['server.js']), dirs: new Set(), globs: [], sources: [], everything: false };
+  const r = classifyDrift(
+    [{ path: 'package-lock.json', added: 1, deleted: 1, before: '{}', after: '{"a":1}', changedLines: ['+x'] }],
+    { runtime: blind });
+  assert.strictEqual(r.executable.length, 1, 'the lockfile guard must not depend on the parser');
+  assert.strictEqual(r.inert.length, 0);
+});
+
+check('MUST-FAIL: a parse that disagrees with the repo tree is rejected', () => {
+  const root = path.join(__dirname, '..');
+  assert.throws(
+    () => verifyRuntimeTargets(parseRuntimeTargets(DF2('COPY server.js ./\nCOPY not-a-real-path ./x')), root),
+    /does not exist/,
+    'a non-empty but wrong parse must be caught');
+});
+
+check('MUST-FAIL: a directory recorded as a file is rejected against the real tree', () => {
+  const root = path.join(__dirname, '..');
+  const t = parseRuntimeTargets(DF2('COPY server.js ./\nCOPY lib ./lib'));
+  t.dirs.delete('lib/');            // simulate the pre-fix parser
+  assert.throws(() => verifyRuntimeTargets(t, root), /is a directory/);
+});
+
+check('control: the real Dockerfile passes tree verification', () => {
+  const root = path.join(__dirname, '..');
+  const t = verifyRuntimeTargets(parseRuntimeTargets(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8')), root);
+  assert.ok(t.files.has('server.js'));
+  assert.ok(!isInRuntimeImage('docs/anything.md', t), 'control: verification must not make everything inert');
+});
+
+// ---------------------------------------------------------------------------
+// Workflows are judged by what they do. The verdict "inert" was right, but the
+// justification was presence -- and presence is one `docker build --push` line
+// away from being wrong while isBuildInput() still says false.
+// ---------------------------------------------------------------------------
+check('every workflow in this repo is measurably incapable of building or deploying', () => {
+  const dir = path.join(__dirname, '..', '.github', 'workflows');
+  const files = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f));
+  assert.ok(files.length >= 3, `control: expected to actually read workflows, found ${files.length}`);
+  for (const f of files) {
+    const hits = workflowDeployCapability(fs.readFileSync(path.join(dir, f), 'utf8'));
+    assert.deepStrictEqual(hits, [], `${f} can now build or deploy -- it is a build input, update the rule`);
+  }
+});
+
+check('MUST-FAIL: a workflow that pushes an image is classified executable', () => {
+  const yml = 'jobs:\n  release:\n    steps:\n      - run: docker build -t x . && docker push x\n';
+  assert.ok(workflowDeployCapability(yml).length > 0);
+  const r = classifyDrift(
+    [{ path: '.github/workflows/release.yml', added: 1, deleted: 0, before: 'jobs:\n  a:\n    steps:\n      - run: npm test\n', after: yml, changedLines: ['+x'] }],
+    { runtime: parseRuntimeTargets(DF2('COPY server.js ./')) });
+  assert.strictEqual(r.executable.length, 1, 'a deploying workflow must force a deploy');
+});
+
+check('control: a test-only workflow is still inert', () => {
+  const yml = 'jobs:\n  ci:\n    steps:\n      - run: npm ci\n      - run: npm test\n';
+  assert.deepStrictEqual(workflowDeployCapability(yml), []);
+  const r = classifyDrift(
+    [{ path: '.github/workflows/ci.yml', added: 1, deleted: 0, before: 'jobs:\n', after: yml, changedLines: ['+x'] }],
+    { runtime: parseRuntimeTargets(DF2('COPY server.js ./')) });
+  assert.strictEqual(r.inert.length, 1, 'otherwise the check above passes because nothing is ever inert');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
