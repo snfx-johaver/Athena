@@ -1600,6 +1600,35 @@ check('REF SPELLING: a tag and the sha it points at collect identically', () => 
     + 'what was collected');
 });
 
+check('REF SPELLING: every release tag is annotated, so the rev-parse hazard is uniform', () => {
+  const cwd = path.join(__dirname, '..');
+  // The arm above depends on a fact about this repository that was, until now,
+  // only stated in a comment: release tags are annotated objects, which is why
+  // `rev-parse` returns something that is not a commit. Measured across all 63
+  // release ranges, tag-and-its-commit collect identically and resolve the same
+  // runtime targets -- 0 mismatches, with a control proving the comparison can
+  // report one. That measurement is too slow to enrol (four collectDiff calls
+  // per range); this is the cheap invariant it rests on, in one git call.
+  //
+  // If a lightweight tag ever lands, the hazard stops being uniform: `rev-parse`
+  // would be correct for that tag and wrong for every other, which is worse
+  // than being wrong consistently.
+  const out = execFileSync(
+    'git',
+    ['for-each-ref', '--format=%(refname:short) %(objecttype)', 'refs/tags/v5.*'],
+    { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  ).trim();
+  const rows = out.split('\n').filter(Boolean).map((l) => l.split(' '));
+  assert.ok(rows.length > 20,
+    `only ${rows.length} release tags visible -- a shallow clone would make this `
+    + 'arm pass by checking almost nothing');
+  const light = rows.filter(([, type]) => type !== 'tag').map(([name]) => name);
+  assert.deepStrictEqual(light, [],
+    `these release tags are not annotated objects: ${light.join(', ')}. `
+    + '`git rev-parse` returns the commit for those and the tag object for the '
+    + 'rest, so any code resolving tags now behaves differently per tag');
+});
+
 check('REF SPELLING: a moving ref and its sha collect identically', () => {
   const cwd = path.join(__dirname, '..');
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();

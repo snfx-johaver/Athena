@@ -4030,6 +4030,28 @@ diff is non-empty.
 > The arm now asserts `git cat-file -t` says `commit`, because the property that
 > matters is the object's *type* and the regex was only ever checking its
 > *shape*. Type, again, at the top of the list.
+>
+> **Then the arm was n=1**, which is the criticism I would have made of anyone
+> else's: it proved tag-and-commit agree for `v5.7.4` and said nothing about the
+> other sixty-three. Measured across **all 63 release ranges**, comparing both
+> `collectDiff` and `loadRuntimeTargetsForRef` for every tag against its own
+> commit: **0 mismatches**, with a must-find control confirming the comparison
+> was capable of reporting one. All 63 tags are annotated; none is lightweight.
+>
+> That measurement is too slow to enrol --- four `collectDiff` calls per range
+> --- so what went into the suite is the cheap invariant it rests on, in a single
+> `git for-each-ref`: **every release tag is an annotated object.** The point is
+> not that annotated tags are good. It is that the hazard must stay *uniform*. A
+> lightweight tag landing later would make `rev-parse` correct for that one tag
+> and wrong for every other, and a trap that fires inconsistently is worse than
+> one that fires every time --- the inconsistent version is the one that survives
+> a spot check.
+>
+> The arm also guards its own population: fewer than twenty tags visible fails
+> loudly, because a shallow clone would otherwise let it pass by checking almost
+> nothing. That is the same anti-vacuity the real-history arms needed, and it is
+> the third time in this file that the answer to "what if the input is empty"
+> turned out to be "it passes".
 
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
