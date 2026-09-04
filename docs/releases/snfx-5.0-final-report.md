@@ -3695,6 +3695,101 @@ diff is non-empty.
 > possible place to stop checking. Both of us deprioritised it, each partly
 > because the other had.
 
+> **Lesson 162: an accurate report is not a correct one --- bound the ordering
+> separately from the count.** `ls -1t` is not a total order. On equal mtimes GNU
+> `ls` falls back to name ascending, and every backup this script writes is named
+> `${LABEL}-%Y%m%d-%H%M%S`, for which ascending name *is* ascending chronology.
+> So on a tie the list is built in the exact inverse of the order it is documented
+> to be in. Measured with six realistically-named tied backups at `KEEP_BACKUPS=3`:
+> it deleted September 4, 5 and 6 and kept September 1, 2 and 3, printing
+> `ok: retention: pruned 3 old *.tar.gz, 3 remain of 6` --- three true numbers
+> describing the destruction of the only backups anyone would have wanted. It also
+> inverts the safety check above it: `newest=$(... | head -n1); gzip -t "$newest"`
+> verifies the *oldest* archive and then deletes the newest three on the strength
+> of it. The comment saying "never prune on the strength of an unverified backup"
+> is still correct; `head -n1` stopped meaning "newest" without the comment being
+> touched.
+>
+> The general form matters more than the bug. The survivor recount added two
+> rounds earlier witnesses **how many** files remain and can never witness
+> **which**. Any defect that selects the wrong members of a correctly-sized set
+> produces a report true in every field. Accuracy was never the missing property.
+>
+> Fixed with an explicit total order --- `stat -c '%Y %n'` then
+> `sort -k1,1nr -k2,2r` --- with `stat` required rather than fallen back from, and
+> a reversal control proving the survivors follow the mtime rather than the name.
+> Reachability today is nil: the live `.deploy-backup` has nanosecond mtimes and
+> zero duplicates across all 73 files, and sequentially written backups will not
+> tie. Recording that as loudly as the finding, because "the same signature four
+> times, and the fourth one deletes your newest backups" is a better sentence than
+> it is a claim. It becomes reachable on a coarse-granularity filesystem --- FAT
+> is two seconds, and `/boot` on this NAS is FAT --- or after any restore or bulk
+> copy that collapses mtimes.
+>
+> The reason it survived four rounds of hostile testing is in the fixtures: the
+> harness assigned distinct mtimes by construction, specifically so the tests
+> would not flap. A defence against a flaky test was also a guarantee that the tie
+> path had never once been executed.
+
+> **Lesson 163: the destructive scope must equal the creating scope.** The fifth
+> property of the same function, and the only one of the five that was live in
+> production rather than merely reachable. `prune_backups` globbed
+> `"$BACKUP_DIR"/*"$suffix"` --- the whole directory. Measured read-only on the
+> NAS: `.deploy-backup` holds 34 `*.tar.gz` across 23 label families, of which 11
+> belong to this script's series and the other 22 are single hand-made checkpoints
+> taken before risky work --- `pre-4.23.0`, `pre-5.4.7`, `pre-5.5.2`, `files-511`,
+> `pre-513`. All 34 counted toward `count`, all 34 were eligible for `rm`, and
+> because retention keeps the newest, the deliberate checkpoints are precisely
+> what it deletes first. The next deploy at `KEEP_BACKUPS=10` would have removed
+> **24 archives, every hand-made checkpoint among them**, and printed
+> `ok: retention: pruned 24 old *.tar.gz, 10 remain of 34` with all three numbers
+> correct. Retention had never yet run in production, so the damage was pending
+> rather than done.
+>
+> The credit is the peer's: they flagged identity as unexamined and explicitly
+> declined to report it as measured. Naming an unmeasured property is worth as
+> much as measuring one, and it is the half of review that is easiest to skip.
+>
+> Fixed by scoping the glob to the label the current run owns,
+> `"$BACKUP_DIR"/"$prefix"*"$suffix"` with `prefix="${3-${LABEL}-}"` --- `${3-…}`
+> with no colon, so a test may pass an explicitly empty prefix and have it stay
+> empty. **The survivor recount had to be scoped identically**, or the report
+> describes a population the prune could not have touched, which is the first
+> defect in this function wearing a different hat. Both are pinned separately,
+> M-r and M-s.
+>
+> Labels are arbitrary --- `--backup-only <label>` accepts anything, defaulting to
+> `adhoc` --- so there is no fixed prefix that identifies "this script's own"
+> backups. Per-run-label scoping is the only rule derivable from the code rather
+> than from a convention someone would have to remember. The cost is that total
+> archives may now grow with the number of distinct labels; that is strictly
+> preferable to deleting checkpoints someone took deliberately, and it is
+> measurable at any time with `ls`.
+
+> **Lesson 164: `bash -n` on a file does not certify the transport the tests
+> use.** Adding the identity fix turned 31 previously-green arms red at once,
+> across subject matter the change had not touched. The obvious reading --- and
+> the one I nearly filed --- is that scoping the glob broke retention wholesale.
+> It had not. `bash -n scripts/deploy-snfx-5.0.sh` was exit 0 the entire time.
+>
+> The harness ran the extracted function via `spawnSync('bash', ['-c', script])`,
+> and on Windows MSYS **re-parses that argv string**. A single apostrophe inside a
+> bash *comment* --- I had written "this script's series" --- becomes an
+> unterminated quote. bash exits 2 with empty stdout, and empty stdout is
+> indistinguishable from a function that ran and printed nothing. Reduced to three
+> lines: `f(){ echo it is fine; }` returns 0, `f(){ echo it's fine; }` returns 2.
+>
+> This is the fourth time this release that a shell syntax error has presented as
+> a behavioural result, and the first where it presented as *failures* rather than
+> as a clean sweep of passes. Both directions are the same hazard: a program that
+> never ran produces output that reads like a measurement.
+>
+> The fix is not to avoid apostrophes. The harness now writes the script to a file
+> and runs `bash file.sh`, which is how production invokes it --- so the syntax
+> check I have relied on since the first round now covers the same transport the
+> tests do. Avoiding the character would have left the class intact and the next
+> instance would have been someone else's afternoon.
+
 > **Peer corrections accepted this round.** Three, recorded because they change
 > claims made above.
 >
