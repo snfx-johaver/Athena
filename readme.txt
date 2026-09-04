@@ -1036,7 +1036,7 @@ snfx-online/
                              no report behind it is an instrument failure, not a
                              clean audit
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door
-                             and backup-retention checks; 11 defects, all caught.
+                             and backup-retention checks; 23 defects, all caught.
                              Separate from the one
                              above because that mutates pure functions, where a
                              dead function and a dead call site look identical;
