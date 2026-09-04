@@ -2775,6 +2775,60 @@ diff is non-empty.
 > files, 273 identical, 2 differing, both accounted for. It should not have
 > depended on someone volunteering.
 
+> **Addendum, written after the rule was merged and then immediately falsified
+> by its own first real input.** Merging `#104` and running the classifier over
+> `v5.5.2..HEAD` returned **DEPLOY** on two paths, and both were wrong:
+> `readme.txt` (prose, at the repo root rather than in `docs/`) and
+> `package.json` (changed only by adding test scripts). The rule was crying wolf
+> on a tooling commit --- and a rule nobody believes is precisely how production
+> came to sit three releases behind in the first place.
+>
+> **Lesson 122. The replacement for a rotten hand-maintained list was another
+> hand-maintained list, and it rotted within the day.** `package*.json` was the
+> first one; `['docs/', 'tests/', 'CHANGELOG.md']` was its replacement, and it
+> had never been told the Dockerfile does not copy `readme.txt`. The fix is to
+> stop writing the list: `parseRuntimeTargets()` reads the **final stage of the
+> Dockerfile** and derives what is actually in the image. That subsumes `docs/`,
+> `tests/`, `CHANGELOG.md` and `readme.txt` without naming any of them, and it
+> cannot drift from the artefact because it *is* the artefact's definition.
+>
+> **Lesson 123, and it is the one with teeth. "Not present in the artefact" and
+> "cannot affect the artefact" are different predicates, and only the first is
+> easy to measure.** The derived check is correct about presence and was
+> therefore confidently wrong about the `Dockerfile` and `docker-compose.yml`,
+> which are never copied into the image and *define* everything in it. It marked
+> both inert. What caught it was two MUST-FAIL tests written for the *previous*
+> design, which had no reason to survive the refactor and did. Build inputs are
+> now forced executable by name --- Dockerfile, compose, and `.dockerignore`,
+> the last because changing the build context changes the image contents.
+>
+> **Lesson 124. A mutation is an assertion about live code, and it rots exactly
+> like the code it points at.** When the exclusion list was replaced, `M1` --- the
+> flagship mutation, the one that reproduces the original `package-lock` bug ---
+> began mutating a constant no longer read by anything. It still applied, still
+> reverted, and caught nothing. The suite stayed green and the mutation was
+> **vacuous**. It was visible only because the harness distinguishes *applied*
+> from *caught* and exits non-zero on the difference: it printed `MISSED` for M1
+> and M7 together. Had it merely reported "12 mutations ran", the strongest
+> control in this repo would have been decorative and nothing would have said so.
+> Corollary: refactoring the subject of a mutation harness is not complete until
+> the mutations have been re-aimed and seen to fail again.
+>
+> **And the parser broke on CRLF, which is the 112 family for the fourth time
+> tonight --- in my own new code.** Splitting the Dockerfile on `'\n'` leaves a
+> trailing `\r` on every line, `\r` is a line terminator to a JS regex, so
+> `/^COPY\s+(.*)$/` matched **nothing**. The parse returned an empty set, which
+> under a derived rule means *every file on earth is not in the image* ---
+> "drift stands" for a rewritten `server.js`. It failed loudly on its first run
+> only because the parser throws when `server.js` is absent from its own output.
+> **Any parser whose product is an exclusion set must treat an empty parse as a
+> bug rather than a result**, because empty means "exclude everything", which is
+> always the catastrophic direction.
+>
+> Final state: 42 checks, 12/12 mutations caught, and `v5.5.2..HEAD` now reads
+> **drift stands** with all ten paths explained by a measured property rather
+> than by a list someone remembered to update.
+
 ### Three things for Joris, none of them urgent
 
 1. **The two remaining LAN links.** `content.json` still carries

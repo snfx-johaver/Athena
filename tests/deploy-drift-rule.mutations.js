@@ -37,9 +37,16 @@ const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
 const original = fs.readFileSync(TARGET, 'utf8');
 
 const MUTATIONS = [
+  // M1 must keep reproducing the ORIGINAL bug -- a lockfile change classified
+  // as inert. Its first form mutated NON_EXECUTABLE_FILES, and when the
+  // exclusion list was replaced by a Dockerfile-derived one that constant went
+  // dead: the mutation still applied, still reverted, and caught nothing. The
+  // harness reported MISSED and exited 1, which is the only reason this was
+  // noticed. A mutation is an assertion about live code, and it rots exactly
+  // like the code it points at.
   ['M1 reinstate the package-lock exclusion (the original prose bug)',
-    "const NON_EXECUTABLE_FILES = ['CHANGELOG.md'];",
-    "const NON_EXECUTABLE_FILES = ['CHANGELOG.md', 'package-lock.json'];"],
+    "if (p === 'package-lock.json') {",
+    "if (p === 'package-lock.json') { inert.push({ path: p, reason: 'm1' }); continue; }\n    if (false) {"],
 
   ['M2 stripComments blanks everything',
     'function stripComments(source) {',
@@ -61,13 +68,36 @@ const MUTATIONS = [
     "executable.push({ path: p, reason: 'file contents unavailable -- cannot prove comments-only' });",
     "inert.push({ path: p, reason: 'assumed inert' });"],
 
-  ['M7 docs exclusion swallows every path',
-    "return NON_EXECUTABLE_PREFIXES.some(d => p.startsWith(d)) ||",
-    "return true || NON_EXECUTABLE_PREFIXES.some(d => p.startsWith(d)) ||"],
+  ['M7 the runtime-image test swallows every path',
+    'function isInRuntimeImage(p, targets) {',
+    'function isInRuntimeImage(p, targets) { if (p) return false;'],
+
+  ['M11 an empty Dockerfile parse returns empty instead of throwing',
+    "if (!files.has('server.js')) {",
+    'if (false) {'],
+
+  ['M12 build inputs are no longer forced executable',
+    'function isBuildInput(p) {',
+    'function isBuildInput(p) { if (p) return false;'],
+
+  ['M13 a whole-context COPY registers "." as a filename',
+    "if (src === '.' || src === './') { everything = true; continue; }",
+    ''],
 
   ['M8 quoted state ignores the closing quote',
     `if (state === 'single' && c === "'") { state = 'code'; out += c; i += 1; continue; }`,
     ''],
+
+  // M9/M10 cover the scripts/ branch. M10 is the hole-shaped one: it makes a
+  // path that really does execute during the image build invisible to the rule,
+  // which is the same shape as the package-lock exclusion this file exists for.
+  ['M9 all of scripts/ is treated as executable',
+    "if (p.startsWith(BUILD_ONLY_PREFIX)) {",
+    "if (p.startsWith(BUILD_ONLY_PREFIX)) { executable.push({ path: p, reason: 'm9' }); continue; }\n    if (false) {"],
+
+  ['M10 the prepare entry exception is dropped',
+    'if (p === prepareEntry) {',
+    'if (false) {'],
 ];
 
 function runSuite() {
