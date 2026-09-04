@@ -3022,6 +3022,39 @@ diff is non-empty.
 >
 > **83 checks, 26/26 mutations caught.**
 
+> **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
+> a CI run went red on `npm audit --omit=dev --audit-level=high` because the
+> registry answered **503 Service Unavailable**. Both times the unit suite had
+> already passed and the failure was infrastructure. Two things were wrong with
+> that, and they are the two halves of Lesson 130 read backwards:
+>
+> First, **a registry outage and a real advisory both exited 1**, so "the
+> instrument did not run" was indistinguishable from "the dependency set is
+> vulnerable". In the manifest comparator that same confusion resolved toward a
+> *pass*; here it resolved toward a *failure*. Opposite directions, one cause ---
+> the outcome was read off a single exit code that could mean either.
+>
+> Second, and worse, because that step **gated** the two below it, an npm outage
+> also silently **skipped the security integration suite**. A registry problem
+> was costing us the security coverage, and the run reported one red step rather
+> than one red step and two absent ones.
+>
+> Fixed: the audit retries three times with backoff, and discriminates on the
+> response *shape* --- a real report always carries `"metadata"`, the
+> endpoint-error response never does. The discriminator errs toward **failing**,
+> so an unrecognised shape is an instrument failure and still exits non-zero;
+> this can never turn an advisory into a pass. When the registry is genuinely
+> unreachable the message says so in those words. And migrations and the
+> integration suites now run under `!cancelled()` rather than the implicit
+> `success()`, so a failure above no longer decides whether the security suite
+> runs at all.
+>
+> Verified by extracting the step's shell verbatim and running it against three
+> stubs --- clean, advisory, outage --- rather than by reading it: `exit 0`,
+> `exit 1 "advisories found"`, and `exit 1 "instrument failure after 3 attempts"`
+> having retried three times. *A retry loop that has never seen a failure is a
+> retry loop you are guessing about.*
+
 ### Three things for Joris, none of them urgent
 
 1. **The two remaining LAN links.** `content.json` still carries

@@ -65,10 +65,53 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      # A registry 503 and a real advisory both exited 1 here, so an npm
+      # infrastructure outage was INDISTINGUISHABLE from a vulnerability -- and
+      # because this step gated the two below, an outage also silently SKIPPED
+      # the security integration suite. It has now happened twice in one night.
+      #
+      # This is the same defect as the one just fixed in scripts/deploy-drift.js:
+      # a failure of the MEASUREMENT must not wear the same colour as a failure
+      # of the thing measured. There, "the instrument did not run" was scored as
+      # agreement; here it is scored as a vulnerability. Both are wrong in the
+      # same way and for the same reason -- the outcome was read off a single
+      # exit code that could mean either.
+      #
+      # A real report always carries "metadata"; the endpoint-error response
+      # never does. That is the discriminator, and it errs toward FAILING: an
+      # unrecognised shape is treated as an instrument failure and still exits
+      # non-zero, so this can never turn an advisory into a pass.
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: |
+          set +e
+          for attempt in 1 2 3; do
+            OUT=$(npm audit --omit=dev --audit-level=high --json 2>audit.err)
+            CODE=$?
+            if [ "$CODE" -eq 0 ]; then
+              echo "audit clean (attempt $attempt)"
+              rm -f audit.err
+              exit 0
+            fi
+            if printf '%s' "$OUT" | grep -q '"metadata"'; then
+              echo "::error::npm audit found advisories at high or above"
+              printf '%s' "$OUT" | head -c 20000
+              rm -f audit.err
+              exit 1
+            fi
+            echo "audit endpoint did not answer (attempt $attempt of 3):"
+            cat audit.err
+            sleep $((attempt * 20))
+          done
+          rm -f audit.err
+          echo "::error::npm audit could not run -- the registry was unreachable after 3 attempts. This is an INSTRUMENT failure and NOT a clean audit; re-run when the registry recovers."
+          exit 1
 
+      # !cancelled() rather than the default success(): a failure above must not
+      # decide whether the security suite runs. Actions has no per-step
+      # dependency, so this is the available way to stop an npm outage from
+      # costing us the integration coverage as well.
       - name: Run migrations
+        if: ${{ !cancelled() }}
         env:
           PG_HOST: localhost
           PG_PORT: 5432
@@ -80,6 +123,7 @@ jobs:
           psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -v ON_ERROR_STOP=1 -f migrate/002_auth_audit.sql
 
       - name: Integration suites (site + security)
+        if: ${{ !cancelled() }}
         env:
           PG_HOST: localhost
           PG_PORT: 5432
