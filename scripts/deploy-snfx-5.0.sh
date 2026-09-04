@@ -852,6 +852,46 @@ find . -type f ! -path './node_modules/*' ! -path './data/*' -exec sh -c '
     { printf "blob %d\000" "$size"; cat "$f"; } | sha1sum | cut -d" " -f1
   done
 ' _ {} +
+# Symlinks, which the walk above cannot see: `-type f` is REGULAR FILES ONLY, so
+# every symbolic link under /app was silently outside the manifest. That left an
+# asymmetry in exactly the detection this gate exists for -- an ADDED regular
+# file lands in `absent` and is scored as a hot-patch signature, while an added
+# SYMLINK was not measured at all and nothing anywhere noticed. (Replacing a
+# TRACKED file with a symlink was already caught, by a different mechanism: the
+# row goes missing and the ref-derived `unmeasured` control fires. It is only the
+# added-path direction that was blind.)
+#
+# Hashed the way git stores a symlink -- mode 120000, a blob whose CONTENT is the
+# target path -- so a link that is in the ref hashes identically and needs no
+# special case anywhere downstream. Verified against `git hash-object`, and
+# `git ls-tree -r` already emits these as `120000 blob <sha>`, which the
+# comparator's row regex matches on `\d+` without change.
+#
+# `wc -c` rather than ${#t} deliberately, and this is measured rather than
+# assumed: for the target `Kîlsch.mp3`, `wc -c` says 11 and `${#t}` says 10.
+# Parameter-length counts CHARACTERS; the blob header takes BYTES. A symlink
+# pointing at any non-ASCII path would hash wrong under ${#t} and would then be
+# reported as DIFFERING from a ref it actually matches. That is the same
+# non-ASCII failure family that already produced one false `absent` in this
+# repository via git's C-quoting, arriving here through a different door. The
+# file pass above uses wc -c for the same reason.
+#
+# PREMISE NAMED BECAUSE IT IS UNVERIFIED HERE: this assumes `-type f` and
+# `-type l` are disjoint, which POSIX says but which could not be measured on the
+# authoring machine -- Windows refused to create a symlink to test it. If that
+# premise is ever false, every link is emitted twice, and the comparator now
+# REFUSES a manifest containing a duplicate path rather than quietly counting it
+# twice. The uncertainty is therefore loud in both directions instead of silent
+# in one.
+find . -type l ! -path './node_modules/*' ! -path './data/*' -exec sh -c '
+  for f do
+    p=${f#./}
+    t=$(readlink "$f") || continue
+    n=$(printf %s "$t" | wc -c | tr -d " ")
+    printf "%s\t" "$p"
+    { printf "blob %d\000" "$n"; printf %s "$t"; } | sha1sum | cut -d" " -f1
+  done
+' _ {} +
 # Declare the trees this manifest did not measure. `sort` before the digest
 # because find(1) order is not guaranteed stable across runs and an unstable
 # digest is a digest nobody can compare. A missing tree declares 0 and a digest

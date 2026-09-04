@@ -279,6 +279,21 @@ const MUTATIONS = [
   ['M36 the floor is computed but never carried to the printer',
     'e.floor = treeFl;',
     ''],
+
+  // The duplicate-path guard exists to make ONE unverifiable premise loud: that
+  // find's `-type f` and `-type l` are disjoint, which could not be measured on
+  // the authoring machine because Windows refused to create a symlink. If that
+  // premise fails, every link is emitted twice and both `checked` and
+  // `identical` inflate -- the comparison reads as BROADER, not broken. These
+  // two mutations are the assertion that the guard is load-bearing rather than
+  // decorative: M42 removes the verdict, M43 removes the detection.
+  ['M42 a duplicated path no longer makes the manifest untrustworthy',
+    "if (duplicates.length) reasons.push('duplicate-row');",
+    ''],
+
+  ['M43 duplicate detection runs but never records anything',
+    'if (firstSeen.has(r.path)) duplicates.push(r.path);',
+    'if (false) duplicates.push(r.path);'],
 ];
 
 function runSuite() {
