@@ -952,6 +952,23 @@ snfx-online/
     linkedin-url-shared.js    One LinkedIn URL rule; URN->URL->embed round trip
     blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
     blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
+    admin-gallery-editor.js   The post editor's four gallery controls -- add, caption,
+                             reorder, remove -- driven through their real listeners in
+                             a vm over a hand-written DOM, not by calling the functions
+                             directly, because the event wiring is the part that breaks.
+                             Every assertion gets its own fresh fixture so a failure
+                             names one control rather than a cascade
+    admin-gallery-editor.mutations.js  Mutation harness for the above; 19 defects, all
+                             caught. Its first run earned its keep three times over: it
+                             found ADD_CLEARS_INPUT asserting a value the shim never set
+                             (green with the reset deleted), NO_INNERHTML scanning a
+                             region regex that stopped before the code it was meant to
+                             cover, and a caption mutant no gesture can reach -- every
+                             mutation re-renders, so index-binding and item-binding are
+                             behaviourally identical today. That last one is asserted in
+                             the source and said to be structural rather than dressed up
+                             as behavioural. Run it when the gallery editor changes:
+                             npm run test:gallery-editor-mutations
     uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
     uploads-durability.js     An absent mount refuses the write instead of losing it silently
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
