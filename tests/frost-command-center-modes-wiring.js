@@ -310,6 +310,14 @@ check('the namespace is frost-cc, not fcc',
   check('colours come from tokens, not hard-coded hex',
     !/:\s*#[0-9a-fA-F]{3,8}\s*;/.test(withoutComments),
     'hard-coded colour would need a second copy of every rule for light mode');
+
+  const tokens = read('public/ui/styles/tokens.css');
+  check('CONTROL: an existing typography token is discoverable',
+    /--font-(?:body|sans)\s*:/.test(tokens),
+    'the token scan must be able to find a real definition');
+  check('the command centre defines the mono token it uses',
+    /\.frost-cc-active\s*\{[\s\S]*--font-mono\s*:/.test(css),
+    '--font-mono must not rely on an undefined custom property');
 }
 
 // --- load order -----------------------------------------------------------
