@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.11](https://github.com/snfx-johaver/snfx-online/compare/v5.5.10...v5.5.11) (2026-09-04)
+
+
+### Fixed
+
+* **drift:** derive the manifest predicate from the ref, not from disk ([#110](https://github.com/snfx-johaver/snfx-online/issues/110)) ([9ee95af](https://github.com/snfx-johaver/snfx-online/commit/9ee95afec0d1f4ecff6f66a4ab53abee758a256a))
+
 ## [5.5.10](https://github.com/snfx-johaver/snfx-online/compare/v5.5.9...v5.5.10) (2026-09-04)
 
 ## [5.5.9](https://github.com/snfx-johaver/snfx-online/compare/v5.5.8...v5.5.9) (2026-09-04)
