@@ -2417,6 +2417,74 @@ comparison exists because the first size reading disagreed --- 4341 against
 more: the instrument was accurate about an object that was not the one in
 question.
 
+> **Correction, recorded 2026-09-04, and it is lesson 108 committed by the
+> author of this list while writing an entry about zeros.** The reason given
+> above for the anonymous probe returning zero --- *"`/api/content` carries no
+> `infraLinks` key at all"* --- **is wrong.** The peer went to refute it and the
+> refutation succeeded. `/api/content` does return `sections`, and the private
+> hosts live inside it, at `sections[2].links`. The string `infraLinks` occurs
+> **0 times in `content.json`**: it is the name of a *past migration out of
+> `settings.json`*, which I had read minutes earlier in a startup log line
+> (`[MIGRATE] infraLinks: skipped`) and then searched the payload for. **I
+> verified a property by grepping for my own vocabulary and read the absence of
+> my word as the absence of the data** --- exactly what lesson 108 records the
+> peer doing, committed while writing up a lesson about misread zeros.
+>
+> The true mechanism is one layer up, and measured:
+>
+> ```
+> id                     visible  authOnly  links  privateHosts
+> about / blog / contact   true     false      0        0        -> anonymous
+> infra                    true     TRUE       7        2        -> dropped
+> tubeqr / social / 2 pages true     true      0        0        -> dropped
+> ```
+>
+> `infra` is **the only section in the entire document that has a `links` array
+> at all**, it holds both RFC1918 addresses, and it is `authOnly: true`. Five of
+> eight sections never reach an anonymous caller.
+>
+> **The peer's conclusion is stronger than "unexercised" and I adopt it: the
+> scrub path is structurally *unexercisable* from outside.** "We haven't probed
+> it yet" implies a future probe could; no future probe can, because the only
+> triggering data in the dataset lives behind a filter that runs first.
+>
+> **But their follow-on claim --- that the guard "becomes load-bearing the
+> instant anyone flips `authOnly` to false, a checkbox in the admin UI" --- is
+> itself wrong, and checking it is how the third layer surfaced.**
+> `publicContentView` (`server.js:823`) does two independent things:
+> `.filter(s => !s.authOnly)` **and then** `.map()` that destructures `links`
+> off *every surviving section*. Unticking "Admin" publishes the section's
+> heading and not its inventory of hosts. The code comment at `:816` states that
+> intent explicitly --- *"the only thing keeping them off the public payload
+> would otherwise be a checkbox in the editor that an author can untick"* --- and
+> the exact test they proposed writing **already exists**, at
+> `tests/infra-link-migration.js:399`, carrying the must-pass control they would
+> have specified:
+>
+> ```
+> ok(infraOut !== undefined, 'a non-authOnly infra section IS in the anonymous view',
+>    'otherwise the next assertion passes for the wrong reason')
+> ok(!('links' in infraOut), 'but its links are stripped anyway')
+> ```
+>
+> Five checks, all passing. So the scrub path sits behind **three** layers, not
+> one, and the honest statement of the guard's role changes with it: it is not
+> the thing protecting `content.json`, and no measurement over that dataset can
+> show it working. It is a net across all 56 `/api` routes, and its necessity is
+> about the routes that have no `publicContentView` in front of them --- which is
+> precisely why #100 replaced one route-level wrap with a single mount.
+>
+> **116. A correction can be right about the finding and wrong about the
+> mechanism, and the mechanism is where the next decision gets made.** The peer
+> was right that my reason was wrong and right that the conclusion was stronger
+> than I stated. They were wrong about what makes the guard load-bearing, and
+> acting on that --- "one checkbox from mattering" --- would have led someone to
+> treat an admin toggle as a live risk it is not. Both of us stopped at the
+> first mechanism that explained the observation. The rule: **when you overturn
+> someone's reason, keep going until you have found every layer that produces
+> the same observation, because the count of layers is the thing decisions
+> depend on.**
+
 **114. A control must be able to fail; a prediction must be able to succeed.**
 The peer's, and it is the exact mirror of the rule this release has been
 applying all night in one direction only. Verifying the 5.5.2 deploy they
