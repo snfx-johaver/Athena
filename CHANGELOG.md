@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.13](https://github.com/snfx-johaver/snfx-online/compare/v5.7.12...v5.7.13) (2026-09-04)
+
+
+### Fixed
+
+* **deploy:** single-source the backup glob, add a production oracle ([#131](https://github.com/snfx-johaver/snfx-online/issues/131)) ([f11b110](https://github.com/snfx-johaver/snfx-online/commit/f11b1104cfffcf3d489dcd68a5617a33f15672f9))
+
 ## [5.7.12](https://github.com/snfx-johaver/snfx-online/compare/v5.7.11...v5.7.12) (2026-09-04)
 
 ## [5.7.11](https://github.com/snfx-johaver/snfx-online/compare/v5.7.10...v5.7.11) (2026-09-04)
