@@ -7,6 +7,16 @@ import { fetchWithDeadline } from './errors.js?v=1';
 const RECORDER_CONSUMER_ID = 'recorder';
 const REALTIME_CONSUMER_ID = 'realtime';
 
+// Startup latency budget for realtime audio playback scheduling. Chunks are
+// scheduled this far ahead of ctx.currentTime rather than at it, so a
+// late-arriving chunk (the 50ms poller was itself delayed by main-thread
+// work) still has room to land before its predecessor finishes -- instead of
+// hitting the clamp below and losing the gap in silence. 120ms was chosen as
+// a small multiple of the 50ms poll interval: enough to absorb a couple of
+// missed polls, not so much that it reads as added latency before Frost
+// starts speaking.
+const AUDIO_SCHEDULE_LEAD_SEC = 0.12;
+
 /**
  * What a microphone acquisition failure says about permission.
  *
@@ -872,7 +882,28 @@ export class VoiceController {
     }
     const ctx = this.realtimeAudioCtx;
 
-    let scheduledTime = ctx.currentTime;
+    // Retained so _stopAudioPlayback can actually stop what is already
+    // scheduled. Without this list, a barge-in only cleared the queue of
+    // chunks that had not been turned into a source yet -- anything already
+    // handed to source.start() played to completion no matter what the
+    // caller did afterwards, because `source` was a local that fell out of
+    // scope the moment this loop iteration ended.
+    this._scheduledSources = this._scheduledSources || [];
+
+    // Counts real buffer underruns: the clamp below firing because the
+    // 50ms poller (not a real-time scheduler) was delayed past the next
+    // chunk's scheduled start. Previously this was a silent clamp -- the
+    // gap it papered over was simply discarded, which is what "stutter"
+    // sounds like from a caller's perspective with nothing to grep for.
+    this.audioUnderrunCount = this.audioUnderrunCount || 0;
+
+    // Schedule with a small lead rather than starting at ctx.currentTime.
+    // Zero lead means the very first chunk -- and any chunk that arrives
+    // exactly when expected -- has no slack: a slow tick of the 50ms poller
+    // guarantees the clamp fires. The lead is a startup latency budget, not
+    // a fix for a slow poller; it buys the poller room to be late without
+    // that lateness becoming an audible gap.
+    let scheduledTime = ctx.currentTime + AUDIO_SCHEDULE_LEAD_SEC;
 
     const processQueue = () => {
       while (this.audioQueue.length > 0) {
@@ -900,8 +931,34 @@ export class VoiceController {
         source.buffer = buffer;
         source.connect(ctx.destination);
 
-        if (scheduledTime < ctx.currentTime) scheduledTime = ctx.currentTime;
+        if (scheduledTime < ctx.currentTime) {
+          // This chunk missed its slot: the gap between where it should
+          // have started and "now" is a discarded silence, i.e. a stutter.
+          // Count it so it is observable instead of swallowed, then clamp
+          // as before -- there is no time machine, "now" is the earliest
+          // this chunk can actually play.
+          this.audioUnderrunCount += 1;
+          console.warn(
+            `[Frost] audio buffer underrun #${this.audioUnderrunCount} `
+            + `(missed by ${(ctx.currentTime - scheduledTime).toFixed(3)}s)`
+          );
+          if (window._frostSetAudioUnderruns) {
+            window._frostSetAudioUnderruns(this.audioUnderrunCount);
+          }
+          scheduledTime = ctx.currentTime;
+        }
         source.start(scheduledTime);
+
+        // Retain the node (and its own scheduled end time) so a later
+        // barge-in can stop it. Cleared from the list on natural end too,
+        // or the array would grow for the lifetime of the page.
+        const entry = { source, endsAt: scheduledTime + buffer.duration };
+        this._scheduledSources.push(entry);
+        source.onended = () => {
+          const idx = this._scheduledSources.indexOf(entry);
+          if (idx !== -1) this._scheduledSources.splice(idx, 1);
+        };
+
         scheduledTime += buffer.duration;
 
         const level = Math.min(1, Math.max(...float32.map(Math.abs)) * 2);
@@ -919,6 +976,27 @@ export class VoiceController {
   _stopAudioPlayback() {
     this.audioQueue = [];
     this.isPlayingAudio = false;
+
+    // Stop everything already scheduled, not just what was still queued.
+    // Chunks are scheduled ahead of ctx.currentTime by design (see
+    // AUDIO_SCHEDULE_LEAD_SEC), so at the moment of a barge-in there can be
+    // one or more BufferSourceNodes already committed to play that clearing
+    // the queue above does nothing to. onended fires (and is a no-op there
+    // via the splice guard) even when stop() ends a node early, and stop()
+    // on an already-ended/already-stopped node throws in some engines --
+    // caught individually so one bad node cannot block the rest from
+    // stopping.
+    const sources = this._scheduledSources || [];
+    this._scheduledSources = [];
+    for (const { source } of sources) {
+      try {
+        source.onended = null;
+        source.stop();
+      } catch (_) {
+        // Already stopped or already finished playing; nothing left to do.
+      }
+    }
+
     if (window._frostSetSpeaking) window._frostSetSpeaking(false);
     if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
   }
