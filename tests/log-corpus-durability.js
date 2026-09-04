@@ -38,7 +38,30 @@
  * reading, and a source-substring oracle is the artefact class this release has
  * removed twice already.
  *
- * Deliberately NOT via `logger.init()`: init drains and then unlinks
+ * WHAT THESE CHECKS CANNOT COVER, AND HOW IT WAS COVERED SEPARATELY. Asserting
+ * on a query string proves the clause is present; only Postgres proves the
+ * clause MEANS what it says. `category <> ALL($1)` against a `varchar` column
+ * with a `text[]` parameter is exactly the kind of thing that parses, runs, and
+ * matches nothing. Verified once by hand against the live table (2026-09-06,
+ * 373 rows, 9 days old), read-only, with `security` standing in as the durable
+ * universe because the corpus itself had no rows yet:
+ *
+ *   rows in the delete set, INTERVAL '0 days', no sparing clause      373
+ *   same, AND category <> ALL(ARRAY['security'])                       89
+ *      -> the clause removes exactly the 284 security rows
+ *   operational population + durable population = 89 + 284 = 373       exact
+ *      -> the two universes partition the table; no row in both or neither
+ *   rows with a NULL category                                           0
+ *      -> column is NOT NULL, so `<> ALL` cannot go three-valued
+ *
+ * The `INTERVAL '0 days'` in that first pair is the whole point and is not a
+ * simplification. The real predicate is 30 days, and at 9 days of history BOTH
+ * numbers are zero: sparing and not-sparing agree perfectly, and the check
+ * passes while demonstrating nothing. Six of the seven instrument failures in
+ * this release were a zero read as an absence, and this one would have been the
+ * eighth. Widening the window until the unfiltered count is non-zero is what
+ * turns the comparison into evidence.
+ * * Deliberately NOT via `logger.init()`: init drains and then unlinks
  * data/logs-fallback.jsonl, a real file under the live-content bind mount. A
  * test must not be able to delete the owner's data to check a WHERE clause.
  */
