@@ -111,12 +111,20 @@ const ENDPOINT_500 = JSON.stringify({
   uri: 'https://packagefeedproxy.microsoft.io/npm/-/npm/v1/security/advisories/bulk',
 });
 
+// The floor must be DERIVED, not written down. A literal here would be a number
+// people raise until it stops meaning anything; `prod >= declared` is an
+// invariant that never needs raising and cannot go stale.
+check('the coverage floor is derived from package.json rather than hard-coded',
+  /require\("\.\/package\.json"\)/.test(block || '')
+  && /dependencies\|\|\{\}/.test((block || '').replace(/\s/g, '')),
+  'the audit step does not read package.json, so its floor is a literal');
+
 const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 
 // ONE number, used by the skip path and audited by the run path below, for the
 // same reason deploy-rollback-scripts.js carries one: a hand-kept count that is
 // never compared against reality drifts in the flattering direction.
-const BASH_BLOCK_CHECKS = 18;
+const BASH_BLOCK_CHECKS = 23;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0 && block) {
@@ -125,11 +133,18 @@ if (bash.status === 0 && block) {
   // Run the shipped block with `npm` and `sleep` replaced. `sleep` is stubbed
   // because the real retry path waits 60s; nothing under test depends on it
   // having elapsed, only on the loop having gone round.
-  const run = (stdout, code) => {
+  const run = (stdout, code, declaredProd = 1) => {
     const counter = path.join(dir, 'calls');
     const argv = path.join(dir, 'argv');
     fs.writeFileSync(counter, '');
     fs.writeFileSync(argv, '');
+    // The step derives its coverage floor from package.json at runtime, so the
+    // harness has to supply one. Making the declared count a parameter is what
+    // lets the floor be exercised in both directions rather than asserted.
+    const deps = {};
+    for (let i = 0; i < declaredProd; i += 1) deps[`dep-${i}`] = '^1.0.0';
+    fs.writeFileSync(path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'fixture', version: '1.0.0', dependencies: deps }));
     const preamble = [
       `CTR=${JSON.stringify(counter)}`,
       `ARGV=${JSON.stringify(argv)}`,
@@ -154,7 +169,7 @@ if (bash.status === 0 && block) {
       out: `${r.stdout || ''}${r.stderr || ''}`,
       calls: fs.readFileSync(counter, 'utf8').length,
       argv: fs.readFileSync(argv, 'utf8').trim().split('\n').filter(Boolean),
-      leftovers: fs.readdirSync(dir).filter(f => f !== 'calls' && f !== 'argv'),
+      leftovers: fs.readdirSync(dir).filter(f => f !== 'calls' && f !== 'argv' && f !== 'package.json'),
     };
   };
 
@@ -280,6 +295,59 @@ if (bash.status === 0 && block) {
   check('no audit.err is left behind on any arm',
     [clean, advisory, unreachable].every(r => r.leftovers.length === 0),
     `left: ${[clean, advisory, unreachable].map(r => r.leftovers.join('|')).join(' / ')}`);
+
+  // --- COVERAGE: a well-formed report is not a measurement -----------------
+  //
+  // The "metadata" discriminator above proves npm ANSWERED. Nothing proved it
+  // LOOKED. A registry returning 200 with a correct-but-empty report is
+  // structurally identical to a real clean audit, so no shape check can tell
+  // them apart -- the shape is right; the report is a well-formed lie.
+  //
+  // The floor is an invariant rather than a threshold: the production closure
+  // necessarily contains every dependency package.json declares.
+  const reportWithProd = (prod) => JSON.stringify({
+    auditReportVersion: 2,
+    vulnerabilities: {},
+    metadata: {
+      vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 },
+      dependencies: { prod, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: prod },
+    },
+  });
+
+  const vacuous = run(reportWithProd(0), 0, 1);
+  check('MUST-FAIL: a structurally perfect report that audited nothing is not a clean audit',
+    vacuous.status === 1 && /INSTRUMENT failure/.test(vacuous.out)
+    && !/audit clean/.test(vacuous.out),
+    `exit ${vacuous.status}: ${vacuous.out.trim().slice(0, 240)}`);
+
+  // The permanently reachable form, needing no hostile registry: --omit=dev
+  // audits the production closure, so a closure that collapses passes vacuously
+  // and keeps passing.
+  const wrongProject = run(reportWithProd(3), 0, 14);
+  check('MUST-FAIL: a report covering fewer packages than package.json declares is rejected',
+    wrongProject.status === 1 && /INSTRUMENT failure/.test(wrongProject.out),
+    `exit ${wrongProject.status}: ${wrongProject.out.trim().slice(0, 240)}`);
+
+  // MUST-PASS, and it is the load-bearing half: a floor that rejects everything
+  // is not a floor, it is an outage. 97 over 14 declared is this repo's real
+  // shape as measured on 2026-09-04.
+  const covered = run(reportWithProd(97), 0, 14);
+  check('MUST-PASS CONTROL: a report whose closure covers the declared set still passes',
+    covered.status === 0 && /audit clean/.test(covered.out)
+    && /audit coverage: 97 production dependencies/.test(covered.out),
+    `exit ${covered.status}: ${covered.out.trim().slice(0, 240)}`);
+
+  // Anti-vacuity on the control itself: with nothing declared, `prod >= declared`
+  // is satisfied by every report including an empty one, so the floor has to
+  // refuse rather than wave it through.
+  const noDeclared = run(reportWithProd(0), 0, 0);
+  check('MUST-FAIL: a floor with nothing to stand on is refused, not satisfied',
+    noDeclared.status === 1 && /vacuous/.test(noDeclared.out),
+    `exit ${noDeclared.status}: ${noDeclared.out.trim().slice(0, 240)}`);
+
+  check('CONTROL: a coverage failure and a real advisory read differently in the log',
+    !/found advisories/.test(wrongProject.out) && /found advisories/.test(advisory.out),
+    'a coverage failure and a vulnerability are not distinguishable to the operator');
 
   fs.rmSync(dir, { recursive: true, force: true });
 } else {

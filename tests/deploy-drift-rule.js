@@ -37,6 +37,7 @@ const {
   workflowDeployCapability,
   compareManifest,
   parseManifestRow,
+  parseMountRow,
   lockfileFloor,
   treeFloor,
   isHotPatchSignature,
@@ -1642,6 +1643,242 @@ check('REF SPELLING: a moving ref and its sha collect identically', () => {
     + 'the tag, and this arm would be comparing two empty lists');
   assert.deepStrictEqual(bySha, byRef,
     'HEAD and the sha it points at collected different file sets');
+});
+
+// ---------------------------------------------------------------------------
+// REAL ARTEFACT
+//
+// Every manifest arm above synthesises its input from a git ref and compares it
+// against THAT SAME REF. They exercise the parser, the coverage guard and the
+// column-order detector, and they are all the rule's own output fed back to it:
+// the mode had never once read a file produced by a container.
+//
+// tests/fixtures/prod-manifest-5.7.5.txt is that file -- generated on the NAS by
+// deploy-snfx-5.0.sh at 15:42 on the 5.7.5 deploy, fetched byte-identical
+// (24154 bytes, 308 lines, 0 CR). It is pinned as INPUT, never as an
+// expectation: the expectations below are derived from git, which the manifest
+// generator never touched, so agreement is corroboration between two
+// independent instruments rather than a recording of what the rule said.
+//
+// Reading it for the first time found a real defect, which arms 2 and 3 hold
+// shut. Population is 1 -- one file, one deploy, one generator version. That is
+// 0 -> 1, not a solved problem.
+// ---------------------------------------------------------------------------
+const PROD_MANIFEST = path.join(__dirname, 'fixtures', 'prod-manifest-5.7.5.txt');
+
+check('REAL ARTEFACT: the fixture is a whole container manifest, not a stub', () => {
+  const raw = fs.readFileSync(PROD_MANIFEST, 'utf8');
+  assert.strictEqual(raw.indexOf('\r'), -1, 'the fixture must stay LF-only');
+  const lines = raw.split('\n').filter(Boolean);
+  const rows = lines.filter((l) => !l.startsWith('#'));
+  const decls = lines.filter((l) => l.startsWith('#excluded '));
+  // Anti-vacuity, and the same floor the generator itself warns at: every
+  // downstream arm reads "differ: 0" as agreement, and an empty or truncated
+  // fixture produces that for free.
+  assert.ok(rows.length > 200, `expected a whole image, got ${rows.length} rows`);
+  assert.strictEqual(decls.length, 2, 'the artefact declared node_modules and data');
+  assert.ok(rows.every((l) => /^[^\t]+\t[0-9a-f]{40}$/.test(l)),
+    'every row must be <path>\\t<40hex>; a row that does not parse is counted '
+    + 'as untrusted and would weaken the arms below without failing them');
+});
+
+check('REAL ARTEFACT: production 5.7.5 is byte-identical to the tag it was built from', () => {
+  // The corroboration arm. The manifest was produced by sha1sum inside the
+  // container; the expectation comes from `git ls-tree` at the tag. Nothing in
+  // the deploy pipeline computed the right-hand side.
+  const r = compareManifest(PROD_MANIFEST, 'v5.7.5');
+  assert.strictEqual(r.differ.length, 0,
+    `the running artefact differs from its own tag: ${r.differ.join(', ')}`);
+  assert.strictEqual(r.unmeasured.length, 0,
+    'every runtime-image file at the tag must appear in the manifest');
+  assert.strictEqual(r.untrusted, 0, 'no unreadable rows or directives');
+  assert.ok(r.identical > 200, `only ${r.identical} files were actually compared`);
+  // This is the assertion that was FALSE before the mount fix. It reported one
+  // hot patch -- a bind-mounted file -- beside differ: 0, so the verdict said
+  // the artefact differed while every count said it matched.
+  assert.deepStrictEqual(r.hotPatched, [],
+    'a bind-mounted path is not a hot patch');
+  assert.ok(r.trustworthy, `manifest refused: ${JSON.stringify(r.reasons)}`);
+});
+
+check('REAL ARTEFACT: the fourth bind mount, and a control that still fires', () => {
+  // Measured on the running container: `docker inspect` reports FOUR mounts.
+  // The exclusion list named three. The fourth is a single FILE, and it is the
+  // whole of the defect above.
+  const MOUNTED = 'kometa/workit/MovieDefaultCollection-People.yml';
+  assert.ok(fs.readFileSync(PROD_MANIFEST, 'utf8').includes(MOUNTED),
+    'the fixture no longer contains the path this arm is about');
+  assert.strictEqual(isHotPatchSignature(MOUNTED), false,
+    'the bind-mounted file must not read as a patch');
+  // MUST-FIND control, in the same arm: widening the exclusion must not have
+  // turned the check off. A foreign executable file in a tracked directory is
+  // still a hot patch.
+  assert.strictEqual(isHotPatchSignature('lib/backdoor.js'), true,
+    'hot-patch detection has been disabled, not corrected');
+  assert.strictEqual(isHotPatchSignature('server.js'), true);
+  // And the widening is bounded by measurement rather than by taste: nothing
+  // under kometa/ is tracked at the ref, so no legitimate file can live there.
+  const tracked = refTree('v5.7.5').filter((r) => r.path.startsWith('kometa/'));
+  assert.deepStrictEqual(tracked, [],
+    'kometa/ now has tracked files, so exempting the whole tree is too wide');
+});
+
+check('REAL ARTEFACT: declared mounts are read, and unknown directives are refused', () => {
+  const raw = fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd();
+  const withMounts = manifest('mounted', [
+    ...raw.split('\n'),
+    '#mounted data',
+    '#mounted kometa/logs',
+    '#mounted /app/kometa/workit/MovieDefaultCollection-People.yml',
+    '#mounted public/uploads/',
+  ], { undeclared: true });
+  const r = compareManifest(withMounts, 'v5.7.5');
+  assert.strictEqual(r.untrusted, 0, 'a declared mount is not a malformed directive');
+  assert.deepStrictEqual(r.mounts.sort(), [
+    'data', 'kometa/logs', 'kometa/workit/MovieDefaultCollection-People.yml',
+    'public/uploads',
+  ], 'container-absolute and trailing-slash spellings must normalise');
+  assert.deepStrictEqual(r.hotPatched, []);
+  assert.ok(r.trustworthy);
+
+  // Forward compatibility, in the safe direction. A manifest from a NEWER
+  // generator carrying a directive this comparator does not know must be
+  // REFUSED, not silently read as a comment -- ignoring the half it cannot
+  // parse is how a smaller population reads as a clean comparison.
+  const future = manifest('future', [...raw.split('\n'), '#signature deadbeef'], { undeclared: true });
+  const f = compareManifest(future, 'v5.7.5');
+  assert.strictEqual(f.untrusted, 1, 'an unknown directive must count as untrusted');
+  assert.strictEqual(f.trustworthy, false);
+});
+
+check('REAL ARTEFACT: a declared mount exempts a path the fallback has never heard of', () => {
+  // M40 caught this gap: the previous arm proved `#mounted` was PARSED, never
+  // that it was USED. Every path it declared -- data, kometa/*, public/uploads
+  // -- is also matched by the hard-coded fallback, so discarding the declared
+  // half entirely left the suite green. A union is untestable through members
+  // both halves cover; the declaration has to be the only thing that can answer.
+  const raw = fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd();
+  const INTRUDER = 'social/cache/patched.js';
+
+  // CONTROL FIRST, and it is the load-bearing half: undeclared, this is a .js in
+  // the artefact and absent from the ref, which is the textbook hot patch. If
+  // this ever stops flagging, the arm below passes for the wrong reason.
+  const bare = compareManifest(
+    manifest('nomount', [...raw.split('\n'), `${INTRUDER}\t${'c'.repeat(40)}`],
+      { undeclared: true }),
+    'v5.7.5');
+  assert.ok(bare.hotPatched.includes(INTRUDER),
+    'an undeclared .js absent from the ref must be reported, or the control is dead');
+
+  // Declared, the same row is runtime state and must go quiet -- and nothing in
+  // the fallback regex can produce that answer.
+  const declared = compareManifest(
+    manifest('withmount', [...raw.split('\n'), `${INTRUDER}\t${'c'.repeat(40)}`,
+      '#mounted social/cache'], { undeclared: true }),
+    'v5.7.5');
+  assert.ok(declared.mounts.includes('social/cache'), 'the directive must be parsed');
+  assert.deepStrictEqual(declared.hotPatched, [],
+    'a declared mount that the fallback does not cover must still exempt its tree');
+  assert.strictEqual(declared.untrusted, 0);
+
+  // And the exemption is scoped to the declared tree, not global: a sibling
+  // outside it stays reported, so "honoured" cannot degrade into "switched off".
+  const sibling = compareManifest(
+    manifest('siblingmount', [...raw.split('\n'), `social/other/patched.js\t${'d'.repeat(40)}`,
+      '#mounted social/cache'], { undeclared: true }),
+    'v5.7.5');
+  assert.deepStrictEqual(sibling.hotPatched, ['social/other/patched.js'],
+    'a declared mount must exempt its own tree and nothing else');
+});
+
+check('MUST-FAIL: a mount declaration cannot exempt the whole image', () => {
+  const raw = fs.readFileSync(PROD_MANIFEST, 'utf8').trimEnd();
+  // `#mounted /app` normalises to the empty string, and an empty prefix matches
+  // every path -- one line would switch hot-patch detection off for good.
+  assert.strictEqual(parseMountRow('#mounted /app'), '');
+  const r = compareManifest(manifest('allmount', [...raw.split('\n'), '#mounted /app'], { undeclared: true }), 'v5.7.5');
+  assert.strictEqual(r.untrusted, 1, 'a blanket mount must be refused, not honoured');
+  assert.deepStrictEqual(r.mounts, [], 'it must not enter the mount set');
+  assert.strictEqual(r.trustworthy, false);
+});
+
+check('REAL ARTEFACT: manifest mode and ref mode agree about what changed', () => {
+  // The two modes answer different QUESTIONS -- "is the artefact byte-identical
+  // to the ref" versus "does the difference matter" -- so their verdicts are not
+  // comparable. Their FACTS are. Both are asked which files differ between
+  // 5.7.5 and 5.7.6, by different routes, and must name the same ones.
+  const r = compareManifest(PROD_MANIFEST, 'v5.7.6');
+  const byManifest = [...r.differ].sort();
+
+  const tOld = loadRuntimeTargetsForRef('v5.7.5');
+  const tNew = loadRuntimeTargetsForRef('v5.7.6');
+  const oldSha = new Map(refTree('v5.7.5').filter((x) => isInRuntimeImage(x.path, tOld)).map((x) => [x.path, x.sha]));
+  const newSha = new Map(refTree('v5.7.6').filter((x) => isInRuntimeImage(x.path, tNew)).map((x) => [x.path, x.sha]));
+  const byRef = [...oldSha.keys()]
+    .filter((p) => newSha.has(p) && newSha.get(p) !== oldSha.get(p)).sort();
+
+  assert.ok(byRef.length > 0,
+    'the two tags have no differing runtime files, so this arm compares two '
+    + 'empty lists and would pass however broken either mode was');
+  assert.deepStrictEqual(byManifest, byRef,
+    'the artefact and the ref disagree about which files changed');
+  // Pinned because it is the fact the deploy decision rests on: 5.7.5 -> 5.7.6
+  // moved the version string and nothing else that ships.
+  assert.deepStrictEqual(byRef, ['package.json']);
+});
+
+check('an unaccounted .svg in the artefact is a hot patch, not an image', () => {
+  // `.svg` sat in INERT_EXT under the justification "images do not execute".
+  // It is the one member of that list for which the justification is false: an
+  // SVG navigated to directly is a document, inline <script> in it runs in this
+  // origin, and server.js:559 sets `scriptSrc: 'self' 'unsafe-inline'`.
+  //
+  // The proof this is not a matter of taste is that the repo already contains
+  // the correct belief, in server.js:732, written when uploads were hardened --
+  // and the hardening there is scoped to uploads, so a non-upload `.svg` under
+  // public/ is still served `image/svg+xml` INLINE at :744, deliberately,
+  // because the site's own SVG assets have to render. Two files, opposite
+  // beliefs about one file type; this gate held the wrong one.
+  for (const p of ['public/evil.svg', 'public/img/x.svg', 'a.svg']) {
+    assert.strictEqual(isHotPatchSignature(p), true,
+      `${p} executes same-origin when navigated to and must be reported`);
+  }
+
+  // MUST-PASS control, in the same invocation: deleting INERT_EXT wholesale
+  // would satisfy the arm above and this one catches that. Chosen to be
+  // extensions whose inertness is not in dispute.
+  for (const p of ['logo.png', 'hero.webp', 'f.woff2', 'clip.mp3']) {
+    assert.strictEqual(isHotPatchSignature(p), false,
+      `${p} does not execute and must NOT be reported`);
+  }
+
+  // An uploaded SVG stays quiet, because uploads are a bind mount and are
+  // additionally served as `Content-Disposition: attachment` (server.js:737).
+  // If this flipped, every honest artefact would report hot patches and the
+  // gate would be switched off -- which is the failure mode that matters more
+  // than the one above.
+  assert.strictEqual(isHotPatchSignature('public/uploads/user.svg'), false,
+    'uploads are mounted and served as attachments; flagging them cries wolf');
+
+  // The blast-radius claim, measured rather than asserted: isHotPatchSignature
+  // is only consulted for paths ABSENT from the ref, so a tracked .svg can
+  // never reach it. Pinned so that a future commit adding SVG assets has to
+  // come back and re-read this reasoning instead of silently widening it.
+  const trackedSvg = refTree('HEAD').filter((x) => x.path.endsWith('.svg'));
+  assert.strictEqual(trackedSvg.length, 1,
+    `expected exactly 1 tracked .svg, found ${trackedSvg.length}: `
+    + trackedSvg.map((x) => x.path).join(', '));
+
+  // End to end, through the real comparison: the verdict must actually flip.
+  const rows = M_IMAGE.map((x) => `${x.path}\t${x.sha}`);
+  const r = compareManifest(
+    manifest('hotsvg', [...rows, `public/injected.svg\t${'b'.repeat(40)}`],
+      { undeclared: true }),
+    'HEAD', MTARGETS);
+  assert.ok(r.hotPatched.includes('public/injected.svg'),
+    'an svg in the artefact and absent from the ref must reach hotPatched');
+  assert.strictEqual(r.differ.length, 0,
+    'the injected row is absent from the ref, so it must not be scored as DIFFER');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
