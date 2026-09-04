@@ -113,6 +113,21 @@ const EXCLUDED = {
     'the verdict is then about a defect nobody chose. Run it by hand when ' +
     '_attachWorklet or micPermissionFromDeviceError changes: ' +
     'npm run test:attribution-mutations',
+  'deploy-script.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into scripts/deploy-snfx-5.0.sh and reverts ' +
+    'them, which CI must not do to tracked source on every push. It exists ' +
+    'separately from deploy-drift-rule.mutations.js because that file mutates ' +
+    'pure functions, where neutering a function and deleting its call site are ' +
+    'the same observable event. The distinction only bites where a caller does ' +
+    'WORK between producing a value and handing it over -- which is the shell ' +
+    'script, and which is where it bit: the front-door check shipped with a ' +
+    'correct classifier and a caller that appended to curl\'s own status, and ' +
+    'five classifier fixtures stayed green because none of them ran the ' +
+    'caller. M-e is that bug, kept alive. Its first run earned its keep by ' +
+    'MISSING M-f -- passing /dev/null instead of the response body left every ' +
+    'function correct, every fixture green, and the DSM finding invisible. ' +
+    'Run it when the front-door block changes: npm run test:deploy-script-mutations',
   'deploy-drift-rule.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into scripts/deploy-drift.js and reverts them, ' +

@@ -3336,6 +3336,36 @@ diff is non-empty.
 > commit contains N fixes, a green suite is 1 of 2^N observations.** Take the
 > other three.
 
+> **Lesson 142: a control on a call site is a control on one argument of it.**
+> Having been caught by the caller bug I wrote a mutation harness for the shell
+> script --- `tests/deploy-script.mutations.js`, which exists separately from the
+> drift harness for a reason worth stating: that one mutates pure functions,
+> where neutering a function and deleting its call site are *the same observable
+> event*, because the function's only job is to return a value the caller
+> branches on. The distinction only bites where the caller does work between
+> producing a value and handing it over. That is the shell script, and it is
+> exactly where it bit.
+>
+> On its first run the harness reported **5/6**, and the miss is the finding.
+> `M-f` replaces `"$FRONT_BODY"` with `/dev/null` in the dispatch. Every
+> function in the script stays correct, every classifier fixture stays green,
+> the caller still calls --- and the DSM page, *the entire reason the check
+> exists*, becomes unrecognisable, reported as `UNEXPECTED`. My `418` control
+> did not see it, because it isolates the **status** argument, and I had
+> generalised one argument's control into a belief about the call.
+>
+> **A call site has as many wiring defects as it has arguments.** The fix runs
+> the *shipped* substitution verbatim against a stub that honours `-o`, so the
+> path the caller chose is the path the body lands in; supplying my own wiring
+> there would have been a test of my own wiring. Both arguments now have their
+> own mechanism, and the harness reads 6/6.
+>
+> Second-order, and the reason I am keeping the harness rather than the finding:
+> **the instrument found the hole in the tests I had written an hour earlier,
+> in the fix for the bug it was built to prevent.** That is the fourth time this
+> session that the freshly-corrected artefact was the least-examined thing in
+> the repo --- and the first time something automatic said so instead of me.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had

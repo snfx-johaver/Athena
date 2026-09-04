@@ -10,6 +10,7 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
@@ -211,7 +212,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 15;
+const BASH_BLOCK_CHECKS = 17;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -379,6 +380,53 @@ if (bash.status === 0) {
         seen === '[418]',
         `FRONT_CODE was ${seen || '(nothing)'} -- a default that appends corrupts `
         + 'the status it meant to supply');
+    }
+
+    // The status is only half of what the caller supplies. It also has to hand
+    // over the BODY it just told curl to write, and a classifier fed an empty
+    // file cannot recognise anything -- the DSM finding, which is the entire
+    // reason this check exists, would silently become UNEXPECTED.
+    //
+    // Found by tests/deploy-script.mutations.js on its first run: replacing
+    // "$FRONT_BODY" with /dev/null in the dispatch left every function in the
+    // script correct, every classifier fixture green, and the check blind. Same
+    // shape as the bug that shipped, one argument over.
+    //
+    // Use the SHIPPED substitution verbatim rather than re-writing the call
+    // here, because a test that supplies its own wiring is testing its own
+    // wiring. The stub honours -o, so the path the caller chose is the path the
+    // body lands in: a mutation to either argument breaks the chain.
+    const dispatchLine = deploy.split('\n')
+      .find(l => l.includes('$(front_door_verdict'));
+    const dispatch = dispatchLine
+      ? (dispatchLine.match(/\$\(front_door_verdict[^)]*\)/) || [''])[0]
+      : '';
+
+    check('the front-door dispatch is extractable',
+      dispatch.startsWith('$(front_door_verdict'),
+      'no front_door_verdict call site found -- the wiring check below proves nothing');
+
+    if (dispatch && frontFn) {
+      const wireBody = path.join(os.tmpdir(), `snfx-wire-${process.pid}`);
+      const wired = spawnSync('bash', ['-c',
+        `${frontFn}\n`
+        // Reproduce curl's contract for the flags the caller uses: write the
+        // response to whatever -o names, then report the status through -w.
+        + 'curl() { o=""; while [ $# -gt 0 ]; do '
+        + 'case "$1" in -o) o="$2"; shift 2 ;; *) shift ;; esac; done; '
+        + `[ -n "$o" ] && printf '%s' '<meta name="prefer_https" content="1">' > "$o"; `
+        + "printf '200'; }\n"
+        + `FRONT_HOST="stub.invalid"\nFRONT_BODY=${JSON.stringify(wireBody)}\n`
+        + `${callerLine}\n`
+        + `printf '%s' "${dispatch}"`], { encoding: 'utf8' });
+      const verdict = (wired.stdout || '').trim();
+      try { fs.unlinkSync(wireBody); } catch { /* the stub may not have created it */ }
+
+      check('the caller hands the classifier the body curl actually wrote',
+        verdict === 'DSM',
+        `verdict was ${verdict || '(nothing)'} against a stubbed DSM response -- `
+        + 'the body never reached the classifier, so the finding this check '
+        + 'exists to report would be invisible');
     }
 
     fs.unlinkSync(bodyFixture);
