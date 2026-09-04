@@ -1062,17 +1062,23 @@ snfx-online/
     release-version-monotonic.js  package.json must never fall behind the newest
                              tag. release.yml reads the version from package.json,
                              bumps it and tags the result -- package.json IS the
-                             pipeline's only memory of what shipped, so a stale
-                             branch replaying an older version over a bump makes
-                             every later merge die on "tag already exists". #136
-                             did exactly that: branched before the 5.8.4 release
-                             commit, its squash reverted the bump, the CHANGELOG
-                             section and a lesson from another PR, and the next
-                             two releases failed. #141 repaired the state; this
-                             is the part that stops it recurring. Invisible in
-                             review -- relative to its own base #136's version
-                             line was correct and untouched, so only a comparison
-                             against the tags shows it. Refuses to run on an
+                             pipeline's only memory of what shipped, so any merge
+                             that lands an older version makes every later merge
+                             die on "tag already exists". #136 did exactly that
+                             and the next two releases failed; #141 repaired the
+                             state and this is the part that stops it recurring.
+                             The mechanism is NOT a stale base silently replaying
+                             an old file: measured, #136's merge-base was
+                             ef714f6d, the 5.8.4 release commit itself, and the
+                             downward edit was explicit and on the pull request
+                             diff. It was missed because it sat inside a ten-hunk
+                             rewrite of unrelated prune machinery, not because it
+                             was invisible -- the blast radius of a squash is
+                             every path in the diff, not the path in the title.
+                             To catch it before merging, git merge-tree
+                             --write-tree origin/main <head> returns the merged
+                             tree without touching anything; read the version out
+                             of it and compare. Refuses to run on an
                              empty tag list rather than report the green a
                              shallow checkout would produce
     ci-audit-gate.js          The CI dependency-audit step, extracted from ci.yml and
