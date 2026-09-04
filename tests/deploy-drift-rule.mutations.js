@@ -35,6 +35,13 @@ const ROOT = path.join(__dirname, '..');
 const TARGET = path.join(ROOT, 'scripts', 'deploy-drift.js');
 const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
 const original = fs.readFileSync(TARGET, 'utf8');
+// Anchors are written with \n, but this repo is checked out with
+// core.autocrlf=true so the target is CRLF on disk. A multi-line anchor then
+// matches ZERO times and the mutation silently never applies -- the same
+// "bytes handled were not the bytes assumed" family that has now produced five
+// distinct victims in this codebase. Match against a normalised copy; revert
+// from `original`, so the file is restored byte-for-byte either way.
+const matchable = original.replace(/\r\n/g, '\n');
 
 const MUTATIONS = [
   // M1 must keep reproducing the ORIGINAL bug -- a lockfile change classified
@@ -98,6 +105,36 @@ const MUTATIONS = [
   ['M10 the prepare entry exception is dropped',
     'if (p === prepareEntry) {',
     'if (false) {'],
+
+  // M14-M18 cover the three defects found on the FIRST real inputs after #105.
+  // Each is shaped like the bug it reproduces, not like the fix.
+  ['M14 escapes are ignored in code state again (the regex tail)',
+    "if (c === '\\\\') { out += c + (d === undefined ? '' : d); i += 2; continue; }\n      if (c === '/' && d === '/') { state = 'line'; i += 2; continue; }",
+    "if (c === '/' && d === '/') { state = 'line'; i += 2; continue; }"],
+
+  ['M15 the parse backstop is removed',
+    'if (parsesAsScript(src) && !parsesAsScript(stripped)) {',
+    'if (false) {'],
+
+  ['M16 lifecycle hooks are inert again (only start/prepare execute)',
+    'const PKG_INERT_SCRIPT_RE = /^(pre|post)?(test|lint|format|dev|watch|probe|coverage|docs)\\b/;',
+    "const PKG_INERT_SCRIPT_RE = /^(?!start$|prepare$).*/;"],
+
+  ['M17 glob COPY sources go back to being literal filenames',
+    "if (/[*?[]/.test(src)) { globs.push(globToRe(src)); sources.push(src); continue; }",
+    'if (false) {}'],
+
+  ['M18 an extension-less COPY source is a file only (blanks a runtime dir)',
+    "if (!path.extname(src)) dirs.add(src.replace(/\\/*$/, '') + '/');",
+    ''],
+
+  ['M19 the tree verification accepts any parse',
+    'function verifyRuntimeTargets(targets, rootDir) {',
+    'function verifyRuntimeTargets(targets, rootDir) { if (targets) return targets;'],
+
+  ['M20 workflows are judged by where they sit, not what they do',
+    'const hits = workflowDeployCapability(text);',
+    'const hits = [];'],
 ];
 
 function runSuite() {
@@ -127,7 +164,7 @@ try {
   }
 
   for (const [label, from, to] of MUTATIONS) {
-    const occurrences = original.split(from).length - 1;
+    const occurrences = matchable.split(from).length - 1;
     if (occurrences !== 1) {
       // A mutation that never applied is not a passed mutation. Reported as an
       // error, never counted as caught.
@@ -135,7 +172,7 @@ try {
       continue;
     }
     applied += 1;
-    fs.writeFileSync(TARGET, original.replace(from, to), 'utf8');
+    fs.writeFileSync(TARGET, matchable.replace(from, to), 'utf8');
     const r = runSuite();
     if (r.failed > 0) {
       caught += 1;

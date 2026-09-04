@@ -96,9 +96,19 @@ function isBuildInput(p) {
 // The failure mode of a parser like this is silent and total: if it matches
 // nothing, every path becomes "not in the image" and the rule reports "drift
 // stands" for a rewritten server.js. So it THROWS rather than returning an
-// empty set, and the sentinel it checks for is server.js -- the one file whose
-// absence means the parse is wrong rather than the Dockerfile.
+// empty set. But an emptiness sentinel only proves the parse produced OUTPUT,
+// not that the output is right, so `verifyRuntimeTargets` checks every source
+// the parse claims against the actual repo tree.
 // ---------------------------------------------------------------------------
+function globToRe(g) {
+  const body = g.split('').map(ch => {
+    if (ch === '*') return '[^/]*';
+    if (ch === '?') return '[^/]';
+    return /[.+^${}()|[\]\\]/.test(ch) ? '\\' + ch : ch;
+  }).join('');
+  return new RegExp('^' + body + '$');
+}
+
 function parseRuntimeTargets(dockerfile) {
   const froms = [...dockerfile.matchAll(/^FROM\s+/gm)].map(m => m.index);
   if (froms.length < 2) throw new Error('deploy-drift: Dockerfile is not multi-stage; parser assumptions are void');
@@ -106,6 +116,8 @@ function parseRuntimeTargets(dockerfile) {
 
   const files = new Set();
   const dirs = new Set();
+  const globs = [];
+  const sources = [];
   let everything = false;
   // Split on /\r?\n/, not '\n'. On a CRLF checkout every line keeps a trailing
   // \r, and `\r` is a line terminator to JS regex, so /^COPY\s+(.*)$/ matches
@@ -127,26 +139,80 @@ function parseRuntimeTargets(dockerfile) {
       // "." would leave every real path unmatched and therefore inert -- the
       // silent-catastrophic direction this parser throws to avoid elsewhere.
       if (src === '.' || src === './') { everything = true; continue; }
+      // A glob source (`COPY package*.json ./`) is an ordinary way to write
+      // this Dockerfile, and treating it as a literal filename made
+      // package-lock.json "not in the image" -- which reopened the #104 hole
+      // through a path that never touches the exclusion list it guards.
+      if (/[*?[]/.test(src)) { globs.push(globToRe(src)); sources.push(src); continue; }
+      sources.push(src);
       if (src.endsWith('/')) dirs.add(src);
-      else files.add(src);
+      else {
+        files.add(src);
+        // `COPY lib ./lib` copies a DIRECTORY without a trailing slash, and
+        // nothing in the name says which it is. Registering it as both is the
+        // conservative reading: it can only ever move paths INTO the image,
+        // and "in the image" is the direction that leads to executable.
+        if (!path.extname(src)) dirs.add(src.replace(/\/*$/, '') + '/');
+      }
     }
   }
 
-  if (everything) return { files, dirs, everything: true };
+  if (everything) return { files, dirs, globs, sources, everything: true };
 
+  // The sentinel used to be `files.has('server.js')`, and that was chosen for
+  // how easy it was to check rather than for what breaks. A guard that fires
+  // only on an EMPTY parse certifies every wrong non-empty answer -- and
+  // server.js is structurally the last thing to break, because globs get
+  // written for `package*.json` and trailing slashes get dropped on
+  // directories, never on a single explicit filename. Non-empty is not
+  // evidence. So keep the cheap emptiness check, and let callers with a real
+  // filesystem verify every claim the parse makes (see verifyRuntimeTargets).
   if (!files.has('server.js')) {
     throw new Error(
       `deploy-drift: Dockerfile parse found no server.js in the final stage ` +
       `(files=[${[...files]}] dirs=[${[...dirs]}]). Refusing to classify: an ` +
       `empty runtime set would mark every change inert.`);
   }
-  return { files, dirs };
+  return { files, dirs, globs, sources, everything: false };
+}
+
+// Check the parse against the tree it claims to describe. Every literal source
+// must exist, and must be the KIND the parser recorded; every glob must match
+// something. This is derivable from the repo rather than asserted by hand, so
+// unlike the filename sentinel it stays true when the Dockerfile is rewritten.
+function verifyRuntimeTargets(targets, rootDir) {
+  const problems = [];
+  for (const src of targets.sources || []) {
+    if (/[*?[]/.test(src)) {
+      const dir = path.join(rootDir, path.dirname(src));
+      const re = globToRe(path.basename(src));
+      let hit = false;
+      try { hit = fs.readdirSync(dir).some(n => re.test(n)); } catch { hit = false; }
+      if (!hit) problems.push(`glob '${src}' matches nothing in the repo`);
+      continue;
+    }
+    const clean = src.replace(/\/+$/, '');
+    let st = null;
+    try { st = fs.statSync(path.join(rootDir, clean)); } catch { /* missing */ }
+    if (!st) { problems.push(`COPY source '${src}' does not exist`); continue; }
+    if (st.isDirectory() && !targets.dirs.has(clean + '/')) {
+      problems.push(`'${src}' is a directory but was not registered as one`);
+    }
+    if (st.isFile() && !targets.files.has(src)) {
+      problems.push(`'${src}' is a file but was not registered as one`);
+    }
+  }
+  if (problems.length) {
+    throw new Error(`deploy-drift: Dockerfile parse disagrees with the repo tree:\n  - ${problems.join('\n  - ')}`);
+  }
+  return targets;
 }
 
 let _runtimeCache = null;
 function loadRuntimeTargets() {
   if (!_runtimeCache) {
-    _runtimeCache = parseRuntimeTargets(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'));
+    const root = path.join(__dirname, '..');
+    _runtimeCache = verifyRuntimeTargets(parseRuntimeTargets(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8')), root);
   }
   return _runtimeCache;
 }
@@ -155,11 +221,39 @@ function isInRuntimeImage(p, targets) {
   if (targets.everything) return true;
   if (targets.files.has(p)) return true;
   for (const d of targets.dirs) if (p.startsWith(d)) return true;
+  for (const re of targets.globs || []) if (re.test(p)) return true;
   return false;
 }
 
 // ---------------------------------------------------------------------------
-// package.json is in the image, but almost none of it executes.
+// CI workflows. The verdict "inert" is right today -- ci.yml runs tests,
+// commit-lint.yml lints, release.yml runs commit-and-tag-version and pushes a
+// tag; nothing builds or pushes an image, and deployment is a hand-run SSH
+// script. But the justification used to be PRESENCE ("not in the image, not a
+// build input"), and presence is the easy predicate rather than the true one.
+// release.yml already holds credentials and already writes to main; one
+// `docker build --push` step makes workflows a build input in exactly the
+// .dockerignore sense while isBuildInput() still returns false.
+//
+// So the predicate is what the workflow DOES, read from the workflow itself.
+// A workflow that can build, push or deploy is a build input; one that cannot
+// is inert, and the reason says which was measured.
+const WORKFLOW_PREFIX = '.github/workflows/';
+const WORKFLOW_DEPLOY_PATTERNS = [
+  [/\bdocker\s+(build|buildx|push|compose)\b/, 'runs docker'],
+  [/docker\/(build-push|login)-action\b/, 'uses a docker build/login action'],
+  [/\b(docker\s+login|registry\s+login|az\s+acr\s+login)\b/, 'logs into a registry'],
+  [/\bssh(-action)?\b|\bscp\b|appleboy\/ssh-action/, 'opens an ssh/scp session'],
+  [/\bkubectl\b|\bhelm\s+upgrade\b/, 'drives a cluster'],
+];
+
+function workflowDeployCapability(text) {
+  const hits = [];
+  for (const [re, why] of WORKFLOW_DEPLOY_PATTERNS) if (re.test(text)) hits.push(why);
+  return hits;
+}
+
+
 //
 // The container's entrypoint is `CMD ["node", "server.js"]` -- npm is never
 // invoked, so no script in this file runs in production except `prepare`,
@@ -178,7 +272,25 @@ const PKG_INERT_KEYS = new Set([
   'devDependencies',        // `npm ci --omit=dev` never installs these
   'repository', 'bugs', 'homepage', 'private',
 ]);
-const PKG_EXECUTING_SCRIPTS = new Set(['start', 'prepare']);
+
+// Scripts. The enclosing rule enumerates the INERT keys and defaults unknown
+// ones to executable. Descending into `scripts` originally inverted that -- it
+// enumerated the DANGEROUS names (`start`, `prepare`) and let everything else
+// through -- and nobody decided to invert it. That reversed default faced npm's
+// semantics, which are not stated anywhere in this repo and move with the npm
+// version. Measured in node:24-alpine, `npm ci --omit=dev` fires FIVE root
+// hooks: preinstall, install, postinstall, prepublish, prepare. Four were
+// classified inert, so a `postinstall` running arbitrary code at image-build
+// time read as "drift stands".
+//
+// There is nothing in the repo to derive this from, so the only safe form is
+// inversion: name the scripts that demonstrably never run, and let everything
+// else -- including hooks npm has not invented yet -- be executable.
+const PKG_INERT_SCRIPT_RE = /^(pre|post)?(test|lint|format|dev|watch|probe|coverage|docs)\b/;
+
+function scriptIsInert(name) {
+  return PKG_INERT_SCRIPT_RE.test(name);
+}
 
 function packageJsonExecutableKeys(beforeText, afterText) {
   let a, b;
@@ -196,8 +308,10 @@ function packageJsonExecutableKeys(beforeText, afterText) {
     if (k === 'scripts') {
       const sa = a.scripts || {};
       const sb = b.scripts || {};
-      for (const s of PKG_EXECUTING_SCRIPTS) {
-        if (JSON.stringify(sa[s]) !== JSON.stringify(sb[s])) hit.push(`scripts.${s}`);
+      for (const s of new Set([...Object.keys(sa), ...Object.keys(sb)])) {
+        if (JSON.stringify(sa[s]) === JSON.stringify(sb[s])) continue;
+        if (scriptIsInert(s)) continue;
+        hit.push(`scripts.${s}`);
       }
       continue;
     }
@@ -231,12 +345,25 @@ const CODE_EXT = new Set(['.js', '.mjs', '.cjs']);
 // Tracking string and template state across the entire file removes both. A
 // `//` inside any quoted context is now simply never seen as a comment.
 //
-// Regex literals are deliberately NOT tracked. They cannot contain an
-// unescaped `/`, so `//` and `/*` cannot appear inside one except within a
-// character class -- and every way that misparse can go wrong makes the two
-// stripped texts DIFFER, which resolves to "executable". The one case that
-// could go the other way is a scanner that runs off the end still inside a
-// comment or string, so that is reported as unsafe and forces the same answer.
+// Regex literals are still not tracked as their own state, and the paragraph
+// that used to sit here claimed that was safe because "every way that misparse
+// can go wrong makes the two stripped texts DIFFER". That was FALSE, and it was
+// false on live code. `/^https?:\/\//i` contains escaped delimiters; escapes
+// were only honoured in the quoted states, so the scanner saw a bare `//` and
+// ate the rest of the line -- 25 bytes each on five URL validators in
+// server.js. Both versions were eaten IDENTICALLY, so a real statement change
+// in the discarded tail compared equal and classified as comments-only. The
+// argument was wrong in exactly the direction that produces a false "drift
+// stands".
+//
+// Two things fix it, and both are kept because they fail independently:
+//   1. escapes are honoured in code state (see the `code` branch below), which
+//      handles the escaped-delimiter case directly; and
+//   2. codeChangeIsCommentsOnly re-parses both texts, so any strip that breaks
+//      the grammar -- an unclosed regex from a `/` inside a character class,
+//      say -- is caught by a tool that does not share this scanner's beliefs.
+// A scanner that runs off the end still inside a comment or string is reported
+// unsafe, which forces the same answer.
 function stripComments(source) {
   let out = '';
   let i = 0;
@@ -249,6 +376,18 @@ function stripComments(source) {
     const d = source[i + 1];
 
     if (state === 'code') {
+      // Escapes must be honoured HERE, not only in the quoted states below.
+      // The original code fell through to the `//` test, so `/^https?:\/\//`
+      // presented a literal `//` at its escaped delimiters and the rest of the
+      // line was eaten as a comment -- 25 bytes on each of five live URL
+      // validators in server.js. Both versions were eaten identically, so a
+      // real statement change in the discarded tail compared EQUAL and
+      // classified as comments-only: a false "drift stands" for a code change.
+      //
+      // A backslash in true code position is not valid JS anyway, so consuming
+      // it with its successor cannot damage a well-formed file; it only rescues
+      // the regex-literal case the scanner deliberately does not track.
+      if (c === '\\') { out += c + (d === undefined ? '' : d); i += 2; continue; }
       if (c === '/' && d === '/') { state = 'line'; i += 2; continue; }
       if (c === '/' && d === '*') { state = 'block'; i += 2; continue; }
       if (c === "'") { state = 'single'; out += c; i += 1; continue; }
@@ -288,12 +427,27 @@ function stripComments(source) {
   return { text: out, safe: state === 'code' };
 }
 
+// An independent instrument for the scanner, because a scanner should not be
+// the only judge of its own output. If the ORIGINAL parses and the stripped
+// form does not, stripping removed something structural -- an unclosed regex
+// literal, a swallowed delimiter -- and the comparison downstream is
+// meaningless. It only fires when the source itself parses, so ES modules and
+// non-parseable fragments simply opt out rather than being reported broken.
+function parsesAsScript(src) {
+  try { new Function(src); return true; } catch { return false; }
+}
+
 // Two versions of a code file differ only in comments when their
 // comment-stripped forms are identical once whitespace is normalised.
 function codeChangeIsCommentsOnly(before, after) {
   const a = stripComments(before);
   const b = stripComments(after);
   if (!a.safe || !b.safe) return { commentsOnly: false, reason: 'comment scan lost sync (unterminated string or comment)' };
+  for (const [src, stripped] of [[before, a.text], [after, b.text]]) {
+    if (parsesAsScript(src) && !parsesAsScript(stripped)) {
+      return { commentsOnly: false, reason: 'stripping broke the parse -- scanner misread this file' };
+    }
+  }
   const norm = s => s.replace(/[ \t]+/g, ' ').replace(/[ \t]*\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
   return { commentsOnly: norm(a.text) === norm(b.text), reason: null };
 }
@@ -346,13 +500,26 @@ function classifyDrift(files, opts = {}) {
       continue;
     }
 
-    // Derived from the Dockerfile's final stage, not from a hand list. This
-    // subsumes docs/, tests/, CHANGELOG.md and readme.txt without naming them.
-    if (!isInRuntimeImage(p, runtime)) {
-      inert.push({ path: p, reason: 'not copied into the runtime image by the Dockerfile' });
+    // Workflows: classified by what they do, not by where they sit.
+    if (p.startsWith(WORKFLOW_PREFIX)) {
+      const text = typeof f.after === 'string' ? f.after : null;
+      if (text === null) {
+        executable.push({ path: p, reason: 'workflow contents unavailable -- cannot prove it does not build or deploy' });
+      } else {
+        const hits = workflowDeployCapability(text);
+        if (hits.length) executable.push({ path: p, reason: `workflow is a build/deploy input: ${hits.join('; ')}` });
+        else inert.push({ path: p, reason: 'workflow neither builds an image nor deploys (measured, not assumed)' });
+      }
       continue;
     }
 
+    // The manifest pair is classified BEFORE the runtime-image test, and that
+    // order is load-bearing. When the parser read `COPY package*.json ./` as a
+    // literal filename, package-lock.json came back "not in the image" and went
+    // inert at the test above -- never reaching the explicit guard below whose
+    // comment demands that anyone re-adding the exclusion delete it first.
+    // Nobody deletes anything; the guard was simply unreachable. Classifying
+    // these two first makes the guard's reachability independent of the parser.
     if (p === 'package.json') {
       if (typeof f.before === 'string' && typeof f.after === 'string') {
         const { keys, decidable } = packageJsonExecutableKeys(f.before, f.after);
@@ -375,6 +542,13 @@ function classifyDrift(files, opts = {}) {
     // list has to delete this comment to do it.
     if (p === 'package-lock.json') {
       executable.push({ path: p, reason: 'lockfile IS the dependency set (npm ci --omit=dev)' });
+      continue;
+    }
+
+    // Derived from the Dockerfile's final stage, not from a hand list. This
+    // subsumes docs/, tests/, CHANGELOG.md and readme.txt without naming them.
+    if (!isInRuntimeImage(p, runtime)) {
+      inert.push({ path: p, reason: 'not copied into the runtime image by the Dockerfile' });
       continue;
     }
 
@@ -536,9 +710,15 @@ module.exports = {
   packageJsonChangeIsVersionOnly,
   packageJsonExecutableKeys,
   parseRuntimeTargets,
+  verifyRuntimeTargets,
   loadRuntimeTargets,
   isInRuntimeImage,
   isBuildInput,
+  scriptIsInert,
+  workflowDeployCapability,
+  WORKFLOW_PREFIX,
+  parsesAsScript,
+  globToRe,
   BUILD_ONLY_PREFIX,
   DEFAULT_PREPARE_ENTRY,
 };

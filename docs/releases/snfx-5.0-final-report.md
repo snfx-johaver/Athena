@@ -2828,6 +2828,98 @@ diff is non-empty.
 > Final state: 42 checks, 12/12 mutations caught, and `v5.5.2..HEAD` now reads
 > **drift stands** with all ten paths explained by a measured property rather
 > than by a list someone remembered to update.
+>
+> **Addendum, after the peer ran the rule against inputs I had not.** Three
+> more defects, all confirmed by measurement before a line was changed, and all
+> three the same family: #105 removed every hand list that *could* be derived
+> from the repo, and what was left was the three that could not.
+>
+> **Lesson 125. Descending one level into a structure can silently invert its
+> default, and nobody decides to do it.** The package.json rule states its
+> direction explicitly --- unknown keys default to EXECUTABLE, so a field nobody
+> has considered errs toward a redundant build rather than a missed deploy.
+> Twenty lines later it descends into `scripts` and tests membership of a set of
+> *dangerous* names, `{start, prepare}`, letting everything else through. Same
+> file, one level down, opposite direction. Measured in `node:24-alpine`,
+> `npm ci --omit=dev` fires **five** root hooks --- `preinstall`, `install`,
+> `postinstall`, `prepublish`, `prepare` --- and four of them read **inert**. A
+> `postinstall` running arbitrary code at image-build time would have been
+> classified as "drift stands". This one could not be fixed by the #105 method,
+> because *which hooks npm runs* is stated nowhere in this repo and moves with
+> the npm version. There is nothing to derive from, so the only safe form is
+> **inversion**: name the scripts that demonstrably never run, and let everything
+> else --- including hooks npm has not invented yet --- be executable.
+>
+> **Lesson 126. A guard that fires only on an empty result certifies every wrong
+> non-empty one. Non-empty is not evidence.** The Dockerfile parser threw unless
+> its output contained `server.js`, and I chose that sentinel for how easy it was
+> to check. The failure mode chose differently: `COPY package*.json ./` is an
+> ordinary spelling, and against a literal-path parser it makes `package-lock.json`
+> "not in the image" --- **reopening the exact hole #104 closed**, through a path
+> that never touches the guard protecting it. `COPY lib ./lib` without a trailing
+> slash blanks an entire runtime directory the same way. Neither trips the
+> sentinel, because `server.js` is structurally the *last* thing to break: globs
+> get written for `package*.json`, trailing slashes get dropped on directories,
+> never on a single explicit filename. The replacement is derivable rather than
+> asserted --- **every source the parse claims is checked against the real repo
+> tree**: it must exist, and it must be the *kind* the parser recorded.
+>
+> **And the ordering was load-bearing in a way I had not seen.** The explicit
+> lockfile guard --- the one whose comment demands that anyone re-adding the
+> exclusion delete the comment first --- sat *below* the runtime-image test. A
+> parser that missed the lockfile sent it inert before the guard was ever
+> reached. Nobody deletes anything; the guard is simply unreachable. It now sits
+> **above** the parser's verdict, so its reachability does not depend on the
+> component most likely to be wrong. *A guard placed downstream of the thing it
+> guards against is decorative.*
+>
+> **Lesson 127. "Every way this can go wrong is safe" is a claim about the
+> failure modes you enumerated, and mine was false on live code.** The comment
+> justifying why regex literals need not be tracked argued that any misparse
+> makes the two stripped texts **differ**, which resolves to executable. It does
+> not. Escapes were honoured only in the quoted states, so `/^https?:\/\//i`
+> presented a bare `//` at its escaped delimiters and the rest of the line was
+> eaten --- 25 bytes each on **five live URL validators in `server.js`**. Both
+> versions were eaten *identically*, so a real statement change in the discarded
+> tail compared equal and read "comments only": a false **drift stands** for a
+> code change, produced by the one argument written to explain why that could not
+> happen. Two independent fixes, kept together because they fail independently:
+> escapes are honoured in code state, and `codeChangeIsCommentsOnly` **re-parses
+> both texts** --- if the source parses and the stripped form does not, stripping
+> removed something structural and the comparison downstream is meaningless. The
+> second is an instrument that does not share the scanner's beliefs, which is the
+> only kind worth having: a scanner cannot be the sole judge of its own output.
+>
+> **Lesson 128, and it is a correction to how I justified a verdict rather than
+> to the verdict.** I classified `.github/workflows/` inert because it is *not in
+> the image* --- presence, the easy predicate that Lesson 123 exists to warn
+> about. The verdict is right today: nothing there builds or pushes an image, and
+> deployment is a hand-run SSH script. But `release.yml` already holds credentials
+> and already writes to `main`, and **one `docker build --push` line** makes
+> workflows a build input in exactly the `.dockerignore` sense while
+> `isBuildInput()` still returns false. Workflows are now classified by **what
+> they do**, read from the workflow itself, with a repo-level assertion that all
+> three are measurably incapable of building, pushing or deploying. That converts
+> "I read them and they were fine" into something that stays true.
+>
+> **The harness earned its keep twice more.** A new mutation's anchor matched
+> **zero** times because the anchor was written with `\n` while the target is
+> CRLF on disk under `core.autocrlf=true` --- the 112 family, **fifth** distinct
+> victim, and caught only by the `applied` / `caught` separation that Lesson 124
+> was written about. Fixed at the family level rather than per-anchor: match
+> against a normalised copy, revert from the original bytes, so the clean-revert
+> property survives. And a must-fail test for the parse backstop initially passed
+> **through the wrong guard** --- with the edit on its own line it survived
+> stripping, so the naive comparison already answered and the backstop was never
+> exercised. Moving the edit *into* the eaten tail made the stripped texts equal,
+> and the test now asserts that equality explicitly as its own non-vacuity
+> control. *A must-fail test that goes red for the wrong reason is a passing test
+> wearing a costume.*
+>
+> Final state after the addendum: **68 checks, 20/20 mutations caught**, and
+> `v5.5.2..HEAD` still reads **drift stands** --- but `server.js` is now certified
+> inert by a scanner whose output provably parses, rather than by one that had
+> silently discarded five lines of it.
 
 ### Three things for Joris, none of them urgent
 
