@@ -342,8 +342,13 @@ const STREAMING_EXIT_RE = /\bres\.(write|sendFile)\(|\bres\.(end)\((?=\s*[^)\s])
 //
 // KNOWN CEILING, declared rather than left to be discovered: the real oracle is
 // the router stack at runtime (`layer.handle.name`), which no comment can fool.
-// It needs the real server.js, which cannot be required (it calls listen() at
-// module scope), so it is a larger change than this defect justifies.
+// The blocker is NOT that server.js calls listen() -- that reads like a one-line
+// `if (require.main === module)` fix, and someone will reach for it. The blocker
+// is that server.js has NO module.exports at all: after guarding the listen
+// there is still no app, no router, nothing to enumerate. The refactor is
+// "extract app construction into a module", on a 3,500-line file, to improve a
+// test oracle. (The listen is secondary and also real: it sits inside a .then()
+// initiated at module scope, so requiring the file starts a listener anyway.)
 const stripComments = (s) => s.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 
 function isAuthGuarded(header) {

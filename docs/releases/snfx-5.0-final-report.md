@@ -2280,8 +2280,35 @@ The peer's, and worth carrying. They read `server.js` through PowerShell's
 because nobody re-derives it.** They caught it with a shape check on the
 surrounding lines before publishing. Verify the shape of an artefact before
 making any claim keyed to position in it.
-## 14. Honest summary
 
+**108. Verifying a fix by grepping for the implementation you recommended
+scores a better implementation as missing.** The peer's, and they did it twice
+in a single command while verifying a merged PR. They searched `server.js` for
+`WeakSet` --- their own word from the round where they described the circular-
+input defect --- and for `scrubPrivateHosts`, the library's *internal* function
+rather than the exported `publicPayloadMiddleware` that `server.js` actually
+mounts. Both came back `False`. Had they stopped at either, they would have
+reported a merged PR as missing its central mechanism. **The cycle detection is
+there and is better than what they suggested** --- an ancestor `Set`, not a
+visited set --- which is precisely why searching for the suggested name failed.
+The correct checks are properties, not names: *is a cycle detected without
+dropping repeated references*, and *is a guard mounted ahead of every `/api`
+route*. This is the line-284 defect --- a source substring standing in for a
+property --- committed by the person verifying the fix for it, in the same hour.
+
+**109. The corpus is the artefact; a container log buffer is not storage.** The
+20 turns that justified `SPEECH_LEVEL_THRESHOLD = 10` were destroyed by a
+container recreate, and the constant's own docstring calls them "the first
+evidence this constant has ever had". Nothing was deleted carelessly: `docker
+logs` simply *is* per-instance, and every rebuild is a silent `rm` of the
+evidence base. The asymmetry is what makes this a lesson --- **the reasoning was
+written down and survived; the measurements were not and did not**, so a
+constant that was empirical is now, in practice, asserted. It cost nothing to
+fix once noticed: the row already existed, and routing it through the logger
+that was already running put it somewhere a rebuild cannot reach. Ask of every
+number you defend: *where does the thing that justifies it live, and what
+routine operation erases that place?*
+## 14. Honest summary
 
 ~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
 did~~ — the first clause was true when written and the second no longer is. The
