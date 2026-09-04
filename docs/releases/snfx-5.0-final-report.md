@@ -3625,15 +3625,75 @@ diff is non-empty.
 > it. The survivor count --- the only thing the arm asserted --- genuinely cannot
 > distinguish them any more. What still differs is what the operator is told.
 > Shipped: `KEEP_BACKUPS=[ ] is not a whole number -- pruning nothing.` Without
-> the guard: `bash: 10#: invalid integer constant`, and the deploy script dies at
-> the prune step, before the deploy it was called for. Asserting the named warning
+> the guard: `bash: 10#: invalid integer constant`. Asserting the named warning
 > restored M-l to CAUGHT at 6 failures. This is Lesson 148's shape from the far
-> side: there the recount and `$keep` were byte-identical on every correct run, so
-> the honest instrument was structural; here two defences are outcome-identical on
-> every hostile run, so the honest instrument is the message. **When defence in
-> depth makes two arms agree on the outcome, the observable that remains is the
-> diagnosis** --- and a raw arithmetic abort mid-deploy is a materially worse one
-> than a named refusal.
+> side: there the recount and `$keep` were byte-identical on every correct run,
+> so the honest instrument was structural; here two defences are
+> outcome-identical on every hostile run, so the honest instrument is the
+> diagnosis.
+>
+> **Corrected, twice, by a peer measuring what I asserted.** First, I wrote that
+> the guardless version left "a deploy script that dies at the prune step,
+> before the deploy it was called for." It does not. `$((10#$keep))` aborts the
+> **function** and returns 1; the script continues and exits 0, because the
+> script sets `-uo pipefail` and not `-e`. Measured directly: a marker printed
+> after the call is reached, `rc=1`, script exit 0. I reasoned from "expansion
+> errors are fatal in non-interactive bash" to a conclusion I never ran.
+>
+> Second, and worse for the lesson itself: **the message was not the only
+> remaining observable.** The return code discriminates — shipped returns 0,
+> the guardless version returns 1 — and it is the *better* property to assert,
+> because a message is a string any reword breaks whereas "declining to prune is
+> a success, not an error" is the actual contract. The call sites discard the
+> return today, which is precisely why it was worth pinning before something
+> starts checking it. Both arms now ship.
+>
+> So the sentence survives with its scope cut: when defence in depth makes two
+> arms agree on *one* observable, look for the others before concluding the
+> outcome is identical. I concluded it from the first observable I checked,
+> and the elegance of "the observable that remains is the message" is what
+> stopped me checking a second. **A conclusion is not better evidenced for being
+> better phrased**, and I have now been caught by that twice in one release.
+
+> **Lesson 160: a character guard plus base normalisation still does not bound
+> magnitude.** Two rounds were spent making every reader of `KEEP_BACKUPS` agree
+> about its value, and nothing established that the value was *sane*. `$(( ))` is
+> 64-bit and wraps silently. Measured against twelve real backups:
+> `KEEP_BACKUPS=18446744073709551619` is 2^64+3, arrives as **3**, and prunes
+> nine of twelve. `18446744073709551626` arrives as 10 and prunes two. `2^63`
+> wraps *negative* and was caught by the floor purely by luck. And the line the
+> operator sees is `ok: retention: pruned 9 old *.tar.gz, 3 remain of 12` --- in
+> which **every number is true**. The survivor recount from Lesson 148 is working
+> exactly as designed and giving an honest description of a destructive act.
+>
+> This is the third distinct defect in one function, all with the same signature:
+> a request to keep backups deleted backups and said `ok`. Type, value, magnitude
+> --- each guard was correct about the property it named and silent about the
+> next one out. The fix bounds the significant digits (leading zeros stripped
+> first, so the magnitude bound does not contradict the base-10 fix one line
+> below it) before any arithmetic reads them; nine digits is a billion backups,
+> which is not a number anyone means. M-o and M-p pin both halves.
+>
+> The general form is not "add a range check." It is that **`ok` is a claim about
+> intent, and a recount can only witness what happened.** Every one of these three
+> defects produced accurate output. Accuracy is not the property that was missing.
+
+> **Lesson 161: a verdict about a class is only evidence about the members
+> measured.** The magnitude defect was live in the previous round and both of us
+> walked past it, for reasons worth separating. The peer had measured *one*
+> out-of-range value --- `99999999999999999999`, which happens to wrap to a huge
+> positive and therefore keeps everything --- and reported the class as "safe by
+> accident." I read a confident summary from someone who had been right five times
+> and did not re-measure. They were correct about the member and wrong about the
+> class; I was wrong to treat the class as covered.
+>
+> This is a different failure mode from Lessons 157--159. Those were instruments
+> that stopped meaning what they said because something landed next to them. This
+> one is an instrument that was never pointed at the thing it was quoted about.
+> The operational form: **the silence a control depends on can be someone else's
+> sentence** --- and a peer review that is usually right is the most expensive
+> possible place to stop checking. Both of us deprioritised it, each partly
+> because the other had.
 
 > **Peer corrections accepted this round.** Three, recorded because they change
 > claims made above.
