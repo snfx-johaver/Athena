@@ -956,6 +956,39 @@ function parseProbeRow(line) {
   return { name: m[1], status: m[2], detail: m[3] || '' };
 }
 
+// `#base <key> <value...>` records the IDENTITY of the toolchain that generated
+// the manifest -- the find(1) banner first, because that is the binary the
+// symlink walk and the type-disjoint probe both run on.
+//
+// This is a RECORD, not a pin, and the distinction is why it exists at all. The
+// probe re-measures find's BEHAVIOUR every run and this side refuses anything
+// but `ok`, so a base bump that breaks disjointness is already loud. But
+// disjointness holds in both major find families, so the probe passes across a
+// base change and two manifests are then indistinguishable on whether the
+// ground moved. Pinning a version in this file would assert a premise nothing
+// here can check -- `FROM node:...` moves with no commit in this repository to
+// hang a failure on. A recorded fact cannot drift, because nothing is being
+// carried forward.
+//
+// ABSENCE IS NOT A REFUSAL, and this is the one place the rule that governs
+// `#excluded` and `#probe` deliberately does not apply. Those two are required
+// because their absence makes the measurement unreadable: an undeclared
+// exclusion cannot be told from a dropped tree, and a missing probe cannot be
+// told from a walk that double-counted. An absent `#base` leaves every row
+// exactly as sound as the probe already certified it. Refusing here would be
+// applying the shape of the rule past its reason -- and would strand every
+// manifest captured before the directive existed for no gain in trust.
+//
+// A MALFORMED one is still untrusted, on the same argument as every other
+// directive: a generator guessing the format is the failure this section exists
+// for, and is not a comment.
+function parseBaseRow(line) {
+  if (!/^#base(\s|$)/.test(line)) return null;
+  const m = line.match(/^#base\s+(\S+)\s+(\S.*?)\s*$/);
+  if (!m) return { key: null, value: '', malformed: true };
+  return { key: m[1], value: m[2], malformed: false };
+}
+
 function isHotPatchSignature(p, mounts = []) {
   const base = path.basename(p);
   // Runtime state, not a patch: paths the artefact is EXPECTED to carry beyond
@@ -1003,6 +1036,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const excluded = [];
   const mounts = [];
   const probes = [];
+  const base = [];
   let untrusted = 0;
   for (const l of lines) {
     // Directives are read before rows, because `#excluded node_modules 2380
@@ -1022,6 +1056,11 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
       const pr = parseProbeRow(l);
       if (pr !== null) {
         if (pr.status === 'MALFORMED') untrusted += 1; else probes.push(pr);
+        continue;
+      }
+      const br = parseBaseRow(l);
+      if (br !== null) {
+        if (br.malformed) untrusted += 1; else base.push(br);
         continue;
       }
       const e = parseExclusionRow(l);
@@ -1175,7 +1214,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
     excluded, mounts, reasons, floor, incoherent, belowFloor, duplicates,
-    probes, probeFailures,
+    probes, probeFailures, base,
     trustworthy: reasons.length === 0,
   };
 }
@@ -1235,6 +1274,21 @@ function main(argv) {
       }
     } else {
       console.log('  probe          : NONE DECLARED');
+    }
+    // Printed on PASSING runs for the same reason the probes and the floor are:
+    // a fact that only ever surfaces on failure cannot be told apart from one
+    // that was never recorded. This one is printed for a second reason as well.
+    // It has no ref to be adjudicated against -- nothing can say which BusyBox
+    // is CORRECT -- so its oracle is comparison between two runs, and a value
+    // that is never displayed is a value nobody can compare. The deploy script
+    // does the automated half against the previous manifest; this makes the
+    // same fact available to whoever reads a verification by hand.
+    if (r.base.length) {
+      for (const b of r.base) {
+        console.log(`  base           : ${b.key} ${b.value}`);
+      }
+    } else {
+      console.log('  base           : NONE DECLARED  -- rows are still sound; the probe covers that');
     }
     console.log('');
     if (!r.trustworthy) {
@@ -1317,6 +1371,7 @@ module.exports = {
   parseManifestRow,
   parseExclusionRow,
   parseMountRow,
+  parseBaseRow,
   lockfileFloor,
   treeFloor,
   isHotPatchSignature,
