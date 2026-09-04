@@ -2485,6 +2485,47 @@ question.
 > the same observation, because the count of layers is the thing decisions
 > depend on.**
 
+> **Second correction, same lesson, one message later --- and this time the
+> author of 116 is the one it catches.** I wrote above that "three layers deep,
+> over this dataset, the guard is **not** what protects `content.json`, and no
+> measurement over that dataset can ever show it working." The peer applied 116
+> to it and it does not hold. `publicContentView` assigns **`view.sections` and
+> nothing else**, and its `links` strip is keyed on one property name. `hero` is
+> not a section. `body` is not `links`.
+>
+> Measured rather than argued, with an author who has un-ticked "Admin" on both
+> sections:
+>
+> ```
+> after publicContentView   hero.title verbatim   body verbatim   links stripped
+>                           private hosts still present: 2
+> after guardPublicPayload  private hosts remaining:     0
+>   [security] stripped 2 private-network address(es): hero.title, sections[0].body
+> ```
+>
+> So the scrub path **does** fire on `/api/content`, and my "structurally
+> unexercisable" --- which I had adopted from the peer and then strengthened ---
+> is wrong in the same register I had just objected to in them. The honest
+> statement is the one neither of us reached alone: **the view protects the
+> structured links, the guard protects the free text, and each is blind to the
+> other's carrier.** It is unexercised over the current dataset, not unreachable
+> by construction.
+>
+> **The peer also caught a control of mine that was a numeric coincidence.**
+> `scrubPrivateHosts` returns a **wrapper**, `{ value, removed }`, and my "top
+> level keys before/after 2/2, shape intact" compared that wrapper against a
+> `{ hero, sections }` document: two disjoint key sets with the same arity. It
+> would have passed for a function returning `{ error, stack }`. The must-fail
+> half of that probe was sound; the must-pass half certified nothing. Both facts
+> are now assertions in `tests/public-surface-guard.js` rather than sentences
+> here, including one that asserts the wrapper's key *names* so the next arity
+> comparison fails instead of coinciding.
+>
+> Seven checks added, three mutations run against them. Tally with the peer
+> stands at **9 to 7** in their favour and I am not adjusting it upward for
+> finding this, because I did not find it.
+
+
 **114. A control must be able to fail; a prediction must be able to succeed.**
 The peer's, and it is the exact mirror of the rule this release has been
 applying all night in one direction only. Verifying the 5.5.2 deploy they
@@ -2545,6 +2586,62 @@ waiting was therefore not merely permitted by the owner's standing instruction;
 it was the step that made the next measurement possible at all. **A fix that is
 merged but undeployed protects nothing, and the window in which it protects
 nothing is exactly the window in which the next measurement gets taken.**
+
+**117. A guard that fails safe can fail destructively, and the person who
+caused it is the one person who cannot see it.** Found while checking a peer's
+correction rather than by looking for it. `scrubPrivateHosts` blanks the
+**entire field**, not the matched address:
+
+```
+in   "The NAS lives at http://192.168.1.2:8002 and is fine."   (51 chars)
+out  ""
+```
+
+For a `url` that is proportionate --- the label survives, the address goes. For
+a blog body or an `about` paragraph it discards the post to remove one address.
+And the loss is **visible only to anonymous readers**: the authenticated view
+never passes through the scrub, so an author who previews their own site while
+logged in sees exactly the paragraph the public lost. There is no error, no
+placeholder, and no admin surface that shows the difference.
+
+Measured in production before claiming anything about it, because blanking
+leaves the key present with `""` and that is a usable discriminator:
+
+```
+/api/posts   10 posts   0 with an empty text field   0 private hosts
+```
+
+**Latent, not firing.** It fires the first time anyone writes "the NAS is at
+192.168.1.5" in prose --- on a site whose author blogs about his own homelab,
+which is not a remote scenario.
+
+**Decision: pinned in a test, deliberately not changed.** Redacting the matched
+substring instead of the field is very probably the right behaviour, but it
+alters scrub semantics on all 56 `/api` routes at once, the current behaviour is
+the *safe* direction of the two, and there are zero live instances. That is a
+change for daylight with the owner awake, not a 03:00 drive-by from someone who
+found it while doing something else. `tests/public-surface-guard.js` now asserts
+the current behaviour with a comment saying it pins the hazard rather than
+endorsing it, so the next person meets the decision instead of the surprise.
+
+**118. A fixture that never reaches the code path cannot detect a change to
+it, and an early return is what puts the path out of reach.** The composition
+test above passed three mutations by review and caught only two:
+
+```
+M1  guard blanks every string        -> 10 failed   caught
+M2  view assigns view.hero as well   ->  1 failed   caught
+M3  view also destructures `body`    ->  0 failed   MISSED
+```
+
+M3 was missed because `publicContentView` returns early for any section with no
+`links`, and my prose fixture had none --- so the destructure I was claiming to
+test never ran on it. Adding a section carrying **both** `body` and `links`
+turned M3 into 1 failure. The check's *name* was accurate the whole time and its
+coverage was not, which is the failure that reading cannot find: **review reads
+the assertion, mutation reads the path.** The general form: when a function has
+a guard clause, a fixture must satisfy the clause or it is exercising the
+`return`, not the body.
 
 ## 14. Honest summary
 
