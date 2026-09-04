@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.6.1](https://github.com/snfx-johaver/snfx-online/compare/v5.6.0...v5.6.1) (2026-09-04)
+
+
+### Fixed
+
+* **drift:** check the exclusion declaration instead of believing it ([#112](https://github.com/snfx-johaver/snfx-online/issues/112)) ([bbc2a67](https://github.com/snfx-johaver/snfx-online/commit/bbc2a67bcc88103d5f5e7977d672cfd285a55993)), closes [#111](https://github.com/snfx-johaver/snfx-online/issues/111)
+
 ## [5.6.0](https://github.com/snfx-johaver/snfx-online/compare/v5.5.11...v5.6.0) (2026-09-04)
 
 
