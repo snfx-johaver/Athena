@@ -186,6 +186,23 @@ jobs:
           # Must be >= 32 characters. Below that server.js disables ingest
           # altogether and the Frost assertions get 503 where they expect 401.
           FROST_INGEST_TOKEN: ci-ingest-token-not-real-000000000000
+          # There is no bind mount here, and there should not be: this runner is
+          # exactly the disposable filesystem the uploads gate exists to refuse.
+          # But the gate refuses BEFORE the extension whitelist and the magic-byte
+          # check, so with it armed no upload ever reaches them and three
+          # pre-existing security contracts stop being observed while looking
+          # green in principle -- they only went red because they assert the exact
+          # status (400), not merely "not 200". A looser assertion would have
+          # switched off SVG and magic-byte coverage silently.
+          #
+          # So the hatch is opened HERE and only here, for the one step that needs
+          # uploads to reach their validators. It is deliberately NOT set on the
+          # unit-test step above, and tests/uploads-durability.js asserts both
+          # halves of that placement, plus a must-fail control proving the gate
+          # still refuses this very directory when the hatch is unset. Relaxing
+          # those three assertions to accept 503 would have been the dangerous
+          # repair: green, and permanently blind.
+          UPLOADS_REQUIRE_MOUNT: '0'
         run: |
           node server.js &
           SERVER_PID=$!

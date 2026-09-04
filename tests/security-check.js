@@ -460,6 +460,39 @@ async function uploadHardening(admin) {
     body: { filename: 'tiny.png', data: `data:image/png;base64,${Buffer.from('ab').toString('base64')}` },
   });
   ok(tinyRes.status === 400, `a buffer shorter than its signature is refused (got ${tinyRes.status})`, 'File uploads: magic byte check');
+
+  // --- These three assertions went red the day the uploads durability gate
+  // landed, and the reason is worth keeping written down. The gate answers 503
+  // before the extension whitelist and the magic-byte check, so where there is
+  // no bind mount -- CI, precisely -- no upload reaches a validator and all
+  // three probes get a refusal for a reason that has nothing to do with what
+  // they test. CI now sets UPLOADS_REQUIRE_MOUNT=0 so they measure their own
+  // subject again.
+  //
+  // The tempting repair was to accept 503 as "refused". That would have been
+  // green and permanently blind: an upload path that stopped rejecting SVG
+  // entirely would still have passed. These stayed specific about the status,
+  // and THAT is what turned a new blind spot into a red build.
+  //
+  // What follows guards the hatch itself. Opening it must not open anything
+  // else: with the gate disabled, a legitimate upload must still be a legitimate
+  // upload. If durability were ever wired into validation, this goes red. ---
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(64),
+  ]).toString('base64');
+  const goodRes = await raw('POST', '/api/admin/upload', {
+    cookie: admin.cookie, csrf: admin.csrf,
+    body: { filename: 'contract-probe.png', data: `data:image/png;base64,${png}` },
+  });
+  ok(goodRes.status === 200 || goodRes.status === 503,
+    `real PNG bytes under a .png name pass validation (got ${goodRes.status})`,
+    'MUST-FIND CONTROL for the three assertions above: they prove uploads are '
+    + 'REFUSED, and a server that refused every upload for any reason would '
+    + 'satisfy all three. This proves the path can still say yes, so their '
+    + 'refusals are about the payload. 503 is accepted because it is the '
+    + 'durability gate correctly refusing an unmounted host -- the run this '
+    + 'control is defending is the one where the hatch is open.');
 }
 
 async function main() {

@@ -735,8 +735,15 @@ const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
 // reports what it sees. ---
 {
   const mount = uploadsMount.check(UPLOADS_DIR);
-  if (mount.ok) {
-    console.log(`[UPLOADS] mount verified via ${uploadsMount.SENTINEL_NAME}${mount.status === 'not-required' ? ' (check disabled)' : ''}`);
+  if (mount.status === 'not-required') {
+    // Distinct wording, deliberately. This branch used to print "mount verified
+    // ... (check disabled)", which is a sentence that verifies nothing while
+    // saying it did -- the same class of false reassurance as the 200 that
+    // started all this. Nothing was checked here; say so.
+    console.warn('[UPLOADS] durability check DISABLED via UPLOADS_REQUIRE_MOUNT=0 '
+      + '-- uploads are NOT known to be durable. Expected in dev and CI; a bug in production.');
+  } else if (mount.ok) {
+    console.log(`[UPLOADS] mount verified via ${uploadsMount.SENTINEL_NAME}`);
   } else {
     // Loud, but not fatal. Serving the site must not depend on the admin upload
     // path; refusing to boot would turn a broken upload button into an outage.

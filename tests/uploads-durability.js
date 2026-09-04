@@ -93,6 +93,70 @@ ok(uploadsMount.check(conjured, { env: {} }).ok === false,
   'the gate is armed by default when the variable is unset');
 
 // ---------------------------------------------------------------------------
+// The CI hatch, and the must-fail control that keeps it honest.
+//
+// CI has no bind mount -- correctly, since that runner is exactly the disposable
+// filesystem this gate exists to refuse. But the gate refuses BEFORE the
+// extension whitelist and the magic-byte check, so with it armed no upload
+// reaches a validator, and three pre-existing security contracts in
+// security-check.js stopped observing their own subject. They only went red
+// because they assert the exact status; a looser "not 200" would have passed
+// while SVG and magic-byte coverage was silently switched off.
+//
+// So CI opens the hatch. The danger in that repair is obvious: fixing a build by
+// disabling the feature under test leaves a suite that can no longer tell the
+// fix from its absence. These arms are the price of the hatch.
+// ---------------------------------------------------------------------------
+console.log('\n  the CI hatch');
+
+const CI = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+
+// MUST-FAIL CONTROL. The real repository directory, which is what CI checks out
+// and boots the server against, with the hatch UNSET. If this ever passes, the
+// hatch is not the reason CI's uploads reach the validators, the gate is not
+// firing there at all, and the whole fix is inert in the one environment that
+// can prove it works.
+const repoUploads = path.join(ROOT, 'public', 'uploads');
+const ciUnset = uploadsMount.check(repoUploads, { env: {} });
+ok(ciUnset.ok === false,
+  "the gate REFUSES the repo's own uploads dir when the hatch is unset (MUST-FAIL CONTROL)",
+  `got ${JSON.stringify(ciUnset)} -- this is the directory CI checks out and `
+  + 'serves from. If it is accepted without the hatch, then setting '
+  + 'UPLOADS_REQUIRE_MOUNT=0 in CI changed nothing, and a suite that passes with '
+  + 'the gate removed cannot distinguish this fix from its absence.');
+
+// The sentinel must be genuinely absent from the checkout -- if it were tracked,
+// the control above would pass for the wrong reason and CI would look mounted.
+ok(!fs.existsSync(path.join(repoUploads, uploadsMount.SENTINEL_NAME)),
+  'the sentinel is not a tracked file in the checkout',
+  'the deploy plants it on the HOST; committing it would make every container-'
+  + 'layer directory look like a durable mount, which is the bug');
+ok(fs.existsSync(path.join(repoUploads, '.gitkeep')),
+  'the uploads directory itself IS in the checkout (MUST-FIND CONTROL)',
+  'if this fails, the sentinel assertion above passed only because the whole '
+  + 'directory is missing, which proves nothing about the sentinel');
+
+// Placement: the hatch belongs to the integration step, which boots a server and
+// needs uploads to reach their validators. The unit step must stay armed, or the
+// arms above would be measuring a disabled gate.
+//
+// Anchored on the step DECLARATIONS. A first draft searched for the bare string
+// 'Integration suites', which also occurs in an explanatory comment ABOVE the
+// unit step, so the ordering control went red -- correctly. A control that only
+// ever agrees with you is not one.
+const integrationAt = CI.indexOf('- name: Integration suites');
+const unitAt = CI.indexOf('- name: Unit tests');
+const hatchAt = CI.indexOf('UPLOADS_REQUIRE_MOUNT');
+ok(hatchAt > -1, 'CI sets the hatch (MUST-FIND CONTROL for the placement arms)',
+  'without this the two position assertions below compare -1 and pass vacuously');
+ok(unitAt > -1 && integrationAt > unitAt,
+  'the two CI steps are located in the expected order (MUST-FIND CONTROL)');
+ok(hatchAt > integrationAt,
+  'the hatch is set on the integration step, not globally',
+  'a job-level env would disable the gate for every step, including the unit '
+  + 'suite that tests it');
+
+// ---------------------------------------------------------------------------
 // The predicate that was REJECTED, kept as a test so it cannot come back.
 //
 // The first proposal was "uploads is a bind mount if its device id differs from
@@ -166,6 +230,29 @@ ok(/require\('\.\/lib\/uploadsMount'\)/.test(SERVER),
   'server.js loads the uploads mount guard');
 ok(/uploadsMount\.check\(UPLOADS_DIR\)/.test(SERVER),
   'the guard is actually called');
+
+// The disabled state must not describe itself as verified. Found by booting the
+// server with the hatch open and reading the line it printed: "mount verified
+// via .mount-ok (check disabled)" -- a sentence that asserts and retracts in one
+// breath. A log claiming a verification it did not perform is the same failure
+// as a 200 for bytes that were never persisted, in a smaller place. In CI that
+// line would be the only human-readable evidence about durability, and it would
+// have been reassuring and false.
+const startupBlock = SERVER.slice(
+  SERVER.indexOf('const UPLOADS_DIR'),
+  SERVER.indexOf("app.post('/api/admin/upload'"));
+ok(startupBlock.length > 0 && /mount verified/.test(startupBlock),
+  'the test can locate the startup report block (MUST-FIND CONTROL)',
+  'if the slice is empty or wrong, the assertions below inspect nothing');
+ok(/DISABLED/.test(startupBlock),
+  'a disabled check reports itself as DISABLED, not as verified',
+  'a "(check disabled)" suffix on a "mount verified" line is a claim of '
+  + 'verification that did not happen');
+const verifiedAt = startupBlock.indexOf('mount verified');
+const disabledAt = startupBlock.indexOf("'not-required'");
+ok(disabledAt > -1 && disabledAt < verifiedAt,
+  'the disabled branch is tested before the verified branch',
+  'otherwise the not-required case falls back into the success wording');
 ok(/res\.status\(503\)/.test(SERVER),
   'an unusable mount answers 503 rather than writing');
 
