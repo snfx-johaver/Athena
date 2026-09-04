@@ -731,6 +731,34 @@ function unquoteGitPath(p) {
   return Buffer.from(bytes).toString('utf8');
 }
 
+// A manifest must declare what it did NOT measure.
+//
+// The generator excludes two trees, and both exclusions are justified:
+// `node_modules` is an `npm ci` product with no ref to compare shas against,
+// and `data/` is the bind-mounted live content that is deliberately not from
+// the image. But "justified" and "invisible" are different things, and the
+// output said `checked 305` without ever saying that 2380 files had been
+// skipped -- of which 952 are `.js` and `require.resolve('express')` lands in
+// there, so they are live, reachable code. A hand patch inside `node_modules`
+// changed the running program and this tool called the artefact a match.
+//
+// That is the same shape as scoring an empty manifest as a pass: a number that
+// means "the instrument did not look" reading as a number that means "nothing
+// was wrong". So the exclusion has to be stated in the artefact rather than
+// known by the person who wrote the generator. Each declaration carries a count
+// and a digest over the excluded tree's own `<sha> <path>` listing, which is
+// measured to be stable, sensitive to a single character and sensitive to a
+// missing row. Nothing can be compared to a ref, so nothing is claimed -- but a
+// later manifest of the same image can be compared to an earlier one, and an
+// undeclared exclusion is now indistinguishable from a generator that silently
+// dropped a tree, which is what it always was.
+const EXCLUSION_RE = /^#excluded\s+(\S+)\s+(\d+)\s+([0-9a-f]{40})$/;
+
+function parseExclusionRow(line) {
+  const m = line.match(EXCLUSION_RE);
+  return m ? { tree: m[1], count: Number(m[2]), digest: m[3] } : null;
+}
+
 // Column order is DETECTED, not assumed. `sha1sum`, `shasum` and
 // `git hash-object -- *` all emit `<sha>  <path>`; the generator documented
 // above emits `<path>\t<sha>`. There is no canonical manifest format, so the
@@ -768,8 +796,19 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const raw = fs.readFileSync(manifestPath, 'utf8');
   const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
   const rows = [];
+  const excluded = [];
   let untrusted = 0;
   for (const l of lines) {
+    // Directives are read before rows, because `#excluded node_modules 2380
+    // <40hex>` parses as a perfectly good file row otherwise -- the sha is a
+    // 40-hex in the last column, which is exactly what the detector looks for.
+    if (l.startsWith('#')) {
+      const e = parseExclusionRow(l);
+      // A malformed directive is not a comment. It is a generator that guessed
+      // the format, which is the failure this whole section exists for.
+      if (e) excluded.push(e); else untrusted += 1;
+      continue;
+    }
     const r = parseManifestRow(l);
     if (r) rows.push(r); else untrusted += 1;
   }
@@ -803,18 +842,33 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   //
   // The control is derived from the Dockerfile rather than hand-listed: every
   // ref path the runtime-image predicate says is IN the image must appear in
-  // the manifest. Measured against the real v5.5.2 artefact this is 276, in
-  // exact agreement with `find(1)` inside the container, with zero false
-  // positives -- and it rejects all four ways of measuring nothing.
+  // the manifest. Measured against the real v5.5.2 artefact this is 277, in
+  // agreement with `find(1)` inside the container once the one C-quoted path is
+  // unquoted -- the earlier 276 was the same file missing from both counts, so
+  // the agreement was two reports of one instrument. Zero false positives, and
+  // it rejects all four ways of measuring nothing.
   const seen = new Set(rows.map(r => r.path));
   const unmeasured = [];
   for (const p of tree.keys()) {
     if (isInRuntimeImage(p, targets) && !seen.has(p)) unmeasured.push(p);
   }
 
+  // Three independent mechanisms can reject, and they are reported separately
+  // rather than collapsed into one boolean. Redundant guards that answer as a
+  // single yes/no are how a guard silently stops working while its neighbour
+  // covers for it: the suite stays green and nobody learns which one answered.
+  // A test asserting `trustworthy === false` proves something was rejected; a
+  // test asserting `reasons` proves the mechanism it was written for is the one
+  // that fired.
+  const reasons = [];
+  if (unmeasured.length) reasons.push('unmeasured');
+  if (untrusted) reasons.push('untrusted');
+  if (!excluded.length) reasons.push('undeclared-exclusions');
+
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
-    trustworthy: unmeasured.length === 0 && untrusted === 0,
+    excluded, reasons,
+    trustworthy: reasons.length === 0,
   };
 }
 
@@ -842,17 +896,31 @@ function main(argv) {
     console.log(`  unreadable rows: ${r.untrusted}`);
     console.log(`  hot-patched    : ${r.hotPatched.length}`);
     for (const p of r.hotPatched) console.log(`      ! ${p}  -- in the container, not in the ref`);
+    if (r.excluded.length) {
+      console.log(`  NOT measured   : ${r.excluded.length} declared tree(s)`);
+      for (const e of r.excluded) {
+        console.log(`      ~ ${e.tree}  ${e.count} files  agg ${e.digest.slice(0, 16)}  -- no ref to compare against`);
+      }
+    } else {
+      console.log('  NOT measured   : UNDECLARED');
+    }
     console.log('');
     if (!r.trustworthy) {
-      console.log('VERDICT: NOT A MEASUREMENT -- the manifest does not cover the image.');
+      console.log(`VERDICT: NOT A MEASUREMENT -- ${r.reasons.join(', ')}`);
       console.log('         An uncovered path is not agreement; it is an instrument that did not run.');
+      if (r.reasons.includes('undeclared-exclusions')) {
+        console.log('         A manifest that does not say what it skipped is indistinguishable');
+        console.log('         from a generator that silently dropped a tree.');
+      }
       process.exit(2);
     }
     if (r.differ.length || r.hotPatched.length) {
       console.log('VERDICT: ARTEFACT DIFFERS from the ref.');
       process.exit(1);
     }
-    console.log('VERDICT: artefact matches -- every file the image contains is byte-identical.');
+    // Deliberately not "every file the image contains". The declared exclusions
+    // above are files the image contains and this run did not compare.
+    console.log('VERDICT: artefact matches -- every measured file is byte-identical to the ref.');
     process.exit(0);
   }
 
