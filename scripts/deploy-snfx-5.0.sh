@@ -1133,12 +1133,32 @@ rm -rf "$probe" 2>/dev/null
 # and dropping it would record `<none>` for the most informative case.
 #
 # No digest over these values, and that is deliberate rather than lazy. They are
-# free-form vendor strings, `cut -c` is character-oriented, and a multi-byte
-# banner truncated mid-character would move a digest without the base having
-# moved -- manufacturing precisely the alarm this exists to make trustworthy.
-# The same byte-versus-character trap that already made `${#t}` wrong for the
-# symlink hash. Four short rows are readable directly; a digest would buy
-# convenience at the cost of false positives.
+# free-form vendor strings, and the 100-char cap below is applied by `cut -c`,
+# which is BYTE-oriented on every implementation measured so far:
+#   BusyBox, in the running container: 248 bytes / 127 chars in -> 100 BYTES out
+#   Cygwin, on the build workstation:  600 bytes / 200 chars in -> 100 BYTES out
+# So the cap is a BYTE cap, and a value can end mid-character. Forced with a
+# 3-byte character (100 is not divisible by 3) the tail byte comes back as a
+# lone UTF-8 lead byte -- `c3` in the container, `e2` here -- which a decoder
+# turns into U+FFFD.
+#
+# That is the whole argument, and note it runs the OPPOSITE way to the one first
+# written here. An earlier version of this comment claimed `cut -c` was
+# character-oriented; had that been true the trap could not exist, because a
+# character-oriented cut can never split a character. The hazard is real
+# PRECISELY BECAUSE the cut counts bytes. A digest over these values would
+# therefore move whenever a boundary shifted, with no base change behind it --
+# manufacturing exactly the alarm this record exists to make trustworthy. Same
+# byte-versus-character family as `${#t}` versus `wc -c` for the symlink hash,
+# third instance, and this one landed in the reasoning ABOUT the trap rather
+# than in the code.
+#
+# CONTRACT FOR CONSUMERS: a `#base` value is a byte string, capped at 100 bytes,
+# and is NOT guaranteed to be well-formed UTF-8. Do not digest it, and do not
+# assume a decoder will round-trip it. Comparison is still sound -- byte equality
+# in the shell, and a deterministic decode in Node -- which is all the oracle
+# needs. Four short rows are readable directly; a digest would buy convenience
+# at the cost of false positives.
 #
 # `<none>` rather than an empty value, because a blank field reads as "nothing
 # to report" while the state being distinguished is "the read did not happen".
