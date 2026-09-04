@@ -157,9 +157,17 @@ const MUTATIONS = [
   // be PRESENT and well-formed. The generator in deploy-snfx-5.0.sh emits
   // `#excluded node_modules 0 da39a3ee...` from its own `else n=0` branch, so a
   // false declaration is not an adversary's input -- it is a code path we ship.
-  ['M30 the lockfile floor never fires',
-    "    if (e.tree === 'node_modules' && floor !== null && e.count < floor) {",
+  ['M30 the tree floor never fires',
+    '    if (treeFl !== null && e.count < treeFl) {',
     '    if (false) {'],
+
+  // The defect the floor was widened to fix: gating on one hard-coded tree name
+  // let `#excluded data 0 <sha1("")>` through as coherent and exit 0, while
+  // `data/` is the bind-mounted live site. A failed mount produces exactly that
+  // row. This mutation is the old code, so it must stay caught forever.
+  ['M33 the floor is gated on one tree name again (the data/ hole)',
+    '    const treeFl = treeFloor(e.tree, ref);',
+    "    const treeFl = e.tree === 'node_modules' ? treeFloor(e.tree, ref) : null;"],
 
   // The floor is only sound while the Dockerfile still copies node_modules, so
   // the derivation is anchored here too: bypassing it makes the floor a
@@ -192,8 +200,15 @@ const MUTATIONS = [
     'if (true) { sha = last; p = parts.slice(0, -1).join(\' \'); }'],
 
   ['M24 absent files are counted but never classified',
-    'if (HOTPATCH_EXT.has(path.extname(r.path))) hotPatched.push(r.path);',
+    'if (isHotPatchSignature(r.path)) hotPatched.push(r.path);',
     'if (false) hotPatched.push(r.path);'],
+
+  // The inversion itself. An allowlist reports what someone thought of; .wasm,
+  // .node, .yml, .env and extensionless scripts were all "not on the list" and
+  // therefore silently scored as clean absences.
+  ['M34 hot-patch detection goes back to an allowlist',
+    '  return !INERT_EXT.has(ext);',
+    "  return ['.js', '.mjs', '.cjs', '.sh', '.json', '.ts'].includes(ext);"],
 
   ['M25 unreadable manifest rows are silently dropped',
     'if (r) rows.push(r); else untrusted += 1;',
