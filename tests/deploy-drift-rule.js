@@ -20,11 +20,17 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const {
   classifyDrift,
   stripComments,
   codeChangeIsCommentsOnly,
   packageJsonChangeIsVersionOnly,
+  packageJsonExecutableKeys,
+  parseRuntimeTargets,
+  isInRuntimeImage,
+  DEFAULT_PREPARE_ENTRY,
 } = require('../scripts/deploy-drift.js');
 
 let passed = 0;
@@ -312,6 +318,188 @@ check('MUST-PASS: tests/ and docs/ remain inert (they are not in the image)', ()
   ]);
   assert.strictEqual(r.verdict, 'stands');
   assert.strictEqual(r.inert.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// scripts/ -- inert, but only because of a fact about ANOTHER file.
+//
+// The classifier calls scripts/ build-only. That is true today because the
+// Dockerfile's final stage does not copy it. An assumption about a neighbouring
+// file is the kind that rots without anyone noticing, so the last check here
+// reads the real Dockerfile instead of trusting the comment that describes it.
+// ---------------------------------------------------------------------------
+
+check('MUST-PASS: a new dev script under scripts/ is inert', () => {
+  const r = classifyDrift([{
+    path: 'scripts/deploy-drift.js',
+    before: null,
+    after: 'module.exports = {};\n',
+    changedLines: ['+module.exports = {};'],
+  }]);
+  assert.strictEqual(r.verdict, 'stands');
+  assert.strictEqual(r.inert.length, 1);
+  assert.match(r.inert[0].reason, /builder stage only/);
+});
+
+check('MUST-FAIL: changing the npm `prepare` entry says DEPLOY', () => {
+  const r = classifyDrift([{
+    path: DEFAULT_PREPARE_ENTRY,
+    before: 'const fs = require("fs");\n',
+    after: 'const fs = require("fs");\nprocess.exit(1);\n',
+    changedLines: ['+process.exit(1);'],
+  }]);
+  assert.strictEqual(r.verdict, 'deploy');
+  assert.match(r.executable[0].reason, /prepare/);
+});
+
+check('MUST-FAIL: the prepare entry is honoured when renamed', () => {
+  const renamed = 'scripts/setup-hooks.js';
+  const files = [{ path: renamed, before: 'a\n', after: 'b\n', changedLines: ['+b'] }];
+  // Without the option it is just another dev script -> inert.
+  assert.strictEqual(classifyDrift(files).verdict, 'stands');
+  // Told where prepare actually points, the same file must flip to executable.
+  assert.strictEqual(classifyDrift(files, { prepareEntry: renamed }).verdict, 'deploy');
+});
+
+check('the Dockerfile still puts scripts/ in the builder stage ONLY', () => {
+  const df = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
+  const froms = [...df.matchAll(/^FROM\s+/gm)].map(m => m.index);
+  assert.ok(froms.length >= 2, `expected a multi-stage build, found ${froms.length} FROM lines`);
+
+  const builder = df.slice(froms[0], froms[froms.length - 1]);
+  const final = df.slice(froms[froms.length - 1]);
+  const copiesScripts = s => /^COPY\s+(?![-]).*\bscripts\//m.test(s);
+
+  // Non-vacuity control FIRST. Without it this check also passes when the
+  // matcher is broken and sees no COPY lines anywhere -- which is precisely
+  // how a green suite certifies nothing.
+  assert.ok(copiesScripts(builder), 'builder stage no longer copies scripts/ -- matcher or Dockerfile changed');
+
+  assert.ok(!copiesScripts(final),
+    'the final image now copies scripts/, so scripts/ IS in the runtime image ' +
+    'and classifyDrift must stop calling it build-only');
+});
+
+// ---------------------------------------------------------------------------
+// Runtime-image derivation, and the ways it can be wrong.
+// ---------------------------------------------------------------------------
+
+const DF = [
+  'FROM node:24-alpine AS deps',
+  'COPY package*.json ./',
+  'COPY scripts/ ./scripts/',
+  'RUN npm ci --omit=dev',
+  'FROM node:24-alpine',
+  'COPY --from=deps /app/node_modules ./node_modules',
+  'COPY package.json package-lock.json server.js config.js ./',
+  'COPY lib/ ./lib/',
+  'CMD ["node", "server.js"]',
+];
+
+check('MUST-FAIL: the Dockerfile parser survives CRLF line endings', () => {
+  // The real bug. Splitting on '\n' leaves a trailing \r, and \r is a line
+  // terminator to JS regex, so /^COPY\s+(.*)$/ matched nothing and the parser
+  // returned an EMPTY runtime set -- which marks every file inert.
+  const crlf = parseRuntimeTargets(DF.join('\r\n'));
+  const lf = parseRuntimeTargets(DF.join('\n'));
+  assert.deepStrictEqual([...crlf.files].sort(), [...lf.files].sort());
+  assert.ok(crlf.files.has('server.js'));
+  assert.ok(crlf.dirs.has('lib/'));
+});
+
+check('MUST-FAIL: an empty parse THROWS rather than marking everything inert', () => {
+  // Silent-total-failure guard. Without it a broken parser reports
+  // "drift stands" for a rewritten server.js.
+  assert.throws(
+    () => parseRuntimeTargets('FROM node:24-alpine AS deps\nFROM node:24-alpine\nCMD ["node","server.js"]\n'),
+    /no server\.js in the final stage/);
+});
+
+check('MUST-FAIL: builder-stage COPY lines are not mistaken for runtime ones', () => {
+  const t = parseRuntimeTargets(DF.join('\n'));
+  assert.ok(!t.dirs.has('scripts/'), 'scripts/ is copied in the DEPS stage only');
+  assert.ok(!t.files.has('package*.json'), 'the builder glob must not leak into the runtime set');
+});
+
+check('MUST-PASS: readme.txt is inert -- prose that the Dockerfile never copies', () => {
+  const r = classifyDrift([{ path: 'readme.txt', changedLines: ['+a line'] }]);
+  assert.strictEqual(r.verdict, 'stands');
+  assert.match(r.inert[0].reason, /not copied into the runtime image/);
+});
+
+check('MUST-FAIL: .dockerignore says DEPLOY (it changes what the image contains)', () => {
+  assert.strictEqual(classifyDrift([{ path: '.dockerignore', changedLines: ['+data/'] }]).verdict, 'deploy');
+});
+
+// ---------------------------------------------------------------------------
+// package.json, decided structurally over parsed JSON.
+// ---------------------------------------------------------------------------
+
+const pkg = (o) => JSON.stringify({
+  name: 'snfx-online', version: '5.5.4', main: 'index.js', type: 'commonjs',
+  scripts: { start: 'node server.js', prepare: 'node scripts/install-git-hooks.js', 'test:unit': 'node a.js' },
+  dependencies: { express: '^4.0.0' },
+  ...o,
+}, null, 2);
+
+const pkgFile = (before, after) => [{ path: 'package.json', before, after, changedLines: ['+x'] }];
+
+check('MUST-PASS: adding a test script is inert (npm never runs in the container)', () => {
+  const after = pkg({ scripts: { start: 'node server.js', prepare: 'node scripts/install-git-hooks.js', 'test:unit': 'node a.js', 'test:drift': 'node b.js' } });
+  const r = classifyDrift(pkgFile(pkg({}), after));
+  assert.strictEqual(r.verdict, 'stands');
+});
+
+check('MUST-PASS: a version bump alone is still inert (rule terminates)', () => {
+  assert.strictEqual(classifyDrift(pkgFile(pkg({}), pkg({ version: '5.5.5' }))).verdict, 'stands');
+});
+
+check('MUST-FAIL: changing scripts.prepare says DEPLOY (it runs during the build)', () => {
+  const after = pkg({ scripts: { start: 'node server.js', prepare: 'node scripts/other.js', 'test:unit': 'node a.js' } });
+  const r = classifyDrift(pkgFile(pkg({}), after));
+  assert.strictEqual(r.verdict, 'deploy');
+  assert.match(r.executable[0].reason, /scripts\.prepare/);
+});
+
+check('MUST-FAIL: changing "type" says DEPLOY (module resolution)', () => {
+  assert.strictEqual(classifyDrift(pkgFile(pkg({}), pkg({ type: 'module' }))).verdict, 'deploy');
+});
+
+check('MUST-FAIL: a dependency change in package.json says DEPLOY', () => {
+  assert.strictEqual(
+    classifyDrift(pkgFile(pkg({}), pkg({ dependencies: { express: '^5.0.0' } }))).verdict, 'deploy');
+});
+
+check('MUST-FAIL: an unrecognised new key defaults to DEPLOY, not to inert', () => {
+  // The conservative direction for a field nobody has thought about yet.
+  assert.strictEqual(classifyDrift(pkgFile(pkg({}), pkg({ imports: { '#x': './x.js' } }))).verdict, 'deploy');
+});
+
+check('MUST-PASS: devDependencies are inert (npm ci --omit=dev never installs them)', () => {
+  assert.strictEqual(
+    classifyDrift(pkgFile(pkg({}), pkg({ devDependencies: { husky: '^9.0.0' } }))).verdict, 'stands');
+});
+
+check('MUST-FAIL: unparseable package.json is never assumed inert', () => {
+  assert.strictEqual(classifyDrift(pkgFile(pkg({}), '{ not json')).verdict, 'deploy');
+});
+
+check('MUST-FAIL: `COPY . .` means EVERYTHING is in the image, not a file named "."', () => {
+  // Registering '.' as a file would leave every real path unmatched, and
+  // "unmatched" means inert -- a whole-context COPY would silently classify a
+  // rewritten server.js as non-executable.
+  const t = parseRuntimeTargets('FROM x AS deps\nFROM x\nCOPY server.js ./\nCOPY . .\nCMD ["node","server.js"]\n');
+  assert.strictEqual(t.everything, true);
+  assert.ok(!t.files.has('.'), '"." must never be registered as a filename');
+  assert.ok(isInRuntimeImage('anything/at/all.js', t));
+  assert.ok(isInRuntimeImage('readme.txt', t));
+});
+
+check('MUST-FAIL: COPY flags are not mistaken for source paths', () => {
+  const t = parseRuntimeTargets('FROM x AS deps\nFROM x\nCOPY --chown=a:b lib/ ./lib/\nCOPY server.js ./\nCMD ["node","server.js"]\n');
+  assert.ok(!t.files.has('--chown=a:b'));
+  assert.ok(t.dirs.has('lib/'));
+  assert.ok(!t.everything, 'a --chown COPY must not be read as a whole-context copy');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

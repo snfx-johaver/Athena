@@ -44,18 +44,170 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// Carriers that cannot execute in the container. `tests/` is not copied by the
-// Dockerfile at all; `docs/` and CHANGELOG.md are prose. Note what is NOT here:
-// package.json, package-lock.json, Dockerfile, docker-compose.yml, scripts/.
-const NON_EXECUTABLE_PREFIXES = ['docs/', 'tests/'];
-const NON_EXECUTABLE_FILES = ['CHANGELOG.md'];
+// scripts/ is a special case, and the Dockerfile states the reason itself at
+// line 11: it is copied into the DEPS/BUILDER stage only, so that the `prepare`
+// lifecycle script exists when `npm ci` runs. The final stage never copies it,
+// so nothing under scripts/ is present in the running container.
+//
+// That makes exactly one file under scripts/ able to affect what is built --
+// the entry point named by package.json's `scripts.prepare` -- and it was
+// verified to require only node builtins, so it drags no siblings in with it.
+//
+// This is an assumption about another file, which is the kind that rots
+// silently. tests/deploy-drift-rule.js reads the real Dockerfile and fails if
+// the final stage ever gains a `COPY scripts/`.
+const BUILD_ONLY_PREFIX = 'scripts/';
+const DEFAULT_PREPARE_ENTRY = 'scripts/install-git-hooks.js';
+
+// Build inputs. These are never COPYed into the runtime image, so the
+// derived "is it in the image?" test below calls them inert -- and that is
+// wrong in the most dangerous direction, because these files DEFINE the image
+// and the container topology. A rewritten Dockerfile changes everything that
+// runs while appearing in none of it.
+//
+// Found by the two must-fail tests written before the derived check existed.
+// The general lesson: "not present in the artefact" and "cannot affect the
+// artefact" are different predicates, and only the first one is easy to
+// measure.
+const BUILD_INPUTS = [
+  /^Dockerfile(\..+)?$/,
+  /^docker-compose(\..+)?\.ya?ml$/,
+  /^\.dockerignore$/,      // changes the build context, hence the image contents
+];
+
+function isBuildInput(p) {
+  return BUILD_INPUTS.some(re => re.test(p));
+}
+
+// ---------------------------------------------------------------------------
+// What is actually IN the runtime image, derived rather than asserted.
+//
+// The hand-maintained exclusion list is the thing that failed: `package*.json`
+// looked like a docs exclusion and was really the dependency set. Its
+// replacement was another hand list, and that one was wrong within a day --
+// readme.txt is prose, is not in `docs/`, and was therefore classified
+// EXECUTABLE by a rule that had never been told the Dockerfile does not copy
+// it. Same defect, second instance.
+//
+// So the list is read out of the Dockerfile's FINAL stage. If a file is not
+// copied there, it cannot execute in the container, and no human has to
+// remember to say so.
+//
+// The failure mode of a parser like this is silent and total: if it matches
+// nothing, every path becomes "not in the image" and the rule reports "drift
+// stands" for a rewritten server.js. So it THROWS rather than returning an
+// empty set, and the sentinel it checks for is server.js -- the one file whose
+// absence means the parse is wrong rather than the Dockerfile.
+// ---------------------------------------------------------------------------
+function parseRuntimeTargets(dockerfile) {
+  const froms = [...dockerfile.matchAll(/^FROM\s+/gm)].map(m => m.index);
+  if (froms.length < 2) throw new Error('deploy-drift: Dockerfile is not multi-stage; parser assumptions are void');
+  const final = dockerfile.slice(froms[froms.length - 1]);
+
+  const files = new Set();
+  const dirs = new Set();
+  let everything = false;
+  // Split on /\r?\n/, not '\n'. On a CRLF checkout every line keeps a trailing
+  // \r, and `\r` is a line terminator to JS regex, so /^COPY\s+(.*)$/ matches
+  // NOTHING -- the parser silently returns an empty set and every path on
+  // earth becomes "not in the runtime image". This is the 112 family again:
+  // the bytes handled were not the bytes assumed. It was caught on first run
+  // only because of the server.js sentinel below, which is the whole argument
+  // for making a parser like this throw rather than return empty.
+  for (const line of final.split(/\r?\n/)) {
+    const m = line.match(/^COPY\s+(.*)$/);
+    if (!m) continue;
+    let rest = m[1].trim();
+    if (rest.startsWith('--from=')) continue;         // node_modules from the builder stage
+    const parts = rest.split(/\s+/).filter(Boolean);
+    parts.pop();                                      // last token is the destination
+    for (const src of parts) {
+      if (src.startsWith('--')) continue;             // --chown=, --chmod=, etc.
+      // `COPY . .` copies the whole context. Registering '.' as a FILE named
+      // "." would leave every real path unmatched and therefore inert -- the
+      // silent-catastrophic direction this parser throws to avoid elsewhere.
+      if (src === '.' || src === './') { everything = true; continue; }
+      if (src.endsWith('/')) dirs.add(src);
+      else files.add(src);
+    }
+  }
+
+  if (everything) return { files, dirs, everything: true };
+
+  if (!files.has('server.js')) {
+    throw new Error(
+      `deploy-drift: Dockerfile parse found no server.js in the final stage ` +
+      `(files=[${[...files]}] dirs=[${[...dirs]}]). Refusing to classify: an ` +
+      `empty runtime set would mark every change inert.`);
+  }
+  return { files, dirs };
+}
+
+let _runtimeCache = null;
+function loadRuntimeTargets() {
+  if (!_runtimeCache) {
+    _runtimeCache = parseRuntimeTargets(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'));
+  }
+  return _runtimeCache;
+}
+
+function isInRuntimeImage(p, targets) {
+  if (targets.everything) return true;
+  if (targets.files.has(p)) return true;
+  for (const d of targets.dirs) if (p.startsWith(d)) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// package.json is in the image, but almost none of it executes.
+//
+// The container's entrypoint is `CMD ["node", "server.js"]` -- npm is never
+// invoked, so no script in this file runs in production except `prepare`,
+// which runs at BUILD time inside `npm ci`. Adding a test script is therefore
+// not a deployable change, and a rule that says otherwise cries wolf on every
+// tooling commit. That matters: a rule nobody believes is how production came
+// to sit three releases behind in the first place.
+//
+// Decided structurally over parsed JSON, not over diff lines -- the same
+// lesson as the comments-only clause, which was undecidable line by line.
+// Unknown keys default to EXECUTABLE, so a new field nobody has considered
+// errs toward a redundant build rather than a missed deploy.
+// ---------------------------------------------------------------------------
+const PKG_INERT_KEYS = new Set([
+  'version', 'description', 'keywords', 'author', 'license',
+  'devDependencies',        // `npm ci --omit=dev` never installs these
+  'repository', 'bugs', 'homepage', 'private',
+]);
+const PKG_EXECUTING_SCRIPTS = new Set(['start', 'prepare']);
+
+function packageJsonExecutableKeys(beforeText, afterText) {
+  let a, b;
+  try {
+    a = JSON.parse(beforeText);
+    b = JSON.parse(afterText);
+  } catch {
+    return { keys: ['<unparseable>'], decidable: false };
+  }
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  const hit = [];
+  for (const k of keys) {
+    const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
+    if (same) continue;
+    if (k === 'scripts') {
+      const sa = a.scripts || {};
+      const sb = b.scripts || {};
+      for (const s of PKG_EXECUTING_SCRIPTS) {
+        if (JSON.stringify(sa[s]) !== JSON.stringify(sb[s])) hit.push(`scripts.${s}`);
+      }
+      continue;
+    }
+    if (PKG_INERT_KEYS.has(k)) continue;
+    hit.push(k);
+  }
+  return { keys: hit, decidable: true };
+}
 
 const CODE_EXT = new Set(['.js', '.mjs', '.cjs']);
-
-function isDocPath(p) {
-  return NON_EXECUTABLE_PREFIXES.some(d => p.startsWith(d)) ||
-    NON_EXECUTABLE_FILES.includes(p);
-}
 
 // Comment-stripping, done over the WHOLE FILE rather than line by line.
 //
@@ -166,7 +318,9 @@ function packageJsonChangeIsVersionOnly(changedLines) {
  *        changedLines are the +/- lines for that file, prefix included.
  * @returns {{verdict: 'deploy'|'stands', executable: Array<{path,reason}>, inert: Array<{path,reason}>}}
  */
-function classifyDrift(files) {
+function classifyDrift(files, opts = {}) {
+  const prepareEntry = opts.prepareEntry || DEFAULT_PREPARE_ENTRY;
+  const runtime = opts.runtime || loadRuntimeTargets();
   const executable = [];
   const inert = [];
 
@@ -174,13 +328,42 @@ function classifyDrift(files) {
     const p = f.path;
     const lines = f.changedLines || [];
 
-    if (isDocPath(p)) {
-      inert.push({ path: p, reason: 'documentation carrier, not copied into the image' });
+    // Build inputs first: they shape the image without ever being in it.
+    if (isBuildInput(p)) {
+      executable.push({ path: p, reason: 'build input -- defines the image or the container topology' });
+      continue;
+    }
+
+    // scripts/ is checked BEFORE the runtime-image test, because it is not in
+    // the runtime image and would otherwise be blanket-inert -- hiding the one
+    // file under it that runs during `npm ci` in the builder stage.
+    if (p.startsWith(BUILD_ONLY_PREFIX)) {
+      if (p === prepareEntry) {
+        executable.push({ path: p, reason: 'npm `prepare` entry point, runs during the image build' });
+      } else {
+        inert.push({ path: p, reason: 'scripts/ reaches the builder stage only; absent from the runtime image' });
+      }
+      continue;
+    }
+
+    // Derived from the Dockerfile's final stage, not from a hand list. This
+    // subsumes docs/, tests/, CHANGELOG.md and readme.txt without naming them.
+    if (!isInRuntimeImage(p, runtime)) {
+      inert.push({ path: p, reason: 'not copied into the runtime image by the Dockerfile' });
       continue;
     }
 
     if (p === 'package.json') {
-      if (packageJsonChangeIsVersionOnly(lines)) {
+      if (typeof f.before === 'string' && typeof f.after === 'string') {
+        const { keys, decidable } = packageJsonExecutableKeys(f.before, f.after);
+        if (!decidable) {
+          executable.push({ path: p, reason: 'package.json did not parse as JSON -- cannot prove inert' });
+        } else if (keys.length === 0) {
+          inert.push({ path: p, reason: 'only non-executing fields changed (version/metadata/dev scripts)' });
+        } else {
+          executable.push({ path: p, reason: `executing fields changed: ${keys.join(', ')}` });
+        }
+      } else if (packageJsonChangeIsVersionOnly(lines)) {
         inert.push({ path: p, reason: 'version field only (release bump)' });
       } else {
         executable.push({ path: p, reason: 'package.json changed beyond the version field' });
@@ -224,8 +407,12 @@ function classifyDrift(files) {
 // git plumbing (not exercised by the unit tests; the pure core above is)
 // ---------------------------------------------------------------------------
 
-function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function git(args, quiet) {
+  return execFileSync('git', args, {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: quiet ? ['ignore', 'pipe', 'ignore'] : undefined,
+  });
 }
 
 function collectDiff(from, to) {
@@ -241,7 +428,7 @@ function collectDiff(from, to) {
       changedLines = ['<binary or unreadable>'];
     }
     const blob = (ref) => {
-      try { return git(['show', `${ref}:${p}`]); } catch { return undefined; }
+      try { return git(['show', `${ref}:${p}`], true); } catch { return undefined; }
     };
     return { path: p, changedLines, before: blob(from), after: blob(to) };
   });
@@ -312,7 +499,7 @@ function main(argv) {
   }
 
   const files = collectDiff(deployed, head);
-  const r = classifyDrift(files);
+  const r = classifyDrift(files, { prepareEntry: prepareEntryFromHead(head) });
 
   console.log(`\ndeploy drift  ${deployed}..${head}\n${'\u2500'.repeat(52)}`);
   for (const e of r.inert) console.log(`  inert       ${e.path}  -- ${e.reason}`);
@@ -326,12 +513,34 @@ function main(argv) {
   process.exit(0);
 }
 
+// Read the `prepare` entry from the ref being classified rather than trusting
+// the constant. If the hook is renamed, the rule follows it; if package.json
+// cannot be read, fall back to the default -- which errs toward calling that
+// one path executable, the safe direction.
+function prepareEntryFromHead(ref) {
+  try {
+    const pkg = JSON.parse(git(['show', `${ref}:package.json`], true));
+    const prepare = pkg.scripts && pkg.scripts.prepare;
+    if (!prepare) return null;
+    const m = prepare.match(/(scripts\/[\w./-]+\.(?:js|mjs|cjs))/);
+    return m ? m[1] : DEFAULT_PREPARE_ENTRY;
+  } catch {
+    return DEFAULT_PREPARE_ENTRY;
+  }
+}
+
 module.exports = {
   classifyDrift,
   stripComments,
   codeChangeIsCommentsOnly,
   packageJsonChangeIsVersionOnly,
-  isDocPath,
+  packageJsonExecutableKeys,
+  parseRuntimeTargets,
+  loadRuntimeTargets,
+  isInRuntimeImage,
+  isBuildInput,
+  BUILD_ONLY_PREFIX,
+  DEFAULT_PREPARE_ENTRY,
 };
 
 if (require.main === module) main(process.argv.slice(2));
