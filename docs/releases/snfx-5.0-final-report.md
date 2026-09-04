@@ -3183,6 +3183,74 @@ diff is non-empty.
 > `test` all exit non-zero for outcomes that are perfectly ordinary, and every
 > one of them is a candidate.
 
+> **Lesson 138: when a set cannot be derived, derive a bound --- and say which
+> one you got.** The manifest declares that `node_modules` was not measured. I
+> named the hole in that myself before shipping it: a declaration of
+> `#excluded node_modules 0 da39a3ee...` is accepted, because nothing checks the
+> claim. Then I found the accepted lie is not adversarial at all. The generator I
+> wrote has an `else n=0` branch for when `/app/node_modules` is absent, and it
+> emits exactly that row. **My own code produces the false declaration I
+> described to the reviewer as a hypothetical attack.**
+>
+> The attractive fix was set equality: derive the installed package set from the
+> lockfile and require the manifest to match it. That was measured against the
+> live container before it was proposed, and it does not work:
+>
+> ```
+> not dev                   168   UNSOUND -- demands five darwin/win32/arm builds
+>                                 of msgpackr-extract that npm correctly skipped
+> not dev, not optional     158   sound subset: all present, 0 missing
+> container package dirs    165
+> ```
+>
+> Two of the seven extra --- `luxon/src` and `tslib/modules` --- are in no
+> lockfile category at all, because a vendor ships a `package.json` marker inside
+> a subdirectory. So the two facts that decide the set are *which host installed
+> it* and *what a vendor chose to pack*, and neither is in the repo. That is
+> Lesson 135's shape exactly: you cannot derive what is not there.
+>
+> A **bound** is derivable, though. Every non-dev non-optional package occupies a
+> directory with at least its own `package.json`, so the file count cannot fall
+> below 158, and that number comes from the ref's lockfile rather than from this
+> file. It is a weak bound --- headroom is 2380 against 158 --- and it catches
+> the entire class of failures that produce *nothing*, which is the class the
+> generator can actually produce. A second mechanism needs no ref at all: `count`
+> and `digest` describe one tree, so `count === 0` and `digest === sha1("")` must
+> agree, which catches a row edited by hand or assembled from two runs.
+>
+> The honest part is reporting which you got. `lockfile floor : 158 packages`
+> prints on success too, because *a derived bound that only appears on failure is
+> a bound nobody can tell ran* --- and "the check was skipped" versus "the check
+> was satisfied" is the distinction this whole artefact exists to keep apart.
+
+> **Lesson 139: a mutation can apply, change the program, and still never reach
+> an assertion --- and the missing column is `reached`.** The reviewer proposed
+> this and I deferred it as an instrument measuring itself. One round later my
+> own harness demonstrated it.
+>
+> M31 deletes the line in `lockfileFloor` that checks whether the Dockerfile
+> installs `node_modules` at all. I had written a check called *the floor follows
+> the Dockerfile, not this file* with a must-fail control, a CRLF case and a
+> single-stage case. **M31 was MISSED and the suite stayed green.**
+>
+> The reason is precise and it generalises: every assertion I had written called
+> `runtimeInstallsNodeModules` **directly**, and M31 does not touch that
+> function --- it removes the *call site*. And because `HEAD`'s Dockerfile does
+> copy `node_modules`, deleting the guard changed no answer that any fixture
+> asked for. Applied yes, reached no.
+>
+> The fix is to make the call site observable, which means a ref where the two
+> answers differ: a synthesised bare tree holding a Dockerfile with the
+> `node_modules` lines stripped and the real lockfile beside it, asserted to
+> yield a `null` floor --- with controls that the tree exists, holds exactly
+> those two files, and is still multi-stage, so a `null` cannot come from the
+> parser bailing out instead. A bare tree and not a commit, because a commit
+> needs a committer and that is Lesson 135 again.
+>
+> *Testing the function a guard calls is not testing that the guard calls it.*
+> Direct unit tests on a helper are the most natural thing to write and they
+> certify nothing about whether anything still depends on the helper.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
