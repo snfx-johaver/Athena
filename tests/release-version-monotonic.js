@@ -111,11 +111,17 @@ if (tags.length > 0) {
     `package.json (${declared}) is not behind the newest tag (v${highestStr})`,
     `package.json is BEHIND v${highestStr}. release.yml will recompute a version ` +
     'that is already tagged and fail with "tag already exists", blocking every ' +
-    'merge to main until this is corrected. This usually means a branch created ' +
-    'before the last release commit was merged, replaying its stale package.json ' +
-    'over the bump. Fix: set version to at least the newest tag -- and check ' +
-    'whether CHANGELOG.md and any docs touched by that release commit were ' +
-    'reverted too, because the same squash reverts them silently.');
+    'merge to main until this is corrected. Diagnose it on the branch, not by ' +
+    'guessing at the base: run `git diff $(git merge-base origin/main HEAD)..HEAD ' +
+    '-- package.json`. In the one real occurrence (PR #136) the base WAS the ' +
+    'release commit and the downward edit was explicit and on the pull request ' +
+    'diff -- it was not a stale base silently replaying an old file, so do not ' +
+    'go looking for one. Fix: set version to at least the newest tag -- and ' +
+    'check whether CHANGELOG.md and any docs touched by that release commit ' +
+    'were reverted in the same commit, because the blast radius is every path ' +
+    'in the diff, not the path in the title. To catch this before merging: ' +
+    '`git merge-tree --write-tree origin/main <head>` returns the merged tree ' +
+    'without touching anything; read the version out of it and compare.');
 }
 
 console.log(`\npassed ${passed}   failed ${failed}\n`);
