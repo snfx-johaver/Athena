@@ -1,0 +1,236 @@
+# OpenClaw gateway and Hermes: measured protocol notes
+
+Written so the next session does not repeat the discovery. Everything below was
+probed against the live services; where a claim is inferred rather than measured
+it says so. **Re-verify before relying on any of it** — versions move.
+
+Measured 2026-09-05 against OpenClaw `2026.7.1` and Hermes `0.20.6`.
+
+No addresses, ports or credentials appear in this file. Host and port live in
+`OPENCLAW_GATEWAY_URL` / `HERMES_BASE_URL`; secrets live in the environment and
+nowhere else.
+
+---
+
+## 1. Why a probe on this host needs a control
+
+The single most expensive thing to learn here: **OpenClaw's HTTP surface is a
+catch-all.** It serves a single-page app and answers `200` for essentially any
+path. Measured, from one run:
+
+| path                     | code | bytes | body md5 (12) |
+| ------------------------ | ---- | ----- | ------------- |
+| `/health`                | 200  | 27    | `a3d6a52a2aca` |
+| `/v1/models`             | 200  | 14406 | `015f12987cc2` |
+| `/rpc`                   | 200  | 14406 | `015f12987cc2` |
+| `/gateway`               | 200  | 14406 | `015f12987cc2` |
+| `/zzz-frost-control-1`   | 200  | 14406 | `015f12987cc2` |
+| `/api/ps`                | 404  | 9     | — |
+
+The invented path is the control, and it is the whole point: it returns the same
+14406-byte body as `/v1/models`, so **a 200 from this host is not evidence that
+an endpoint exists.** Only `/health` returns JSON (`{"ok":true,"status":"live"}`).
+`POST /v1/chat/completions` is 404 even with a valid bearer token.
+
+The same caution applies to WebSocket upgrades: a `101` is returned on many
+paths, so `101` alone proves nothing either (see §3).
+
+**Rule for this host: every existence claim needs an invented-path control.**
+
+## 2. The transport is a WebSocket control plane
+
+The gateway process runs with `--auth password --password-file …`. The
+authoritative description is the container's own
+`/app/docs/gateway/protocol.md`:
+
+- WebSocket, text frames, JSON payloads
+- the first frame **must** be a `connect` request
+- pre-handshake frames are capped at 64 KiB
+- frame shapes: `{type:"req",id,method,params}`, `{type:"res",id,ok,payload|error}`,
+  `{type:"event",event,payload}`
+
+Sequence:
+
+1. gateway sends `{"type":"event","event":"connect.challenge","payload":{nonce,ts}}`
+2. client sends `{"type":"req","id":…,"method":"connect","params":{…}}`
+3. gateway replies `{"type":"res",id,ok:true,payload:{type:"hello-ok",…}}`
+
+## 3. The path does not discriminate; the password does
+
+`/__openclaw__/ws` appears as a literal in the bundle and in an explicit
+`pathname !== "/__openclaw__/ws"` guard, so it looks like the answer. **Measured,
+it is the wrong path for this client** — connecting there is refused (close
+`1006`, no challenge frame).
+
+Every other path completes a full authenticated handshake, *including one
+invented for the test*:
+
+| ws path                       | result |
+| ----------------------------- | ------ |
+| `/`                           | `hello-ok`, protocol 4, 2026.7.1 |
+| `/ws`, `/rpc`, `/gateway`     | `hello-ok`, protocol 4, 2026.7.1 |
+| `/zzz-frost-invented-control` | `hello-ok`, protocol 4, 2026.7.1 |
+| `/__openclaw__/ws`            | refused, close 1006 |
+
+Because the invented path also succeeds, **path is not the discriminator.**
+Auth is, and it discriminates sharply — this is the control set that matters:
+
+| `connect.params.auth`            | result |
+| -------------------------------- | ------ |
+| `{password: <correct>}`           | `ok:true`, `hello-ok` |
+| `{password: <wrong>}`             | `unauthorized: gateway password mismatch` |
+| `{}`                              | `NOT_PAIRED`, `device identity required` |
+| `{token: <OPENCLAW_GATEWAY_TOKEN>}` | `unauthorized: gateway password **missing**` |
+
+That last row is the trap. The gateway's environment carries a 64-character
+`OPENCLAW_GATEWAY_TOKEN` which looks exactly like the credential you want and is
+not: started with `--auth password`, the server reads `auth.password` only, and
+a token is rejected as a *missing* password rather than a wrong one. The
+credential is the 20-character gateway password file.
+
+We connect to `/` and treat a completed handshake as the liveness signal.
+Reaching a socket means nothing; `hello-ok` means something.
+
+### connect params that actually validate
+
+The schema rejects plausible values and the error names the field but not the
+permitted set, which costs time. Measured:
+
+- `client.id` — `cli` and `gateway-client` validate; `web`, `vscode`, `node`, `app` do not
+- `client.mode` — `backend` and `node` validate; **`operator` and `user` do not**
+- `role: "operator"` is fine — role and mode are different fields
+
+## 4. What is readable, and what is not
+
+**Password auth grants no scopes.** Requesting `operator.read`, `operator.write`
+or `operator.admin` changes nothing: `hello-ok.auth.scopes` comes back `[]` and
+`status`, `ps`, `agents.list` and `session.list` all fail `missing scope`. Full
+scopes need device pairing — a deliberate future step, not something to fake
+around.
+
+Note when probing methods: an invented method name also returns `missing scope`,
+because the scope check runs before method dispatch. So `missing scope` does not
+confirm a method exists.
+
+Two sources survive, and both are genuine:
+
+- the **`health` RPC**, which is scope-free
+- the **`hello-ok.snapshot`** handed over at handshake
+
+Between them they yield: server version, protocol, uptime, event-loop health,
+loaded plugins and plugin errors, agent ids/names/session counts, presence
+records, and `updateAvailable`.
+
+⚠️ **The raw payload is sensitive.** It contains agent heartbeat *prompts*,
+session keys, absolute container filesystem paths, and the gateway's own LAN IP
+in every presence record. `lib/openclawGateway.js` reduces it with an
+**allowlist**, not a denylist, so a field added by a future OpenClaw release
+cannot leak by default.
+
+## 5. Hermes
+
+Hermes really is an OpenAI-compatible HTTP API, and it is **not** a catch-all —
+the 404 control proves the instrument discriminates:
+
+| request | result |
+| ------- | ------ |
+| `GET /health` (no auth) | `200 {"status":"ok","platform":"hermes-agent","version":"0.20.6"}` |
+| `GET /v1/models` + valid key | `200 {"object":"list","data":[{"id":"hermes-agent",…}]}` |
+| `GET /v1/models` + wrong key | `401 gateway_auth_failed` |
+| `GET /v1/zzz-frost-invented` + valid key | `404` |
+
+Auth is `Authorization: Bearer <API_SERVER_KEY>`; the key is a 64-character
+value in the Hermes container environment.
+
+**We probe `/v1/models`, not `/health`.** `/health` answers 200 regardless of
+the credential, so a probe aimed at it reports a healthy Hermes while every real
+call fails 401 — green surface, broken service. `/v1/models` exercises the same
+auth path the real calls take, so it can separate *down* from *up but rejecting
+us*, and those two states have different fixes.
+
+A 200 alone is still not trusted: the body must have the OpenAI list shape
+(`data` array), otherwise we are talking to something that is not Hermes.
+
+## 6. Server-side integration in this repo
+
+| file | role |
+| ---- | ---- |
+| `lib/openclawGateway.js` | WS handshake probe + allowlist summariser |
+| `lib/hermesAgent.js` | authenticated Hermes probe |
+| `server.js` | `GET /api/frost/gateway/status` |
+| `tests/openclaw-gateway-status.js` | regression suite (fail-safe, honesty, non-leakage) |
+
+### Fail-safe contract
+
+The site must behave exactly as it does today when the NAS is unreachable —
+which is the normal case for any deploy not on that LAN. Therefore:
+
+- nothing runs at startup; the first probe happens on request
+- every probe is bounded by a timeout and **resolves, never rejects**
+- unreachable is *reported*, not thrown
+- results are cached briefly (15s ok / 5s fail) and single-flighted, so a dead
+  host cannot add its timeout to every request
+- **unconfigured means disabled** — no URL is compiled into the repo
+
+### `GET /api/frost/gateway/status`
+
+Session-authenticated (the payload names internal services and versions;
+an unauthenticated version report is free reconnaissance). Deliberately *not*
+part of the public settings payload.
+
+```json
+{
+  "openclaw": {
+    "reachable": true,
+    "version": "2026.7.1",
+    "protocol": 4,
+    "uptimeMs": 93246135,
+    "healthy": true,
+    "pluginsLoaded": 7,
+    "pluginErrors": 0,
+    "eventLoopDegraded": false,
+    "agents": [{ "id": "main", "name": "Frost", "isDefault": true, "sessionCount": 5 }],
+    "connectedNodes": 1,
+    "latestVersion": "2026.9.1",
+    "updateAvailable": true,
+    "latencyMs": 41,
+    "cached": false,
+    "checkedAt": "2026-09-05T01:30:00.000Z"
+  },
+  "hermes": { "reachable": true, "models": ["hermes-agent"], "latencyMs": 12, "checkedAt": "…" }
+}
+```
+
+When an upstream is down the object is **only** a reason — no invented version,
+no placeholder uptime:
+
+```json
+{ "openclaw": { "reachable": false, "reason": "unreachable", "checkedAt": "…" } }
+```
+
+Reason codes are a closed set, so the UI can branch without parsing prose:
+`not_configured`, `missing_password` / `missing_api_key`, `unreachable`,
+`timeout`, `auth_failed`, `unexpected_response`.
+
+The gateway's own error text is never propagated to the client.
+
+### Configuration
+
+All optional. Omit `OPENCLAW_GATEWAY_URL` / `HERMES_BASE_URL` and the probes are
+disabled, which is the default.
+
+| variable | meaning |
+| -------- | ------- |
+| `OPENCLAW_GATEWAY_URL` | `ws://<host>:<port>/` — absent disables the probe |
+| `OPENCLAW_GATEWAY_PASSWORD` | gateway password (**not** `OPENCLAW_GATEWAY_TOKEN`) |
+| `OPENCLAW_GATEWAY_TIMEOUT_MS` | default 4000 |
+| `HERMES_BASE_URL` | `http://<host>:<port>` — absent disables the probe |
+| `HERMES_API_KEY` | Hermes `API_SERVER_KEY` |
+| `HERMES_TIMEOUT_MS` | default 4000 |
+
+## 7. Not done tonight
+
+- **Chat routing.** This is status only; the existing chat backend is untouched.
+- **Device pairing**, which is what would unlock `status`, `ps` and `agents.list`.
+- **UniFi.** OpenClaw's environment carries UniFi network credentials. Noted as
+  existing; deliberately not built on.

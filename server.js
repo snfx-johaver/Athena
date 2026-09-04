@@ -60,6 +60,8 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
+const { getGatewayStatus: getOpenclawStatus } = require('./lib/openclawGateway');
+const { getHermesStatus } = require('./lib/hermesAgent');
 const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
@@ -1121,6 +1123,28 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to load boards' });
   }
+});
+
+// Upstream agent-infrastructure status: OpenClaw gateway + Hermes.
+//
+// SESSION-AUTHENTICATED, deliberately. The payload names internal services and
+// their versions, and an unauthenticated version report is free reconnaissance.
+// It is also NOT part of the public settings payload for the same reason.
+//
+// Both probes are fail-safe by construction (see lib/openclawGateway.js and
+// lib/hermesAgent.js): unconfigured or unreachable upstreams resolve to a
+// reason code rather than throwing, so this route answers 200 with an honest
+// "down" instead of 500. Promise.all is therefore safe here -- neither branch
+// can reject -- and the two probes run concurrently so one dead host does not
+// serialise its timeout behind the other.
+//
+// NO FAKE DATA. Every field is measured or absent. `reachable: false` carries a
+// reason and nothing else; there is no default version, no placeholder uptime.
+app.get('/api/frost/gateway/status', requireAuth, async (req, res) => {
+  const [openclaw, hermes] = await Promise.all([getOpenclawStatus(), getHermesStatus()]);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({ openclaw, hermes });
 });
 
 // Admin — flip visibility / remove a board.
