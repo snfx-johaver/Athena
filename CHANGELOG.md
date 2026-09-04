@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.14](https://github.com/snfx-johaver/snfx-online/compare/v5.7.13...v5.7.14) (2026-09-04)
+
+
+### Fixed
+
+* **uploads:** refuse the write when the mount is absent instead of losing it ([#124](https://github.com/snfx-johaver/snfx-online/issues/124)) ([a5b1226](https://github.com/snfx-johaver/snfx-online/commit/a5b122609d7b8405e21e3e2bff213350693bfcc7)), closes [#121](https://github.com/snfx-johaver/snfx-online/issues/121)
+
 ## [5.7.13](https://github.com/snfx-johaver/snfx-online/compare/v5.7.12...v5.7.13) (2026-09-04)
 
 
