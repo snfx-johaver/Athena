@@ -105,6 +105,40 @@ jobs:
               [ "$attempt" -lt 3 ] && sleep $((attempt * 20))
               continue
             fi
+            # COVERAGE. The guard above proves npm ANSWERED. It cannot prove npm
+            # LOOKED. A registry answering 200 with an empty-but-perfect report
+            # -- correct auditReportVersion, correct metadata, total 0 -- is
+            # structurally indistinguishable from a real clean audit, so no
+            # amount of shape checking separates them. Validating structure
+            # proves the instrument replied, never that it measured.
+            #
+            # The permanently reachable version needs no hostile registry at
+            # all: `--omit=dev` audits the production closure, so if a refactor
+            # moves packages into devDependencies or the closure otherwise
+            # collapses, this step passes vacuously and keeps passing.
+            #
+            # So the floor is an INVARIANT rather than a threshold: the prod
+            # closure necessarily CONTAINS every dependency package.json
+            # declares, so `prod < declared` means the report is not describing
+            # this project. Measured 2026-09-04: 14 declared, 97 in the closure.
+            # Deriving the floor from package.json at runtime is deliberate --
+            # a literal here would be a number people bump until it means
+            # nothing, and this one never needs raising.
+            printf '%s' "$OUT" > audit.json
+            COV=$(node -e 'const r=require("./audit.json"),p=require("./package.json");const m=r&&r.metadata&&r.metadata.dependencies;const prod=m?Number(m.prod):NaN;console.log((Number.isFinite(prod)?prod:-1)+" "+Object.keys(p.dependencies||{}).length);')
+            rm -f audit.json
+            set -- $COV
+            if [ "$2" -lt 1 ]; then
+              echo "::error::audit coverage floor is vacuous -- package.json declares no production dependencies, so the floor would admit any report at all. Refusing to certify."
+              rm -f audit.err
+              exit 1
+            fi
+            if [ "$1" -lt "$2" ]; then
+              echo "::error::npm audit reported $1 production dependencies but package.json declares $2. A report cannot cover fewer packages than are declared, so this is a well-formed report of the wrong thing -- an INSTRUMENT failure, NOT a clean audit."
+              rm -f audit.err
+              exit 1
+            fi
+            echo "audit coverage: $1 production dependencies audited (floor $2 declared)"
             if [ "$CODE" -eq 0 ]; then
               echo "audit clean (attempt $attempt)"
               rm -f audit.err
