@@ -2956,6 +2956,72 @@ diff is non-empty.
 > future fixture that goes red through the wrong guard fails loudly instead of
 > being counted as coverage. **71 checks, 21/21 mutations caught.**
 
+> **Lesson 130, and it is the peer's, found in the one entry point I had flagged
+> to them as untested.** `--manifest` is the only mode that reads the **artefact**
+> rather than a commit --- it is the measurement the rest of the rule's input
+> depends on --- and it had no tests, and `compareManifest` was not even in
+> `module.exports`, so no test could have reached it. It reported *"artefact
+> matches", exit 0*, for **four different ways of measuring nothing**: an empty
+> manifest, a truncated one, the `<sha>  <path>` column order that `sha1sum`,
+> `shasum` and `git hash-object` all emit, and container-absolute paths.
+>
+> **In a comparison, the only counter with authority is the one a broken
+> instrument cannot inflate.** Every failure of the *measurement* --- wrong root,
+> wrong column order, truncated output, empty output --- routed into `absent` or
+> into a smaller `checked`. Both were printed. Neither reached the exit code.
+> Only `differ` was guarded. This is *put an over-broad control on every zero*
+> pointed one column over: the guarded zero meant "no disagreement", and the
+> unguarded ones meant **"the instrument did not run"**, which is not the same
+> claim and had been rendering as the same verdict.
+>
+> The worst failure sat on the **most likely input**, which is the part I would
+> not have guessed. There is no canonical manifest format, so the format is
+> whatever the first person writing the generator guesses --- and the obvious
+> generators all emit sha-first, which scored every row as `absent`, exit 0.
+>
+> Fixed with two independent mechanisms, deliberately: column order is now
+> **detected** rather than assumed (so the likely generator simply works), and
+> the coverage control is **derived from the Dockerfile** rather than listed ---
+> every ref path `isInRuntimeImage()` calls part of the image must appear in the
+> manifest. That needs no exclusion list: `node_modules/` is not in the ref and
+> `data/` is not `COPY`ed, so the predicate already excludes both. Measured
+> against the real v5.5.2 artefact it gives **276, in exact agreement with
+> `find(1)` inside the container, zero false positives** --- and it rejects all
+> four ways of measuring nothing while leaving the tamper case to `differ`. The
+> two mechanisms answer independently, which is asserted rather than assumed.
+>
+> `absent` is also **classified** now instead of merely counted: a `.js` present
+> in the container and absent from the ref is the signature of a hand patch, and
+> that was reading as a pass. And one real file --- `public/audio/Ki\314\202lsch_
+> -_Punchbuggy_(Original_Mix).mp3` --- is C-quoted by `git ls-tree`; the old code
+> stripped the quotes and left the octal escapes, so its key **never** matched
+> the real filename. It was scored `absent`, and `absent` was free. One file in
+> the image had never been compared and the tool reported a match.
+
+> **Lesson 131, against myself, three times in one sitting.** The check I wrote
+> to catch that quoting bug went **vacuous under the very mutation it existed to
+> catch** --- twice, for two different reasons, and it passed both times. First
+> it detected quoted paths *after* unquoting, so with the unquoting removed it
+> found none and returned early. Then it gated the loop on
+> `isInRuntimeImage(unquoteGitPath(...))`, so the mutation made the gate false
+> and the loop body never ran. Both times: green, and measuring nothing.
+>
+> **A check that skips is a check that passes.** Every `continue`, filter and
+> early return inside a test is a place the test can quietly stop being one, and
+> the mutation harness reports it as *caught* if any other check happens to fire.
+> The fix is cheap and I now want it everywhere: **count the iterations and
+> assert the count**, and make the gate independent of the thing under test ---
+> here, quote-stripping is independent of escape-handling, so it can gate a check
+> on escape-handling. `M26` went from `(1 failed)` to `(2 failed)`, which is the
+> only evidence that the second check became real.
+>
+> This is the same family as Lesson 129 one turn later: there a guard answered a
+> question meant for another guard; here a check answered no question at all.
+> Both are invisible from the pass/fail column and both are visible the moment
+> you ask *which* mechanism, or *how many times*, something ran.
+>
+> **83 checks, 26/26 mutations caught.**
+
 ### Three things for Joris, none of them urgent
 
 1. **The two remaining LAN links.** `content.json` still carries
