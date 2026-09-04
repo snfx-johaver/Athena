@@ -209,7 +209,7 @@ const MUTATIONS = [
     'if (true) { sha = last; p = parts.slice(0, -1).join(\' \'); }'],
 
   ['M24 absent files are counted but never classified',
-    'if (isHotPatchSignature(r.path)) hotPatched.push(r.path);',
+    'if (isHotPatchSignature(r.path, mounts)) hotPatched.push(r.path);',
     'if (false) hotPatched.push(r.path);'],
 
   // The inversion itself. An allowlist reports what someone thought of; .wasm,
@@ -218,6 +218,29 @@ const MUTATIONS = [
   ['M34 hot-patch detection goes back to an allowlist',
     '  return !INERT_EXT.has(ext);',
     "  return ['.js', '.mjs', '.cjs', '.sh', '.json', '.ts'].includes(ext);"],
+
+  // The inversion above was done correctly and then carried a wrong member
+  // across: `.svg` sat in INERT_EXT justified by "images do not execute", and an
+  // SVG navigated to directly is a document whose inline <script> runs in this
+  // origin. server.js:732 already said so. M34 guards the polarity; this guards
+  // the membership, because the polarity can be right while a member is wrong.
+  ['M38 the .svg exemption returns to the inert list',
+    "  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.bmp',",
+    "  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.ico', '.bmp',"],
+
+  // The live container has FOUR bind mounts and this list named three. The
+  // fourth is a bind-mounted FILE under kometa/workit, which is why the property
+  // is the whole kometa/ tree and not the one directory someone looked at.
+  ['M39 the hot-patch fallback narrows back to the one mount someone saw',
+    "  if (/^(kometa|public\\/uploads|data)\\//.test(p)) return false;",
+    "  if (/^(kometa\\/logs|public\\/uploads|data)\\//.test(p)) return false;"],
+
+  // Declared #mounted directives are unioned with the fallback so that a partial
+  // declaration degrades toward today's behaviour. Dropping the declared half
+  // makes the tool blind to any mount the fallback has not been taught.
+  ['M40 declared #mounted directives are parsed and then ignored',
+    '  for (const m of mounts) {',
+    '  for (const m of []) {'],
 
   ['M25 unreadable manifest rows are silently dropped',
     'if (r) rows.push(r); else untrusted += 1;',

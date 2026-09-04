@@ -869,6 +869,22 @@ for t in node_modules data; do
 done
 MANIFEST_GEN
 then
+  # Bind mounts are declared from the HOST, because the container cannot see
+  # them: inside /app a bind-mounted file is an ordinary file. The comparator
+  # otherwise has to recognise them by name, and a hand-kept list of names is
+  # what went wrong -- it read `kometa/logs`, `public/uploads` and `data`, while
+  # `docker inspect` reports a fourth mount, the single FILE
+  # /app/kometa/workit/MovieDefaultCollection-People.yml. That one file made the
+  # first real manifest ever compared report `hot-patched: 1` beside `DIFFER: 0`:
+  # an artefact byte-identical to its own tag, called modified.
+  #
+  # `^/app/` is required rather than stripped optimistically, so a mount at /app
+  # itself is DROPPED instead of becoming an empty prefix that exempts the whole
+  # image. `|| true` because a docker-inspect failure must not fail a deploy that
+  # has already succeeded; the manifest simply falls back to being name-matched.
+  docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$CONTAINER" 2>/dev/null \
+    | sed -n 's|^/app/||p' | sed 's|/*$||' | grep -v '^$' | sort -u \
+    | while IFS= read -r mp; do printf '#mounted %s\n' "$mp"; done >> "$MANIFEST" || true
   # `grep -c` exits 1 when the count is zero, so the obvious
   # `$(grep -c ... || echo 0)` yields the two-line string "0\n0" -- and then
   # `[ "$x" -lt 200 ]` is not false, it is an ERROR, which takes the else branch
@@ -894,6 +910,13 @@ then
     should -- an undeclared exclusion cannot be told apart from a dropped tree."
   else
     ok "  declared ${MANIFEST_DECL} unmeasured tree(s): $(grep '^#excluded ' "$MANIFEST" | awk '{print $2" ("$3" files)"}' | tr '\n' ' ')"
+  fi
+  MANIFEST_MNT=$(grep -c '^#mounted ' "$MANIFEST" 2>/dev/null) || MANIFEST_MNT=0
+  if [ "$MANIFEST_MNT" -lt 1 ]; then
+    warn "manifest declares no bind mounts. The comparator will fall back to
+    matching them by name, which is the thing that missed a mount before."
+  else
+    ok "  declared ${MANIFEST_MNT} bind mount(s): $(grep '^#mounted ' "$MANIFEST" | awk '{print $2}' | tr '\n' ' ')"
   fi
   ok "  verify from the workstation, against the tag this was built from:"
   ok "    scp -P 2201 root@192.168.1.5:${MANIFEST} ."

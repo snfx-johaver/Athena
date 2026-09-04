@@ -886,24 +886,87 @@ function treeFloor(tree, ref) {
 // someone had thought of; the artefact contains whatever it contains.
 //
 // So: everything is a hot-patch signature UNLESS it is inert. The inert set is
-// the one that can be justified item by item -- images, fonts, audio, meshes and
-// sourcemaps do not execute -- and an extension nobody has considered now errs
-// toward reporting a file that turns out to be harmless rather than staying
-// quiet about one that is not.
+// the one that can be justified item by item -- raster images, fonts, audio,
+// meshes and sourcemaps do not execute -- and an extension nobody has considered
+// now errs toward reporting a file that turns out to be harmless rather than
+// staying quiet about one that is not.
+//
+// `.svg` was on this list and is NOT inert. The inversion above was done
+// correctly and then carried a wrong member across, because the justification
+// written for it was "images do not execute" and SVG is an image that does. An
+// SVG navigated to directly is a document, not a picture: inline <script> inside
+// it runs in this origin, `scriptSrc` here is `'self' 'unsafe-inline'` (server.js
+// :559), and `nosniff` does not stop it. server.js already says exactly this at
+// :732 and forces `Content-Disposition: attachment` for uploaded SVGs -- but only
+// for uploads. A non-upload `.svg` under public/ is served `image/svg+xml`
+// INLINE at :744, deliberately, because the site's own SVG assets must render.
+// So two files in this repo held opposite beliefs about the same file type and
+// this one held the wrong one. The blast radius of the fix is nil in the
+// direction that matters: `isHotPatchSignature` is only consulted for paths
+// ABSENT from the ref, exactly 1 `.svg` is tracked at HEAD, and a tracked file is
+// compared by sha and never reaches here.
 const INERT_EXT = new Set([
-  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.ico', '.bmp',
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.bmp',
   '.woff', '.woff2', '.ttf', '.otf', '.eot',
   '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.mp4', '.webm',
   '.glb', '.gltf', '.bin', '.onnx',
   '.map', '.txt', '.log', '.md', '.csv', '.pdf',
 ]);
 
-function isHotPatchSignature(p) {
+// `#mounted <path>` declares a bind mount, container-absolute or /app-relative.
+// A bind mount is the one thing that is present in the container, absent from
+// the ref, and completely legitimate -- so the generator states them rather than
+// leaving the comparator to recognise them by name.
+//
+// This returns null for "not a mount directive" and '' for a malformed one, so
+// the caller can tell those apart: an unparseable directive is a generator that
+// guessed the format, which is untrusted, not a comment.
+function parseMountRow(line) {
+  const m = line.match(/^#mounted\s+(\S.*?)\s*$/);
+  if (!m) return null;
+  const p = m[1].replace(/^\/app(?=\/|$)/, '').replace(/^\.?\/+/, '').replace(/\/+$/, '');
+  // `#mounted /app` would declare the entire image exempt from hot-patch
+  // detection with one line. Refuse it: a declaration that turns the check off
+  // is not a declaration.
+  return p;
+}
+
+function isHotPatchSignature(p, mounts = []) {
   const base = path.basename(p);
-  // Runtime state, not a patch: these are the directories the artefact is
-  // EXPECTED to carry beyond the ref, and they were the entire content of the
-  // 29 `absent` rows on the real image.
-  if (/^(kometa\/logs|public\/uploads|data)\//.test(p)) return false;
+  // Runtime state, not a patch: paths the artefact is EXPECTED to carry beyond
+  // the ref.
+  //
+  // These were derived from the 29 `absent` rows on the real 5.5.2 image and
+  // recorded as three directory names. Measured again against the running 5.7.5
+  // container, `docker inspect` reports FOUR bind mounts:
+  //
+  //   /app/data                                            declared here
+  //   /app/public/uploads                                  declared here
+  //   /app/kometa/logs                                     declared here
+  //   /app/kometa/workit/MovieDefaultCollection-People.yml  NOT declared
+  //
+  // The fourth is a bind-mounted FILE, and it is why the first real production
+  // manifest this comparator ever read reported `hot-patched: 1` with
+  // `DIFFER: 0` -- an artefact that matches its own tag exactly, called
+  // modified, on the strength of a file the host mounts into it.
+  //
+  // The list was accurate about what it enumerated and silent about the fourth
+  // member, which is the same signature as every other defect this release:
+  // `kometa/logs` names a directory where the property is the whole `kometa/`
+  // tree. Nothing under `kometa/` is tracked at any release ref -- measured, 0
+  // files at v5.7.5 -- so no legitimate ref file can ever live there and
+  // widening to the tree cannot mask a real patch.
+  //
+  // `mounts` is the authoritative answer when the generator supplies it, and it
+  // is UNIONED with the list below rather than replacing it: every entry below
+  // is itself a verified bind mount, so keeping them cannot introduce a false
+  // negative, while dropping them would change how declaration-less manifests
+  // read for no gain. A partial declaration then degrades toward today's
+  // behaviour instead of flagging 28 files at once.
+  for (const m of mounts) {
+    if (p === m || p.startsWith(m + '/')) return false;
+  }
+  if (/^(kometa|public\/uploads|data)\//.test(p)) return false;
   const ext = path.extname(base).toLowerCase();
   return !INERT_EXT.has(ext);
 }
@@ -913,12 +976,23 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
   const rows = [];
   const excluded = [];
+  const mounts = [];
   let untrusted = 0;
   for (const l of lines) {
     // Directives are read before rows, because `#excluded node_modules 2380
     // <40hex>` parses as a perfectly good file row otherwise -- the sha is a
     // 40-hex in the last column, which is exactly what the detector looks for.
     if (l.startsWith('#')) {
+      // `#mounted` is tried first and, crucially, an unrecognised `#` line is
+      // still untrusted. A comparator that silently ignored directives it did
+      // not understand would accept a manifest from a NEWER generator while
+      // dropping the half it could not read -- which reads as a clean
+      // comparison over a smaller population. Refusing is the safe direction.
+      const mt = parseMountRow(l);
+      if (mt !== null) {
+        if (mt) mounts.push(mt); else untrusted += 1;
+        continue;
+      }
       const e = parseExclusionRow(l);
       // A malformed directive is not a comment. It is a generator that guessed
       // the format, which is the failure this whole section exists for.
@@ -942,7 +1016,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   for (const r of rows) {
     if (!tree.has(r.path)) {
       absent += 1;
-      if (isHotPatchSignature(r.path)) hotPatched.push(r.path);
+      if (isHotPatchSignature(r.path, mounts)) hotPatched.push(r.path);
       continue;
     }
     if (tree.get(r.path) === r.sha) identical += 1;
@@ -1023,7 +1097,7 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
 
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
-    excluded, reasons, floor, incoherent, belowFloor,
+    excluded, mounts, reasons, floor, incoherent, belowFloor,
     trustworthy: reasons.length === 0,
   };
 }
@@ -1140,6 +1214,7 @@ module.exports = {
   compareManifest,
   parseManifestRow,
   parseExclusionRow,
+  parseMountRow,
   lockfileFloor,
   treeFloor,
   isHotPatchSignature,
