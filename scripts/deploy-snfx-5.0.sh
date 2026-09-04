@@ -400,9 +400,20 @@ fi
 # catalogue is about. It reports NOT_MEASURED as its own verdict, distinct from
 # both pass and fail, because "the probe never ran" must never read as "fine".
 front_door_verdict() {
-  # $1 = HTTP status ("000" when curl could not connect at all)
-  # $2 = file holding the response body
-  if [ "$1" = "000" ]; then echo NOT_MEASURED; return; fi
+  # $1 = HTTP status as curl reported it, $2 = file holding the response body
+  #
+  # ANYTHING THAT IS NOT A THREE-DIGIT STATUS MEANS THE PROBE DID NOT COMPLETE.
+  # Not a literal "000" test, because that was too narrow and shipped broken:
+  # `curl -w '%{http_code}' ... || echo 000` prints curl's OWN "000" on a DNS
+  # failure AND exits non-zero, so the substitution captured "000000", missed the
+  # equality, and fell through to UNEXPECTED. An unreachable front door reported
+  # as an unexpected one is exactly the confusion the token exists to prevent.
+  # This form also covers the empty string, which is what a host with no curl
+  # at all produces. Measured on the NAS, not reasoned about.
+  case "$1" in
+    [1-5][0-9][0-9]) ;;
+    *) echo NOT_MEASURED; return ;;
+  esac
   # The DSM page is identified by its own markup, not by its byte length: 494 is
   # today's size and would drift silently on any Synology update, whereas a page
   # that stops containing prefer_https has stopped being that page.
@@ -417,8 +428,13 @@ FRONT_HOST="${FRONT_DOOR_HOST:-snfx.nl}"
 FRONT_BODY="/tmp/.snfx-frontdoor.$$"
 # One request, not two: fetching the body and the status separately would let the
 # verdict describe two different responses.
+#
+# `|| true` and never `|| echo <something>`: curl already reports its own failure
+# status through -w, so appending to it corrupts the value rather than defaulting
+# it. The guard is here only so a future `set -e` cannot abort the deploy on an
+# unreachable front door, which is the one outcome this check must survive.
 FRONT_CODE="$(curl -s -o "$FRONT_BODY" -w '%{http_code}' --max-time 15 \
-  "http://${FRONT_HOST}/" 2>/dev/null || echo 000)"
+  "http://${FRONT_HOST}/" 2>/dev/null || true)"
 case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in
   REDIRECT)
     ok "public front door redirects http -> https (${FRONT_CODE})" ;;

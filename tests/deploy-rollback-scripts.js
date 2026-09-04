@@ -197,6 +197,23 @@ check('rollback never extracts an archive over the deploy dir',
 // A syntax error would only be discovered mid-deploy, after the backup and
 // possibly after extraction.
 const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
+
+// ONE number, used by the skip path and audited by the run path.
+//
+// The literal below was wrong for a long time -- it said 2 while the block had
+// grown to 10 -- and it was wrong in the flattering direction, so eight checks
+// vanished from both totals on every machine without bash. That is the same
+// hand-maintained list this suite keeps finding in other files; it just happened
+// to be counting itself.
+//
+// It cannot be derived statically, because one `check(` inside a loop yields
+// three checks, so counting call sites would substitute a subtler wrong number
+// for an obvious one. What it CAN be is enforced: whenever bash is present the
+// block is measured against this constant, so the common case polices the
+// uncommon one and the number cannot drift again in silence.
+const BASH_BLOCK_CHECKS = 15;
+const beforeBashBlock = passed + failed;
+
 if (bash.status === 0) {
   for (const [label, file] of [['deploy', deployPath], ['rollback', rollbackPath]]) {
     const result = spawnSync('bash', ['-n', file], { encoding: 'utf8' });
@@ -310,6 +327,60 @@ if (bash.status === 0) {
       verdictOf('200', realSite) === 'UNEXPECTED',
       'a discriminator that fires on everything reports nothing');
 
+    // The classifier above was correct and the CALLER still fed it a value no
+    // fixture used. On a DNS failure curl prints its own "000" through -w AND
+    // exits non-zero, so the original `|| echo 000` produced "000000" -- which
+    // missed an equality test against "000" and resolved to UNEXPECTED. Measured
+    // on the deploy host: code=[000000] verdict=UNEXPECTED.
+    //
+    // Both shapes are pinned, because both reach the function from real hosts:
+    // "000000" from the old idiom, "" from a host with no curl at all.
+    for (const [label, code] of [['doubled by the old idiom', '000000'],
+                                 ['curl absent entirely', ''],
+                                 ['curl reported its own failure', '000']]) {
+      check(`a status that is not three digits is NOT_MEASURED (${label})`,
+        verdictOf(code, '') === 'NOT_MEASURED',
+        `got ${verdictOf(code, '')} for ${JSON.stringify(code)}`);
+    }
+
+    // ...and test the CALLER, not only the function it calls. That distinction
+    // is the whole of Lesson 139 and it caught this same bug an hour later.
+    // A stub reproduces curl's real failure contract -- prints 000, exits 6
+    // (CURLE_COULDNT_RESOLVE_HOST) -- so the shipped assignment runs without a
+    // network and without waiting on a timeout.
+    const shippedFront = deploy.split('\n')
+      .findIndex(l => l.trim().startsWith('FRONT_CODE='));
+    const callerLine = shippedFront >= 0
+      ? deploy.split('\n').slice(shippedFront, shippedFront + 2).join('\n')
+      : '';
+
+    check('the front-door caller assignment is extractable',
+      callerLine.includes('curl') && callerLine.includes('%{http_code}'),
+      'no FRONT_CODE assignment found -- the caller check below proves nothing');
+
+    if (callerLine) {
+      // ISOLATE THE CALLER. A 2x2 over {caller, classifier} showed the obvious
+      // check here -- "an unreachable host resolves to NOT_MEASURED" -- fails
+      // only when BOTH are broken. With the classifier robust, nothing at all
+      // noticed the caller corrupting curl's output, so that check was a second
+      // voice on the classifier rather than a control on the caller.
+      //
+      // This one cannot be answered by the classifier. The stub fails while
+      // printing a DISTINCTIVE and perfectly valid status: `|| true` preserves
+      // it, `|| echo 000` appends to it, and the difference is visible in the
+      // variable itself rather than in any verdict derived from it.
+      const callerCode = spawnSync('bash', ['-c',
+        'curl() { printf "418"; return 6; }\n'
+        + 'FRONT_BODY="/dev/null"\nFRONT_HOST="unreachable.invalid"\n'
+        + `${callerLine}\n`
+        + 'printf "[%s]" "$FRONT_CODE"'], { encoding: 'utf8' });
+      const seen = (callerCode.stdout || '').trim();
+      check("the caller preserves curl's status instead of appending to it",
+        seen === '[418]',
+        `FRONT_CODE was ${seen || '(nothing)'} -- a default that appends corrupts `
+        + 'the status it meant to supply');
+    }
+
     fs.unlinkSync(bodyFixture);
   }
 } else {
@@ -326,8 +397,20 @@ if (bash.status === 0) {
   // the block had grown to 10, so eight checks vanished from both totals. A
   // hand-maintained count of a growing block is the same hand list this suite
   // keeps finding elsewhere -- it just happened to be counting itself.
-  console.log('  (bash unavailable -- 10 checks SKIPPED, not passed; CI will run them)');
-  skipped += 10;
+  console.log(`  (bash unavailable -- ${BASH_BLOCK_CHECKS} checks SKIPPED, not passed; CI will run them)`);
+  skipped += BASH_BLOCK_CHECKS;
+}
+
+// Audit the constant against reality. Computed BEFORE the check() call so this
+// check does not count itself, and run only where bash was available -- on the
+// skip path there is nothing to compare against, which is the whole difficulty.
+if (bash.status === 0) {
+  const ranInBlock = (passed + failed) - beforeBashBlock;
+  check('the skip count matches the number of checks it stands in for',
+    ranInBlock === BASH_BLOCK_CHECKS,
+    `the block ran ${ranInBlock} checks while the skip path claims `
+    + `${BASH_BLOCK_CHECKS} -- a count that flattered the total once is free to `
+    + 'do it again');
 }
 
 // ---------------------------------------------------------------------------
