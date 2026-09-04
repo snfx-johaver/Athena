@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 73;
+const BASH_BLOCK_CHECKS = 80;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -457,7 +457,7 @@ if (bash.status === 0) {
   if (pruneFn) {
     // Returns the surviving basenames, sorted, so an assertion can name WHICH
     // files were kept rather than only how many.
-    const runPrune = (files, keep, suffix, prefix = '') => {
+    const runPrune = (files, keep, suffix, prefix = 'snfx-5.0-', label = null) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-prune-'));
       files.forEach((f, i) => {
         const abs = path.join(dir, f.name);
@@ -472,6 +472,16 @@ if (bash.status === 0) {
         const t = typeof f.mtime === 'number' ? f.mtime : 1000000 + i * 60;
         fs.utimesSync(abs, t, t);
       });
+      // The fixture set has to arrive on disk at full size. A generator that
+      // collapses two names -- `${i % 10}` over twelve items writes ten files
+      // -- makes the population smaller than the arm believes, and an arm
+      // asserting a SURVIVOR COUNT can still pass, because ten kept out of ten
+      // and ten kept out of twelve are the same number of survivors. That
+      // happened here and only the report line caught it. Fail loudly instead.
+      if (fs.readdirSync(dir).length !== files.length) {
+        throw new Error(`fixture collision: ${files.length} names requested, `
+          + `${fs.readdirSync(dir).length} files written into ${dir}`);
+      }
       // The stubs ECHO rather than swallow. A stub that discards its argument
       // makes every assertion about what the operator is TOLD unwritable, and
       // "pruned everything" printing as success is the defect that made this
@@ -479,7 +489,16 @@ if (bash.status === 0) {
       const script = 'warn() { printf "WARN %s\\n" "$*"; }\n'
         + 'ok() { printf "OK %s\\n" "$*"; }\n'
         + `BACKUP_DIR=${JSON.stringify(dir)}\n`
-        + `${pruneFn}\nprune_backups "$1" "$2" "$3"`;
+        // When `label` is given, invoke with TWO arguments -- which is how both
+        // production call sites at :472/:473 invoke it. The third argument is a
+        // test affordance; passing it in every arm meant the `${3-${LABEL}-}`
+        // default was the one line in this function that production always
+        // takes and no arm ever reached. A mutation to it stayed green.
+        + (label === null ? '' : `LABEL=${JSON.stringify(label)}\n`)
+        + `${pruneFn}\n`
+        + (label === null
+          ? 'prune_backups "$1" "$2" "$3"'
+          : 'prune_backups "$1" "$2"');
       const r = (() => {
         // TRANSPORT. `bash -c "$script"` is not the same instrument as
         // `bash script.sh` on Windows: MSYS re-parses the argv string, so a
@@ -508,8 +527,15 @@ if (bash.status === 0) {
       return { left, status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
     };
 
+    // Names are the shape production writes: ${LABEL}-%Y%m%d-%H%M%S. The old
+    // fixtures were `b00.tar.gz`, which the retention glob does not and cannot
+    // match, so every arm below was exercising a population production never
+    // creates. The stamp bound is what surfaced it: a rule derived from the
+    // naming code will reject any fixture that ignored the naming code. The
+    // default prefix matches, so the arms drive the real scoping rather than
+    // an unscoped shape only the tests ever see.
     const many = Array.from({ length: 15 }, (_, i) =>
-      ({ name: `b${String(i).padStart(2, '0')}.tar.gz` }));
+      ({ name: `snfx-5.0-202609${String(i + 1).padStart(2, '0')}-100000.tar.gz` }));
 
     const over = runPrune(many, 10, '.tar.gz');
     check('retention prunes down to the keep count',
@@ -647,7 +673,7 @@ if (bash.status === 0) {
     // after a bad deploy is the newest, which is exactly the one this deleted.
     const tied = Array.from({ length: 6 }, (_, i) =>
       ({ name: `predeploy-2026090${i + 1}-100000.tar.gz`, mtime: 1700000000 }));
-    const tie = runPrune(tied, 3, '.tar.gz');
+    const tie = runPrune(tied, 3, '.tar.gz', 'predeploy-');
     check('an mtime tie keeps the newest backups, not the alphabetically first',
       tie.left.join(',') === tied.slice(3).map((f) => f.name).join(','),
       `survivors were ${tie.left.join(',')} -- on a tie the ordering fell back `
@@ -659,14 +685,16 @@ if (bash.status === 0) {
     const untied = tied.map((f, i) => ({ name: f.name, mtime: 1700000000 + i * 86400 }));
     check('ordering by mtime still wins when mtime and name disagree',
       runPrune(untied.map((f, i) => ({ name: untied[untied.length - 1 - i].name, mtime: f.mtime })),
-        3, '.tar.gz').left.join(',')
+        3, '.tar.gz', 'predeploy-').left.join(',')
         === untied.slice(0, 3).map((f) => f.name).sort().join(','),
       'reversing the mtimes against the names did not reverse the survivors, '
       + 'so the order is coming from the name rather than from the mtime');
 
     // IDENTITY, the fifth property and the only one of the five that is live
     // on the NAS today. `.deploy-backup` holds 34 archives across 23 label
-    // families; 11 belong to this script and the rest are one-off checkpoints
+    // families; 11 belong to this script, and the other 23 files across 22
+    // families are checkpoints taken by hand before risky work -- pre-5.5.2
+    // has two, 16 seconds apart, so they are not all singletons.
     // taken by hand before risky work. Globbing `*.tar.gz` counts all of them,
     // and because retention keeps the NEWEST, the deliberate checkpoints are
     // exactly what it deletes first. Modelled at the real proportions.
@@ -719,6 +747,112 @@ if (bash.status === 0) {
       singleton.left.length === families.length,
       `${singleton.left.length} of ${families.length} survived -- pruning one `
       + "family removed files belonging to another");
+
+    // The trailing hyphen in `${LABEL}-` is not decoration: it makes the
+    // prefix a token boundary. The live directory holds `snfx-5.0` AND
+    // `snfx-5.0.8` as distinct families, and `pre-513` alongside `pre-514`.
+    // Measured: `snfx-5.0*` matches `snfx-5.0.8-...` and `pre-513*` matches
+    // `pre-5130-...`, while the hyphenated forms match neither. Dropping the
+    // hyphen therefore re-opens cross-family deletion for exactly the labels
+    // this repo actually uses -- and the fixtures above cannot see it, because
+    // none of their family names is a prefix of another.
+    const nested = [
+      ...Array.from({ length: 3 }, (_, i) =>
+        ({ name: `snfx-5.0.8-2026070${i + 1}-100000.tar.gz`, mtime: 1700000000 + i })),
+      ...Array.from({ length: 11 }, (_, i) =>
+        ({ name: `snfx-5.0-2026080${i % 9 + 1}-10000${i % 10}.tar.gz`, mtime: 1700009000 + i })),
+    ];
+    const bounded = runPrune(nested, 10, '.tar.gz', 'snfx-5.0-');
+    check('a label that is a prefix of another label does not prune it',
+      bounded.left.filter((nm) => nm.startsWith('snfx-5.0.8-')).length === 3,
+      `${bounded.left.filter((nm) => nm.startsWith('snfx-5.0.8-')).length} of 3 `
+      + 'snfx-5.0.8 backups survived a prune of snfx-5.0 -- without a token '
+      + 'boundary the shorter label swallows the longer one, and both exist '
+      + 'in the real backup directory');
+
+    // The hyphen alone is NOT sufficient, and the counterexample is on disk:
+    // `pre-` is a genuine prefix of `pre-4.23.0-`, so a `--backup-only pre`
+    // run pulls 17 real files into scope, 16 of them checkpoints under other
+    // labels. This needs no hostile input, only the word `pre`. What closes it
+    // is bounding the SHAPE -- the -YYYYMMDD-HHMMSS stamp the script writes --
+    // so `pre-4.23.0-...` fails on not having eight digits after the prefix.
+    // Fixture names are the real ones, because the defect is a property of
+    // this directory's labels and a synthetic name would not have found it.
+    const collide = [
+      { name: 'pre-20260904-004958.tar.gz', mtime: 1700009999 },
+      { name: 'pre-4.23.0-20260801-100000.tar.gz', mtime: 1700000001 },
+      { name: 'pre-5.2.1-20260802-100000.tar.gz', mtime: 1700000002 },
+      { name: 'pre-5.4.7-20260803-100000.tar.gz', mtime: 1700000003 },
+      { name: 'pre-5.5.2-20260903-031323.tar.gz', mtime: 1700000004 },
+      { name: 'pre-5.5.2-20260903-031339.tar.gz', mtime: 1700000005 },
+      { name: 'pre-513-20260810-100000.tar.gz', mtime: 1700000006 },
+      { name: 'pre-514-20260811-100000.tar.gz', mtime: 1700000007 },
+    ];
+    const shaped = runPrune(collide, 3, '.tar.gz', 'pre-');
+    check('a run labelled with a prefix of other labels prunes none of them',
+      shaped.left.length === collide.length,
+      `${shaped.left.length} of ${collide.length} survived a --backup-only pre `
+      + 'run at keep 3 -- a prefix match without a shape bound puts every '
+      + 'pre-* checkpoint in the directory into one retention population');
+
+    check('the report for a prefix-colliding label counts only its own runs',
+      /OK retention: 1 \*\.tar\.gz, at or under the 3 kept/.test(shaped.out),
+      `the run said "${(shaped.out.match(/OK[^\n]*/) || ['(nothing)'])[0]}" -- `
+      + 'expected a population of 1, the number of backups this label owns');
+
+    // The two suffixes do NOT have the same shape in production: 34 archives
+    // across 23 families, but 12 dumps across 3, of which 10 are the script's
+    // own. Every identity arm above is a many-family directory, which is the
+    // archive shape generalised to both. Give the dumps a deliberately
+    // different family count, so an arm that silently reads the wrong glob
+    // cannot pass by coincidence of the two populations matching.
+    const dumps = [
+      ...Array.from({ length: 10 }, (_, i) =>
+        ({ name: `snfx-5.0-2026090${i % 9 + 1}-10000${i % 10}.sql.gz`, mtime: 1700009000 + i })),
+      { name: 'db-511-20260815-100000.sql.gz', mtime: 1700000001 },
+      { name: 'db-pre512-20260816-100000.sql.gz', mtime: 1700000002 },
+    ];
+    const dumped = runPrune(dumps, 5, '.sql.gz', 'snfx-5.0-');
+    check('the dump suffix is scoped by the same rule as the archive suffix',
+      dumped.left.length === 7
+      && dumped.left.filter((nm) => nm.startsWith('db-')).length === 2,
+      `survivors were ${dumped.left.join(',')} -- expected the two hand-made `
+      + 'dumps plus five of the ten owned ones; the dump side has a different '
+      + 'family count from the archive side and must still partition');
+
+    // Every arm above supplies the prefix explicitly, which is a test
+    // affordance -- both production call sites (:472/:473) pass TWO arguments
+    // and take the `${3-${LABEL}-}` default. So the one line in this function
+    // that production always executes was the one no arm ever reached, and a
+    // mutation removing its trailing hyphen stayed green against 153 checks.
+    // These two arms call it the way the script calls it.
+    const defaulted = runPrune(many, 10, '.tar.gz', undefined, 'snfx-5.0');
+    check('retention scopes by LABEL when the caller omits the prefix, as production does',
+      defaulted.left.length === 10,
+      `${defaulted.left.length} of 15 survived a keep of 10 -- the default `
+      + 'derived from LABEL did not match the names this script writes');
+
+    // The boundary itself: `snfx-5.0` and `snfx-5.0.8` are both real families
+    // on the NAS, so the hyphen is load-bearing rather than cosmetic. The
+    // longer family must survive a prune of the shorter one untouched.
+    const siblings = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        ({ name: `snfx-5.0-202608${String(i + 1).padStart(2, '0')}-110000.tar.gz`, mtime: 1700005000 + i })),
+      { name: 'snfx-5.0.8-20260801-100000.tar.gz', mtime: 1700000001 },
+      { name: 'snfx-5.0.8-20260802-100000.tar.gz', mtime: 1700000002 },
+      { name: 'snfx-5.0.8-20260803-100000.tar.gz', mtime: 1700000003 },
+    ];
+    const boundary = runPrune(siblings, 10, '.tar.gz', undefined, 'snfx-5.0');
+    check('a label that is a prefix of a longer label does not prune it',
+      boundary.left.length === 13
+      && boundary.left.filter((nm) => nm.startsWith('snfx-5.0.8-')).length === 3,
+      `survivors were ${boundary.left.join(',')} -- expected all three `
+      + 'snfx-5.0.8 backups plus ten of the twelve snfx-5.0 ones');
+
+    check('the report for the default prefix counts only the label\'s own family',
+      /OK retention: pruned 2 old \*\.tar\.gz, 10 remain of 12/.test(boundary.out),
+      `the run said "${(boundary.out.match(/OK[^\n]*/) || ['(nothing)'])[0]}" -- `
+      + 'expected a population of 12, not the 15 files in the directory');
 
     // A type guard is not a value guard. Every character being a digit does not
     // make the readers of the string agree about the number: `[ "$keep" -lt 3 ]`

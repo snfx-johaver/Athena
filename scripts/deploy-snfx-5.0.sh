@@ -259,8 +259,9 @@ prune_backups() {
   # IDENTITY. The population a retention policy may delete has to be the
   # population the policy created. `.deploy-backup` on the NAS holds 34 archives
   # across 23 label families, and only 11 belong to this script's series; the
-  # rest are one-off checkpoints taken by hand before risky work -- pre-4.23.0,
-  # pre-5.4.7, files-511, pre-5.5.2. Globbing `*.tar.gz` counts all 34 toward
+  # rest are 23 files across 22 families, checkpoints taken by hand before
+  # risky work -- pre-4.23.0, pre-5.4.7, files-511, pre-5.5.2, which has two
+  # runs 16 seconds apart. Globbing `*.tar.gz` counts all 34 toward
   # `count`, and since retention keeps the NEWEST, the deliberate checkpoints
   # are precisely the ones it deletes first. At KEEP_BACKUPS=10 the next deploy
   # would remove 24 archives, every hand-made checkpoint among them, and print
@@ -272,6 +273,16 @@ prune_backups() {
   # independently and a singleton checkpoint is never in scope at all. The
   # prefix is a parameter so the tests drive the same code path production
   # does, rather than a permissive default that only they ever see.
+  #
+  # The dumps have the same shape: 12 *.sql.gz across 3 families, 10 of them
+  # this script's and the other two hand-made -- db-511, db-pre512 -- and being
+  # the oldest they are the first two an unscoped prune would take.
+  #
+  # The trailing hyphen is load-bearing. It makes the prefix a token boundary:
+  # measured, `snfx-5.0*` also matches `snfx-5.0.8-...` and `pre-513*` also
+  # matches `pre-5130-...`, while `snfx-5.0-*` and `pre-513-*` match neither.
+  # Both of those pairs exist in the live directory, so without the hyphen the
+  # shorter label prunes the longer one and the fix is only half applied.
   local prefix="${3-${LABEL}-}"
 
   # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
@@ -380,8 +391,36 @@ prune_backups() {
     warn "stat is unavailable, so backups cannot be ordered by mtime -- pruning nothing."
     return 0
   fi
+  # The trailing hyphen is not enough on its own, and the peer's counterexample
+  # is better than mine: `pre-` IS a prefix of `pre-4.23.0-`, so a
+  # `--backup-only pre` run pulls 17 files into scope, 16 of them deliberate
+  # checkpoints under other labels, and prunes 7 of them at KEEP_BACKUPS=10.
+  # That needs no hostile input -- just the word `pre`, which is the most
+  # natural thing to type before risky work and is already on disk as a label.
+  #
+  # So bound the SHAPE as well as the prefix: match the `-YYYYMMDD-HHMMSS`
+  # stamp this script itself writes at :87/:146/:188. Then `pre-` matches
+  # `pre-20260904-004958` and not `pre-4.23.0-...` or `pre-513-...`, because
+  # neither has eight digits where the stamp requires them. Derived from the
+  # naming code rather than from a list of today's labels -- a blocklist of
+  # colliding names would encode the current directory into a rule someone has
+  # to maintain, which is the failure this whole sequence has been about.
+  #
+  # Verified against the real set: all 46 archives and dumps carry the stamp,
+  # none is an exception, so the partition is clean today and stays clean for
+  # anything this script creates tomorrow.
+  #
+  # Held in a variable, unquoted at the glob site, so the pattern cannot drift
+  # between the deletion and the recount. Declared HERE, outside the command
+  # substitution below: the first version of this declared it inside `list="$(`,
+  # which is a subshell, so the recount in the parent read an empty pattern and
+  # reported "0 remain" while ten files sat on disk. The floor added two rounds
+  # ago is what caught it -- it printed a warning instead of a confident `ok`,
+  # which is the whole point of it. A variable introduced to stop two sites
+  # disagreeing can still be scoped so that only one of them can see it.
+  local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
   list="$(
-    for f in "$BACKUP_DIR"/"$prefix"*"$suffix"; do
+    for f in "$BACKUP_DIR"/"$prefix"$stamp"$suffix"; do
       [ -e "$f" ] || continue
       printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
     done | sort -k1,1nr -k2,2r | cut -f2-
@@ -420,7 +459,7 @@ PRUNE_LIST
   # The recount must be scoped exactly as the deletion was, or it reports on a
   # population the prune never touched and the floor below it fires on files
   # this run had no say over.
-  left="$(ls -1 "$BACKUP_DIR"/"$prefix"*"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
+  left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
   if [ "${left:-0}" -lt 3 ]; then
     warn "retention: pruned $n *$suffix and only ${left:-0} remain -- expected at
          least 3. Something routed around the floor; investigate before the

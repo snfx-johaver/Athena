@@ -115,7 +115,7 @@ const MUTATIONS = [
   // is what let total destruction print as success -- the number that says what
   // happened has to be read back from the directory it happened to.
   ['M-m  the survivor recount is replaced by the intended count',
-    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
     'left="$keep"'],
 
   // Two readers of one variable must agree about its value. Without base-10
@@ -153,12 +153,31 @@ const MUTATIONS = [
   // together -- a report on a population the prune never touched is the first
   // defect in this function all over again.
   ['M-r  the prune glob loses its label scoping',
-    'for f in "$BACKUP_DIR"/"$prefix"*"$suffix"; do',
+    'for f in "$BACKUP_DIR"/"$prefix"$stamp"$suffix"; do',
     'for f in "$BACKUP_DIR"/*"$suffix"; do'],
 
   ['M-s  the survivor recount is scoped differently from the prune',
-    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
     'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"'],
+
+  // A prefix partitions a directory only when no label is a prefix of another,
+  // and `pre-` is a prefix of `pre-4.23.0-`. The stamp is what makes the
+  // partition real; without it a `--backup-only pre` run prunes other labels'
+  // deliberate checkpoints.
+  ['M-u  the name-shape bound is removed, leaving only the label prefix',
+    "local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'",
+    "local stamp='*'"],
+
+  // The trailing hyphen makes the prefix a token boundary. Without it
+  // `snfx-5.0*` matches `snfx-5.0.8-...`, and both labels exist in the live
+  // backup directory -- so the shorter family would prune the longer one.
+  // This lives in the DEFAULT for $3, which is the argument production omits:
+  // both call sites at :472/:473 pass two arguments. Until an arm called the
+  // function the way production calls it, this mutation was unobservable --
+  // every arm supplied a third argument and so never took the default at all.
+  ['M-t  the label prefix loses its trailing token boundary',
+    'local prefix="${3-${LABEL}-}"',
+    'local prefix="${3-${LABEL}}"'],
 ];
 
 function run() {
