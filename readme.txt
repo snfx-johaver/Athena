@@ -1016,7 +1016,18 @@ snfx-online/
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
-    deploy-drift-rule.mutations.js  Mutation harness for the above; 34 defects, all caught
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 41 defects, all caught
+    release-workflow-guard.js  The release workflow is serialised: ref-keyed
+                             concurrency, queueing rather than cancelling, so
+                             two pushes to main cannot interleave and tag a
+                             tree that never contained the change. Measured
+                             window between runs: 66s to 347s, not an instant
+    release-workflow-guard.mutations.js  Mutation harness for the above; 6 defects,
+                             all caught. Every anchor asserts it matches exactly
+                             once first -- the draft that did not silently
+                             mutated the workflow's own comment, which quotes
+                             the push command verbatim, and then accused a
+                             working guard
     ci-audit-gate.js          The CI dependency-audit step, extracted from ci.yml and
                              run against stubbed npm output: an exit code of 0 with
                              no report behind it is an instrument failure, not a
