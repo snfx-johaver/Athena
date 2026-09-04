@@ -1003,6 +1003,23 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
     if (r) rows.push(r); else untrusted += 1;
   }
 
+  // A path may appear at most once. This is not tidiness -- it is the guard on a
+  // premise the generator cannot verify where it is written. The manifest is now
+  // produced by TWO walks, `-type f` and `-type l`, which POSIX says are disjoint
+  // sets. If that is ever false on some host's find(1), every symlink is emitted
+  // twice, `checked` and `identical` both inflate, and the comparison reads as
+  // MORE thorough than it was -- a larger population agreeing with itself.
+  //
+  // That is the silent direction, so it is refused. Two walks that overlap is a
+  // generator fault, and a manifest that carries the same path twice cannot be
+  // trusted about anything, including the rows that are fine.
+  const duplicates = [];
+  const firstSeen = new Set();
+  for (const r of rows) {
+    if (firstSeen.has(r.path)) duplicates.push(r.path);
+    else firstSeen.add(r.path);
+  }
+
   const tree = new Map();
   for (const line of git(['ls-tree', '-r', ref]).split('\n')) {
     const m = line.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/);
@@ -1091,13 +1108,14 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   const reasons = [];
   if (unmeasured.length) reasons.push('unmeasured');
   if (untrusted) reasons.push('untrusted');
+  if (duplicates.length) reasons.push('duplicate-row');
   if (!excluded.length) reasons.push('undeclared-exclusions');
   if (incoherent.length) reasons.push('incoherent-exclusion');
   if (belowFloor.length) reasons.push('below-tree-floor');
 
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
-    excluded, mounts, reasons, floor, incoherent, belowFloor,
+    excluded, mounts, reasons, floor, incoherent, belowFloor, duplicates,
     trustworthy: reasons.length === 0,
   };
 }
@@ -1155,6 +1173,11 @@ function main(argv) {
       }
       for (const m of r.incoherent) console.log(`         ! ${m}`);
       for (const m of r.belowFloor) console.log(`         ! ${m}  -- the tree cannot be that small`);
+      for (const p of r.duplicates) {
+        console.log(`         ! ${p} appears more than once  -- two walks overlapped, so`);
+        console.log('           `checked` and `identical` are both inflated and the comparison');
+        console.log('           reads as broader than it was');
+      }
       process.exit(2);
     }
     if (r.differ.length || r.hotPatched.length) {

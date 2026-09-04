@@ -1084,8 +1084,89 @@ check('a malformed directive is an unreadable row, not a comment', () => {
     'and must not be reported as a hot patch');
 });
 
-// The declaration was believed. It is a claim like any other, and the generator
-// that writes it has a branch that emits a false one: if /app/node_modules is
+// A path may appear at most once. The manifest is produced by TWO walks now --
+// `-type f` and `-type l` -- and their disjointness is a POSIX guarantee the
+// generator cannot check where it runs. This is the guard on that premise.
+//
+// The failure it prevents is the silent one: a duplicated row inflates BOTH
+// `checked` and `identical`, so an overlapping pair of walks reads as a broader
+// comparison rather than a broken one. More agreement from the same evidence.
+check('a path appearing twice is refused, and it is the duplicate rule that fires', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+
+  // Guard the guard: this must be a real population, or every arm below passes
+  // over nothing.
+  assert.ok(M_IMAGE.length > 100, `M_IMAGE must be a real set, got ${M_IMAGE.length}`);
+
+  // MUST-PASS first, so "refuse everything" cannot satisfy the arm below.
+  const clean = compareManifest(manifest('dupclean', rows), 'HEAD', MTARGETS);
+  assert.deepStrictEqual(clean.reasons, [], 'the unduplicated manifest must stand');
+  assert.deepStrictEqual(clean.duplicates, [], 'and report no duplicates');
+
+  // MUST-FAIL: the same row twice. Byte-identical, so nothing else can object --
+  // the sha agrees with the ref, the path is in the image, the declaration is
+  // present. Only the duplicate rule can answer.
+  const dupPath = M_IMAGE[0].path;
+  const doubled = compareManifest(
+    manifest('duptwice', [...rows, `${M_IMAGE[0].path}\t${M_IMAGE[0].sha}`]), 'HEAD', MTARGETS);
+  assert.strictEqual(doubled.trustworthy, false, 'a duplicated path must be refused');
+  assert.ok(doubled.reasons.includes('duplicate-row'),
+    `the duplicate rule must be what fires, got ${doubled.reasons.join(',')}`);
+  assert.deepStrictEqual(doubled.duplicates, [dupPath], 'and it must name the path');
+
+  // ISOLATION: none of the other mechanisms may claim this one. If `unmeasured`
+  // or `untrusted` also fired, the arm above would pass for the wrong reason.
+  assert.ok(!doubled.reasons.includes('unmeasured'),
+    'a duplicate is not an uncovered path');
+  assert.ok(!doubled.reasons.includes('untrusted'),
+    'a duplicate row parses perfectly well -- it is not a malformed row');
+
+  // And the count really is inflated, which is the whole reason to refuse: prove
+  // the damage exists rather than asserting the rule in the abstract.
+  assert.strictEqual(doubled.checked, clean.checked + 1,
+    'the duplicate must inflate `checked` -- if it did not, there is nothing to guard');
+  assert.strictEqual(doubled.identical, clean.identical + 1,
+    'and inflate `identical`, which is the number an operator reads as agreement');
+});
+
+// Symlinks were invisible to the manifest: `-type f` is regular files only, so a
+// link added under /app was never measured, while an added regular file lands in
+// `absent` and is scored as a hot-patch signature. This pins the two facts that
+// make the generator's new `-type l` pass correct without any special case in
+// the comparator.
+check('a symlink hashes as git stores it, so a linked path compares like any other', () => {
+  const crypto = require('crypto');
+
+  // FACT 1: git stores a symlink as a blob whose CONTENT is the target path.
+  // The generator hashes `blob <bytelen>\0<target>`; this is the same number,
+  // derived independently here rather than copied from the shell.
+  const target = 'public/utils/postGallery.js';
+  const blob = Buffer.concat([
+    Buffer.from(`blob ${Buffer.byteLength(target)}\0`), Buffer.from(target)]);
+  const mine = crypto.createHash('sha1').update(blob).digest('hex');
+  const fromGit = require('child_process')
+    .execFileSync('git', ['hash-object', '--stdin', '-t', 'blob'],
+      { input: target, encoding: 'utf8' }).trim();
+  assert.strictEqual(mine, fromGit,
+    'the blob formula the generator uses must equal git hash-object on the target');
+
+  // FACT 2: `git ls-tree -r` emits a symlink as mode 120000 with type `blob`,
+  // and the comparator's row regex keys on `\d+ blob`, so it is already picked
+  // up. Asserted against the real regex rather than a paraphrase of it.
+  const rowRe = /^\d+ blob ([0-9a-f]{40})\t(.+)$/;
+  const symRow = `120000 blob ${mine}\tlink.js`;
+  const m = symRow.match(rowRe);
+  assert.ok(m, 'the comparator must match a 120000 symlink row from git ls-tree');
+  assert.strictEqual(m[1], mine, 'and read its sha');
+  assert.strictEqual(m[2], 'link.js', 'and its path');
+
+  // MUST-FIND control: the regex is not simply matching everything. A tree row
+  // is not a blob row and must not be read as one.
+  assert.strictEqual(`040000 tree ${mine}\tsub`.match(rowRe), null,
+    'a tree row must NOT match -- otherwise the assertions above prove nothing');
+});
+
+
 // not there, deploy-snfx-5.0.sh takes `else n=0` and prints
 // `#excluded node_modules 0 da39a3ee...`. That is my own code producing the lie
 // I told the reviewer was adversarial, and it read as a clean comparison.
