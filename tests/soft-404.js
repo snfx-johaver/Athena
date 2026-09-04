@@ -71,6 +71,44 @@ const INDEX_PATH = path.join(PUBLIC_DIR, 'index.html');
 // it, while still being ~16x smaller than the homepage it replaced.
 const PAGE_BYTE_CEILING = 8 * 1024;
 
+// Every construct that can make a browser fetch bytes, matched by the URL-
+// bearing attribute or CSS function rather than by tag name. Tag enumeration
+// is what missed <link rel=preload>; see the comment at the call site.
+function references(html) {
+  const refs = [];
+  for (const m of html.matchAll(/\b(?:href|src|srcset|poster|data|action|content)\s*=\s*["']([^"']+)["']/gi)) {
+    // srcset carries a comma-separated candidate list with descriptors.
+    for (const candidate of m[1].split(',')) refs.push(candidate.trim().split(/\s+/)[0]);
+  }
+  for (const m of html.matchAll(/url\(\s*["']?([^"')]+)/gi)) refs.push(m[1]);
+  for (const m of html.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)/gi)) refs.push(m[1]);
+  // Meta values that are prose, not URLs (charset, viewport, the robots
+  // directive), are not fetches. Keep only things that look like a reference.
+  return [...new Set(refs.map((r) => r.trim()).filter((r) => r && /^[./]|^[a-z][a-z0-9+.-]*:/i.test(r)))];
+}
+
+// The forms an enumeration of tag names walks straight past. Each is a real
+// way to pull bytes from a same-origin path, which is why none of them would
+// have been caught by "no <script>, no stylesheet <link>, no <img>, no https".
+const REFERENCE_CONTROLS = [
+  ['<link rel="preload" as="style" href="/css/style.css">', '/css/style.css',
+    'a same-origin preload (the exact near-miss)'],
+  ['<link rel="stylesheet" href="/css/style.css">', '/css/style.css',
+    'a same-origin stylesheet'],
+  ['<style>@import url("/css/style.css");</style>', '/css/style.css',
+    'an @import inside the inline CSS'],
+  ['<div style="background:url(/images/fox.png)"></div>', '/images/fox.png',
+    'a CSS background image'],
+  ['<video poster="/images/fox.png"></video>', '/images/fox.png',
+    'a video poster'],
+  ['<img srcset="/images/fox.png 2x, /images/fox.png 1x">', '/images/fox.png',
+    'a srcset candidate'],
+  ['<script src="/js/app.js"></script>', '/js/app.js',
+    'a classic script'],
+  ['<iframe src="https://example.com/x"></iframe>', 'https://example.com/x',
+    'a cross-origin iframe'],
+];
+
 async function request(app, method, urlPath) {
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -115,18 +153,47 @@ function checkPage() {
     `the page is far smaller than the homepage it replaced (${pageBytes} vs ${indexBytes} bytes)`);
 
   // The specific failure being prevented: serving the homepage, whose weight is
-  // the heavy 3D assets, to every bot on the internet.
+  // the heavy 3D assets, to every bot on the internet. Cheap literal checks,
+  // kept as a second layer -- but NOT the load-bearing ones, for the reason
+  // spelled out below.
   for (const heavy of ['fox.glb', 'fox.png', '/js/app.js', 'three', 'scene.js']) {
     ok(!page.includes(heavy), `the page does not reference ${heavy}`,
       'the point of a dedicated 404 page is that it does not drag in the homepage payload');
   }
 
-  // Zero subresources means zero follow-up requests, and nothing to add to the
-  // CSP in server.js. Both are why the styling is inline.
-  ok(!/<script[\s>]/i.test(page), 'the page loads no scripts');
-  ok(!/<link[^>]+rel=["']?stylesheet/i.test(page), 'the page loads no external stylesheet');
-  ok(!/<img[\s>]/i.test(page), 'the page loads no images');
-  ok(!/(src|href)=["']https?:\/\//i.test(page), 'the page fetches nothing from an external origin');
+  // ZERO SUBRESOURCES -- matched generically, not by enumerating tags.
+  //
+  // The first version of this check asserted "no <script>", "no <link
+  // rel=stylesheet>", "no <img>", and "no https:// href". All four returned
+  // clean, and all four would have returned clean on a page carrying
+  // `<link rel="preload" href="/css/style.css">` -- a same-origin, non-
+  // stylesheet, non-image, non-external reference that pulls 141,606 bytes and
+  // destroys the entire point of a 2,345-byte page. Same for @import inside the
+  // inline <style>, a url() background, a poster, or a srcset.
+  //
+  // An enumeration of the forms you thought of returns zero for the form you
+  // did not, and the zeros read exactly like evidence. So the reference
+  // extractor is generic and the assertion is an ALLOW-LIST of one: the page
+  // may reference '/' and nothing else. Anything added later has to be
+  // deliberate enough to edit this line.
+  const refs = references(page);
+  ok(refs.length === 1 && refs[0] === '/',
+    `the page references exactly one URL, the homepage link (${JSON.stringify(refs)})`,
+    'any other reference is a second request on every 404, and a possible CSP entry');
+
+  // MUST-FIND CONTROL on the extractor itself. A matcher that silently returned
+  // [] would make the allow-list above pass on any page at all -- which is the
+  // failure mode the enumeration had, reintroduced one level up.
+  console.log('\n  must-find control: the reference extractor actually deflects');
+  for (const [snippet, expected, why] of REFERENCE_CONTROLS) {
+    const mutated = page.replace('</body>', `${snippet}</body>`);
+    ok(mutated !== page, `control injected: ${why}`,
+      'the injection did not apply, so this control is not exercising anything');
+    ok(references(mutated).includes(expected),
+      `CONTROL: ${why} is detected as a reference`,
+      `injecting ${JSON.stringify(snippet)} did not surface ${expected} -- ` +
+      `the extractor is blind to this form. Found: ${JSON.stringify(references(mutated))}`);
+  }
 
   // A 404 that search engines index is its own problem.
   ok(/name=["']robots["'][^>]*noindex/i.test(page), 'the page is marked noindex');
@@ -305,6 +372,16 @@ async function checkLive(src) {
   const asset = await request(app, 'GET', '/missing-asset-9182.png');
   eq(asset.status, 404, 'GET /missing-asset-9182.png is a 404');
   eq(asset.bytes, 0, 'GET /missing-asset-9182.png has an empty body, not an HTML document');
+
+  // KNOWN AND ACCEPTED, pinned so it is not later mistaken for a regression.
+  // '/404.html' has an extension, so express.static serves it directly with a
+  // 200 before the catch-all is ever reached. The page is therefore reachable
+  // at 200 as well as being the body of every 404. That is harmless -- it is a
+  // static page with no data on it -- and mildly useful for eyeballing the
+  // page. Asserted so that a future decision to hide it is a deliberate edit
+  // here rather than a surprise.
+  const direct = await request(app, 'GET', '/404.html');
+  eq(direct.status, 200, 'GET /404.html is served directly by static at 200 (known, accepted)');
 }
 
 // ---------------------------------------------------------------------------

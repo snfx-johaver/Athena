@@ -185,14 +185,24 @@ async function main() {
 
   console.log('\nlive: layer order behaves as claimed');
 
-  const app = express();
-  app.get('/api/real', (req, res) => res.json({ ok: true }));
-  app.get('/api/guarded', (req, res) => res.status(401).json({ error: 'Unauthorized' }));
-  app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-  app.use((req, res) => {
-    if (path.extname(req.path)) return res.status(404).end();
-    res.status(404).type('html').send('<!DOCTYPE html><html></html>');
-  });
+  // Built by a function so the must-find control below can rebuild it with the
+  // guard mis-mounted through the SAME code path, rather than a hand-copied
+  // variant that could drift into agreeing by construction.
+  function buildApp({ guardMount = '/api' } = {}) {
+    const a = express();
+    a.get('/api/real', (req, res) => res.json({ ok: true }));
+    a.get('/api/guarded', (req, res) => res.status(401).json({ error: 'Unauthorized' }));
+    const guard = (req, res) => res.status(404).json({ error: 'Not found' });
+    if (guardMount) a.use(guardMount, guard);
+    else a.use(guard);
+    a.use((req, res) => {
+      if (path.extname(req.path)) return res.status(404).end();
+      res.status(404).type('html').send('<!DOCTYPE html><html></html>');
+    });
+    return a;
+  }
+
+  const app = buildApp();
 
   const real = await request(app, 'GET', '/api/real');
   eq(real.status, 200, 'a real /api route still answers');
@@ -208,12 +218,50 @@ async function main() {
     ok(!res.body.includes('<!DOCTYPE'), `POST ${p} does not return the HTML shell`);
   }
 
+  // WHICH HANDLER ANSWERED -- and why status no longer tells you.
+  //
+  // Before the soft-404 fix these two handlers disagreed on status: the guard
+  // 404'd and the catch-all sent an implicit 200. `status === 200` was itself
+  // the witness that the guard had NOT claimed the path. Both now return 404,
+  // so status no longer discriminates between them, and asserting it proves
+  // only that something answered. Left alone, this arm would have quietly
+  // become a line that reads like a check and cannot fail.
+  //
+  // The discriminator is the body: JSON `{ error }` from the guard, an HTML
+  // document from the catch-all. Both the content-type and the body shape are
+  // asserted, so the property does not rest on a single observable -- and the
+  // control below proves this pair actually deflects.
   const spa = await request(app, 'GET', '/some/deep/spa/route');
-  eq(spa.status, 404, 'an unmatched non-API deep link falls past the /api guard to the catch-all');
-  eq(spa.type, 'text/html', 'and the catch-all answers HTML, not JSON -- the guard did not claim it');
+  eq(spa.status, 404, 'an unmatched non-API deep link is a 404');
+  eq(spa.type, 'text/html', 'and it answers HTML, not JSON -- the /api guard did not claim it');
+  ok(spa.body.includes('<!DOCTYPE'), '  ...and the body is an HTML document');
+  ok(!spa.body.includes('"error"'), "  ...and not the guard's JSON error payload");
 
   const asset = await request(app, 'GET', '/missing.png');
   eq(asset.status, 404, 'a missing static asset still 404s');
+
+  console.log('\nMUST-FIND CONTROL: a guard that swallows non-API paths is detected');
+
+  // The realistic mis-edit: the guard mounted without its '/api' prefix. It
+  // then claims EVERY request, so the whole site answers JSON 404 -- and every
+  // /api assertion above still passes, because 404-as-JSON is exactly what
+  // they ask for. This is the case the deep-link arm exists to catch, so it
+  // has to be shown failing rather than assumed to.
+  const mismounted = buildApp({ guardMount: null });
+
+  const stillJson = await request(mismounted, 'GET', '/api/nope');
+  eq(stillJson.status, 404,
+    'CONTROL: the mis-mounted guard still 404s /api -- the /api half cannot detect this');
+  eq(stillJson.type, 'application/json',
+    'CONTROL: ...as JSON, so every assertion above stays green on a broken mount');
+
+  const swallowed = await request(mismounted, 'GET', '/some/deep/spa/route');
+  eq(swallowed.status, 404,
+    'CONTROL: status alone does NOT detect the mis-mount -- both handlers 404');
+  ok(swallowed.type !== 'text/html',
+    `CONTROL: the content-type assertion DOES detect it (got ${JSON.stringify(swallowed.type)})`);
+  ok(swallowed.body.includes('"error"') && !swallowed.body.includes('<!DOCTYPE'),
+    `CONTROL: the body assertions DO detect it (got ${JSON.stringify(swallowed.body.slice(0, 40))})`);
 
   console.log('\n' + '\u2500'.repeat(52));
   console.log(`passed ${pass}   failed ${fail}`);
