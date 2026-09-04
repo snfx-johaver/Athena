@@ -2207,19 +2207,24 @@ app.delete('/api/admin/logs', requireAuth, verifyCsrf, async (req, res) => {
     const pool = dal.getPool ? dal.getPool() : null;
     if (!pool) return res.status(503).json({ error: 'Database unavailable' });
 
+    // "Clear All" must not silently destroy the evidence.
+    //
+    // The admin button posts NO body, so `before` and `category` are both
+    // undefined and this was a bare `DELETE FROM logs` -- every row. Right for
+    // operational noise, wrong for the voice corpus, which is the measured
+    // justification for SPEECH_LEVEL_THRESHOLD. Routine log hygiene should not
+    // be a routine operation that erases a tuning constant's evidence base.
+    //
+    // The clause is built by lib/logger.js, which owns this table, so the list
+    // of durable categories exists in exactly one place. A copy here would be a
+    // copy that drifts, and a drifted copy fails by silently not covering the
+    // category it was written for.
     const { before, category } = req.body || {};
-    const conditions = [];
-    const params = [];
-    let idx = 1;
+    const { sql, params, kept } = logger.clearPlan({ before, category });
+    const result = await pool.query(sql, params);
 
-    if (before) { conditions.push(`created_at < $${idx++}`); params.push(before); }
-    if (category) { conditions.push(`category = $${idx++}`); params.push(category); }
-
-    const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
-    const result = await pool.query(`DELETE FROM logs ${where} RETURNING id`, params);
-
-    logger.info('app', `Logs cleared: ${result.rowCount} entries removed`, { category, before });
-    res.json({ success: true, deleted: result.rowCount });
+    logger.info('app', `Logs cleared: ${result.rowCount} entries removed`, { category, before, kept });
+    res.json({ success: true, deleted: result.rowCount, kept });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2958,8 +2963,27 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
     // Same row, durable store. This is deliberately the EXISTING logger and the
     // EXISTING logs table rather than a new file or a new table: a parallel
     // corpus store would be duplicate infrastructure for data the log pipeline
-    // already batches, retains for 30 days, caps at 50k rows, and exposes
-    // through the admin log views. Nothing new to back up, rotate or secure.
+    // already batches, bounds, and exposes through the admin log views. Nothing
+    // new to back up, rotate or secure.
+    //
+    // THE STORE'S RETENTION POLICY WAS THE THING THAT MADE IT WRONG, AND IS NOW
+    // THE THING THAT MAKES IT RIGHT. The first version of this change cited
+    // "already retains for 30 days" as a reason to reuse the table. For
+    // operational noise that is correct. For a corpus it is deletion on a timer,
+    // and the new failure was worse than the one being fixed: a rebuild wiping
+    // the corpus is discrete and gets noticed, whereas a 30-day rolling window
+    // always returns rows and never reports that it is truncated. So `voice` is
+    // exempt from age-based retention and from the operational row cap, and has
+    // its own bound instead. See DURABLE_CATEGORIES in lib/logger.js and
+    // tests/log-corpus-durability.js.
+    //
+    // Size is measured, not assumed: driving every field to the widest value its
+    // own sanitiser will accept gives 524 bytes worst case against
+    // MAX_META_LEN = 8192, so the row is stored verbatim and the nested
+    // acoustics survive. (The earlier figure quoted here was 351, taken from a
+    // sample rather than from the bound -- the worst case is the verdict
+    // carrying the most evidence, with the longest source label and 120
+    // four-byte codepoints of text, not the row that happened to be to hand.)
     //
     // No new exposure class: every field here is already written to a log the
     // admin can read. What changes is that it survives a container recreate.
