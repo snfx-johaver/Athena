@@ -135,6 +135,10 @@ const MUTATIONS = [
   ['M20 workflows are judged by where they sit, not what they do',
     'const hits = workflowDeployCapability(text);',
     'const hits = [];'],
+
+  ['M21 EOF inside a block comment is treated as a clean scan',
+    "return { text: out, safe: state === 'code' || state === 'line' };",
+    'return { text: out, safe: true };'],
 ];
 
 function runSuite() {
