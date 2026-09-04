@@ -3294,6 +3294,25 @@ diff is non-empty.
 > and **first contact --- the exposed case --- is precisely the one it misses.**
 > Both fixes live on the DSM, so both are recorded in the warning the check
 > prints, with the URL that re-runs the verification.
+>
+> **End-to-end verification on the deploy host**, running the shipped block
+> extracted verbatim from the script rather than retyped, with only `ok`/`warn`
+> stubbed because they are the reporting boundary and not what is under test:
+>
+> ```
+> snfx.nl                   CODE=[200]  -> warn() "serves the SYNOLOGY DSM console"
+> no-such-host-zzz.invalid  CODE=[000]  -> VERDICT=NOT_MEASURED, "this is not a pass"
+> ```
+>
+> The second line is the shipped bug, gone: it read `[000000]` and `UNEXPECTED`
+> before the fix. **`REDIRECT` remains fixture-only.** No host reachable from the
+> NAS returns a real 30x --- the app answers `200` on `:9900`, DSM's own ports
+> refuse, `nc` is absent from that busybox, and a sweep of all sixteen published
+> container ports found none. It is covered by the classifier fixture and by
+> both wiring mutations, but the composition *real curl -> 301 -> `REDIRECT`*
+> has not been observed. Saying so is cheaper than the alternative: it is the
+> **success** path, so a defect there would look exactly like the DSM fix not
+> having worked.
 
 > **Lesson 141: two fixes that land together cover for each other, and only
 > varying them independently shows which one a passing test is holding.** The
