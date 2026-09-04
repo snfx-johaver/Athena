@@ -1001,6 +1001,13 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
       incoherent.push(`${e.tree}: count ${e.count} disagrees with ${empty ? 'an empty' : 'a non-empty'} digest`);
     }
     const treeFl = treeFloor(e.tree, ref);
+    // Carried on the entry so the PASSING path can print it. A bound that only
+    // ever surfaces through `belowFloor` -- which is only read inside the
+    // not-trustworthy branch -- is a bound the operator sees exactly when it
+    // has already failed, which is the state this file exists to distinguish
+    // from "the check ran and was satisfied". The comment at the printer said
+    // so before the printer did.
+    e.floor = treeFl;
     if (treeFl !== null && e.count < treeFl) {
       belowFloor.push(`${e.tree}: ${e.count} files, but ${ref} requires `
         + `${treeFl} ${e.tree === 'node_modules' ? 'packages' : 'tracked files'}`);
@@ -1048,7 +1055,13 @@ function main(argv) {
     if (r.excluded.length) {
       console.log(`  NOT measured   : ${r.excluded.length} declared tree(s)`);
       for (const e of r.excluded) {
-        console.log(`      ~ ${e.tree}  ${e.count} files  agg ${e.digest.slice(0, 16)}  -- no ref to compare against`);
+        // The floor rides on the same line as the tree it bounds, on every run.
+        // "no floor" and "floor satisfied" are different facts and printing
+        // neither made them the same fact.
+        const fl = e.floor === null || e.floor === undefined
+          ? 'no floor derivable from the ref'
+          : `floor ${e.floor}, ${e.count >= e.floor ? 'met' : 'BREACHED'}`;
+        console.log(`      ~ ${e.tree}  ${e.count} files  agg ${e.digest.slice(0, 16)}  -- no ref to compare against; ${fl}`);
       }
       // Print the floor even when it passes. A derived bound that only ever
       // appears on failure is a bound nobody can tell ran, and "the check was

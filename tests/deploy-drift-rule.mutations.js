@@ -217,6 +217,18 @@ const MUTATIONS = [
   ['M26 git C-quoted paths keep their escapes',
     'if (!(p.startsWith(\'"\') && p.endsWith(\'"\'))) return p;',
     'return p;'],
+
+  // A bound the operator only sees when it has already failed cannot be told
+  // apart from a bound that never ran -- the distinction this whole file
+  // exists to preserve. The principle was already written above the printer;
+  // these two keep the printer honouring it.
+  ['M35 the per-tree floor goes back to being invisible on a passing run',
+    '; ${fl}`);',
+    '`);'],
+
+  ['M36 the floor is computed but never carried to the printer',
+    'e.floor = treeFl;',
+    ''],
 ];
 
 function runSuite() {

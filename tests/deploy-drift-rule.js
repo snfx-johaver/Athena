@@ -1233,6 +1233,36 @@ check('every declared tree gets a floor, not just the one we thought of', () => 
     'an untracked tree has no derivable floor');
 });
 
+check('the derived floor is visible on a run that PASSES, not only one that fails', () => {
+  // The file already carried the principle in a comment: "a derived bound that
+  // only ever appears on failure is a bound nobody can tell ran". It then
+  // printed one bound -- the lockfile's -- and surfaced the per-tree floors
+  // only through `belowFloor`, which is read inside `if (!r.trustworthy)`. On
+  // a green run the operator learned nothing about `data`, the bind-mounted
+  // live site content the whole mechanism was written for. Assert against the
+  // shipped source so the principle and the printer cannot drift apart again.
+  const src = fs.readFileSync(
+    path.join(__dirname, '..', 'scripts', 'deploy-drift.js'), 'utf8');
+
+  const printer = src.split('\n').find(
+    (l) => l.includes('no ref to compare against'));
+  assert.ok(printer, 'the excluded-tree line is still printed');
+  assert.ok(/\$\{fl\}|e\.floor/.test(printer),
+    'the per-tree floor is printed alongside the tree it bounds, on every run '
+    + '-- not only from inside the failure branch');
+
+  // And the value it prints has to be carried out of the comparison, or the
+  // line above would render `undefined` for every tree and still look fine.
+  assert.ok(/e\.floor\s*=\s*treeFl/.test(src),
+    'the computed floor is attached to the excluded entry, so the printer has '
+    + 'a real number rather than a blank');
+
+  // MUST-FAIL direction: "met" and "BREACHED" must be distinguishable, because
+  // a floor that prints the same thing either way is decoration.
+  assert.ok(src.includes('BREACHED') && /\bmet\b/.test(src),
+    'the printed floor states whether it was satisfied');
+});
+
 check('a hot patch is anything not demonstrably inert', () => {
   // The allowlist covered .js/.mjs/.cjs/.sh/.json/.ts. Everything below was
   // "not on the list" and therefore silently scored as a clean absence -- which
