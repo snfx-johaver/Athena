@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.7](https://github.com/snfx-johaver/snfx-online/compare/v5.7.6...v5.7.7) (2026-09-04)
+
+
+### Fixed
+
+* **deploy:** close three gaps where a gate ran, reported, and measured nothing ([#121](https://github.com/snfx-johaver/snfx-online/issues/121)) ([cc8999b](https://github.com/snfx-johaver/snfx-online/commit/cc8999b481fc2dd60b41e1b3a16b3f41d4fe33c3))
+
 ## [5.7.6](https://github.com/snfx-johaver/snfx-online/compare/v5.7.5...v5.7.6) (2026-09-04)
 
 ## [5.7.5](https://github.com/snfx-johaver/snfx-online/compare/v5.7.4...v5.7.5) (2026-09-04)
