@@ -759,6 +759,64 @@ function parseExclusionRow(line) {
   return m ? { tree: m[1], count: Number(m[2]), digest: m[3] } : null;
 }
 
+// `printf '' | sha1sum`. The digest the generator emits for a tree that is not
+// there, which is the whole reason this constant is worth naming.
+const EMPTY_SHA1 = 'da39a3ee5e6b4b0d3255bfef95601890afd80709';
+
+// Does the runtime image install node_modules at all? The floor below is only
+// sound while that COPY exists, so read it rather than assume it. Same
+// final-stage slice as parseRuntimeTargets, and the same CRLF discipline:
+// tested per line after splitting on /\r?\n/, never with `.*` across a `\r`.
+function runtimeInstallsNodeModules(dockerfile) {
+  const froms = [...dockerfile.matchAll(/^FROM\s+/gm)].map(m => m.index);
+  if (froms.length < 2) return false;
+  const final = dockerfile.slice(froms[froms.length - 1]);
+  return final.split(/\r?\n/).some(
+    l => /^COPY\s/.test(l) && /(^|[\s/])node_modules(\s|\/|$)/.test(l));
+}
+
+// The minimum number of packages `npm ci --omit=dev` must install, derived from
+// the ref's own lockfile. Returns null when it cannot be derived, which is a
+// different answer from zero and is reported as such.
+//
+// The predicate is `not dev and not optional`, and that is a MEASUREMENT, not a
+// preference. Against the live 5.5.2 container:
+//
+//   not dev                   168  -- UNSOUND. Demands five darwin/win32/arm
+//                                    builds of msgpackr-extract that npm
+//                                    correctly skipped on linux-x64.
+//   not dev, not optional     158  -- sound subset. All 158 present, 0 missing.
+//   container package dirs    165
+//
+// So exact set equality is NOT derivable, and it is worth being precise about
+// why: the seven extra are optional deps that DID match this platform, and two
+// of them -- `luxon/src`, `tslib/modules` -- appear in no lockfile category at
+// all, because a vendor shipped a `package.json` marker inside a subdirectory.
+// Both facts live outside the repo (which host, what a vendor packs), which is
+// Lesson 135's shape: when the deciding fact is not in the ref you cannot
+// derive it. A floor can be derived. Equality cannot, so it is not claimed.
+//
+// Each package occupies a directory containing at least its own package.json,
+// so a file count below the package count is impossible. Headroom on the real
+// artefact is 2380 - 158.
+function lockfileFloor(ref) {
+  let dockerfile;
+  try { dockerfile = git(['show', `${ref}:Dockerfile`]); } catch { return null; }
+  if (!runtimeInstallsNodeModules(dockerfile)) return null;
+
+  let lock;
+  try { lock = JSON.parse(git(['show', `${ref}:package-lock.json`])); } catch { return null; }
+  if (!lock || typeof lock.packages !== 'object' || lock.packages === null) return null;
+
+  let n = 0;
+  for (const [p, meta] of Object.entries(lock.packages)) {
+    if (!p.startsWith('node_modules/')) continue;
+    if (!meta || meta.dev || meta.optional || meta.devOptional) continue;
+    n += 1;
+  }
+  return n;
+}
+
 // Column order is DETECTED, not assumed. `sha1sum`, `shasum` and
 // `git hash-object -- *` all emit `<sha>  <path>`; the generator documented
 // above emits `<path>\t<sha>`. There is no canonical manifest format, so the
@@ -860,14 +918,45 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   // A test asserting `trustworthy === false` proves something was rejected; a
   // test asserting `reasons` proves the mechanism it was written for is the one
   // that fired.
+  //
+  // The two below check the declarations themselves, which until now were
+  // simply believed. This is not a hypothetical attack: the generator shipped
+  // in deploy-snfx-5.0.sh has an `else n=0` branch for when /app/node_modules
+  // is absent, and its emission -- `#excluded node_modules 0 da39a3ee...` --
+  // was accepted as a valid declaration. My own code produces the lie I
+  // described to the reviewer as adversarial, and a manifest carrying it reads
+  // as a clean comparison.
+  //
+  // Coherence needs no ref: `count` and `digest` describe the same tree, so
+  // `count === 0` and `digest === sha1("")` have to agree. They disagree when a
+  // row was hand-edited or assembled from two different runs.
+  //
+  // The floor does need one, and it is derived from the ref rather than
+  // written down here -- both from the lockfile and from the Dockerfile line
+  // that puts node_modules in the image at all.
+  const floor = lockfileFloor(ref);
+  const incoherent = [];
+  const belowFloor = [];
+  for (const e of excluded) {
+    const empty = e.digest === EMPTY_SHA1;
+    if ((e.count === 0) !== empty) {
+      incoherent.push(`${e.tree}: count ${e.count} disagrees with ${empty ? 'an empty' : 'a non-empty'} digest`);
+    }
+    if (e.tree === 'node_modules' && floor !== null && e.count < floor) {
+      belowFloor.push(`${e.tree}: ${e.count} files, but ${ref} requires ${floor} packages`);
+    }
+  }
+
   const reasons = [];
   if (unmeasured.length) reasons.push('unmeasured');
   if (untrusted) reasons.push('untrusted');
   if (!excluded.length) reasons.push('undeclared-exclusions');
+  if (incoherent.length) reasons.push('incoherent-exclusion');
+  if (belowFloor.length) reasons.push('below-lockfile-floor');
 
   return {
     checked: rows.length, identical, differ, absent, unmeasured, untrusted, hotPatched,
-    excluded, reasons,
+    excluded, reasons, floor, incoherent, belowFloor,
     trustworthy: reasons.length === 0,
   };
 }
@@ -901,6 +990,11 @@ function main(argv) {
       for (const e of r.excluded) {
         console.log(`      ~ ${e.tree}  ${e.count} files  agg ${e.digest.slice(0, 16)}  -- no ref to compare against`);
       }
+      // Print the floor even when it passes. A derived bound that only ever
+      // appears on failure is a bound nobody can tell ran, and "the check was
+      // skipped" and "the check was satisfied" are the two states this file
+      // exists to keep apart.
+      console.log(`  lockfile floor : ${r.floor === null ? 'not derivable from this ref' : `${r.floor} packages`}`);
     } else {
       console.log('  NOT measured   : UNDECLARED');
     }
@@ -912,6 +1006,8 @@ function main(argv) {
         console.log('         A manifest that does not say what it skipped is indistinguishable');
         console.log('         from a generator that silently dropped a tree.');
       }
+      for (const m of r.incoherent) console.log(`         ! ${m}`);
+      for (const m of r.belowFloor) console.log(`         ! ${m}  -- the tree cannot be that small`);
       process.exit(2);
     }
     if (r.differ.length || r.hotPatched.length) {
@@ -969,6 +1065,10 @@ module.exports = {
   stripComments,
   compareManifest,
   parseManifestRow,
+  parseExclusionRow,
+  lockfileFloor,
+  runtimeInstallsNodeModules,
+  EMPTY_SHA1,
   unquoteGitPath,
   codeChangeIsCommentsOnly,
   packageJsonChangeIsVersionOnly,

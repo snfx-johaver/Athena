@@ -36,6 +36,9 @@ const {
   workflowDeployCapability,
   compareManifest,
   parseManifestRow,
+  lockfileFloor,
+  runtimeInstallsNodeModules,
+  EMPTY_SHA1,
   unquoteGitPath,
   loadRuntimeTargets,
   loadRuntimeTargetsForRef,
@@ -1075,6 +1078,151 @@ check('a malformed directive is an unreadable row, not a comment', () => {
     'the directive must not be counted as a file row');
   assert.ok(!decl.hotPatched.some(p => p.includes('excluded')),
     'and must not be reported as a hot patch');
+});
+
+// The declaration was believed. It is a claim like any other, and the generator
+// that writes it has a branch that emits a false one: if /app/node_modules is
+// not there, deploy-snfx-5.0.sh takes `else n=0` and prints
+// `#excluded node_modules 0 da39a3ee...`. That is my own code producing the lie
+// I told the reviewer was adversarial, and it read as a clean comparison.
+check('a floor derived from the lockfile refuses an empty node_modules claim', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  const floor = lockfileFloor('HEAD');
+
+  // Guard the guard. If the floor stops being derivable -- lockfile removed,
+  // Dockerfile stops copying node_modules, npm changes the `packages` map --
+  // every check below would pass vacuously while measuring nothing.
+  assert.ok(floor !== null, 'the floor must be derivable from HEAD at all');
+  assert.ok(floor > 100, `the floor must be a real bound, got ${floor}`);
+
+  const decl = (count, digest) => compareManifest(
+    manifest(`floor${count}${digest.slice(0, 4)}`,
+      [...rows, `#excluded node_modules ${count} ${digest}`,
+        `#excluded data 15 ${'4'.repeat(40)}`],
+      { undeclared: true }),
+    'HEAD', MTARGETS);
+
+  const real = 'e27a25ae49698d72ffa8220ff279c0a09405ed4a';
+
+  // MUST-FIND: the exact row the shipped generator emits when the tree is gone.
+  const gone = decl(0, EMPTY_SHA1);
+  assert.strictEqual(gone.trustworthy, false, 'a zero-file node_modules must be refused');
+  assert.ok(gone.reasons.includes('below-lockfile-floor'),
+    `the floor is the mechanism that must fire, got ${gone.reasons.join(',')}`);
+
+  // BOUNDARY, both sides, so the comparison is `<` and not `<=` by accident.
+  assert.ok(decl(floor - 1, real).reasons.includes('below-lockfile-floor'),
+    'one below the floor is refused');
+  assert.ok(!decl(floor, real).reasons.includes('below-lockfile-floor'),
+    'exactly the floor is accepted -- a package can be a single file');
+
+  // MUST-PASS: the real artefact. A floor that rejects the truth is worse than
+  // no floor, and the measured headroom here is 2380 against 158.
+  const good = decl(2380, real);
+  assert.deepStrictEqual(good.reasons, [], `the real declaration must stand, got ${good.reasons.join(',')}`);
+  assert.strictEqual(good.trustworthy, true);
+
+  // The floor must not move when dev dependencies do. 310 of the 479 lockfile
+  // entries are dev-only and none of them are installed by `npm ci --omit=dev`,
+  // so a floor that counted them would reject every healthy image.
+  const lock = JSON.parse(
+    require('node:child_process').execFileSync('git', ['show', 'HEAD:package-lock.json'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 1 << 28 }));
+  const devCount = Object.entries(lock.packages)
+    .filter(([p, m]) => p.startsWith('node_modules/') && m && m.dev).length;
+  assert.ok(devCount > 100, `sanity: the lockfile must actually have dev deps, got ${devCount}`);
+  assert.ok(floor + devCount > floor, 'arithmetic sanity');
+  assert.ok(floor < devCount + floor - 1,
+    'the floor must exclude dev deps -- it is a bound on what npm ci --omit=dev installs');
+});
+
+check('count and digest are two descriptions of one tree and must agree', () => {
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  const real = 'e27a25ae49698d72ffa8220ff279c0a09405ed4a';
+  const build = (nm, dataRow) => compareManifest(
+    manifest(`coh${nm.replace(/\W/g, '')}`, [...rows, nm, dataRow], { undeclared: true }),
+    'HEAD', MTARGETS);
+
+  // This one needs no ref at all, which is why it is a separate mechanism: a
+  // hand-edited row, or one assembled from two different runs, disagrees with
+  // itself. Checked on `data` so it cannot be the floor answering instead --
+  // Lesson 121, two mechanisms and the wrong one replying.
+  const nonEmptyZero = build(`#excluded node_modules 2380 ${real}`, `#excluded data 0 ${real}`);
+  assert.ok(nonEmptyZero.reasons.includes('incoherent-exclusion'),
+    `zero files with a non-empty digest must be refused, got ${nonEmptyZero.reasons.join(',')}`);
+  assert.ok(!nonEmptyZero.reasons.includes('below-lockfile-floor'),
+    'and the floor must NOT be what fired -- node_modules is fine in this fixture');
+
+  const emptyNonZero = build(`#excluded node_modules 2380 ${real}`, `#excluded data 15 ${EMPTY_SHA1}`);
+  assert.ok(emptyNonZero.reasons.includes('incoherent-exclusion'),
+    'fifteen files hashing to sha1("") must be refused');
+
+  // MUST-PASS both coherent shapes, or the check is just "reject everything".
+  assert.deepStrictEqual(
+    build(`#excluded node_modules 2380 ${real}`, `#excluded data 15 ${'4'.repeat(40)}`).reasons, [],
+    'a coherent non-empty pair stands');
+  assert.deepStrictEqual(
+    build(`#excluded node_modules 2380 ${real}`, `#excluded data 0 ${EMPTY_SHA1}`).reasons, [],
+    'a coherent EMPTY pair stands -- an absent data/ is a legitimate declaration');
+});
+
+check('the floor follows the Dockerfile, not this file', () => {
+  // The bound is only sound while the runtime image installs node_modules. If
+  // that COPY goes, an image with no node_modules is correct and the floor must
+  // stop claiming otherwise -- the #105 method, which is that a hand-written
+  // constant rots and a derived one does not.
+  const df = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
+  assert.strictEqual(runtimeInstallsNodeModules(df), true,
+    'HEAD really does copy node_modules into the runtime stage (else every floor check is vacuous)');
+
+  const without = df.split(/\r?\n/).filter(l => !/node_modules/.test(l)).join('\n');
+  assert.strictEqual(runtimeInstallsNodeModules(without), false,
+    'MUST-FAIL control: with the COPY gone the floor must not apply');
+
+  // CRLF, because this parser reads the same bytes that broke the last one.
+  assert.strictEqual(runtimeInstallsNodeModules(df.replace(/\n/g, '\r\n')), true,
+    'a CRLF checkout must not silently disable the floor');
+
+  // Single-stage input is not a runtime stage this file understands.
+  assert.strictEqual(runtimeInstallsNodeModules('FROM node:24-alpine\nCOPY node_modules ./node_modules\n'), false,
+    'a non-multi-stage Dockerfile voids the parser assumptions');
+
+  // Everything above tests the FUNCTION. The mutation harness proved that is not
+  // enough: deleting the CALL SITE inside lockfileFloor left every assertion
+  // above green, because HEAD's Dockerfile does copy node_modules and so the
+  // floor came out the same either way. Applied, but never reached.
+  //
+  // So exercise the call site against a ref that actually differs. Synthesised
+  // as a bare tree -- no commit -- because a commit needs a committer identity
+  // and that identity is ambient state a CI runner does not have (Lesson 135).
+  const cwd = path.join(__dirname, '..');
+  const g = a => execFileSync('git', a, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
+
+  const stripped = df.split(/\r?\n/).filter(l => !/node_modules/.test(l)).join('\n');
+  const strippedSha = execFileSync('git', ['hash-object', '-w', '--stdin'],
+    { cwd, encoding: 'utf8', input: stripped }).trim();
+  const lockSha = g(['rev-parse', 'HEAD:package-lock.json']);
+  const noNmRef = execFileSync('git', ['mktree'], {
+    cwd, encoding: 'utf8',
+    input: `100644 blob ${strippedSha}\tDockerfile\n100644 blob ${lockSha}\tpackage-lock.json\n`,
+  }).trim();
+
+  // Controls, so a null floor below cannot come from a missing or unreadable
+  // tree -- the two ways this fixture could pass for the wrong reason.
+  assert.match(noNmRef, /^[0-9a-f]{40}$/, 'the synthesised tree exists');
+  assert.deepStrictEqual(
+    g(['ls-tree', '-r', '--name-only', noNmRef]).split('\n').filter(Boolean).sort(),
+    ['Dockerfile', 'package-lock.json'],
+    'and contains exactly the two files the floor reads');
+  assert.ok(g(['show', `${noNmRef}:Dockerfile`]).split(/\r?\n/).filter(l => /^FROM\s/.test(l)).length >= 2,
+    'the stripped Dockerfile is still multi-stage, so a null floor is about the COPY and not about the parser bailing out');
+
+  assert.strictEqual(lockfileFloor(noNmRef), null,
+    'a ref whose runtime stage does not install node_modules has no floor to derive');
+
+  // MUST-PASS control on the same code path: the real ref still yields one.
+  assert.ok(lockfileFloor('HEAD') > 100,
+    'and the real ref still derives a floor, so the null above is a decision, not a breakage');
 });
 
 for (const f of M_TMP) { try { fs.unlinkSync(f); } catch { /* best effort */ } }

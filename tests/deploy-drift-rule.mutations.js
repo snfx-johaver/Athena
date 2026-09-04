@@ -153,6 +153,25 @@ const MUTATIONS = [
     "    if (l.startsWith('#')) {",
     '    if (false) {'],
 
+  // M30-M32 cover the declarations themselves, which M28-M29 only required to
+  // be PRESENT and well-formed. The generator in deploy-snfx-5.0.sh emits
+  // `#excluded node_modules 0 da39a3ee...` from its own `else n=0` branch, so a
+  // false declaration is not an adversary's input -- it is a code path we ship.
+  ['M30 the lockfile floor never fires',
+    "    if (e.tree === 'node_modules' && floor !== null && e.count < floor) {",
+    '    if (false) {'],
+
+  // The floor is only sound while the Dockerfile still copies node_modules, so
+  // the derivation is anchored here too: bypassing it makes the floor a
+  // hand-written constant again, which is the failure #105 was about.
+  ['M31 the floor stops following the Dockerfile',
+    '  if (!runtimeInstallsNodeModules(dockerfile)) return null;',
+    ''],
+
+  ['M32 a count and a digest may describe different trees',
+    '    if ((e.count === 0) !== empty) {',
+    '    if (false) {'],
+
   ['M20 workflows are judged by where they sit, not what they do',
     'const hits = workflowDeployCapability(text);',
     'const hits = [];'],
