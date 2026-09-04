@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.0](https://github.com/snfx-johaver/snfx-online/compare/v5.7.15...v5.8.0) (2026-09-04)
+
+
+### Added
+
+* **deploy:** record base-image identity in the manifest ([#132](https://github.com/snfx-johaver/snfx-online/issues/132)) ([508e01a](https://github.com/snfx-johaver/snfx-online/commit/508e01aca05bd008e8f0030e820d7abda71fafa8))
+
 ## [5.7.15](https://github.com/snfx-johaver/snfx-online/compare/v5.7.14...v5.7.15) (2026-09-04)
 
 
