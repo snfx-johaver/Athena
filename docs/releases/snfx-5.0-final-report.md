@@ -3020,7 +3020,67 @@ diff is non-empty.
 > Both are invisible from the pass/fail column and both are visible the moment
 > you ask *which* mechanism, or *how many times*, something ran.
 >
-> **83 checks, 26/26 mutations caught.**
+> **85 checks, 27/27 mutations caught.**
+
+> **Lesson 133: a predicate must come from the same place as the thing it
+> describes.** `compareManifest` derived its runtime-image predicate from
+> `loadRuntimeTargets()`, which reads the Dockerfile off **disk**, while
+> comparing a manifest that describes a container built from a **ref**. An edit
+> to the working checkout therefore moved the coverage requirement for an
+> artefact that edit could not possibly have affected --- in both directions,
+> measured rather than argued. Deleting `COPY social/ ./social/` on disk took the
+> requirement against `v5.5.2` from 277 paths to 267, so a container that still
+> ships those ten was certified by a weaker test than the one meant to run.
+> Adding a `COPY wakeword/` line does the reverse: twelve paths the container
+> cannot contain become required, and a correct manifest is rejected with "the
+> manifest does not cover the image" when the truth is that the Dockerfile moved.
+>
+> The silent-weakening direction is the serious one, and it is Lesson 130 living
+> inside the fix for Lesson 130: this control exists precisely so "the instrument
+> did not run" cannot read as a pass, and reading the wrong Dockerfile is another
+> way for the instrument not to run.
+>
+> Fixed by deriving the predicate from the ref --- `git show <ref>:Dockerfile`,
+> verified against `git ls-tree <ref>` rather than against the filesystem. That
+> needed `verifyRuntimeTargets` to take a **tree accessor** instead of a root
+> directory, so the same verification runs over a ref or over the working tree
+> without a second implementation. A ref with no Dockerfile is now refused
+> outright rather than quietly described by the disk one.
+>
+> Two things worth keeping from how this was caught. The check that catches it
+> needs a ref whose Dockerfile differs from disk; hunting one out of history
+> would be a hand-picked ref *and* would break in CI's shallow clone, so the test
+> **synthesises** one with `git mktree` / `git commit-tree` --- a commit whose
+> tree has no Dockerfile at all. And the refactor rotted mutation **M19**'s
+> anchor, which had matched `verifyRuntimeTargets(targets, rootDir)`. The harness
+> reported `✗ ANCHOR -- occurs 0x, mutation never applied` and the summary line
+> read `25/25 caught (26 defined)`. That is Lesson 124 catching itself in the
+> wild: the *applied* count is the load-bearing one, and a green `25/25` next to
+> a `26 defined` is a failure, not a pass.
+
+> **Lesson 134: agreement between two instruments is only evidence if they can
+> fail independently.** The runtime-image predicate and `find(1)` inside the
+> running container both reported **276** files, and that exact agreement was
+> reported --- by me --- as corroboration. It was not. The tree holds exactly one
+> C-quoted path,
+> `"public/audio/Ki\314\202lsch_-_Punchbuggy_(Original_Mix).mp3"`, and it was
+> missing from **both** counts. The predicate missed it because the quote was
+> still attached; the container-side count missed it for its own reasons. The
+> real number is 277, and the two instruments agreed precisely *on the one file
+> most likely to be mishandled*, because the thing that made it hard was upstream
+> of both of them.
+>
+> This is the inverse of Lesson 121. There, two mechanisms could answer and the
+> wrong one did. Here, two mechanisms answered and agreed --- and the agreement
+> carried no information, because a shared upstream defect had removed the same
+> row from both inputs. *Corroboration requires independent failure modes, not
+> independent implementations.* Both counts were computed from paths, and
+> whatever mangles a path mangles it for everyone downstream.
+>
+> The practical form: when two instruments agree exactly, the useful question is
+> not "do they agree" but "name an input on which they could disagree." If the
+> answer is "none, they read the same upstream", the agreement is one instrument
+> reported twice.
 
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the

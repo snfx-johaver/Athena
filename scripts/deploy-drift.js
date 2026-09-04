@@ -180,30 +180,82 @@ function parseRuntimeTargets(dockerfile) {
 // must exist, and must be the KIND the parser recorded; every glob must match
 // something. This is derivable from the repo rather than asserted by hand, so
 // unlike the filename sentinel it stays true when the Dockerfile is rewritten.
-function verifyRuntimeTargets(targets, rootDir) {
+//
+// `tree` is an accessor, not a directory, because "the tree it claims to
+// describe" is not always the working checkout. A manifest describes a
+// container built from some ref, so the Dockerfile that describes that
+// container is that ref's Dockerfile, and the tree it must agree with is that
+// ref's tree. Passing a string keeps the filesystem behaviour.
+function fsTree(rootDir) {
+  return {
+    what: `the working tree at ${rootDir}`,
+    kind(p) {
+      try {
+        const st = fs.statSync(path.join(rootDir, p));
+        return st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other';
+      } catch { return null; }
+    },
+    names(dir) {
+      try { return fs.readdirSync(path.join(rootDir, dir)); } catch { return []; }
+    },
+  };
+}
+
+// The same accessor over a git ref. Built from `ls-tree -r`, so it sees exactly
+// what a build from that ref would have had, and cannot be moved by an edit to
+// the working checkout.
+function refTree(ref) {
+  const blobs = new Set();
+  for (const line of git(['ls-tree', '-r', '--name-only', ref]).split('\n')) {
+    const p = unquoteGitPath(line.trim());
+    if (p) blobs.add(p);
+  }
+  return {
+    what: `the tree at ${ref}`,
+    blobs,
+    kind(p) {
+      if (blobs.has(p)) return 'file';
+      const pre = p.replace(/\/+$/, '') + '/';
+      for (const b of blobs) if (b.startsWith(pre)) return 'dir';
+      return null;
+    },
+    names(dir) {
+      const pre = dir === '.' || dir === '' ? '' : dir.replace(/\/+$/, '') + '/';
+      const out = [];
+      for (const b of blobs) {
+        if (!b.startsWith(pre)) continue;
+        const rest = b.slice(pre.length);
+        if (rest) out.push(rest.split('/')[0]);
+      }
+      return out;
+    },
+  };
+}
+
+function verifyRuntimeTargets(targets, tree) {
+  if (typeof tree === 'string') tree = fsTree(tree);
   const problems = [];
   for (const src of targets.sources || []) {
     if (/[*?[]/.test(src)) {
-      const dir = path.join(rootDir, path.dirname(src));
       const re = globToRe(path.basename(src));
-      let hit = false;
-      try { hit = fs.readdirSync(dir).some(n => re.test(n)); } catch { hit = false; }
-      if (!hit) problems.push(`glob '${src}' matches nothing in the repo`);
+      const dir = path.dirname(src);
+      if (!tree.names(dir === '.' ? '' : dir).some(n => re.test(n))) {
+        problems.push(`glob '${src}' matches nothing in ${tree.what}`);
+      }
       continue;
     }
     const clean = src.replace(/\/+$/, '');
-    let st = null;
-    try { st = fs.statSync(path.join(rootDir, clean)); } catch { /* missing */ }
-    if (!st) { problems.push(`COPY source '${src}' does not exist`); continue; }
-    if (st.isDirectory() && !targets.dirs.has(clean + '/')) {
+    const kind = tree.kind(clean);
+    if (!kind) { problems.push(`COPY source '${src}' does not exist in ${tree.what}`); continue; }
+    if (kind === 'dir' && !targets.dirs.has(clean + '/')) {
       problems.push(`'${src}' is a directory but was not registered as one`);
     }
-    if (st.isFile() && !targets.files.has(src)) {
+    if (kind === 'file' && !targets.files.has(src)) {
       problems.push(`'${src}' is a file but was not registered as one`);
     }
   }
   if (problems.length) {
-    throw new Error(`deploy-drift: Dockerfile parse disagrees with the repo tree:\n  - ${problems.join('\n  - ')}`);
+    throw new Error(`deploy-drift: Dockerfile parse disagrees with ${tree.what}:\n  - ${problems.join('\n  - ')}`);
   }
   return targets;
 }
@@ -215,6 +267,32 @@ function loadRuntimeTargets() {
     _runtimeCache = verifyRuntimeTargets(parseRuntimeTargets(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8')), root);
   }
   return _runtimeCache;
+}
+
+// The predicate a manifest comparison must use. Reading the Dockerfile off disk
+// while comparing against a ref lets an edit to the working checkout move the
+// coverage requirement for a container that edit cannot possibly have affected
+// -- and it moves in BOTH directions. Deleting a `COPY social/ ./social/` line
+// drops ten paths out of the required set, so coverage gets quietly weaker
+// against a container that still ships them; adding a `COPY wakeword/` line
+// adds twelve the container cannot contain, so a correct manifest is rejected
+// with "the manifest does not cover the image" when the truth is that the
+// Dockerfile moved. Both were measured, not argued.
+//
+// The silent-weakening direction is the one that matters: this control exists
+// precisely so that "the instrument did not run" cannot read as a pass, and
+// reading the wrong Dockerfile is another way for the instrument not to run.
+function loadRuntimeTargetsForRef(ref) {
+  let text;
+  try {
+    text = git(['show', `${ref}:Dockerfile`], true);
+  } catch {
+    throw new Error(
+      `deploy-drift: ${ref} has no Dockerfile, so there is nothing to derive the ` +
+      `runtime-image predicate from. Refusing to certify a manifest against a ref ` +
+      `whose image contents cannot be described.`);
+  }
+  return verifyRuntimeTargets(parseRuntimeTargets(text), refTree(ref));
 }
 
 function isInRuntimeImage(p, targets) {
@@ -686,7 +764,7 @@ function parseManifestRow(line) {
 // it used to be counted into `absent` and scored as a pass.
 const HOTPATCH_EXT = new Set([...CODE_EXT, '.sh', '.json', '.ts']);
 
-function compareManifest(manifestPath, ref, targets = loadRuntimeTargets()) {
+function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(ref)) {
   const raw = fs.readFileSync(manifestPath, 'utf8');
   const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
   const rows = [];
@@ -829,6 +907,9 @@ module.exports = {
   packageJsonExecutableKeys,
   parseRuntimeTargets,
   verifyRuntimeTargets,
+  loadRuntimeTargetsForRef,
+  refTree,
+  fsTree,
   loadRuntimeTargets,
   isInRuntimeImage,
   isBuildInput,
