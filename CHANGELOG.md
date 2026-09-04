@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.15](https://github.com/snfx-johaver/snfx-online/compare/v5.7.14...v5.7.15) (2026-09-04)
+
+
+### Fixed
+
+* **voice:** audio scheduling lead, underrun counting, and barge-in stop ([#130](https://github.com/snfx-johaver/snfx-online/issues/130)) ([de1a6a3](https://github.com/snfx-johaver/snfx-online/commit/de1a6a322f2d84cc5fd59fa0254182d121ec0e1a))
+
 ## [5.7.14](https://github.com/snfx-johaver/snfx-online/compare/v5.7.13...v5.7.14) (2026-09-04)
 
 
