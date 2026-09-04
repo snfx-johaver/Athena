@@ -101,6 +101,22 @@ const MUTATIONS = [
   ['M-k  the database dumps are never pruned',
     "prune_backups '.sql.gz' \"$KEEP_BACKUPS\"",
     ':'],
+
+  // The defect a peer proved, pinned so it cannot return. `[ "$keep" -lt 3 ]`
+  // on a non-numeric value returns non-zero, so the `if` is FALSE and control
+  // falls through the floor into the pruning path -- and `$(( + 1))` for a
+  // whitespace value is valid arithmetic evaluating to 1, so the tail is the
+  // whole list. Measured: a bare space took 8 backups to 0 under an `ok:` line.
+  ['M-l  the type guard is removed, leaving only the magnitude floor',
+    "    ''|*[!0-9]*)",
+    "    '__never__')"],
+
+  // The post-condition. Reporting the keep count instead of the survivor count
+  // is what let total destruction print as success -- the number that says what
+  // happened has to be read back from the directory it happened to.
+  ['M-m  the survivor recount is replaced by the intended count',
+    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$keep"'],
 ];
 
 function run() {

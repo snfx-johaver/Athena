@@ -255,7 +255,29 @@ fi
 KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
 
 prune_backups() {
-  local suffix="$1" keep="$2" list count newest doomed n f
+  local suffix="$1" keep="$2" list count newest doomed n f left
+
+  # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
+  # "integer expected" to stderr and returns NON-ZERO, so the floor's `if` is
+  # false and execution falls THROUGH it -- into the pruning path, not away
+  # from it. For a whitespace value that is not even a loud failure:
+  # `$(( + 1))` is valid arithmetic evaluating to 1, so `tail -n +1` selects
+  # the ENTIRE list and every backup is deleted, under an `ok:` line reading
+  # "pruned 8 old, kept the newest   of 8".
+  #
+  # Measured, not theorised: KEEP_BACKUPS=' ' and a bare tab both took 8 files
+  # to 0 and reported success. `set -u` rescues the alphabetic cases, because
+  # `$((abc + 1))` is an unbound variable; it cannot rescue whitespace.
+  #
+  # The general form is worth more than the fix: the fallthrough of a
+  # destructive predicate must land on the SAFE side. A guard whose failure
+  # mode is "proceed" is not a guard.
+  case "$keep" in
+    ''|*[!0-9]*)
+      warn "KEEP_BACKUPS=[$keep] is not a whole number -- pruning nothing."
+      return 0
+      ;;
+  esac
 
   if [ "$keep" -lt 3 ]; then
     warn "KEEP_BACKUPS=$keep is below the floor of 3 -- pruning nothing"
@@ -291,7 +313,22 @@ prune_backups() {
   done <<PRUNE_LIST
 $doomed
 PRUNE_LIST
-  ok "retention: pruned $n old *$suffix, kept the newest $keep of $count"
+  # Report what SURVIVED, counted from the directory, rather than what $keep
+  # claimed would survive. The line this replaces printed "kept the newest
+  # $keep of $count" -- so on the whitespace path it announced "kept the
+  # newest   of 8" while the directory held nothing. A success line derived
+  # from the intent instead of the outcome cannot report the outcome.
+  #
+  # This is the same token argument as the front door: the value that says
+  # what happened has to come from the thing that happened.
+  left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "${left:-0}" -lt 3 ]; then
+    warn "retention: pruned $n *$suffix and only ${left:-0} remain -- expected at
+         least 3. Something routed around the floor; investigate before the
+         next deploy relies on a backup being there."
+    return 0
+  fi
+  ok "retention: pruned $n old *$suffix, $left remain of $count"
 }
 
 prune_backups '.tar.gz' "$KEEP_BACKUPS"

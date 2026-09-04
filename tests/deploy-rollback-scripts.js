@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 31;
+const BASH_BLOCK_CHECKS = 39;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -470,13 +470,17 @@ if (bash.status === 0) {
         fs.utimesSync(abs, t, t);
       });
       const r = spawnSync('bash', ['-c',
-        'warn() { :; }\nok() { :; }\n'
+        // The stubs ECHO rather than swallow. A stub that discards its argument
+        // makes every assertion about what the operator is TOLD unwritable, and
+        // "pruned everything" printing as success is the defect that made this
+        // block necessary in the first place.
+        'warn() { printf "WARN %s\\n" "$*"; }\nok() { printf "OK %s\\n" "$*"; }\n'
         + `BACKUP_DIR=${JSON.stringify(dir)}\n`
         + `${pruneFn}\nprune_backups "$1" "$2"`,
         'bash', suffix, String(keep)], { encoding: 'utf8' });
       const left = fs.readdirSync(dir).sort();
       fs.rmSync(dir, { recursive: true, force: true });
-      return { left, status: r.status };
+      return { left, status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
     };
 
     const many = Array.from({ length: 15 }, (_, i) =>
@@ -516,6 +520,63 @@ if (bash.status === 0) {
         `${floored.left.length} of 15 survived with keep=${bad} -- the floor `
         + 'that makes the destructive setting unreachable is not holding');
     }
+
+    // The floor validated MAGNITUDE and nothing else, and a peer proved what
+    // that costs. `[ "$keep" -lt 3 ]` on a non-numeric value writes "integer
+    // expected" to stderr and returns NON-ZERO, so the `if` is false and
+    // execution falls THROUGH the floor into the pruning path. For whitespace
+    // it is not even loud: `$(( + 1))` is valid arithmetic evaluating to 1, so
+    // `tail -n +1` selects the entire list. Reproduced before fixing -- a bare
+    // space and a bare tab each took 8 backups to 0 while printing
+    // `ok: pruned 8 old, kept the newest   of 8`. A success line for total
+    // destruction, on the owner's only backups.
+    //
+    // `set -u` rescues the alphabetic cases because `$((abc + 1))` is an
+    // unbound variable, which is exactly why the alphabetic cases are the
+    // useless ones to test. The whitespace values are the load-bearing arms.
+    for (const [label, bad] of [
+      ['a single space', ' '], ['a tab', '\t'], ['an empty string', ''],
+      ['a decimal', '2.5'], ['a negative', '-4'], ['letters', 'abc'],
+    ]) {
+      const hostile = runPrune(many, bad, '.tar.gz');
+      check(`retention prunes nothing when KEEP_BACKUPS is ${label}`,
+        hostile.left.length === 15,
+        `${hostile.left.length} of 15 survived -- a non-numeric keep reached the `
+        + 'destructive branch, which is where a guard that fails open lands');
+    }
+
+    // NOT tested here: a keep value with a trailing CR. The arm was written and
+    // then removed, because on Windows the CR does not survive argv on the way
+    // into MSYS bash -- the assertion measured `10`, passed the prune, and
+    // reported the guard as broken. An arm that cannot deliver its own input
+    // proves nothing about the code, only about the harness. Both real
+    // outcomes are safe anyway: `test` tolerates a trailing CR and treats the
+    // value as 10, and if it ever were delivered intact the `case` guard above
+    // rejects it as non-numeric.
+
+    // The success LINE, not just the outcome. `ok: pruned 8 old, kept the
+    // newest   of 8` was printed while the directory held zero files -- the
+    // report was built from the intent (`$keep`) instead of the outcome, so
+    // total destruction and a correct prune were textually indistinguishable.
+    // Assert the number the operator reads is the number on disk.
+    check('the retention report states the survivor count read back from disk',
+      /OK .*\b10 remain of 15\b/.test(over.out),
+      `pruning 15 down to 10 said "${(over.out.match(/OK [^\n]*/) || ['(nothing)'])[0]}" `
+      + '-- a count taken from the requested keep cannot report what was kept');
+
+    // The must-fail direction cannot be reached by behaviour: on a CORRECT
+    // prune the survivor count always equals the keep count, so reporting
+    // `$keep` and reporting a recount produce byte-identical text. They diverge
+    // only when the function has already gone wrong, which is the whole reason
+    // the recount is there and the reason no black-box arm can see it. So this
+    // one is structural, and says so rather than pretending otherwise: the
+    // figure in the report must be read back from the directory.
+    const reportsRecount = /left="\$\(ls -1 "\$BACKUP_DIR"/.test(pruneFn)
+      && /\$left remain of/.test(pruneFn);
+    check('the retention report is derived from a directory read, not from $keep',
+      reportsRecount,
+      'the survivor figure is computed from the requested keep count -- when the '
+      + 'prune misbehaves the report will agree with the intent instead of the disk');
 
     // Suffix isolation: the two kinds are pruned independently, so a run that
     // trimmed tarballs must not touch the database dumps.
