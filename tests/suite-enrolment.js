@@ -205,6 +205,28 @@ const EXCLUDED = {
     'harness caught them -- is a better story and did not happen. Run it by ' +
     'hand when the acoustics payload or the sanitiser changes: ' +
     'npm run test:acoustics-mutations',
+  'admin-gallery-editor.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into public/js/admin.js and reverts them, which ' +
+    'CI must not do to tracked source on every push. It grades ' +
+    'admin-gallery-editor.js (19/19 killed). Its first run failed usefully in ' +
+    'three separate ways, all of them the guard\'s fault rather than the ' +
+    'harness\'s. ADD_CLEARS_INPUT passed with the input reset deleted, because ' +
+    'the DOM shim starts value at "" and the assertion had never seen it hold ' +
+    'anything else -- a vacuous check that looked like coverage. NO_INNERHTML ' +
+    'scanned a region regex anchored from postGalleryItems to the first "  }", ' +
+    'which is the end of setPostGallery: it stopped short of renderPostGallery, ' +
+    'the only place markup could be written, so injecting innerHTML left it ' +
+    'green. It now scans the exact text the sandbox executes, which cannot ' +
+    'drift from what runs. And the index-versus-item caption binding turned out ' +
+    'to be unreachable by any gesture -- every mutation re-renders and hands ' +
+    'each new input a correct index -- so it is asserted in the source and ' +
+    'labelled structural rather than left looking behavioural. Two mutants also ' +
+    'crash the sandbox instead of failing assertions, which is why the guard ' +
+    'reports its red set from an uncaughtException handler: a non-zero exit ' +
+    'with no red set is indistinguishable from a guard that noticed nothing. ' +
+    'Run it by hand when the gallery editor changes: ' +
+    'npm run test:gallery-editor-mutations',
 };
 
 // ---------------------------------------------------------------------------
