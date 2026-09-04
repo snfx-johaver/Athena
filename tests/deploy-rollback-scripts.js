@@ -244,6 +244,74 @@ if (bash.status === 0) {
   }
 
   fs.unlinkSync(floorFixture);
+
+  // ---- the public front door -------------------------------------------
+  //
+  // Extract the shipped function and run it. Same reason as the count above:
+  // asserting the script "contains a curl" would grade my reading of it, and
+  // the interesting property is which verdict each response produces.
+  //
+  // Driving it from fixtures rather than the network is the point. A check that
+  // needs the live internet is skipped on the first offline day, and this file
+  // exists because a skipped check got added to the passed total.
+  const fnStart = deploy.indexOf('front_door_verdict() {');
+  const fnEnd = fnStart >= 0 ? deploy.indexOf('\n}\n', fnStart) : -1;
+  const frontFn = fnEnd > 0 ? deploy.slice(fnStart, fnEnd + 3) : '';
+
+  // An extraction that silently produced nothing would make every check below
+  // pass against an empty program.
+  check('the front-door classifier is present and extractable',
+    frontFn.includes('prefer_https') && frontFn.includes('NOT_MEASURED'),
+    'extraction found no function -- the four checks below would test nothing');
+
+  if (frontFn) {
+    const bodyFixture = path.join(require('node:os').tmpdir(), `front-body-${process.pid}.html`);
+    const verdictOf = (code, body) => {
+      fs.writeFileSync(bodyFixture, body);
+      const r = spawnSync('bash', ['-c',
+        `${frontFn}\nfront_door_verdict "$1" "$2"`, 'bash', code, bodyFixture],
+        { encoding: 'utf8' });
+      return (r.stdout || '').trim();
+    };
+
+    // The real bytes served by http://snfx.nl/ on 2026-09-04, not a paraphrase.
+    const dsmBody = [
+      '<!DOCTYPE html>', '<html>', '    <body>',
+      '        <input type="hidden" id="http" name="http" value="5000">',
+      '        <input type="hidden" id="https" name="https" value="5001">',
+      '        <input type="hidden" id="prefer_https" name="prefer_https" value="true">',
+      '    </body>', '    <script type="text/javascript">',
+      '        var protocol="https:";', '        var port=5001;',
+      '        var URL=protocol+"//"+location.hostname+":"+port+location.pathname+location.search;',
+      '        location.replace(URL);', '    </script>', '</html>', '',
+    ].join('\n');
+
+    check('the live DSM page is recognised as the DSM page',
+      verdictOf('200', dsmBody) === 'DSM',
+      'the discriminator no longer matches what production actually serves');
+
+    // The whole reason the verdict is a token and not a boolean: an unreachable
+    // front door must not resolve to the same thing as a correct one.
+    const unreachable = verdictOf('000', '');
+    check('a front door that could not be reached is NOT_MEASURED, not a pass',
+      unreachable === 'NOT_MEASURED',
+      `got ${unreachable} -- an unrun probe reading as a result is the failure this guards`);
+
+    // Must-pass: the fixed state has to classify as fixed, or the warning is
+    // permanent and stops being read.
+    check('a 301 to https classifies as a correct front door',
+      verdictOf('301', '') === 'REDIRECT');
+
+    // MUST-FAIL control: prove the discriminator is not simply matching every
+    // page it is shown. The site's own shell is the closest realistic negative.
+    const realSite = '<!DOCTYPE html><html><head><title>snfx.nl</title></head>'
+      + '<body><div id="app"></div><script src="/utils/postGallery.js"></script></body></html>';
+    check('MUST-FAIL: the real site is not mistaken for the DSM page',
+      verdictOf('200', realSite) === 'UNEXPECTED',
+      'a discriminator that fires on everything reports nothing');
+
+    fs.unlinkSync(bodyFixture);
+  }
 } else {
   // Not having bash locally must not silently skip a real check, so say so.
   //
@@ -253,8 +321,13 @@ if (bash.status === 0) {
   // not, and the number is what anyone actually reads. Counted separately now,
   // and surfaced in the summary so a run with skips cannot be mistaken for a
   // clean one.
-  console.log('  (bash unavailable -- 2 syntax checks SKIPPED, not passed; CI will run them)');
-  skipped += 2;
+  //
+  // The number was ALSO wrong, in the direction that flatters: it said 2 while
+  // the block had grown to 10, so eight checks vanished from both totals. A
+  // hand-maintained count of a growing block is the same hand list this suite
+  // keeps finding elsewhere -- it just happened to be counting itself.
+  console.log('  (bash unavailable -- 10 checks SKIPPED, not passed; CI will run them)');
+  skipped += 10;
 }
 
 // ---------------------------------------------------------------------------

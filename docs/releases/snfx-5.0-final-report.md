@@ -3251,6 +3251,50 @@ diff is non-empty.
 > Direct unit tests on a helper are the most natural thing to write and they
 > certify nothing about whether anything still depends on the helper.
 
+> **Lesson 140: a principle that sounds self-evident is an assumption in
+> uniform, and the vantage point is the one to measure before ruling it out.**
+> The deploy script verifies the container is healthy, can write `data/` and
+> `uploads/`, parses its content and reports its version. Every one of those was
+> green tonight. Meanwhile `http://snfx.nl/` answered `200` with a 494-byte
+> **Synology DSM page** whose script sends the browser to `https://<host>:5001`
+> --- the NAS administration login. A stranger who types the domain, as browsers
+> still default to `http`, is handed a storage appliance's login form.
+>
+> Nothing was broken by a deploy and nothing here can be fixed by one. That is
+> the point: *every check measured inside the perimeter, so the first thing a
+> visitor touches was the one surface with no instrument on it at all.*
+>
+> The near-miss is the part worth keeping. I was about to rule out the deploy
+> host as a place to check this, on the reasoning that **a check running inside
+> the perimeter cannot verify the perimeter** --- which sounds like an axiom, and
+> would have retired the finding to "someone else's problem" with no measurement
+> taken. It is false here. The NAS resolves the domain to the public address
+> `62.45.77.146` and hairpins back through the same port-80 forward a stranger
+> traverses, returning the identical 494 bytes. One `curl` settled it, and the
+> answer was the opposite of the principle.
+>
+> So the check ships there, non-fatally, because a release must not be blocked on
+> a router setting --- that only teaches everyone to pass `--force` --- but a
+> defect nobody measures becomes folklore, and this one already had. The verdict
+> is a token, not a boolean: `NOT_MEASURED` is distinct from both pass and fail,
+> because a probe that could not reach the network must never read as "fine".
+> And the DSM page is recognised by its own markup rather than its 494 bytes,
+> since a length is a fact about today's firmware while a page that stops
+> containing `prefer_https` has stopped being that page.
+>
+> There is a second claim underneath, and it is Lesson 120's shape wearing a
+> header instead of a comment. The proxy sends
+> `Strict-Transport-Security: max-age=15768000; includeSubdomains; preload`.
+> The `preload` directive **asserts enrolment in the browser preload list and
+> does nothing whatsoever to achieve it.** Asked of Chrome's own service rather
+> than reasoned about: `status: "unknown"` --- snfx.nl is not on the list, and
+> cannot be, for two stated reasons. `max_age.below_1_year` (15768000 against a
+> required 31536000) and `redirects.http.no_redirect`. So the header advertises a
+> protection the domain does not have, the upgrade covers only repeat visitors,
+> and **first contact --- the exposed case --- is precisely the one it misses.**
+> Both fixes live on the DSM, so both are recorded in the warning the check
+> prints, with the URL that re-runs the verification.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
@@ -4773,7 +4817,13 @@ Two things follow. Any asset fetch returning exactly 36,795 bytes is
 all-zeros fingerprint had a findable cause, which is why the must-exist /
 must-not-exist **pair** is the right shape for every content grep: a real
 absence moves one and not the other, while a dead instrument moves both to zero
-at once. (Filed as outstanding: the fallback should 404 for asset extensions.)
+at once. (Fixed since --- and verified against production on 2026-09-04 rather
+than in the suite alone: a missing `.js`, `.css` or `.png` now answers `404` with
+zero bytes, an extensionless route still serves the 36,795-byte shell, and a
+typo'd `/api/` path returns JSON. The stale "outstanding" this sentence used to
+carry was its own small hazard: a closed item left open in the record sends the
+next reader to re-solve it, and costs exactly as much as an open item left
+undocumented.)
 
 #### 47. Lesson 38 recurred inside the suite guarding the fix, one hour later
 
