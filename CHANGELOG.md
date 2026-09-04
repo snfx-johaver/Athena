@@ -3,6 +3,20 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.7.4](https://github.com/snfx-johaver/snfx-online/compare/v5.7.3...v5.7.4) (2026-09-04)
+
+
+### Fixed
+
+* **deploy:** bound the magnitude of the keep count, not just its digits ([#116](https://github.com/snfx-johaver/snfx-online/issues/116)) ([4667103](https://github.com/snfx-johaver/snfx-online/commit/4667103c3b0fad2bf6899c9d5d91fb039e6468ae))
+
+## [5.7.3](https://github.com/snfx-johaver/snfx-online/compare/v5.7.2...v5.7.3) (2026-09-04)
+
+
+### Performance
+
+* **homepage:** cut the Google Fonts request from 29 families to 4 ([#117](https://github.com/snfx-johaver/snfx-online/issues/117)) ([c7deab2](https://github.com/snfx-johaver/snfx-online/commit/c7deab2efd4d8c93dcc7bc83e91f4ab121d433b8))
+
 ## [5.7.2](https://github.com/snfx-johaver/snfx-online/compare/v5.7.1...v5.7.2) (2026-09-04)
 
 

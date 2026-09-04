@@ -56,8 +56,29 @@
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <!-- PERFORMANCE: Use font-display swap via &display=swap for non-blocking font load -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700;900&family=Space+Grotesk:wght@400;500;700&family=Roboto&family=Open+Sans&family=Lato&family=Montserrat&family=Oswald&family=Poppins&family=Raleway&family=Playfair+Display&family=Merriweather&family=Source+Code+Pro&family=Fira+Code&family=JetBrains+Mono&family=Nunito&family=Ubuntu&family=Rubik&family=Work+Sans&family=DM+Sans&family=Outfit&family=Bebas+Neue&family=Righteous&family=Permanent+Marker&family=Pacifico&family=Dancing+Script&family=Cormorant+Garamond&family=Libre+Baskerville&family=Crimson+Text&family=EB+Garamond&display=swap" rel="stylesheet" />
+  <!-- This <link rel="stylesheet"> IS render-blocking, and &display=swap does not
+       change that. All swap does is put font-display:swap on the @font-face rules
+       inside the response, so once that CSS has arrived text paints in a fallback
+       face instead of staying invisible while the WOFF2 downloads. The only way to
+       cut the block is to request fewer families.
+
+       This list was 29 families / 69,417 B / 166 @font-face rules. 24 of those
+       were referenced by no CSS the page loads at all. Source Code Pro is
+       referenced but only ever behind JetBrains Mono, so it can never paint and
+       goes too. That leaves the four below: 21,064 B / 57 rules.
+
+       Fira Code is NOT redundant with JetBrains Mono, despite appearing behind it
+       in one stack. style.css carries TWO monospace stacks, and the other one is
+       'SF Mono', 'Fira Code', Consolas, monospace -- no JetBrains Mono in it
+       anywhere. SF Mono is macOS-only and Consolas is Windows-only, so Fira Code
+       is the only candidate there that Linux and Android can paint. Dropping it
+       would have silently degraded that element to a generic monospace.
+
+       tests/homepage-font-payload.js derives both sides of this and fails if a
+       family is requested that nothing references, or if any stack loses its last
+       requested family. Admin has its own separate font link (public/js/admin.js)
+       for the Quill picker whitelist; do not merge them. -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono&family=Fira+Code&display=swap" rel="stylesheet" />
   <!-- PERFORMANCE: Preload Three.js (largest dependency) -->
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" />
 
