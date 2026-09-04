@@ -982,6 +982,15 @@ function parseProbeRow(line) {
 // A MALFORMED one is still untrusted, on the same argument as every other
 // directive: a generator guessing the format is the failure this section exists
 // for, and is not a comment.
+//
+// The VALUE is a byte string capped at 100 bytes by BusyBox `cut -c`, which is
+// byte-oriented (measured in the container: 248 bytes / 127 characters in, 100
+// bytes out). It can therefore end mid-character, and Node will have replaced
+// the partial sequence with U+FFFD by the time it reaches here. That is
+// tolerable and is why nothing digests it: the substitution is DETERMINISTIC,
+// so two manifests carrying the same bytes still compare equal, which is all
+// the oracle asks. It is not tolerable to treat the value as round-trippable
+// text -- do not re-encode it, and do not hash it.
 function parseBaseRow(line) {
   if (!/^#base(\s|$)/.test(line)) return null;
   const m = line.match(/^#base\s+(\S+)\s+(\S.*?)\s*$/);

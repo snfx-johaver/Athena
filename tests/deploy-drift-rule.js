@@ -2152,7 +2152,7 @@ check('an UNSANITISED base value is refused -- the emitter has a production orac
 // true answer about the wrong binary. The in-image half is covered by the check
 // above instead: a sanitisation failure there produces a row this comparator
 // refuses, which is a gate on the real binary rather than a claim about it.
-const BASE_BASH_CHECKS = 11;
+const BASE_BASH_CHECKS = 13;
 const baseBash = require('child_process').spawnSync('bash', ['--version'], { stdio: 'ignore' });
 if (baseBash.status === 0) {
   const deploySrc = fs.readFileSync(
@@ -2232,6 +2232,53 @@ if (baseBash.status === 0) {
     assert.strictEqual(b.malformed, false);
     assert.strictEqual(b.value.length, 100,
       `expected the value capped at 100, got ${b.value.length}`);
+  });
+
+  check('a MULTI-BYTE banner truncated MID-CHARACTER still yields one parseable row', () => {
+    // The arm above is structurally blind to the thing that was wrong in this
+    // section's own comment: 400 ASCII 'x' has bytes == characters, so it reads
+    // identically whether the cut counts bytes or characters.
+    //
+    // MEASURED, on two different implementations, rather than assumed -- the
+    // assumption is what was wrong the first time:
+    //   BusyBox cut (in the container): 248 bytes / 127 chars in -> 100 BYTES
+    //   Cygwin  cut (on this machine):  600 bytes / 200 chars in -> 100 BYTES
+    // Both are BYTE-oriented. A 3-byte character is used here precisely because
+    // 100 is not divisible by 3, so the cut is FORCED to land mid-character on
+    // any byte-oriented implementation: the tail byte comes back `e2`, a lone
+    // UTF-8 lead byte, and Node decodes the result to 33 complete characters
+    // plus one U+FFFD. That is the hazard the no-digest decision guards, now
+    // exercised instead of described.
+    //
+    // What is deliberately NOT asserted is the byte length. If some cut somewhere
+    // is character-oriented this arm must still pass, because the manifest does
+    // not depend on the cap's unit -- it depends on the row surviving. Asserting
+    // the unit here would be pinning the platform, not the contract.
+    const lines = emit(`base_row wide "$(printf '\\342\\202\\254%.0s' $(seq 1 200))"`);
+    assert.strictEqual(lines.length, 1,
+      `a mid-character cut must not split or lose its row: ${JSON.stringify(lines)}`);
+    const b = parseBaseRow(lines[0]);
+    assert.strictEqual(b.malformed, false,
+      'a value ending mid-character must still parse -- a replacement char is acceptable, a lost row is not');
+    assert.strictEqual(b.key, 'wide');
+    assert.ok(b.value.length > 0 && b.value.length <= 100,
+      `expected 1..100 characters on either cut implementation, got ${b.value.length}`);
+    assert.ok(!b.value.includes('\n') && !b.value.includes('\t'));
+  });
+
+  check('CONTROL: the multi-byte fixture really is multi-byte', () => {
+    // Without this the arm above passes just as well if printf emitted literal
+    // backslashes -- an ASCII test wearing a multi-byte name, which is the same
+    // vacuous-fixture shape as the reordering fixture that could not discriminate
+    // a dropped sort. The check is that the emitted value is SHORTER in
+    // characters than the byte cap it was subjected to, which is only possible
+    // if the bytes were wide.
+    const lines = emit(`base_row wide "$(printf '\\342\\202\\254%.0s' $(seq 1 200))"`);
+    const b = parseBaseRow(lines[0]);
+    assert.ok(b.value.length < 100,
+      `fixture is not multi-byte: got ${b.value.length} characters, which is what ASCII would give`);
+    assert.ok(/[^\x00-\x7F]/.test(b.value),
+      'fixture contains no non-ASCII character at all');
   });
 
   // The deploy-time oracle: manifest-to-manifest, and the only place both
