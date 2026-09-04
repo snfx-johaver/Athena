@@ -2384,6 +2384,39 @@ possible, measure at the destination --- the extract was verified by running
 `git hash-object` on the NAS against `git ls-tree` in the repo, which compares
 what actually landed rather than what was sent.
 
+**113. A probe that returns the right answer for the wrong reason is a
+non-result, and the honest move is to find another route to the property.**
+Verifying the deployed payload guard, I fetched the anonymous API endpoints and
+counted private-host references. **Zero.** The control said that meant
+something: the live `data/` files carry **7** such references
+(`192.168.1.2` x4, `192.168.1.5` x3), so a scrubbed response and an unscrubbed
+one should differ. They didn't differ, because `/api/content` returns
+`hero, sections, authenticated` and **has no `infraLinks` key at all**. The
+zero was absence. A "no leak observed" that gets read as "guard verified" is
+the same error as every other zero in this list, wearing a friendlier costume,
+and it is more dangerous than the others because the operational property it
+reports --- nothing leaked --- is genuinely true.
+
+What closed it was not a better argument but a different route. The guard was
+exercised directly against the **real live payload**, pulled from the NAS:
+
+```
+private hosts in live content.json                         2
+after scrubPrivateHosts()                                  0
+CONTROL: an unscrubbed clone of the same bytes             2   <- still leaks
+top-level keys before / after                            2 / 2   <- shape intact
+NAS md5 == local md5, 4383 bytes                        identical
+```
+
+The control is what makes the zero mean scrubbing this time: the same input,
+not passed through the guard, still contains both references. And the md5
+comparison exists because the first size reading disagreed --- 4341 against
+4383. That was not the file changing and not a transfer defect; it was
+`$raw.Length` counting **characters** after UTF-8 decoding while `stat` counted
+**bytes**. A sub-case of 112 rather than a new lesson, but the same shape once
+more: the instrument was accurate about an object that was not the one in
+question.
+
 ## 14. Honest summary
 
 ~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
