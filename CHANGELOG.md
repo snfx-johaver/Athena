@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.9](https://github.com/snfx-johaver/snfx-online/compare/v5.5.8...v5.5.9) (2026-09-04)
+
+
+### Fixed
+
+* **drift:** make --manifest reject four ways of measuring nothing ([#108](https://github.com/snfx-johaver/snfx-online/issues/108)) ([668a067](https://github.com/snfx-johaver/snfx-online/commit/668a067e1985adb709e9244616f58ed6b2416b65))
+
 ## [5.5.8](https://github.com/snfx-johaver/snfx-online/compare/v5.5.7...v5.5.8) (2026-09-04)
 
 
