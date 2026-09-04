@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.5](https://github.com/snfx-johaver/snfx-online/compare/v5.8.4...v5.8.5) (2026-09-04)
+
+
+### Fixed
+
+* **release:** restore the version reverted by [#136](https://github.com/snfx-johaver/snfx-online/issues/136) and unbreak tagging ([#141](https://github.com/snfx-johaver/snfx-online/issues/141)) ([398c283](https://github.com/snfx-johaver/snfx-online/commit/398c28302ca6c22146ec778ef0041252254c0f0a)), closes [#140](https://github.com/snfx-johaver/snfx-online/issues/140) [#140](https://github.com/snfx-johaver/snfx-online/issues/140)
+
 ## [5.8.4](https://github.com/snfx-johaver/snfx-online/compare/v5.8.3...v5.8.4) (2026-09-04)
 
 
