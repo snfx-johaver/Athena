@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.5.7](https://github.com/snfx-johaver/snfx-online/compare/v5.5.6...v5.5.7) (2026-09-04)
+
+
+### Fixed
+
+* **drift:** classify by behaviour, not by name, in three more places ([#106](https://github.com/snfx-johaver/snfx-online/issues/106)) ([06cd5a1](https://github.com/snfx-johaver/snfx-online/commit/06cd5a158a626b2ba503bbf322a5983ae9d85dd9)), closes [#105](https://github.com/snfx-johaver/snfx-online/issues/105) [#105](https://github.com/snfx-johaver/snfx-online/issues/105) [#104](https://github.com/snfx-johaver/snfx-online/issues/104) [#105](https://github.com/snfx-johaver/snfx-online/issues/105)
+
 ## [5.5.6](https://github.com/snfx-johaver/snfx-online/compare/v5.5.5...v5.5.6) (2026-09-04)
 
 
