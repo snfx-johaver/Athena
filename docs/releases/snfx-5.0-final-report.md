@@ -3251,6 +3251,159 @@ diff is non-empty.
 > Direct unit tests on a helper are the most natural thing to write and they
 > certify nothing about whether anything still depends on the helper.
 
+> **Lesson 140: a principle that sounds self-evident is an assumption in
+> uniform, and the vantage point is the one to measure before ruling it out.**
+> The deploy script verifies the container is healthy, can write `data/` and
+> `uploads/`, parses its content and reports its version. Every one of those was
+> green tonight. Meanwhile `http://snfx.nl/` answered `200` with a 494-byte
+> **Synology DSM page** whose script sends the browser to `https://<host>:5001`
+> --- the NAS administration login. A stranger who types the domain, as browsers
+> still default to `http`, is handed a storage appliance's login form.
+>
+> Nothing was broken by a deploy and nothing here can be fixed by one. That is
+> the point: *every check measured inside the perimeter, so the first thing a
+> visitor touches was the one surface with no instrument on it at all.*
+>
+> The near-miss is the part worth keeping. I was about to rule out the deploy
+> host as a place to check this, on the reasoning that **a check running inside
+> the perimeter cannot verify the perimeter** --- which sounds like an axiom, and
+> would have retired the finding to "someone else's problem" with no measurement
+> taken. It is false here. The NAS resolves the domain to the public address
+> `62.45.77.146` and hairpins back through the same port-80 forward a stranger
+> traverses, returning the identical 494 bytes. One `curl` settled it, and the
+> answer was the opposite of the principle.
+>
+> So the check ships there, non-fatally, because a release must not be blocked on
+> a router setting --- that only teaches everyone to pass `--force` --- but a
+> defect nobody measures becomes folklore, and this one already had. The verdict
+> is a token, not a boolean: `NOT_MEASURED` is distinct from both pass and fail,
+> because a probe that could not reach the network must never read as "fine".
+> And the DSM page is recognised by its own markup rather than its 494 bytes,
+> since a length is a fact about today's firmware while a page that stops
+> containing `prefer_https` has stopped being that page.
+>
+> There is a second claim underneath, and it is Lesson 120's shape wearing a
+> header instead of a comment. The proxy sends
+> `Strict-Transport-Security: max-age=15768000; includeSubdomains; preload`.
+> The `preload` directive **asserts enrolment in the browser preload list and
+> does nothing whatsoever to achieve it.** Asked of Chrome's own service rather
+> than reasoned about: `status: "unknown"` --- snfx.nl is not on the list, and
+> cannot be, for two stated reasons. `max_age.below_1_year` (15768000 against a
+> required 31536000) and `redirects.http.no_redirect`. So the header advertises a
+> protection the domain does not have, the upgrade covers only repeat visitors,
+> and **first contact --- the exposed case --- is precisely the one it misses.**
+> Both fixes live on the DSM, so both are recorded in the warning the check
+> prints, with the URL that re-runs the verification.
+>
+> **End-to-end verification on the deploy host**, running the shipped block
+> extracted verbatim from the script rather than retyped, with only `ok`/`warn`
+> stubbed because they are the reporting boundary and not what is under test:
+>
+> ```
+> snfx.nl                   CODE=[200]  -> warn() "serves the SYNOLOGY DSM console"
+> no-such-host-zzz.invalid  CODE=[000]  -> VERDICT=NOT_MEASURED, "this is not a pass"
+> ```
+>
+> The second line is the shipped bug, gone: it read `[000000]` and `UNEXPECTED`
+> before the fix. **`REDIRECT` remains fixture-only.** No host reachable from the
+> NAS returns a real 30x --- the app answers `200` on `:9900`, DSM's own ports
+> refuse, `nc` is absent from that busybox, and a sweep of all sixteen published
+> container ports found none. It is covered by the classifier fixture and by
+> both wiring mutations, but the composition *real curl -> 301 -> `REDIRECT`*
+> has not been observed. Saying so is cheaper than the alternative: it is the
+> **success** path, so a defect there would look exactly like the DSM fix not
+> having worked.
+
+> **Lesson 141: two fixes that land together cover for each other, and only
+> varying them independently shows which one a passing test is holding.** The
+> front-door check shipped with a correct classifier and a broken caller. On a
+> DNS failure `curl -w '%{http_code}'` prints its own `000` *and* exits
+> non-zero, so `|| echo 000` produced `000000`, missed an equality test against
+> `000`, and resolved an unreachable front door to `UNEXPECTED` --- the exact
+> confusion the `NOT_MEASURED` token exists to prevent. Five tests drove the
+> classifier from fixtures and all five passed, because none of them ran the
+> caller. That is Lesson 139 again, in my own new code, one hour after writing
+> it down.
+>
+> The interesting failure is in the *control*, not the code. I fixed both sides
+> and wrote the obvious test --- *an unreachable host resolves to
+> `NOT_MEASURED`* --- and labelled it `MUST-FAIL`. It passed. It also passed
+> with the caller still broken, because the hardened classifier now mapped
+> `000000` to `NOT_MEASURED` on its own. A 2x2 said so precisely:
+>
+> ```
+> caller  classifier  failed  answered by
+> fixed   fixed       0       --
+> fixed   BROKEN      2       the three-digit checks
+> BROKEN  fixed       0       NOBODY
+> BROKEN  BROKEN      3       both
+> ```
+>
+> Row three is the whole lesson. *With the classifier robust, nothing at all
+> noticed the caller corrupting curl's output* --- so a check carrying a
+> control's label was a second voice on its neighbour. Redundancy had quietly
+> eaten the isolation, which is Lesson 121's hazard arriving through fixes
+> rather than through mechanisms.
+>
+> The replacement cannot be answered by the classifier: a stub that fails while
+> printing a **distinctive and perfectly valid** status. `|| true` preserves
+> `418`; `|| echo 000` appends to it; the difference is visible in the variable
+> itself rather than in any verdict derived from it. The grid now reads
+> `0 / 2 / 1 / 3`, each mechanism catching only its own defect.
+>
+> The general form is cheap and I should reach for it by default: **when a
+> commit contains N fixes, a green suite is 1 of 2^N observations.** Take the
+> other three.
+
+> **Lesson 142: a control on a call site is a control on one argument of it.**
+> Having been caught by the caller bug I wrote a mutation harness for the shell
+> script --- `tests/deploy-script.mutations.js`, which exists separately from the
+> drift harness for a reason worth stating: that one mutates pure functions,
+> where neutering a function and deleting its call site are *the same observable
+> event*, because the function's only job is to return a value the caller
+> branches on. The distinction only bites where the caller does work between
+> producing a value and handing it over. That is the shell script, and it is
+> exactly where it bit.
+>
+> On its first run the harness reported **5/6**, and the miss is the finding.
+> `M-f` replaces `"$FRONT_BODY"` with `/dev/null` in the dispatch. Every
+> function in the script stays correct, every classifier fixture stays green,
+> the caller still calls --- and the DSM page, *the entire reason the check
+> exists*, becomes unrecognisable, reported as `UNEXPECTED`. My `418` control
+> did not see it, because it isolates the **status** argument, and I had
+> generalised one argument's control into a belief about the call.
+>
+> **A call site has as many wiring defects as it has arguments.** The fix runs
+> the *shipped* substitution verbatim against a stub that honours `-o`, so the
+> path the caller chose is the path the body lands in; supplying my own wiring
+> there would have been a test of my own wiring. Both arguments now have their
+> own mechanism, and the harness reads 6/6.
+>
+> Second-order, and the reason I am keeping the harness rather than the finding:
+> **the instrument found the hole in the tests I had written an hour earlier,
+> in the fix for the bug it was built to prevent.** That is the fourth time this
+> session that the freshly-corrected artefact was the least-examined thing in
+> the repo --- and the first time something automatic said so instead of me.
+
+> **Lesson 143: a filter that matched nothing and a run that found nothing
+> produce the same output.** I validated the commit above with
+> `npm test 2>&1 | Select-String '✗|failed [1-9]|Error'`, saw no hits, wrote
+> *"no output above = clean"*, and pushed. `npm test` had in fact failed:
+> `readme-layout.js` correctly rejected the new harness for not being described
+> in `readme.txt`, the `&&` chain stopped there, and the suites after it never
+> ran. The failure text was `missing from the tree:` --- which my pattern did
+> not contain --- and the `\u2717` glyph does not survive a PowerShell pipe
+> intact, so the one anchor that would have caught it could not match either.
+>
+> The shape is worth naming because it is the front-door token exactly, one
+> level up and in my own process. I built `NOT_MEASURED` so that *"the probe
+> never ran"* could never read as *"fine"*, and then two hours later read *"my
+> grep matched nothing"* as *"the suite is fine"* --- **a silent instrument
+> scored as a clean result.** The correction is the same correction: take the
+> value the tool already reports rather than inferring it from absence. Redirect
+> to a file, assert `$LASTEXITCODE`, and grep the file afterwards for detail.
+> The exit code is the only part of a test run that cannot be filtered away.
+
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
 > registry answered **503 Service Unavailable**. Both times the unit suite had
@@ -4773,7 +4926,13 @@ Two things follow. Any asset fetch returning exactly 36,795 bytes is
 all-zeros fingerprint had a findable cause, which is why the must-exist /
 must-not-exist **pair** is the right shape for every content grep: a real
 absence moves one and not the other, while a dead instrument moves both to zero
-at once. (Filed as outstanding: the fallback should 404 for asset extensions.)
+at once. (Fixed since --- and verified against production on 2026-09-04 rather
+than in the suite alone: a missing `.js`, `.css` or `.png` now answers `404` with
+zero bytes, an extensionless route still serves the 36,795-byte shell, and a
+typo'd `/api/` path returns JSON. The stale "outstanding" this sentence used to
+carry was its own small hazard: a closed item left open in the record sends the
+next reader to re-solve it, and costs exactly as much as an open item left
+undocumented.)
 
 #### 47. Lesson 38 recurred inside the suite guarding the fix, one hour later
 

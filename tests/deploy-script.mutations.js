@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+'use strict';
+
+// Mutation coverage for the FRONT-DOOR CHECK IN THE DEPLOY SCRIPT.
+//
+// Why this file exists as its own suite rather than as more entries in
+// deploy-drift-rule.mutations.js: that file mutates pure functions, where
+// neutering the function and deleting its call site are the same observable
+// event -- the function's only job is to return a value the caller branches on.
+// The distinction only bites when the caller does WORK between producing a value
+// and handing it over, and `scripts/deploy-snfx-5.0.sh` is where that happens.
+//
+// It happened. The front-door check shipped with a correct classifier and a
+// caller that appended to curl's own output (`|| echo 000` after
+// `-w '%{http_code}'` yields "000000" on a DNS failure). Five tests drove the
+// classifier from fixtures and all five passed, because none of them ran the
+// caller. M-e below is that exact bug, kept alive so it cannot come back
+// quietly, and it is the one mutation here that leaves every function in the
+// script perfectly correct.
+//
+// Run: npm run test:deploy-script-mutations
+
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const TARGET = path.join(ROOT, 'scripts', 'deploy-snfx-5.0.sh');
+const SUITE = path.join(ROOT, 'tests', 'deploy-rollback-scripts.js');
+
+// The checks these mutations must disturb live inside `if (bash.status === 0)`.
+// Without bash the suite skips them, every mutation reports MISSED, and the
+// harness would read as a catastrophic regression when in fact it measured
+// nothing. Refuse to report rather than report a number that means nothing.
+const bashProbe = spawnSync('bash', ['-c', 'echo ok'], { encoding: 'utf8' });
+if (bashProbe.status !== 0) {
+  console.log('\ndeploy-script mutations: SKIPPED -- bash unavailable\n');
+  console.log('  Every mutation below targets a check that only runs when bash');
+  console.log('  is present. Reporting 0/N here would be a measurement of this');
+  console.log('  machine, not of the suite. Re-run where bash exists (CI does).\n');
+  process.exit(0);
+}
+
+const original = fs.readFileSync(TARGET, 'utf8');
+// This repo is checked out with core.autocrlf=true, so anchors written with \n
+// match zero times against the on-disk bytes and the mutation silently never
+// applies. Match a normalised copy; restore from `original` either way, so the
+// file goes back byte-for-byte regardless of which form matched.
+const matchable = original.replace(/\r\n/g, '\n');
+const isCRLF = matchable !== original;
+
+const MUTATIONS = [
+  // --- the classifier ---
+  ['M-a  the not-a-status guard is removed',
+    '    [1-5][0-9][0-9]) ;;\n    *) echo NOT_MEASURED; return ;;',
+    '    [1-5][0-9][0-9]) ;;\n    *) ;;'],
+
+  ['M-b  the DSM discriminator no longer matches the page',
+    "if grep -q 'prefer_https' \"$2\" 2>/dev/null; then echo DSM; return; fi",
+    "if grep -q 'zzz_never_present' \"$2\" 2>/dev/null; then echo DSM; return; fi"],
+
+  ['M-c  301 stops counting as a redirect',
+    '    301|308) echo REDIRECT ;;',
+    '    308) echo REDIRECT ;;'],
+
+  ['M-d  everything is classified as DSM',
+    "if grep -q 'prefer_https' \"$2\" 2>/dev/null; then echo DSM; return; fi",
+    'echo DSM; return'],
+
+  // --- the caller: every function above stays correct under these ---
+  ['M-e  the caller appends to curl\'s own status (the bug that shipped)',
+    '"http://${FRONT_HOST}/" 2>/dev/null || true)"',
+    '"http://${FRONT_HOST}/" 2>/dev/null || echo 000)"'],
+
+  ['M-f  the caller starves the classifier of the response body',
+    'case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in',
+    'case "$(front_door_verdict "$FRONT_CODE" /dev/null)" in'],
+];
+
+function run() {
+  const r = spawnSync(process.execPath, [SUITE], { cwd: ROOT, encoding: 'utf8' });
+  const out = `${r.stdout || ''}${r.stderr || ''}`;
+  const m = out.match(/passed (\d+)\s+failed (\d+)/);
+  return {
+    passed: m ? Number(m[1]) : -1,
+    failed: m ? Number(m[2]) : -1,
+    skipped: /SKIPPED/.test(out),
+    // Split on the ' -- ' separator rather than excluding '-' from the name:
+    // a hyphen inside a check's name truncated the capture and hid a second
+    // failing check behind the first.
+    names: [...out.matchAll(/\u2717 (.+)/g)].map((x) => x[1].split(' -- ')[0].trim()),
+  };
+}
+
+const base = run();
+console.log('\ndeploy-script front-door mutations\n');
+console.log(`  line endings on disk           ${isCRLF ? 'CRLF (anchors normalised)' : 'LF'}`);
+console.log(`  baseline                       passed=${base.passed} failed=${base.failed}`);
+
+// A baseline that is already red makes every "CAUGHT" below meaningless: the
+// harness cannot tell a mutation's failure from the one that was already there.
+if (base.failed !== 0 || base.passed <= 0) {
+  console.log('\n  \u2717 baseline is not clean -- refusing to report mutation results\n');
+  process.exit(1);
+}
+if (base.skipped) {
+  console.log('\n  \u2717 baseline SKIPPED checks -- the targets did not run\n');
+  process.exit(1);
+}
+console.log('');
+
+let applied = 0;
+let caught = 0;
+
+for (const [label, from, to] of MUTATIONS) {
+  const occurrences = matchable.split(from).length - 1;
+  if (occurrences !== 1) {
+    // A mutation that never applied is not a passed mutation. It is an anchor
+    // that has rotted away from the code it claims to be an assertion about --
+    // reported as an error, never counted as caught.
+    console.log(`  \u2717 ANCHOR  ${label}`);
+    console.log(`              occurs ${occurrences}x, mutation never applied`);
+    continue;
+  }
+  applied += 1;
+
+  fs.writeFileSync(TARGET, matchable.replace(from, to), 'utf8');
+  const syntax = spawnSync('bash', ['-n', TARGET], { encoding: 'utf8' });
+  const r = run();
+  fs.writeFileSync(TARGET, original, 'utf8');
+
+  // A mutation that breaks the shell grammar would turn the suite red for a
+  // reason unrelated to the check being tested, and would be credited anyway.
+  if (syntax.status !== 0) {
+    console.log(`  \u2717 SYNTAX  ${label}  -- mutant does not parse, verdict discarded`);
+    continue;
+  }
+  if (r.failed > base.failed) {
+    caught += 1;
+    console.log(`  \u2713 CAUGHT  ${label}  (${r.failed} failed)`);
+    console.log(`              by: ${r.names.join(' | ')}`);
+  } else {
+    console.log(`  \u2717 MISSED  ${label}  -- suite stayed green against a broken script`);
+  }
+}
+
+const restored = fs.readFileSync(TARGET, 'utf8') === original;
+const after = run();
+console.log('');
+console.log(`  restored byte-identical        ${restored}`);
+console.log(`  after restore                  passed=${after.passed} failed=${after.failed}`);
+console.log(`\n  ${caught}/${applied} applied mutations caught (${MUTATIONS.length} defined)\n`);
+
+process.exit(
+  restored && after.failed === 0 && caught === applied && applied === MUTATIONS.length ? 0 : 1,
+);

@@ -40,6 +40,7 @@
     "test:surface": "node tests/public-surface-guard.js",
     "test:drift": "node tests/deploy-drift-rule.js",
     "test:drift-mutations": "node tests/deploy-drift-rule.mutations.js",
+    "test:deploy-script-mutations": "node tests/deploy-script.mutations.js",
     "test:acoustics-mutations": "node tests/turn-acoustics.mutations.js",
     "test:music": "node tests/music-logged-in.js",
     "test:headings": "node tests/section-heading-binding.js",

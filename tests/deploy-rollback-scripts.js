@@ -10,6 +10,7 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
@@ -197,6 +198,23 @@ check('rollback never extracts an archive over the deploy dir',
 // A syntax error would only be discovered mid-deploy, after the backup and
 // possibly after extraction.
 const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
+
+// ONE number, used by the skip path and audited by the run path.
+//
+// The literal below was wrong for a long time -- it said 2 while the block had
+// grown to 10 -- and it was wrong in the flattering direction, so eight checks
+// vanished from both totals on every machine without bash. That is the same
+// hand-maintained list this suite keeps finding in other files; it just happened
+// to be counting itself.
+//
+// It cannot be derived statically, because one `check(` inside a loop yields
+// three checks, so counting call sites would substitute a subtler wrong number
+// for an obvious one. What it CAN be is enforced: whenever bash is present the
+// block is measured against this constant, so the common case polices the
+// uncommon one and the number cannot drift again in silence.
+const BASH_BLOCK_CHECKS = 17;
+const beforeBashBlock = passed + failed;
+
 if (bash.status === 0) {
   for (const [label, file] of [['deploy', deployPath], ['rollback', rollbackPath]]) {
     const result = spawnSync('bash', ['-n', file], { encoding: 'utf8' });
@@ -244,6 +262,175 @@ if (bash.status === 0) {
   }
 
   fs.unlinkSync(floorFixture);
+
+  // ---- the public front door -------------------------------------------
+  //
+  // Extract the shipped function and run it. Same reason as the count above:
+  // asserting the script "contains a curl" would grade my reading of it, and
+  // the interesting property is which verdict each response produces.
+  //
+  // Driving it from fixtures rather than the network is the point. A check that
+  // needs the live internet is skipped on the first offline day, and this file
+  // exists because a skipped check got added to the passed total.
+  const fnStart = deploy.indexOf('front_door_verdict() {');
+  const fnEnd = fnStart >= 0 ? deploy.indexOf('\n}\n', fnStart) : -1;
+  const frontFn = fnEnd > 0 ? deploy.slice(fnStart, fnEnd + 3) : '';
+
+  // An extraction that silently produced nothing would make every check below
+  // pass against an empty program.
+  check('the front-door classifier is present and extractable',
+    frontFn.includes('prefer_https') && frontFn.includes('NOT_MEASURED'),
+    'extraction found no function -- the four checks below would test nothing');
+
+  if (frontFn) {
+    const bodyFixture = path.join(require('node:os').tmpdir(), `front-body-${process.pid}.html`);
+    const verdictOf = (code, body) => {
+      fs.writeFileSync(bodyFixture, body);
+      const r = spawnSync('bash', ['-c',
+        `${frontFn}\nfront_door_verdict "$1" "$2"`, 'bash', code, bodyFixture],
+        { encoding: 'utf8' });
+      return (r.stdout || '').trim();
+    };
+
+    // The real bytes served by http://snfx.nl/ on 2026-09-04, not a paraphrase.
+    const dsmBody = [
+      '<!DOCTYPE html>', '<html>', '    <body>',
+      '        <input type="hidden" id="http" name="http" value="5000">',
+      '        <input type="hidden" id="https" name="https" value="5001">',
+      '        <input type="hidden" id="prefer_https" name="prefer_https" value="true">',
+      '    </body>', '    <script type="text/javascript">',
+      '        var protocol="https:";', '        var port=5001;',
+      '        var URL=protocol+"//"+location.hostname+":"+port+location.pathname+location.search;',
+      '        location.replace(URL);', '    </script>', '</html>', '',
+    ].join('\n');
+
+    check('the live DSM page is recognised as the DSM page',
+      verdictOf('200', dsmBody) === 'DSM',
+      'the discriminator no longer matches what production actually serves');
+
+    // The whole reason the verdict is a token and not a boolean: an unreachable
+    // front door must not resolve to the same thing as a correct one.
+    const unreachable = verdictOf('000', '');
+    check('a front door that could not be reached is NOT_MEASURED, not a pass',
+      unreachable === 'NOT_MEASURED',
+      `got ${unreachable} -- an unrun probe reading as a result is the failure this guards`);
+
+    // Must-pass: the fixed state has to classify as fixed, or the warning is
+    // permanent and stops being read.
+    check('a 301 to https classifies as a correct front door',
+      verdictOf('301', '') === 'REDIRECT');
+
+    // MUST-FAIL control: prove the discriminator is not simply matching every
+    // page it is shown. The site's own shell is the closest realistic negative.
+    const realSite = '<!DOCTYPE html><html><head><title>snfx.nl</title></head>'
+      + '<body><div id="app"></div><script src="/utils/postGallery.js"></script></body></html>';
+    check('MUST-FAIL: the real site is not mistaken for the DSM page',
+      verdictOf('200', realSite) === 'UNEXPECTED',
+      'a discriminator that fires on everything reports nothing');
+
+    // The classifier above was correct and the CALLER still fed it a value no
+    // fixture used. On a DNS failure curl prints its own "000" through -w AND
+    // exits non-zero, so the original `|| echo 000` produced "000000" -- which
+    // missed an equality test against "000" and resolved to UNEXPECTED. Measured
+    // on the deploy host: code=[000000] verdict=UNEXPECTED.
+    //
+    // Both shapes are pinned, because both reach the function from real hosts:
+    // "000000" from the old idiom, "" from a host with no curl at all.
+    for (const [label, code] of [['doubled by the old idiom', '000000'],
+                                 ['curl absent entirely', ''],
+                                 ['curl reported its own failure', '000']]) {
+      check(`a status that is not three digits is NOT_MEASURED (${label})`,
+        verdictOf(code, '') === 'NOT_MEASURED',
+        `got ${verdictOf(code, '')} for ${JSON.stringify(code)}`);
+    }
+
+    // ...and test the CALLER, not only the function it calls. That distinction
+    // is the whole of Lesson 139 and it caught this same bug an hour later.
+    // A stub reproduces curl's real failure contract -- prints 000, exits 6
+    // (CURLE_COULDNT_RESOLVE_HOST) -- so the shipped assignment runs without a
+    // network and without waiting on a timeout.
+    const shippedFront = deploy.split('\n')
+      .findIndex(l => l.trim().startsWith('FRONT_CODE='));
+    const callerLine = shippedFront >= 0
+      ? deploy.split('\n').slice(shippedFront, shippedFront + 2).join('\n')
+      : '';
+
+    check('the front-door caller assignment is extractable',
+      callerLine.includes('curl') && callerLine.includes('%{http_code}'),
+      'no FRONT_CODE assignment found -- the caller check below proves nothing');
+
+    if (callerLine) {
+      // ISOLATE THE CALLER. A 2x2 over {caller, classifier} showed the obvious
+      // check here -- "an unreachable host resolves to NOT_MEASURED" -- fails
+      // only when BOTH are broken. With the classifier robust, nothing at all
+      // noticed the caller corrupting curl's output, so that check was a second
+      // voice on the classifier rather than a control on the caller.
+      //
+      // This one cannot be answered by the classifier. The stub fails while
+      // printing a DISTINCTIVE and perfectly valid status: `|| true` preserves
+      // it, `|| echo 000` appends to it, and the difference is visible in the
+      // variable itself rather than in any verdict derived from it.
+      const callerCode = spawnSync('bash', ['-c',
+        'curl() { printf "418"; return 6; }\n'
+        + 'FRONT_BODY="/dev/null"\nFRONT_HOST="unreachable.invalid"\n'
+        + `${callerLine}\n`
+        + 'printf "[%s]" "$FRONT_CODE"'], { encoding: 'utf8' });
+      const seen = (callerCode.stdout || '').trim();
+      check("the caller preserves curl's status instead of appending to it",
+        seen === '[418]',
+        `FRONT_CODE was ${seen || '(nothing)'} -- a default that appends corrupts `
+        + 'the status it meant to supply');
+    }
+
+    // The status is only half of what the caller supplies. It also has to hand
+    // over the BODY it just told curl to write, and a classifier fed an empty
+    // file cannot recognise anything -- the DSM finding, which is the entire
+    // reason this check exists, would silently become UNEXPECTED.
+    //
+    // Found by tests/deploy-script.mutations.js on its first run: replacing
+    // "$FRONT_BODY" with /dev/null in the dispatch left every function in the
+    // script correct, every classifier fixture green, and the check blind. Same
+    // shape as the bug that shipped, one argument over.
+    //
+    // Use the SHIPPED substitution verbatim rather than re-writing the call
+    // here, because a test that supplies its own wiring is testing its own
+    // wiring. The stub honours -o, so the path the caller chose is the path the
+    // body lands in: a mutation to either argument breaks the chain.
+    const dispatchLine = deploy.split('\n')
+      .find(l => l.includes('$(front_door_verdict'));
+    const dispatch = dispatchLine
+      ? (dispatchLine.match(/\$\(front_door_verdict[^)]*\)/) || [''])[0]
+      : '';
+
+    check('the front-door dispatch is extractable',
+      dispatch.startsWith('$(front_door_verdict'),
+      'no front_door_verdict call site found -- the wiring check below proves nothing');
+
+    if (dispatch && frontFn) {
+      const wireBody = path.join(os.tmpdir(), `snfx-wire-${process.pid}`);
+      const wired = spawnSync('bash', ['-c',
+        `${frontFn}\n`
+        // Reproduce curl's contract for the flags the caller uses: write the
+        // response to whatever -o names, then report the status through -w.
+        + 'curl() { o=""; while [ $# -gt 0 ]; do '
+        + 'case "$1" in -o) o="$2"; shift 2 ;; *) shift ;; esac; done; '
+        + `[ -n "$o" ] && printf '%s' '<meta name="prefer_https" content="1">' > "$o"; `
+        + "printf '200'; }\n"
+        + `FRONT_HOST="stub.invalid"\nFRONT_BODY=${JSON.stringify(wireBody)}\n`
+        + `${callerLine}\n`
+        + `printf '%s' "${dispatch}"`], { encoding: 'utf8' });
+      const verdict = (wired.stdout || '').trim();
+      try { fs.unlinkSync(wireBody); } catch { /* the stub may not have created it */ }
+
+      check('the caller hands the classifier the body curl actually wrote',
+        verdict === 'DSM',
+        `verdict was ${verdict || '(nothing)'} against a stubbed DSM response -- `
+        + 'the body never reached the classifier, so the finding this check '
+        + 'exists to report would be invisible');
+    }
+
+    fs.unlinkSync(bodyFixture);
+  }
 } else {
   // Not having bash locally must not silently skip a real check, so say so.
   //
@@ -253,8 +440,25 @@ if (bash.status === 0) {
   // not, and the number is what anyone actually reads. Counted separately now,
   // and surfaced in the summary so a run with skips cannot be mistaken for a
   // clean one.
-  console.log('  (bash unavailable -- 2 syntax checks SKIPPED, not passed; CI will run them)');
-  skipped += 2;
+  //
+  // The number was ALSO wrong, in the direction that flatters: it said 2 while
+  // the block had grown to 10, so eight checks vanished from both totals. A
+  // hand-maintained count of a growing block is the same hand list this suite
+  // keeps finding elsewhere -- it just happened to be counting itself.
+  console.log(`  (bash unavailable -- ${BASH_BLOCK_CHECKS} checks SKIPPED, not passed; CI will run them)`);
+  skipped += BASH_BLOCK_CHECKS;
+}
+
+// Audit the constant against reality. Computed BEFORE the check() call so this
+// check does not count itself, and run only where bash was available -- on the
+// skip path there is nothing to compare against, which is the whole difficulty.
+if (bash.status === 0) {
+  const ranInBlock = (passed + failed) - beforeBashBlock;
+  check('the skip count matches the number of checks it stands in for',
+    ranInBlock === BASH_BLOCK_CHECKS,
+    `the block ran ${ranInBlock} checks while the skip path claims `
+    + `${BASH_BLOCK_CHECKS} -- a count that flattered the total once is free to `
+    + 'do it again');
 }
 
 // ---------------------------------------------------------------------------

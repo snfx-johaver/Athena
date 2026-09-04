@@ -371,6 +371,90 @@ else
   die "data/content.json does not parse. Restore it, then investigate."
 fi
 
+# THE PUBLIC FRONT DOOR -- NOT THIS SCRIPT'S TO FIX, AND NOTHING ELSE LOOKS AT IT.
+#
+# Measured 2026-09-04: http://snfx.nl/ answers 200 with a 494-byte Synology DSM
+# page whose script sends the browser to https://<host>:5001 -- the NAS admin
+# login. A visitor who types "snfx.nl" gets that, because browsers still default
+# to http. HTTPS is correct and unaffected, so every check above stays green
+# while the first thing a stranger touches is a storage appliance's login form.
+#
+# Two consequences beyond the bad landing. The DSM console is advertised to the
+# public internet, and the domain cannot be HSTS-preloaded: hstspreload.org
+# rejects it with `redirects.http.no_redirect` AND `max_age.below_1_year`
+# (the proxy sends 15768000, the list needs 31536000). Until preload lands, the
+# upgrade only protects repeat visitors, so first contact is the exposed case.
+#
+# Checked HERE because this host's vantage point was verified to be the public
+# one: it resolves snfx.nl to 62.45.77.146 and hairpins back through the same
+# port-80 forward a stranger traverses, returning the identical 494 bytes. That
+# was measured, not assumed -- the opposite was assumed first and was wrong.
+#
+# NEVER FATAL. The deploy neither caused this nor can repair it, and blocking
+# releases on a router setting would just teach everyone to pass --force. It
+# warns on every run, with the exact remediation, so it cannot rot into folklore.
+#
+# Classification is a FUNCTION so a test can drive it from fixtures. A check that
+# needs the live internet to run is a check that gets skipped on the first
+# offline day, and a skipped check counted as a pass is what this whole
+# catalogue is about. It reports NOT_MEASURED as its own verdict, distinct from
+# both pass and fail, because "the probe never ran" must never read as "fine".
+front_door_verdict() {
+  # $1 = HTTP status as curl reported it, $2 = file holding the response body
+  #
+  # ANYTHING THAT IS NOT A THREE-DIGIT STATUS MEANS THE PROBE DID NOT COMPLETE.
+  # Not a literal "000" test, because that was too narrow and shipped broken:
+  # `curl -w '%{http_code}' ... || echo 000` prints curl's OWN "000" on a DNS
+  # failure AND exits non-zero, so the substitution captured "000000", missed the
+  # equality, and fell through to UNEXPECTED. An unreachable front door reported
+  # as an unexpected one is exactly the confusion the token exists to prevent.
+  # This form also covers the empty string, which is what a host with no curl
+  # at all produces. Measured on the NAS, not reasoned about.
+  case "$1" in
+    [1-5][0-9][0-9]) ;;
+    *) echo NOT_MEASURED; return ;;
+  esac
+  # The DSM page is identified by its own markup, not by its byte length: 494 is
+  # today's size and would drift silently on any Synology update, whereas a page
+  # that stops containing prefer_https has stopped being that page.
+  if grep -q 'prefer_https' "$2" 2>/dev/null; then echo DSM; return; fi
+  case "$1" in
+    301|308) echo REDIRECT ;;
+    *)       echo UNEXPECTED ;;
+  esac
+}
+
+FRONT_HOST="${FRONT_DOOR_HOST:-snfx.nl}"
+FRONT_BODY="/tmp/.snfx-frontdoor.$$"
+# One request, not two: fetching the body and the status separately would let the
+# verdict describe two different responses.
+#
+# `|| true` and never `|| echo <something>`: curl already reports its own failure
+# status through -w, so appending to it corrupts the value rather than defaulting
+# it. The guard is here only so a future `set -e` cannot abort the deploy on an
+# unreachable front door, which is the one outcome this check must survive.
+FRONT_CODE="$(curl -s -o "$FRONT_BODY" -w '%{http_code}' --max-time 15 \
+  "http://${FRONT_HOST}/" 2>/dev/null || true)"
+case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in
+  REDIRECT)
+    ok "public front door redirects http -> https (${FRONT_CODE})" ;;
+  DSM)
+    warn "public front door serves the SYNOLOGY DSM console (HTTP ${FRONT_CODE}).
+    http://${FRONT_HOST}/ sends visitors to the NAS admin login on :5001.
+    HTTPS is unaffected; this is the port-80 forward, not the container.
+    Fix on the DSM: point port 80 at a 301 -> https://${FRONT_HOST}/
+    Then raise the proxy's HSTS max-age to 31536000 and submit to
+    https://hstspreload.org/?domain=${FRONT_HOST}
+    Verify: curl -sI http://${FRONT_HOST}/ | head -1    (want 301, not 200)" ;;
+  NOT_MEASURED)
+    warn "public front door NOT MEASURED -- http://${FRONT_HOST}/ did not answer
+    from this host. This is not a pass. Re-run with outbound DNS and HTTP." ;;
+  *)
+    warn "public front door answered HTTP ${FRONT_CODE} and is neither a redirect
+    nor the known DSM page. Expected 301 -> https://${FRONT_HOST}/. Inspect it." ;;
+esac
+rm -f "$FRONT_BODY"
+
 # REPORT THE STATE THE SURFACE ACTUALLY CONSULTS, AND CROSS-CHECK IT.
 #
 # Two corrections live here, in order.

@@ -1010,6 +1010,12 @@ snfx-online/
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
     deploy-drift-rule.mutations.js  Mutation harness for the above; 8 defects, all caught
+    deploy-script.mutations.js  Mutation harness for the deploy script's front-door
+                             check; 6 defects, all caught. Separate from the one
+                             above because that mutates pure functions, where a
+                             dead function and a dead call site look identical;
+                             this one reaches the caller, which is where a real
+                             bug shipped
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     microsoft-auth.js         Microsoft sign-in boundary
