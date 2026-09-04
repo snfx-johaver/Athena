@@ -95,8 +95,8 @@ const MUTATIONS = [
     '| tail -n +1)"'],
 
   ['M-j  retention orders by name instead of mtime',
-    'ls -1t "$BACKUP_DIR"',
-    'ls -1 "$BACKUP_DIR"'],
+    'sort -k1,1nr -k2,2r',
+    'sort -k2,2'],
 
   ['M-k  the database dumps are never pruned',
     "prune_backups '.sql.gz' \"$KEEP_BACKUPS\"",
@@ -115,7 +115,7 @@ const MUTATIONS = [
   // is what let total destruction print as success -- the number that says what
   // happened has to be read back from the directory it happened to.
   ['M-m  the survivor recount is replaced by the intended count',
-    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
     'left="$keep"'],
 
   // Two readers of one variable must agree about its value. Without base-10
@@ -125,6 +125,59 @@ const MUTATIONS = [
   ['M-n  the leading-zero normalisation is removed',
     'keep=$((10#$keep))',
     ':'],
+
+  // A character guard plus base normalisation still does not bound magnitude.
+  // `$(( ))` is 64-bit and wraps silently: 2^64+3 arrives as 3 and prunes with
+  // it, under an `ok:` line whose every number is true.
+  ['M-o  the magnitude bound on the keep count is removed',
+    'if [ "${#sig}" -gt 9 ]; then',
+    'if [ "${#sig}" -gt 99 ]; then'],
+
+  // Leading zeros must be stripped before the width is measured, or the
+  // magnitude bound contradicts the base-10 fix one line below it.
+  ['M-p  the leading-zero strip before the width check is removed',
+    'while [ "${#sig}" -gt 1 ] && [ "${sig#0}" != "$sig" ]; do sig="${sig#0}"; done',
+    ':'],
+
+  // `ls -1t` is not a total order: on equal mtimes GNU ls falls back to name
+  // ascending, which for timestamp-bearing backup names treats the OLDEST as
+  // newest and deletes the newest three.
+  ['M-q  the total ordering reverts to ls -1t',
+    'done | sort -k1,1nr -k2,2r | cut -f2-',
+    "done | sort -k1,1nr -k2,2 | cut -f2-"],
+
+  // The destructive set has to equal the creating set. An unscoped glob puts
+  // every label family in the directory into one retention population, and
+  // since retention keeps the newest, the hand-made checkpoints are what it
+  // deletes. Two arms, because the prune and the recount must be scoped
+  // together -- a report on a population the prune never touched is the first
+  // defect in this function all over again.
+  ['M-r  the prune glob loses its label scoping',
+    'for f in "$BACKUP_DIR"/"$prefix"$stamp"$suffix"; do',
+    'for f in "$BACKUP_DIR"/*"$suffix"; do'],
+
+  ['M-s  the survivor recount is scoped differently from the prune',
+    'left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
+    'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"'],
+
+  // A prefix partitions a directory only when no label is a prefix of another,
+  // and `pre-` is a prefix of `pre-4.23.0-`. The stamp is what makes the
+  // partition real; without it a `--backup-only pre` run prunes other labels'
+  // deliberate checkpoints.
+  ['M-u  the name-shape bound is removed, leaving only the label prefix',
+    "local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'",
+    "local stamp='*'"],
+
+  // The trailing hyphen makes the prefix a token boundary. Without it
+  // `snfx-5.0*` matches `snfx-5.0.8-...`, and both labels exist in the live
+  // backup directory -- so the shorter family would prune the longer one.
+  // This lives in the DEFAULT for $3, which is the argument production omits:
+  // both call sites at :472/:473 pass two arguments. Until an arm called the
+  // function the way production calls it, this mutation was unobservable --
+  // every arm supplied a third argument and so never took the default at all.
+  ['M-t  the label prefix loses its trailing token boundary',
+    'local prefix="${3-${LABEL}-}"',
+    'local prefix="${3-${LABEL}}"'],
 ];
 
 function run() {

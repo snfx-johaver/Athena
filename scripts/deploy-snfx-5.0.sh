@@ -255,7 +255,35 @@ fi
 KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
 
 prune_backups() {
-  local suffix="$1" keep="$2" list count newest doomed n f left
+  local suffix="$1" keep="$2" list count newest doomed n f left sig
+  # IDENTITY. The population a retention policy may delete has to be the
+  # population the policy created. `.deploy-backup` on the NAS holds 34 archives
+  # across 23 label families, and only 11 belong to this script's series; the
+  # rest are 23 files across 22 families, checkpoints taken by hand before
+  # risky work -- pre-4.23.0, pre-5.4.7, files-511, pre-5.5.2, which has two
+  # runs 16 seconds apart. Globbing `*.tar.gz` counts all 34 toward
+  # `count`, and since retention keeps the NEWEST, the deliberate checkpoints
+  # are precisely the ones it deletes first. At KEEP_BACKUPS=10 the next deploy
+  # would remove 24 archives, every hand-made checkpoint among them, and print
+  # `ok: retention: pruned 24 old *.tar.gz, 10 remain of 34` -- with all three
+  # numbers correct.
+  #
+  # Scope the glob to the label this run owns, so what retention may delete
+  # equals what this run would have created. Each family is then retained
+  # independently and a singleton checkpoint is never in scope at all. The
+  # prefix is a parameter so the tests drive the same code path production
+  # does, rather than a permissive default that only they ever see.
+  #
+  # The dumps have the same shape: 12 *.sql.gz across 3 families, 10 of them
+  # this script's and the other two hand-made -- db-511, db-pre512 -- and being
+  # the oldest they are the first two an unscoped prune would take.
+  #
+  # The trailing hyphen is load-bearing. It makes the prefix a token boundary:
+  # measured, `snfx-5.0*` also matches `snfx-5.0.8-...` and `pre-513*` also
+  # matches `pre-5130-...`, while `snfx-5.0-*` and `pre-513-*` match neither.
+  # Both of those pairs exist in the live directory, so without the hyphen the
+  # shorter label prunes the longer one and the fix is only half applied.
+  local prefix="${3-${LABEL}-}"
 
   # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
   # "integer expected" to stderr and returns NON-ZERO, so the floor's `if` is
@@ -297,6 +325,36 @@ prune_backups() {
   # than vanish -- but the reporting failure is the same one fixed below, one
   # layer down: something failed and the operator was told ok. Force base 10 so
   # there is exactly one reading of the value, before anything reads it.
+  # A character guard plus base normalisation still does not bound MAGNITUDE.
+  # `$(( ))` is 64-bit and wraps SILENTLY, so a value above 2^64 arrives as a
+  # small number and prunes with it. Measured against 12 real backups:
+  #
+  #   KEEP_BACKUPS=18446744073709551619   (2^64+3)   pruned 9, "3 remain of 12"
+  #   KEEP_BACKUPS=18446744073709551626   (2^64+10)  pruned 2, "10 remain of 12"
+  #   KEEP_BACKUPS=9223372036854775808    (2^63)     wrapped NEGATIVE; the floor
+  #                                                  caught this one by luck
+  #
+  # A request to keep eighteen quintillion backups deletes nine of twelve, and
+  # every number on the resulting `ok:` line is TRUE -- the survivor recount
+  # below is working perfectly and reporting an honest description of a
+  # destructive act. That is the failure mode this whole function was rewritten
+  # to remove, arriving through the one property nobody had bounded.
+  #
+  # This predates the base-10 normalisation and is not caused by it: the same
+  # three values prune identically without it. What the normalisation did change
+  # is that it swallowed the `integer expected` noise these values used to emit,
+  # so the path went from wrong-and-loud to wrong-and-silent.
+  #
+  # Bound the significant digits before any arithmetic reads them. Leading zeros
+  # are stripped first so that a padded-but-sane value is not refused: nine
+  # digits is a billion backups, which is not a number anyone means.
+  sig="$keep"
+  while [ "${#sig}" -gt 1 ] && [ "${sig#0}" != "$sig" ]; do sig="${sig#0}"; done
+  if [ "${#sig}" -gt 9 ]; then
+    warn "KEEP_BACKUPS=[$keep] is too large to be a backup count -- pruning nothing."
+    return 0
+  fi
+
   keep=$((10#$keep))
 
   if [ "$keep" -lt 3 ]; then
@@ -309,7 +367,64 @@ prune_backups() {
   # crlf-normalize-, gallery-, ...), so a lexical sort would interleave several
   # unrelated naming schemes and call the result chronological. mtime is the
   # only ordering here that actually means "newest".
-  list="$(ls -1t "$BACKUP_DIR"/*"$suffix" 2>/dev/null || true)"
+  #
+  # `ls -1t` is NOT a total order: on equal mtimes GNU ls falls back to name
+  # ASCENDING, and the fallback runs in the wrong direction for these names.
+  # Measured on six backups sharing one mtime, keep=3:
+  #
+  #   survivors: predeploy-20260901, -20260902, -20260903
+  #   i.e. the three OLDEST kept and the three NEWEST deleted, under
+  #   `ok: retention: pruned 3 old *.tar.gz, 3 remain of 6` -- every number true.
+  #
+  # A tie is not exotic here: two labels taken in the same second tie, coarse
+  # filesystem timestamp granularity ties, and anything that copies a backup
+  # set without preserving mtimes ties the whole directory at once. The one
+  # backup you want after a bad deploy is the newest, and that is precisely the
+  # one this deletes.
+  #
+  # So make the order total: mtime descending, then name descending, which for
+  # timestamp-bearing names puts the later one first and for the hand-named
+  # strays is at least deterministic. `stat` is required rather than fallen back
+  # from -- a fallback that silently orders differently is how this defect got
+  # here.
+  if ! command -v stat >/dev/null 2>&1; then
+    warn "stat is unavailable, so backups cannot be ordered by mtime -- pruning nothing."
+    return 0
+  fi
+  # The trailing hyphen is not enough on its own, and the peer's counterexample
+  # is better than mine: `pre-` IS a prefix of `pre-4.23.0-`, so a
+  # `--backup-only pre` run pulls 17 files into scope, 16 of them deliberate
+  # checkpoints under other labels, and prunes 7 of them at KEEP_BACKUPS=10.
+  # That needs no hostile input -- just the word `pre`, which is the most
+  # natural thing to type before risky work and is already on disk as a label.
+  #
+  # So bound the SHAPE as well as the prefix: match the `-YYYYMMDD-HHMMSS`
+  # stamp this script itself writes at :87/:146/:188. Then `pre-` matches
+  # `pre-20260904-004958` and not `pre-4.23.0-...` or `pre-513-...`, because
+  # neither has eight digits where the stamp requires them. Derived from the
+  # naming code rather than from a list of today's labels -- a blocklist of
+  # colliding names would encode the current directory into a rule someone has
+  # to maintain, which is the failure this whole sequence has been about.
+  #
+  # Verified against the real set: all 46 archives and dumps carry the stamp,
+  # none is an exception, so the partition is clean today and stays clean for
+  # anything this script creates tomorrow.
+  #
+  # Held in a variable, unquoted at the glob site, so the pattern cannot drift
+  # between the deletion and the recount. Declared HERE, outside the command
+  # substitution below: the first version of this declared it inside `list="$(`,
+  # which is a subshell, so the recount in the parent read an empty pattern and
+  # reported "0 remain" while ten files sat on disk. The floor added two rounds
+  # ago is what caught it -- it printed a warning instead of a confident `ok`,
+  # which is the whole point of it. A variable introduced to stop two sites
+  # disagreeing can still be scoped so that only one of them can see it.
+  local stamp='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
+  list="$(
+    for f in "$BACKUP_DIR"/"$prefix"$stamp"$suffix"; do
+      [ -e "$f" ] || continue
+      printf '%s\t%s\n' "$(stat -c %Y "$f" 2>/dev/null || printf 0)" "$f"
+    done | sort -k1,1nr -k2,2r | cut -f2-
+  )"
   [ -n "$list" ] || return 0
 
   count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
@@ -341,7 +456,10 @@ PRUNE_LIST
   #
   # This is the same token argument as the front door: the value that says
   # what happened has to come from the thing that happened.
-  left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
+  # The recount must be scoped exactly as the deletion was, or it reports on a
+  # population the prune never touched and the floor below it fires on files
+  # this run had no say over.
+  left="$(ls -1 "$BACKUP_DIR"/"$prefix"$stamp"$suffix" 2>/dev/null | wc -l | tr -d ' ')"
   if [ "${left:-0}" -lt 3 ]; then
     warn "retention: pruned $n *$suffix and only ${left:-0} remain -- expected at
          least 3. Something routed around the floor; investigate before the

@@ -3625,15 +3625,170 @@ diff is non-empty.
 > it. The survivor count --- the only thing the arm asserted --- genuinely cannot
 > distinguish them any more. What still differs is what the operator is told.
 > Shipped: `KEEP_BACKUPS=[ ] is not a whole number -- pruning nothing.` Without
-> the guard: `bash: 10#: invalid integer constant`, and the deploy script dies at
-> the prune step, before the deploy it was called for. Asserting the named warning
+> the guard: `bash: 10#: invalid integer constant`. Asserting the named warning
 > restored M-l to CAUGHT at 6 failures. This is Lesson 148's shape from the far
-> side: there the recount and `$keep` were byte-identical on every correct run, so
-> the honest instrument was structural; here two defences are outcome-identical on
-> every hostile run, so the honest instrument is the message. **When defence in
-> depth makes two arms agree on the outcome, the observable that remains is the
-> diagnosis** --- and a raw arithmetic abort mid-deploy is a materially worse one
-> than a named refusal.
+> side: there the recount and `$keep` were byte-identical on every correct run,
+> so the honest instrument was structural; here two defences are
+> outcome-identical on every hostile run, so the honest instrument is the
+> diagnosis.
+>
+> **Corrected, twice, by a peer measuring what I asserted.** First, I wrote that
+> the guardless version left "a deploy script that dies at the prune step,
+> before the deploy it was called for." It does not. `$((10#$keep))` aborts the
+> **function** and returns 1; the script continues and exits 0, because the
+> script sets `-uo pipefail` and not `-e`. Measured directly: a marker printed
+> after the call is reached, `rc=1`, script exit 0. I reasoned from "expansion
+> errors are fatal in non-interactive bash" to a conclusion I never ran.
+>
+> Second, and worse for the lesson itself: **the message was not the only
+> remaining observable.** The return code discriminates — shipped returns 0,
+> the guardless version returns 1 — and it is the *better* property to assert,
+> because a message is a string any reword breaks whereas "declining to prune is
+> a success, not an error" is the actual contract. The call sites discard the
+> return today, which is precisely why it was worth pinning before something
+> starts checking it. Both arms now ship.
+>
+> So the sentence survives with its scope cut: when defence in depth makes two
+> arms agree on *one* observable, look for the others before concluding the
+> outcome is identical. I concluded it from the first observable I checked,
+> and the elegance of "the observable that remains is the message" is what
+> stopped me checking a second. **A conclusion is not better evidenced for being
+> better phrased**, and I have now been caught by that twice in one release.
+
+> **Lesson 160: a character guard plus base normalisation still does not bound
+> magnitude.** Two rounds were spent making every reader of `KEEP_BACKUPS` agree
+> about its value, and nothing established that the value was *sane*. `$(( ))` is
+> 64-bit and wraps silently. Measured against twelve real backups:
+> `KEEP_BACKUPS=18446744073709551619` is 2^64+3, arrives as **3**, and prunes
+> nine of twelve. `18446744073709551626` arrives as 10 and prunes two. `2^63`
+> wraps *negative* and was caught by the floor purely by luck. And the line the
+> operator sees is `ok: retention: pruned 9 old *.tar.gz, 3 remain of 12` --- in
+> which **every number is true**. The survivor recount from Lesson 148 is working
+> exactly as designed and giving an honest description of a destructive act.
+>
+> This is the third distinct defect in one function, all with the same signature:
+> a request to keep backups deleted backups and said `ok`. Type, value, magnitude
+> --- each guard was correct about the property it named and silent about the
+> next one out. The fix bounds the significant digits (leading zeros stripped
+> first, so the magnitude bound does not contradict the base-10 fix one line
+> below it) before any arithmetic reads them; nine digits is a billion backups,
+> which is not a number anyone means. M-o and M-p pin both halves.
+>
+> The general form is not "add a range check." It is that **`ok` is a claim about
+> intent, and a recount can only witness what happened.** Every one of these three
+> defects produced accurate output. Accuracy is not the property that was missing.
+
+> **Lesson 161: a verdict about a class is only evidence about the members
+> measured.** The magnitude defect was live in the previous round and both of us
+> walked past it, for reasons worth separating. The peer had measured *one*
+> out-of-range value --- `99999999999999999999`, which happens to wrap to a huge
+> positive and therefore keeps everything --- and reported the class as "safe by
+> accident." I read a confident summary from someone who had been right five times
+> and did not re-measure. They were correct about the member and wrong about the
+> class; I was wrong to treat the class as covered.
+>
+> This is a different failure mode from Lessons 157--159. Those were instruments
+> that stopped meaning what they said because something landed next to them. This
+> one is an instrument that was never pointed at the thing it was quoted about.
+> The operational form: **the silence a control depends on can be someone else's
+> sentence** --- and a peer review that is usually right is the most expensive
+> possible place to stop checking. Both of us deprioritised it, each partly
+> because the other had.
+
+> **Lesson 162: an accurate report is not a correct one --- bound the ordering
+> separately from the count.** `ls -1t` is not a total order. On equal mtimes GNU
+> `ls` falls back to name ascending, and every backup this script writes is named
+> `${LABEL}-%Y%m%d-%H%M%S`, for which ascending name *is* ascending chronology.
+> So on a tie the list is built in the exact inverse of the order it is documented
+> to be in. Measured with six realistically-named tied backups at `KEEP_BACKUPS=3`:
+> it deleted September 4, 5 and 6 and kept September 1, 2 and 3, printing
+> `ok: retention: pruned 3 old *.tar.gz, 3 remain of 6` --- three true numbers
+> describing the destruction of the only backups anyone would have wanted. It also
+> inverts the safety check above it: `newest=$(... | head -n1); gzip -t "$newest"`
+> verifies the *oldest* archive and then deletes the newest three on the strength
+> of it. The comment saying "never prune on the strength of an unverified backup"
+> is still correct; `head -n1` stopped meaning "newest" without the comment being
+> touched.
+>
+> The general form matters more than the bug. The survivor recount added two
+> rounds earlier witnesses **how many** files remain and can never witness
+> **which**. Any defect that selects the wrong members of a correctly-sized set
+> produces a report true in every field. Accuracy was never the missing property.
+>
+> Fixed with an explicit total order --- `stat -c '%Y %n'` then
+> `sort -k1,1nr -k2,2r` --- with `stat` required rather than fallen back from, and
+> a reversal control proving the survivors follow the mtime rather than the name.
+> Reachability today is nil: the live `.deploy-backup` has nanosecond mtimes and
+> zero duplicates across all 73 files, and sequentially written backups will not
+> tie. Recording that as loudly as the finding, because "the same signature four
+> times, and the fourth one deletes your newest backups" is a better sentence than
+> it is a claim. It becomes reachable on a coarse-granularity filesystem --- FAT
+> is two seconds, and `/boot` on this NAS is FAT --- or after any restore or bulk
+> copy that collapses mtimes.
+>
+> The reason it survived four rounds of hostile testing is in the fixtures: the
+> harness assigned distinct mtimes by construction, specifically so the tests
+> would not flap. A defence against a flaky test was also a guarantee that the tie
+> path had never once been executed.
+
+> **Lesson 163: the destructive scope must equal the creating scope.** The fifth
+> property of the same function, and the only one of the five that was live in
+> production rather than merely reachable. `prune_backups` globbed
+> `"$BACKUP_DIR"/*"$suffix"` --- the whole directory. Measured read-only on the
+> NAS: `.deploy-backup` holds 34 `*.tar.gz` across 23 label families, of which 11
+> belong to this script's series and the other 22 are single hand-made checkpoints
+> taken before risky work --- `pre-4.23.0`, `pre-5.4.7`, `pre-5.5.2`, `files-511`,
+> `pre-513`. All 34 counted toward `count`, all 34 were eligible for `rm`, and
+> because retention keeps the newest, the deliberate checkpoints are precisely
+> what it deletes first. The next deploy at `KEEP_BACKUPS=10` would have removed
+> **24 archives, every hand-made checkpoint among them**, and printed
+> `ok: retention: pruned 24 old *.tar.gz, 10 remain of 34` with all three numbers
+> correct. Retention had never yet run in production, so the damage was pending
+> rather than done.
+>
+> The credit is the peer's: they flagged identity as unexamined and explicitly
+> declined to report it as measured. Naming an unmeasured property is worth as
+> much as measuring one, and it is the half of review that is easiest to skip.
+>
+> Fixed by scoping the glob to the label the current run owns,
+> `"$BACKUP_DIR"/"$prefix"*"$suffix"` with `prefix="${3-${LABEL}-}"` --- `${3-…}`
+> with no colon, so a test may pass an explicitly empty prefix and have it stay
+> empty. **The survivor recount had to be scoped identically**, or the report
+> describes a population the prune could not have touched, which is the first
+> defect in this function wearing a different hat. Both are pinned separately,
+> M-r and M-s.
+>
+> Labels are arbitrary --- `--backup-only <label>` accepts anything, defaulting to
+> `adhoc` --- so there is no fixed prefix that identifies "this script's own"
+> backups. Per-run-label scoping is the only rule derivable from the code rather
+> than from a convention someone would have to remember. The cost is that total
+> archives may now grow with the number of distinct labels; that is strictly
+> preferable to deleting checkpoints someone took deliberately, and it is
+> measurable at any time with `ls`.
+
+> **Lesson 164: `bash -n` on a file does not certify the transport the tests
+> use.** Adding the identity fix turned 31 previously-green arms red at once,
+> across subject matter the change had not touched. The obvious reading --- and
+> the one I nearly filed --- is that scoping the glob broke retention wholesale.
+> It had not. `bash -n scripts/deploy-snfx-5.0.sh` was exit 0 the entire time.
+>
+> The harness ran the extracted function via `spawnSync('bash', ['-c', script])`,
+> and on Windows MSYS **re-parses that argv string**. A single apostrophe inside a
+> bash *comment* --- I had written "this script's series" --- becomes an
+> unterminated quote. bash exits 2 with empty stdout, and empty stdout is
+> indistinguishable from a function that ran and printed nothing. Reduced to three
+> lines: `f(){ echo it is fine; }` returns 0, `f(){ echo it's fine; }` returns 2.
+>
+> This is the fourth time this release that a shell syntax error has presented as
+> a behavioural result, and the first where it presented as *failures* rather than
+> as a clean sweep of passes. Both directions are the same hazard: a program that
+> never ran produces output that reads like a measurement.
+>
+> The fix is not to avoid apostrophes. The harness now writes the script to a file
+> and runs `bash file.sh`, which is how production invokes it --- so the syntax
+> check I have relied on since the first round now covers the same transport the
+> tests do. Avoiding the character would have left the class intact and the next
+> instance would have been someone else's afternoon.
 
 > **Peer corrections accepted this round.** Three, recorded because they change
 > claims made above.
@@ -3664,6 +3819,79 @@ diff is non-empty.
 > a trace anyone reads. Anything added to `snfx-custom.cron` must use the
 > `/bin/bash <path>` form. This had already eaten every Sunday of the full
 > Postgres backup until 08/31.
+
+> **Lesson 165: identity has two layers, and only the outer one is a glob.**
+> Scoping retention to `"${LABEL}-"*` was the right correction and it was not the
+> whole one. A prefix partitions a directory only when no label is a prefix of
+> another, and on the real backup set one is: `pre-` is a prefix of `pre-4.23.0-`,
+> `pre-5.4.7-`, `pre-513-` and thirteen more. A `--backup-only pre` run therefore
+> pulls **17 files into scope, 16 of them deliberate checkpoints under other
+> labels**, and at `KEEP_BACKUPS=10` deletes 7 of them while printing three true
+> numbers. It needs no hostile input --- just the word `pre`, which is the most
+> natural thing anyone would type before risky work, and which is already on disk
+> as a label because someone already typed it.
+>
+> *"Belongs to this run"* and *"starts with this run's label"* are different sets.
+> I had fixed the second and written the comment as though I had fixed the first.
+> The correction is to bound the **shape** as well as the prefix: match the
+> `-YYYYMMDD-HHMMSS` stamp this script itself writes at `:87`/`:146`/`:188`, so
+> `pre-` matches `pre-20260904-004958` and not `pre-4.23.0-...`, because the
+> latter has no eight digits where the stamp requires them. Measured against the
+> real directory: `pre-` drops from 8 files in scope to 1, `pre-5.5.2-` correctly
+> still collects both of its runs, every other family is unchanged, and all 46
+> archives and dumps carry the stamp so nothing legitimate falls out.
+>
+> The rule that generalises: derive the pattern from the code that writes the
+> names, never from the names currently on disk. A blocklist of colliding labels
+> would have passed today's directory and encoded it into a rule someone has to
+> maintain --- which is the failure this entire sequence has been about.
+
+> **Lesson 166: a character class where a shape was needed, twice in the same
+> hour, one line apart.** The peer found the `pre-` collision above with a probe
+> that also printed a second column meant to separate a label's own backups from
+> its prefix-neighbours. That column used `pre-[0-9]*` and reported **17** ---
+> identical to the total, which would have meant *no collision at all*, the exact
+> opposite of the finding. `pre-4.23.0-` starts with `4`; `pre-513-` starts with
+> `5`. The control matched almost everything it was written to exclude. The
+> finding survived only because they also printed the seventeen filenames and read
+> them.
+>
+> That is the same mistake as the defect it was measuring, at the same time, in
+> the same directory: a one-character class standing in for a full shape. Mine was
+> `${LABEL}-` where `${LABEL}-<stamp>` was needed; theirs was `[0-9]` where
+> `[0-9]{8}-[0-9]{6}` was needed. Neither of us was careless --- the class is
+> *nearly* right, which is precisely why it produces a plausible number instead of
+> an obvious error.
+>
+> The operational form: **a control that can be satisfied by a prefix of the thing
+> it is checking is not a control.** When a probe's answer agrees suspiciously
+> well with "nothing to see here", check whether its pattern is capable of
+> disagreeing.
+
+> **Lesson 167: a variable introduced to stop two sites disagreeing can be scoped
+> so that only one of them can see it.** The stamp fix above put the pattern in a
+> `local stamp=` specifically so the deletion glob and the survivor recount could
+> not drift apart --- two sites reading two spellings of "the same population" is
+> the defect that started this whole sequence. I then declared it **inside**
+> `list="$( ... )"`, which is a subshell. The deletion loop, also inside, saw it.
+> The recount, in the parent, read an empty pattern, matched nothing, and reported
+> **"0 remain"** with ten files on disk.
+>
+> Sixth instance of the signature this function has now produced, and the first I
+> authored myself --- while fixing the fifth, in the change whose stated purpose
+> was making this class impossible. The mechanism is inverted from the other five:
+> instead of a destructive act reported as success, it is a harmless act reported
+> as catastrophe. Same root, which is that the report is computed from a different
+> expression than the action.
+>
+> **What caught it was the post-prune floor**, added two rounds earlier for an
+> unrelated reason. `0 remain` tripped it, so the run printed a warning instead of
+> a confident `ok:`, and the warning is the only reason I looked. A defence added
+> against defect *n* catching defect *n+2* is the entire argument for adding them
+> when the specific case seems already covered --- and it is worth writing down
+> that it did not catch this by understanding anything. It caught it because the
+> number was absurd and something was finally checking whether the number was
+> absurd.
 
 > **Lesson 132, and it is the same defect wearing CI's colours.** Twice tonight
 > a CI run went red on `npm audit --omit=dev --audit-level=high` because the
