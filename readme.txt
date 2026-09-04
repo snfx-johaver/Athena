@@ -937,6 +937,10 @@ snfx-online/
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
     suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
     api-404.js                Unknown /api/* paths 404 as JSON, never the SPA
+    soft-404.js               Unmatched pages 404 with a small dedicated page, not
+                             200 + the homepage; must-pass controls for the real
+                             routes and static assets, must-find controls for the
+                             implicit-200 sendFile that caused it
     blog-post-order.js        Blog ordering lives in metadata, not a migration
     blog-reader-typography.js Reader title/body sizes, desktop and mobile
     canonical-host.js         Apex redirects to the canonical www host

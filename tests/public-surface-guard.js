@@ -400,14 +400,14 @@ check('...and that check is not vacuous: streaming exits DO exist to be found', 
 });
 
 check('the attribution resets at a NON-/api route, or it over-reports', () => {
-  // The exact defect the first version of this scan had. The SPA fallback's
-  // res.sendFile must belong to the fallback, not to whichever /api route
+  // The exact defect the first version of this scan had. The catch-all's
+  // res.sendFile must belong to the catch-all, not to whichever /api route
   // happens to precede it.
-  const spa = serverJs.indexOf("res.sendFile(path.join(__dirname, 'public', 'index.html'))");
-  assert.ok(spa > -1, 'the SPA fallback has moved -- this check needs re-aiming');
+  const spa = serverJs.indexOf("sendFile(path.join(__dirname, 'public', '404.html'))");
+  assert.ok(spa > -1, 'the terminal catch-all has moved -- this check needs re-aiming');
   const owner = ownerOf(routeTable, spa);
   assert.ok(owner && !owner.path.startsWith('/api'),
-    `the SPA fallback's res.sendFile is attributed to ${owner && owner.path}, ` +
+    `the catch-all's res.sendFile is attributed to ${owner && owner.path}, ` +
     'which is an /api route. The scan is skipping non-/api registrations again.');
 });
 
