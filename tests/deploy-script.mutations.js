@@ -125,6 +125,19 @@ const MUTATIONS = [
   ['M-n  the leading-zero normalisation is removed',
     'keep=$((10#$keep))',
     ':'],
+
+  // A character guard plus base normalisation still does not bound magnitude.
+  // `$(( ))` is 64-bit and wraps silently: 2^64+3 arrives as 3 and prunes with
+  // it, under an `ok:` line whose every number is true.
+  ['M-o  the magnitude bound on the keep count is removed',
+    'if [ "${#sig}" -gt 9 ]; then',
+    'if [ "${#sig}" -gt 99 ]; then'],
+
+  // Leading zeros must be stripped before the width is measured, or the
+  // magnitude bound contradicts the base-10 fix one line below it.
+  ['M-p  the leading-zero strip before the width check is removed',
+    'while [ "${#sig}" -gt 1 ] && [ "${sig#0}" != "$sig" ]; do sig="${sig#0}"; done',
+    ':'],
 ];
 
 function run() {

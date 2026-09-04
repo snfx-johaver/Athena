@@ -255,7 +255,7 @@ fi
 KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
 
 prune_backups() {
-  local suffix="$1" keep="$2" list count newest doomed n f left
+  local suffix="$1" keep="$2" list count newest doomed n f left sig
 
   # TYPE before magnitude. `[ "$keep" -lt 3 ]` on a non-numeric value writes
   # "integer expected" to stderr and returns NON-ZERO, so the floor's `if` is
@@ -297,6 +297,36 @@ prune_backups() {
   # than vanish -- but the reporting failure is the same one fixed below, one
   # layer down: something failed and the operator was told ok. Force base 10 so
   # there is exactly one reading of the value, before anything reads it.
+  # A character guard plus base normalisation still does not bound MAGNITUDE.
+  # `$(( ))` is 64-bit and wraps SILENTLY, so a value above 2^64 arrives as a
+  # small number and prunes with it. Measured against 12 real backups:
+  #
+  #   KEEP_BACKUPS=18446744073709551619   (2^64+3)   pruned 9, "3 remain of 12"
+  #   KEEP_BACKUPS=18446744073709551626   (2^64+10)  pruned 2, "10 remain of 12"
+  #   KEEP_BACKUPS=9223372036854775808    (2^63)     wrapped NEGATIVE; the floor
+  #                                                  caught this one by luck
+  #
+  # A request to keep eighteen quintillion backups deletes nine of twelve, and
+  # every number on the resulting `ok:` line is TRUE -- the survivor recount
+  # below is working perfectly and reporting an honest description of a
+  # destructive act. That is the failure mode this whole function was rewritten
+  # to remove, arriving through the one property nobody had bounded.
+  #
+  # This predates the base-10 normalisation and is not caused by it: the same
+  # three values prune identically without it. What the normalisation did change
+  # is that it swallowed the `integer expected` noise these values used to emit,
+  # so the path went from wrong-and-loud to wrong-and-silent.
+  #
+  # Bound the significant digits before any arithmetic reads them. Leading zeros
+  # are stripped first so that a padded-but-sane value is not refused: nine
+  # digits is a billion backups, which is not a number anyone means.
+  sig="$keep"
+  while [ "${#sig}" -gt 1 ] && [ "${sig#0}" != "$sig" ]; do sig="${sig#0}"; done
+  if [ "${#sig}" -gt 9 ]; then
+    warn "KEEP_BACKUPS=[$keep] is too large to be a backup count -- pruning nothing."
+    return 0
+  fi
+
   keep=$((10#$keep))
 
   if [ "$keep" -lt 3 ]; then

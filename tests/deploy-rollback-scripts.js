@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 51;
+const BASH_BLOCK_CHECKS = 66;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -559,7 +559,55 @@ if (bash.status === 0) {
         `the run said "${(hostile.out.match(/(WARN|OK)[^\n]*/) || ['(nothing at all)'])[0]}" `
         + '-- a bare bash arithmetic error means the guard is gone and the '
         + 'script is aborting rather than declining');
+
+      // V-168, a peer's: the survivor count is not the only observable, and I
+      // said it was. The function's RETURN CODE discriminates too -- shipped
+      // returns 0 (declining to prune is a success), the guardless version
+      // returns 1 from the failed arithmetic. This is the better property of
+      // the two: the message is a string that any reword breaks, whereas
+      // "refusing to prune is not an error" is the actual contract. The call
+      // sites discard it today, which is exactly why it is worth pinning now
+      // rather than after something starts checking it.
+      check(`declining to prune on ${label} is a success, not an error`,
+        hostile.status === 0,
+        `the function returned ${hostile.status} -- a caller that checks the `
+        + 'return code would treat a correct refusal as a failed prune');
     }
+
+    // A character guard plus base normalisation still does not bound MAGNITUDE.
+    // `$(( ))` is 64-bit and wraps silently, so 2^64+3 arrives as 3 and a
+    // request to keep eighteen quintillion backups PRUNES DOWN TO THREE -- and
+    // every number on the resulting `ok:` line is true. The survivor recount
+    // added above is working perfectly and honestly describing a destructive
+    // act, which is the failure mode this function was rewritten to remove.
+    // Predates the normalisation rather than being caused by it.
+    for (const [label, huge] of [
+      ['2^64+3, which wraps to 3', '18446744073709551619'],
+      ['2^64+10, which wraps to 10', '18446744073709551626'],
+      ['2^63, which wraps negative', '9223372036854775808'],
+      ['twenty nines', '99999999999999999999'],
+    ]) {
+      const big = runPrune(many, huge, '.tar.gz');
+      check(`retention prunes nothing for ${label}`,
+        big.left.length === 15,
+        `${big.left.length} of 15 survived -- a 64-bit wrap put a small number `
+        + `in front of the prune and the run said `
+        + `"${(big.out.match(/(WARN|OK)[^\n]*/) || ['(nothing)'])[0]}"`);
+      check(`a keep count of ${label} is refused by name`,
+        /WARN [^\n]*KEEP_BACKUPS/.test(big.out) && big.status === 0,
+        `the run said "${(big.out.match(/(WARN|OK)[^\n]*/) || ['(nothing)'])[0]}" `
+        + `and returned ${big.status}`);
+    }
+
+    // The magnitude bound must not refuse a padded but sane value: leading
+    // zeros are stripped before the width is measured. Without that, the two
+    // fixes would contradict each other -- one accepting `010`, the next
+    // refusing `00000000000000000010`.
+    const padded = runPrune(many, '00000000000000000010', '.tar.gz');
+    check('a keep count padded with leading zeros is measured on its significant digits',
+      padded.left.length === 10,
+      `${padded.left.length} of 15 survived a padded keep of 10 -- the width `
+      + 'bound counted the padding');
 
     // A type guard is not a value guard. Every character being a digit does not
     // make the readers of the string agree about the number: `[ "$keep" -lt 3 ]`
