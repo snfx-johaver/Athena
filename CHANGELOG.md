@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.3](https://github.com/snfx-johaver/snfx-online/compare/v5.8.2...v5.8.3) (2026-09-04)
+
+
+### Documentation
+
+* **report:** record Lesson 183 -- read the decider, not the outcome ([#135](https://github.com/snfx-johaver/snfx-online/issues/135)) ([56d4a72](https://github.com/snfx-johaver/snfx-online/commit/56d4a7223b6481ad06b53e4623b9364a402981ad)), closes [#133](https://github.com/snfx-johaver/snfx-online/issues/133)
+
 ## [5.8.2](https://github.com/snfx-johaver/snfx-online/compare/v5.8.1...v5.8.2) (2026-09-04)
 
 
