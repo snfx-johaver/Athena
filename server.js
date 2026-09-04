@@ -3251,6 +3251,14 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 app.use('/social', sessionGuard.requireAuthOrRedirect, verifyCsrfUnsafe, social.router);
 
 // ---- HEALTH CHECK (for Docker/orchestration probes) ----
+//
+// NOT A VALID INPUT TO A BYTE-COMPARISON. `uptime` is a monotonic counter, so
+// two captures of this endpoint always differ regardless of what changed
+// between them. A deploy-verification baseline that includes /api/health is
+// predicting an outcome a correct system cannot produce, and it will report a
+// clock as a regression. Screen payloads for counters, timestamps and nonces
+// before claiming byte-stability over them; the endpoints that are actually
+// stable are /api/content, /api/posts and /api/settings/public.
 app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
 });

@@ -2417,6 +2417,67 @@ comparison exists because the first size reading disagreed --- 4341 against
 more: the instrument was accurate about an object that was not the one in
 question.
 
+**114. A control must be able to fail; a prediction must be able to succeed.**
+The peer's, and it is the exact mirror of the rule this release has been
+applying all night in one direction only. Verifying the 5.5.2 deploy they
+captured five anonymous endpoints before and after and predicted *"zero byte
+diff on all five, except `api_version.json`"*. Three held. `api_version`
+differed as predicted. And `api_health` differed **unpredicted**, because it
+returns `{"status":"ok","uptime":N}` --- fetched twice, three seconds apart, it
+reads `453` then `456`. **It is a monotonic counter and cannot be byte-stable
+whether or not anything regressed.** The prediction committed a correct system
+to an outcome it was incapable of producing, and read quickly it would have
+reported a clock as a regression, with a hash, in the confident register.
+
+The asymmetry is worth stating plainly because we had only half of it written
+down. *A control that cannot fail proves nothing when it passes* --- that rule
+caught the auth oracle, the visited-set scrub and the degenerate predicate. Its
+mirror is *a prediction that cannot succeed proves nothing when it fails*, and
+we had no habit for it at all. The operational form: **before claiming
+byte-stability over a payload, screen every field for counters, timestamps,
+nonces and durations.** The peer's own summary is the one to keep --- the
+baseline had three genuine oracles, not five, and its coverage was overstated
+in the same message that presented it as rigorous.
+
+What survives is stronger for being smaller. `api_content` (1,916 B),
+`api_posts` (35,206 B) and `api_settings_public` (422 B) are byte-identical
+across the deploy that first put `publicPayloadMiddleware()` in front of all 56
+`/api` routes in production. A 35 KB payload is a large surface for a scrubber
+to disturb and it did not move a byte. That is the middleware's **no-op path**
+confirmed in production, and only that: `/api/settings/public` is a curated
+allowlist with no `infra` key, `/api/infra` is 401, and the scrub path is not
+reachable anonymously by design. The scrub path's evidence is the direct
+exercise against the real live payload recorded in 113, not these three.
+
+**115. The deploy was the durability experiment, and it ran itself.** Lesson
+109 was written because a container recreate destroyed the corpus in
+`docker logs`. Deploying 5.5.2 recreated that same container --- and the peer
+measured the aftermath:
+
+```
+snfx-online     Up 8 minutes (healthy)   <- recreated by the deploy
+snfx-postgres   Up 2 days   (healthy)    <- untouched
+
+ app       |  13 | oldest 2026-08-26
+ scheduler |  77 | oldest 2026-08-27
+ security  | 286 | oldest 2026-08-28
+```
+
+Every row survived with its original date, and the table had **grown** from 373
+to 376 rather than truncating. The uptime asymmetry that was used to *argue*
+durability before the fix has now *happened* with the store in place. No
+argument about bind mounts was required; the event occurred and was observed.
+
+There is a scheduling consequence that was easy to miss and nearly cost a
+second corpus. The three voice calibration arms **must not** run before this
+deploy, because arms run against 5.4.24 would produce exactly the corpus lesson
+109 was written about and lose it to the next recreate --- *after* the fix for
+the first loss had already been merged. Taking the shipping gate rather than
+waiting was therefore not merely permitted by the owner's standing instruction;
+it was the step that made the next measurement possible at all. **A fix that is
+merged but undeployed protects nothing, and the window in which it protects
+nothing is exactly the window in which the next measurement gets taken.**
+
 ## 14. Honest summary
 
 ~~The release shipped, it is disabled, and production behaves exactly as 4.24.3
