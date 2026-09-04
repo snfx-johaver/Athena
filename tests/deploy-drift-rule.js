@@ -38,6 +38,7 @@ const {
   compareManifest,
   parseManifestRow,
   parseMountRow,
+  parseBaseRow,
   lockfileFloor,
   treeFloor,
   isHotPatchSignature,
@@ -2056,6 +2057,281 @@ check('an unaccounted .svg in the artefact is a hot patch, not an image', () => 
   assert.strictEqual(r.differ.length, 0,
     'the injected row is absent from the ref, so it must not be scored as DIFFER');
 });
+
+// ---------------------------------------------------------------------------
+// `#base` -- the recorded identity of the toolchain that took the measurement
+// ---------------------------------------------------------------------------
+//
+// The probe re-measures find(1)'s BEHAVIOUR every run and this comparator
+// refuses anything but `ok`, so a base bump that breaks type-disjointness is
+// already loud. Disjointness holds in both major find families, though, so the
+// probe passes straight across a base change -- and two manifests are then
+// indistinguishable on whether the ground moved underneath them.
+//
+// The response is a RECORD rather than a pin. A pin would assert the premise
+// here, where nothing can check it: `FROM node:...` moves with no commit in
+// this repository to hang a failure on, so the pin is true when written and
+// silently false afterwards. A recorded fact cannot drift, because nothing is
+// carried forward.
+
+check('a #base row is parsed into key and value, and does not read as an exclusion', () => {
+  const b = parseBaseRow('#base busybox BusyBox v1.37.0 (2025-12-16 14:19:28 UTC) multi-call binary');
+  assert.strictEqual(b.malformed, false);
+  assert.strictEqual(b.key, 'busybox');
+  // The value keeps its spaces and parentheses. A key=value split on whitespace
+  // would have truncated every banner at the first space, which is where the
+  // version number lives.
+  assert.strictEqual(b.value, 'BusyBox v1.37.0 (2025-12-16 14:19:28 UTC) multi-call binary');
+  const r = compareManifest(
+    manifest('base-ok', [...M_IMAGE.map(x => `${x.path}\t${x.sha}`),
+      '#base find find: unrecognized: --version',
+      '#base busybox BusyBox v1.37.0 (2025-12-16 14:19:28 UTC) multi-call binary']),
+    'HEAD', MTARGETS);
+  assert.strictEqual(r.untrusted, 0, 'a well-formed #base must not read as an unparseable directive');
+  assert.strictEqual(r.base.length, 2);
+  assert.strictEqual(r.excluded.length, 1, '#base must not be counted as a declared exclusion');
+  assert.ok(r.trustworthy);
+});
+
+check('MUST-FAIL: a malformed #base is untrusted, not ignored as a comment', () => {
+  for (const bad of ['#base', '#base find']) {
+    const b = parseBaseRow(bad);
+    assert.strictEqual(b.malformed, true, `${bad} must not parse`);
+  }
+  const r = compareManifest(
+    manifest('base-bad', [...M_IMAGE.map(x => `${x.path}\t${x.sha}`), '#base find']),
+    'HEAD', MTARGETS);
+  assert.strictEqual(r.untrusted, 1);
+  assert.ok(r.reasons.includes('untrusted'),
+    'a generator guessing the directive format is the failure this section exists for');
+  assert.strictEqual(r.trustworthy, false);
+});
+
+check('an ABSENT #base is deliberately not a refusal -- the rows stay sound', () => {
+  // This is the one place the rule governing #excluded and #probe is not
+  // applied. Those are required because their absence makes the measurement
+  // unreadable. An absent #base leaves every row exactly as sound as the probe
+  // already certified it, so refusing would be applying the shape of the rule
+  // past its reason.
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  const r = compareManifest(manifest('base-absent', rows), 'HEAD', MTARGETS);
+  assert.strictEqual(r.base.length, 0);
+  assert.ok(r.trustworthy, 'a manifest without #base must still be a measurement');
+
+  // CONTROL. Without this the arm above passes for a fixture that is trustworthy
+  // for no reason at all -- it would read identically if compareManifest could
+  // never refuse anything. Same fixture, probe removed, must flip.
+  const c = compareManifest(manifest('base-absent-ctl', rows, { noProbe: true }), 'HEAD', MTARGETS);
+  assert.strictEqual(c.trustworthy, false,
+    'the control must fail, or "trustworthy without #base" says nothing');
+  assert.ok(c.reasons.includes('probe-failed'));
+});
+
+check('an UNSANITISED base value is refused -- the emitter has a production oracle', () => {
+  // This is what makes the emitter's sanitisation checkable on the binary that
+  // actually runs it. `tr` and `cut` in the image are BusyBox, and no test on
+  // this machine can speak for them. But if BusyBox ever let a newline through,
+  // the value's tail lands on its own line, fails to parse as `path\tsha`, and
+  // the manifest is REFUSED -- in production, on that deploy, rather than in a
+  // fixture written by someone who imagined the failure.
+  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
+  const r = compareManifest(
+    manifest('base-split', [...rows, '#base busybox BusyBox v1.37.0', 'multi-call binary']),
+    'HEAD', MTARGETS);
+  assert.strictEqual(r.untrusted, 1, 'the orphaned tail must be counted as an unreadable row');
+  assert.strictEqual(r.trustworthy, false);
+});
+
+// The emitter itself, extracted from the shipped script and run.
+//
+// SCOPE, STATED BECAUSE IT IS EASY TO OVERCLAIM: bash here is GNU, and `tr` and
+// `cut` here are coreutils. In the image they are BusyBox. This run therefore
+// tests the LOGIC of the function -- argument handling, the sentinel, the row
+// shape -- and is entitled to say nothing whatever about how BusyBox's `tr`
+// treats a byte. That is the same trap that made a local symlink measurement a
+// true answer about the wrong binary. The in-image half is covered by the check
+// above instead: a sanitisation failure there produces a row this comparator
+// refuses, which is a gate on the real binary rather than a claim about it.
+const BASE_BASH_CHECKS = 11;
+const baseBash = require('child_process').spawnSync('bash', ['--version'], { stdio: 'ignore' });
+if (baseBash.status === 0) {
+  const deploySrc = fs.readFileSync(
+    path.join(__dirname, '..', 'scripts', 'deploy-snfx-5.0.sh'), 'utf8').replace(/\r\n/g, '\n');
+  const emitter = (deploySrc.match(/\nbase_row\(\) \{\n[\s\S]*?\n\}\n/) || [''])[0];
+
+  check('the base_row emitter can still be found in the deploy script', () => {
+    // Anchored by spelling, so it breaks when the function is renamed -- and it
+    // must break by SAYING SO, not by silently testing an empty program.
+    assert.ok(emitter.trim().length > 0,
+      'anchor missed: base_row() was re-spelled and this harness now tests nothing');
+    assert.ok(/printf '#base %s %s\\n'/.test(emitter),
+      'the extracted slice does not contain the row printf -- wrong span');
+  });
+
+  const emit = (calls) => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'snfx-base-'));
+    const runner = path.join(dir, 'run.sh');
+    // File transport, never `bash -c`: on Windows MSYS re-parses the argv
+    // string, and a lone apostrophe inside a comment turns the whole program
+    // into an unterminated quote that exits 2 with empty stdout -- which every
+    // assertion below would read as a behavioural failure of the emitter.
+    fs.writeFileSync(runner, `${emitter}\n${calls}\n`, { encoding: 'utf8' });
+    const r = require('child_process').spawnSync('bash', [runner], { encoding: 'utf8' });
+    fs.rmSync(dir, { recursive: true, force: true });
+    const out = `${r.stdout || ''}${r.stderr || ''}`;
+    if (/command not found/.test(out)) {
+      throw new Error(`the extracted emitter is incomplete -- bash could not resolve it: ${out.trim()}`);
+    }
+    return (r.stdout || '').split('\n').filter(Boolean);
+  };
+
+  check('base_row emits one well-formed row and keeps the spaces in a banner', () => {
+    const lines = emit(`base_row busybox "BusyBox v1.37.0 (2025-12-16 14:19:28 UTC) multi-call binary"`);
+    assert.strictEqual(lines.length, 1);
+    assert.strictEqual(lines[0],
+      '#base busybox BusyBox v1.37.0 (2025-12-16 14:19:28 UTC) multi-call binary');
+    const b = parseBaseRow(lines[0]);
+    assert.strictEqual(b.malformed, false, 'the emitter and the parser must agree on the format');
+    assert.strictEqual(b.key, 'busybox');
+  });
+
+  check('an empty value emits <none> rather than a blank field', () => {
+    // A blank reads as "nothing to report"; the state being distinguished is
+    // "the read did not happen". They are different facts and a blank makes
+    // them the same fact.
+    const lines = emit('base_row find ""');
+    assert.deepStrictEqual(lines, ['#base find <none>']);
+    assert.strictEqual(parseBaseRow(lines[0]).malformed, false,
+      'the sentinel must still satisfy the parser, or the empty case is untrusted');
+  });
+
+  check('a value carrying a newline or a tab cannot forge a second row', () => {
+    // The hostile case. An unstripped newline splits the value across lines and
+    // the tail parses as a file row; an unstripped tab makes `#base find a<TAB>b`
+    // look like `path\tsha` to a reader that has not checked the `#` first.
+    const lines = emit([
+      'nl=$(printf \'first\\nsecond\')',
+      'tb=$(printf \'left\\tright\')',
+      'base_row multi "$nl"',
+      'base_row tabbed "$tb"',
+    ].join('\n'));
+    assert.strictEqual(lines.length, 2, `expected exactly 2 rows, got ${lines.length}: ${JSON.stringify(lines)}`);
+    for (const l of lines) {
+      assert.ok(l.startsWith('#base '), `a value escaped its row: ${JSON.stringify(l)}`);
+      assert.ok(!l.includes('\t'), `a tab survived into the row: ${JSON.stringify(l)}`);
+      assert.strictEqual(parseBaseRow(l).malformed, false);
+    }
+    assert.strictEqual(lines[0], '#base multi firstsecond');
+    assert.strictEqual(lines[1], '#base tabbed leftright');
+  });
+
+  check('a pathological banner is truncated rather than bloating the manifest', () => {
+    const lines = emit(`base_row long "$(printf 'x%.0s' $(seq 1 400))"`);
+    assert.strictEqual(lines.length, 1);
+    const b = parseBaseRow(lines[0]);
+    assert.strictEqual(b.malformed, false);
+    assert.strictEqual(b.value.length, 100,
+      `expected the value capped at 100, got ${b.value.length}`);
+  });
+
+  // The deploy-time oracle: manifest-to-manifest, and the only place both
+  // manifests exist. deploy-drift.js reads ONE artefact against a git ref and
+  // structurally cannot see a second, so this comparison cannot live there.
+  //
+  // It is tested here because an oracle nobody has watched diverge is the exact
+  // failure the peer session's M-B mutation is about: present, green-looking,
+  // and incapable of reporting the thing it was added for. Warn-only by design
+  // -- a base bump is information, not a fault -- so a silent oracle would never
+  // be noticed in production either. All five branches are driven below.
+  const oracle = (deploySrc.match(
+    /\n {2}PREV_MANIFEST=\$\(ls -1t[\s\S]*?\n {2}fi\n(?= {2}ok " {2}verify from the workstation)/) || [''])[0];
+
+  check('the base-identity oracle can still be found in the deploy script', () => {
+    assert.ok(oracle.trim().length > 0,
+      'anchor missed: the oracle was re-spelled and the five arms below test nothing');
+    assert.ok(/BASE IMAGE CHANGED/.test(oracle) && /base image unchanged/.test(oracle),
+      'the extracted slice is missing a branch -- wrong span');
+  });
+
+  const runOracle = (prev, now) => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'snfx-oracle-'));
+    const runner = path.join(dir, 'run.sh');
+    const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+    // The scratch directory is built INSIDE the script, so no Windows path ever
+    // crosses into bash. A `C:\...` argument would be re-read by MSYS and the
+    // failure would look like an oracle defect rather than a harness one.
+    const pre = [
+      'ok()   { printf "OK %s\\n" "$*"; }',
+      'warn() { printf "WARN %s\\n" "$*"; }',
+      'd=$(mktemp -d)',
+      `printf '%s' ${q(now)} > "$d/new.txt"`,
+      prev === null ? ':' : `printf '%s' ${q(prev)} > "$d/prev.txt"`,
+      'MANIFEST_DIR="$d"',
+      'MANIFEST="$d/new.txt"',
+    ].join('\n');
+    fs.writeFileSync(runner, `${pre}\n${oracle}\nrm -rf "$d"\n`, { encoding: 'utf8' });
+    const r = require('child_process').spawnSync('bash', [runner], { encoding: 'utf8' });
+    fs.rmSync(dir, { recursive: true, force: true });
+    const out = `${r.stdout || ''}${r.stderr || ''}`;
+    if (/command not found/.test(out)) {
+      throw new Error(`the extracted oracle is incomplete -- bash could not resolve it: ${out.trim()}`);
+    }
+    return out;
+  };
+
+  const BASE_A = '#base find find: unrecognized: --version\n#base busybox BusyBox v1.37.0\n';
+  const BASE_B = '#base find find: unrecognized: --version\n#base busybox BusyBox v1.38.0\n';
+  const ROWS = 'app/server.js\t' + 'a'.repeat(40) + '\n';
+
+  check('ORACLE: an unchanged base is reported as unchanged', () => {
+    const out = runOracle(ROWS + BASE_A, ROWS + BASE_A);
+    assert.ok(/base image unchanged/.test(out), out);
+    assert.ok(!/BASE IMAGE CHANGED/.test(out), 'the equal case must not raise the alarm');
+  });
+
+  check('ORACLE: a changed base DIVERGES, and prints both sides', () => {
+    // The arm that matters. If this cannot fire, the oracle is decoration.
+    const out = runOracle(ROWS + BASE_A, ROWS + BASE_B);
+    assert.ok(/BASE IMAGE CHANGED/.test(out), out);
+    assert.ok(/was {2}busybox BusyBox v1\.37\.0/.test(out), `missing the "was" side:\n${out}`);
+    assert.ok(/now {2}busybox BusyBox v1\.38\.0/.test(out), `missing the "now" side:\n${out}`);
+  });
+
+  check('ORACLE: reordered rows are not a change -- the comparison is sorted', () => {
+    // Without the sort this reports a base change on every deploy, and an alarm
+    // that fires every time is one that gets switched off.
+    //
+    // The UNSORTED side must be `now`, and that is not cosmetic. The sort can
+    // only be dropped from one side at a time, and the side that matters is the
+    // new manifest. My first version of this fixture reversed BASE_A -- whose
+    // reversal happens to BE sorted order -- so both sides coincided and the
+    // mutation removing the sort sailed straight through the arm written to
+    // catch it. The fixture, not the mutation, was the thing at fault.
+    const sorted = BASE_A.trim().split('\n').reverse().join('\n') + '\n';  // busybox, find
+    const out = runOracle(ROWS + sorted, ROWS + BASE_A);                   // now: find, busybox
+    assert.ok(/base image unchanged/.test(out), `row order must not read as drift:\n${out}`);
+  });
+
+  check('ORACLE: no earlier manifest, and a previous one predating the directive', () => {
+    const first = runOracle(null, ROWS + BASE_A);
+    assert.ok(/no earlier manifest to compare against yet/.test(first), first);
+    const older = runOracle(ROWS, ROWS + BASE_A);
+    assert.ok(/first comparable record/.test(older),
+      `a pre-directive predecessor must not read as a change:\n${older}`);
+    assert.ok(!/BASE IMAGE CHANGED/.test(older));
+  });
+
+  check('ORACLE: a manifest with no base identity warns, and never dies', () => {
+    const out = runOracle(ROWS + BASE_A, ROWS);
+    assert.ok(/records no base identity/.test(out), out);
+    // Absence is stated, not fatal -- consistent with the comparator half.
+    assert.ok(!/BASE IMAGE CHANGED/.test(out));
+  });
+} else {
+  // Saying so, and NOT adding these to passed -- a check that could not run is
+  // not a check that succeeded.
+  console.log(`  (bash unavailable -- ${BASE_BASH_CHECKS} base_row checks SKIPPED, not passed; CI will run them)`);
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

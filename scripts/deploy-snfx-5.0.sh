@@ -1105,6 +1105,58 @@ else
   printf '#probe type-disjoint UNAVAILABLE f=- l=- both=-\n'
 fi
 rm -rf "$probe" 2>/dev/null
+# What TOOK the measurements above.
+#
+# The probe re-measures find(1)'s BEHAVIOUR every run and the comparator refuses
+# any manifest whose answer is not `ok`, so a base bump that BREAKS disjointness
+# is already loud. What nothing captured is the IDENTITY of the binary that
+# answered. When the probe passes -- which is the common case, since disjointness
+# holds in both major find(1) families -- two manifests are indistinguishable
+# whether or not the base moved underneath them. So a base change is invisible
+# in exactly the runs that look fine, and stays invisible until some LATER
+# defect needs to be correlated against it, at which point the evidence is gone.
+#
+# RECORDED, NOT PINNED, and that distinction is the whole design. A pin asserts
+# a premise in the repository, where nothing can check it: `FROM node:...` moves
+# underneath the assertion with no commit here to hang a failure on, so the pin
+# is true when written and silently false afterwards. A record states what was
+# true at generation time and CANNOT drift, because no premise is carried
+# forward -- only a fact is reported. That is the same argument that made the
+# probe re-measure rather than document, applied one level up: the probe answers
+# "does find behave correctly HERE", this answers "what is HERE".
+#
+# `find --version` is first because it IS the discriminator, not merely a
+# version: BusyBox answers `find: unrecognized: --version` on stderr, GNU
+# findutils prints `find (GNU findutils) 4.x`. Two different programs sharing a
+# name and a standard, and the symlink walk above was designed against one of
+# them. Stderr is captured deliberately -- on BusyBox the refusal IS the answer,
+# and dropping it would record `<none>` for the most informative case.
+#
+# No digest over these values, and that is deliberate rather than lazy. They are
+# free-form vendor strings, `cut -c` is character-oriented, and a multi-byte
+# banner truncated mid-character would move a digest without the base having
+# moved -- manufacturing precisely the alarm this exists to make trustworthy.
+# The same byte-versus-character trap that already made `${#t}` wrong for the
+# symlink hash. Four short rows are readable directly; a digest would buy
+# convenience at the cost of false positives.
+#
+# `<none>` rather than an empty value, because a blank field reads as "nothing
+# to report" while the state being distinguished is "the read did not happen".
+# Never fatal, and the comparator does not refuse on absence: an absent `#base`
+# leaves the ROWS sound, since the probe has already testified to the walk. That
+# is the difference from `#excluded` and `#probe`, both of which are refused
+# when missing because their absence makes the measurement itself unreadable.
+base_row() {
+  k=$1
+  shift
+  v=$(printf '%s' "$*" | tr -d '\n\r\t' | cut -c1-100)
+  [ -n "$v" ] || v='<none>'
+  printf '#base %s %s\n' "$k" "$v"
+}
+base_row find "$(find --version 2>&1 | head -n 1)"
+base_row busybox "$(busybox 2>&1 | head -n 1)"
+base_row os "$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-${ID:-}}")"
+base_row node "$(node --version 2>&1 | head -n 1)"
 MANIFEST_GEN
 then
   # Bind mounts are declared from the HOST, because the container cannot see
@@ -1155,6 +1207,48 @@ then
     matching them by name, which is the thing that missed a mount before."
   else
     ok "  declared ${MANIFEST_MNT} bind mount(s): $(grep '^#mounted ' "$MANIFEST" | awk '{print $2}' | tr '\n' ' ')"
+  fi
+  # The base-identity ORACLE. Recording `#base` rows is worth little on its own:
+  # nothing can say what BusyBox version is CORRECT, so there is no ref to
+  # compare a single manifest against. The oracle is manifest-to-manifest, and
+  # this is the only place both manifests exist -- the comparator reads one file
+  # against a git ref and structurally cannot see a second.
+  #
+  # This is the same shape as the retention oracle in prune_backups(): two
+  # readers of the same fact, a warning on divergence, never fatal. It is SILENT
+  # on every deploy where the base did not move, and speaks exactly once, on the
+  # deploy where it did -- which is the run where the information is worth
+  # something and the only run on which it is still recoverable.
+  #
+  # Sorted by MTIME, not by name. Manifest names begin with the version, and
+  # lexical order puts `5.7.13` before `5.7.9`, so a name sort would compare
+  # against the wrong predecessor precisely as the version count grew past 9.
+  # `grep -vxF --` because the file just written is itself the newest entry, and
+  # `--` because a filename beginning with a dash would otherwise be read as
+  # options -- the exact defect that made a peer's control return empty.
+  PREV_MANIFEST=$(ls -1t "$MANIFEST_DIR"/*.txt 2>/dev/null | grep -vxF -- "$MANIFEST" | head -n 1) || PREV_MANIFEST=''
+  BASE_NOW=$(grep '^#base ' "$MANIFEST" 2>/dev/null | sort) || BASE_NOW=''
+  if [ -z "$BASE_NOW" ]; then
+    warn "  manifest records no base identity, so a later base-image change will
+    not be attributable. Not fatal: the probe already certified the walk."
+  elif [ -z "$PREV_MANIFEST" ]; then
+    ok "  base identity recorded, no earlier manifest to compare against yet:"
+    printf '%s\n' "$BASE_NOW" | sed 's/^#base /         /'
+  else
+    BASE_PREV=$(grep '^#base ' "$PREV_MANIFEST" 2>/dev/null | sort) || BASE_PREV=''
+    if [ -z "$BASE_PREV" ]; then
+      ok "  base identity recorded; $(basename "$PREV_MANIFEST") predates the directive,
+    so this is the first comparable record rather than an unchanged one."
+    elif [ "$BASE_NOW" = "$BASE_PREV" ]; then
+      ok "  base image unchanged since $(basename "$PREV_MANIFEST")"
+    else
+      warn "BASE IMAGE CHANGED since $(basename "$PREV_MANIFEST"). Nothing is
+    necessarily wrong -- but find(1), and every other tool the manifest walk
+    depends on, may not be the program the design was validated against. The
+    type-disjoint probe still passed, so the walk itself is sound."
+      printf '%s\n' "$BASE_PREV" | sed 's/^#base /         was  /'
+      printf '%s\n' "$BASE_NOW"  | sed 's/^#base /         now  /'
+    fi
   fi
   ok "  verify from the workstation, against the tag this was built from:"
   ok "    scp -P 2201 root@192.168.1.5:${MANIFEST} ."
