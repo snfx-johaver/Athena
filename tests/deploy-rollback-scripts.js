@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 39;
+const BASH_BLOCK_CHECKS = 51;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -543,7 +543,50 @@ if (bash.status === 0) {
         hostile.left.length === 15,
         `${hostile.left.length} of 15 survived -- a non-numeric keep reached the `
         + 'destructive branch, which is where a guard that fails open lands');
+
+      // Survivor count alone can no longer see this arm. `keep=$((10#$keep))`
+      // is a FATAL expansion error in non-interactive bash, so a hostile value
+      // aborts the shell before the prune -- measured: removing the type guard
+      // still leaves 8 of 8 backups, because two independent defences now cover
+      // the same values. What differs is what the operator is TOLD. Shipped:
+      // `KEEP_BACKUPS=[ ] is not a whole number -- pruning nothing.` Without the
+      // guard: `bash: 10#: invalid integer constant` and the deploy script dies
+      // at the prune step, before the deploy it was called for. Assert the
+      // named warning, or the guard becomes untestable the moment a second
+      // defence lands behind it.
+      check(`KEEP_BACKUPS being ${label} is reported by name, not as a raw arithmetic abort`,
+        /WARN [^\n]*KEEP_BACKUPS/.test(hostile.out) && !/integer constant|value too great/.test(hostile.out),
+        `the run said "${(hostile.out.match(/(WARN|OK)[^\n]*/) || ['(nothing at all)'])[0]}" `
+        + '-- a bare bash arithmetic error means the guard is gone and the '
+        + 'script is aborting rather than declining');
     }
+
+    // A type guard is not a value guard. Every character being a digit does not
+    // make the readers of the string agree about the number: `[ "$keep" -lt 3 ]`
+    // parses decimal and `$((keep + 1))` parses a leading zero as OCTAL. `0012`
+    // is the arm that proves the split -- octal would read 10 and prune two,
+    // decimal reads 12 and prunes none, and before the fix the two halves of one
+    // function disagreed. `08` and `09` are not even valid octal, so arithmetic
+    // errored, retention silently stopped forever, and the line still said `ok`.
+    // Non-destructive in both directions, but it is the same reporting failure
+    // one layer down. Each arm asserts the number the OPERATOR asked for.
+    for (const [written, meant] of [
+      ['010', 10], ['08', 8], ['09', 9], ['0012', 12], ['007', 7],
+    ]) {
+      const zero = runPrune(many, written, '.tar.gz');
+      check(`a keep count written as ${written} keeps ${meant}, not an octal reading of it`,
+        zero.left.length === meant,
+        `${zero.left.length} of 15 survived -- ${written} was read as something `
+        + `other than ${meant}, so two readers of one variable disagree`);
+    }
+
+    // The normalisation must happen BEFORE the floor, or `002` would pass a
+    // decimal floor check and then be pruned against an octal 2.
+    const oct2 = runPrune(many, '002', '.tar.gz');
+    check('a leading-zero keep count is normalised before the floor sees it',
+      oct2.left.length === 15 && /below the floor/.test(oct2.out),
+      `${oct2.left.length} of 15 survived and the run said `
+      + `"${(oct2.out.match(/(WARN|OK) [^\n]*/) || ['(nothing)'])[0]}"`);
 
     // NOT tested here: a keep value with a trailing CR. The arm was written and
     // then removed, because on Windows the CR does not survive argv on the way

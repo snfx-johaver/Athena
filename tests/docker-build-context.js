@@ -465,22 +465,39 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'the image WORKDIR was read from the Dockerfile, so "where a COPY lands" '
     + 'is derived rather than assumed');
 
-  const shadowCompose = path.join(ROOT, 'docker-compose.yml');
-  const shadowed = [];
-  const misplaced = [];
-  if (fs.existsSync(shadowCompose)) {
-    const composeText = fs.readFileSync(shadowCompose, 'utf8');
-    for (const line of composeText.split(/\r?\n/)) {
+  // ONE implementation, used by the product path below AND by the must-fail
+  // control further down. It was two, and a peer proved what that costs:
+  // reverting the shipped container-side check left the control green, because
+  // the control was exercising its own private copy of the loop. The line that
+  // reads "MUST-FAIL control: a bind mount that lands somewhere OTHER than
+  // where the files are COPYd..." went on passing while the shipped derivation
+  // no longer checked. A must-fail control that re-implements the logic pins
+  // the copy, and the copy is never the thing that gets edited.
+  //
+  // This file already says so thirty lines below, about `underShadow`: "uses
+  // the real predicate, not a re-implementation". Written while a
+  // re-implementation sat twenty lines above it.
+  const deriveShadowed = (text, wd) => {
+    const keep = [];
+    const wrong = [];
+    for (const line of text.split(/\r?\n/)) {
       if (/^\s*#/.test(line)) continue;
       const m = line.match(/^\s*-\s+\.\/([^:\s]+):(\/[^:\s]+)/);
       if (!m) continue;
       const host = m[1].replace(/\/+$/, '');
       const container = m[2].replace(/\/+$/, '');
       // The mount must cover exactly the place the build context lands.
-      if (container === `${workdir}/${host}`) shadowed.push(host);
-      else misplaced.push(`${host} -> ${container}`);
+      if (container === `${wd}/${host}`) keep.push(host);
+      else wrong.push(`${host} -> ${container}`);
     }
-  }
+    return { shadowed: keep, misplaced: wrong };
+  };
+
+  const shadowCompose = path.join(ROOT, 'docker-compose.yml');
+  const derived = fs.existsSync(shadowCompose)
+    ? deriveShadowed(fs.readFileSync(shadowCompose, 'utf8'), workdir)
+    : { shadowed: [], misplaced: [] };
+  const { shadowed, misplaced } = derived;
 
   // A mount that lands somewhere other than where the COPY put it is not a
   // defect in itself -- it is simply not evidence for an exclusion. Report it
@@ -504,27 +521,19 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   const underShadow = (file) => shadowed.some(
     (s) => file === s || file.startsWith(s + '/'));
 
-  // MUST-FAIL for the direction a peer proved was unchecked. Run the same
-  // derivation over a synthetic compose whose mount lands somewhere else, and
-  // require that it refuses to treat the host path as shadowed. Without the
-  // container-side check this returns TRUE and excluding a still-served
-  // directory from the build context reads as legitimate.
-  const deriveFrom = (text) => {
-    const out = [];
-    for (const line of text.split(/\r?\n/)) {
-      if (/^\s*#/.test(line)) continue;
-      const m = line.match(/^\s*-\s+\.\/([^:\s]+):(\/[^:\s]+)/);
-      if (!m) continue;
-      const h = m[1].replace(/\/+$/, '');
-      if (m[2].replace(/\/+$/, '') === `${workdir}/${h}`) out.push(h);
-    }
-    return out;
-  };
-  eq(deriveFrom('      - ./public/js:/app/cache/js').length, 0,
+  // MUST-FAIL for the direction a peer proved was unchecked -- driven through
+  // `deriveShadowed`, the same function the product path above called, so that
+  // reverting the container-side check turns THIS red rather than leaving a
+  // private copy to keep passing.
+  eq(deriveShadowed('      - ./public/js:/app/cache/js', workdir).shadowed.length, 0,
     'MUST-FAIL control: a bind mount that lands somewhere OTHER than where the '
     + 'files are COPYd does not justify excluding them -- /app/public/js would '
     + 'still be in the image and still be served');
-  eq(deriveFrom('      - ./public/uploads:/app/public/uploads').length, 1,
+  eq(deriveShadowed('      - ./public/js:/app/cache/js', workdir).misplaced.length, 1,
+    'a mount that lands elsewhere is reported by name rather than silently '
+    + 'absent, so the reason a path is not shadowed is visible');
+  eq(deriveShadowed('      - ./public/uploads:/app/public/uploads', workdir)
+    .shadowed.length, 1,
     'CONTROL: the same derivation still accepts a mount that does land on the '
     + 'COPY target, so the check above is not rejecting everything');
 

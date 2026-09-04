@@ -117,6 +117,14 @@ const MUTATIONS = [
   ['M-m  the survivor recount is replaced by the intended count',
     'left="$(ls -1 "$BACKUP_DIR"/*"$suffix" 2>/dev/null | wc -l | tr -d \' \')"',
     'left="$keep"'],
+
+  // Two readers of one variable must agree about its value. Without base-10
+  // normalisation `[ ]` parses decimal and `$(( ))` parses a leading zero as
+  // octal -- and `08`/`09` are not valid octal at all, so retention silently
+  // stops running while still printing `ok`.
+  ['M-n  the leading-zero normalisation is removed',
+    'keep=$((10#$keep))',
+    ':'],
 ];
 
 function run() {
