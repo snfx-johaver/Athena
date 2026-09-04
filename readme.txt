@@ -929,6 +929,9 @@ snfx-online/
     client-js-parse.js        Browser JS under public/ actually parses
     static-asset-versioning.js  Changed assets bump their ?v= cache key
                               (committed diff AND uncommitted working tree)
+    homepage-font-payload.js  Google Fonts families requested by index.html are
+                              a subset of what the page's CSS references, and
+                              no font stack is left without a requested family
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
