@@ -786,10 +786,10 @@ async function setupVoice() {
   // and not reachability at all.
   function describeProbeFailure(status) {
     if (!status) return { text: 'unreachable', warn: true };
-    if (status === 401 || status === 403) return { text: 'sign in to check', warn: true };
+    if (status === 401 || status === 403) return { text: 'auth required (HTTP ' + status + ')', warn: true };
     if (status === 502 || status === 503 || status === 504) return { text: 'unreachable', warn: true };
     if (status >= 200 && status < 300) return { text: 'bad response', warn: true };
-    return { text: 'error ' + status, warn: true };
+    return { text: 'service error ' + status, warn: true };
   }
 
   // Every network read in this rail goes through one deadline.
