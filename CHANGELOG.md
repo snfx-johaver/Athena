@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.11.0](https://github.com/snfx-johaver/snfx-online/compare/v5.10.4...v5.11.0) (2026-09-05)
+
+
+### Added
+
+* **ui:** live clock, site telemetry panel, and broadened tool-activity rail for Frost command centre ([#145](https://github.com/snfx-johaver/snfx-online/issues/145)) ([4859912](https://github.com/snfx-johaver/snfx-online/commit/4859912cef39d5d515c869bae4fccef5c52a4951)), closes [#155](https://github.com/snfx-johaver/snfx-online/issues/155)
+
 ## [5.10.4](https://github.com/snfx-johaver/snfx-online/compare/v5.10.3...v5.10.4) (2026-09-05)
 
 
