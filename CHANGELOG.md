@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.10.3](https://github.com/snfx-johaver/snfx-online/compare/v5.10.2...v5.10.3) (2026-09-05)
+
+
+### Fixed
+
+* **voice:** prevent realtime audio stutter and echo replies ([#165](https://github.com/snfx-johaver/snfx-online/issues/165)) ([93138b6](https://github.com/snfx-johaver/snfx-online/commit/93138b6506cd7102a245c687ae5eea9d18981894))
+
 ## [5.10.2](https://github.com/snfx-johaver/snfx-online/compare/v5.10.1...v5.10.2) (2026-09-05)
 
 
