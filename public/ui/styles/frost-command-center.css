@@ -41,6 +41,12 @@
   --frost-cc-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --frost-cc-dur: 320ms;
   --frost-cc-scrim: rgba(10, 10, 18, 0.72);
+  /* Used below by .frost-cc-act-ms with a `monospace` fallback, but never
+     defined anywhere in this stylesheet or in tokens.css/base.css/
+     components.css -- verified by grepping all four for a definition
+     (`--font-mono:`) versus the one usage site. Defined here so the
+     fallback is no longer load-bearing. */
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
   /* The cap on the conversation column. See the grid-template rules below:
      this is what stops extra display width being poured into the reading
      measure. A prose measure rather than a round number -- at the panel's font

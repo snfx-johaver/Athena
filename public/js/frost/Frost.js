@@ -701,13 +701,12 @@ async function setupVoice() {
   // fields do not render at all.
   //
   // What is measurable is constrained by the seam. `stateFromFlags` collapses
-  // VoiceController's four booleans, and those booleans can only ever produce
-  // listening / speaking / thinking / arming / idle -- there is no
-  // `transcribing` flag, so a separate STT figure is NOT observable from here
-  // and is therefore not reported. Splitting `thinking` into STT, model and
-  // TTS would require timing instrumentation inside VoiceController, and a
-  // guessed split presented next to two real numbers would be the worst of
-  // both worlds.
+  // VoiceController's flags, and those flags can produce listening /
+  // transcribing / speaking / thinking / arming / idle. A separate STT latency
+  // figure is not observable from the current timing seam, so it is not
+  // reported. Splitting `thinking` into model and TTS would require timing
+  // instrumentation inside VoiceController, and a guessed split presented next
+  // to two real numbers would be the worst of both worlds.
   //
   // So two honest figures:
   //   Response   -- microphone closed to first audible word. The number the

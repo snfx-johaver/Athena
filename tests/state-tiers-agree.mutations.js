@@ -58,8 +58,8 @@ const MUTATIONS = [
     id: 'M5',
     why: '_resetState forgets the new flag, so stop() leaves a stale transcribing',
     file: VC,
-    from: '    this.isTranscribing = false;\n',
-    to: '',
+    from: '  _resetState() {\n    this.isListening = false;\n    this.isRecording = false;\n    this.isProcessing = false;\n    this.isTranscribing = false;\n',
+    to: '  _resetState() {\n    this.isListening = false;\n    this.isRecording = false;\n    this.isProcessing = false;\n',
   },
   {
     id: 'M6',
@@ -107,15 +107,15 @@ const MUTATIONS = [
     id: 'M12',
     why: 'the ratchet is loosened, which is how an allowlist becomes a suppression file',
     file: SUITE,
-    from: 'const EXPECTED_UNREACHABLE = 5;',
+    from: 'const EXPECTED_UNREACHABLE = 4;',
     to: 'const EXPECTED_UNREACHABLE = 50;',
   },
   {
     id: 'M13',
     why: 'the ratchet is tightened without wiring anything up -- the number must track reality both ways',
     file: SUITE,
-    from: 'const EXPECTED_UNREACHABLE = 5;',
-    to: 'const EXPECTED_UNREACHABLE = 4;',
+    from: 'const EXPECTED_UNREACHABLE = 4;',
+    to: 'const EXPECTED_UNREACHABLE = 5;',
   },
 ];
 

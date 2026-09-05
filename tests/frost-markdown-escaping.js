@@ -14,6 +14,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
 
 let pass = 0;
 let fail = 0;
@@ -53,13 +54,15 @@ check(
 );
 if (!parts.every(Boolean)) { process.exit(1); }
 
+let escapeChatHtml;
 let formatMarkdown;
 let renderSearchResults;
 try {
   // eslint-disable-next-line no-new-func
   const api = new Function(
-    `${parts.join('\n')}\nreturn { formatMarkdown, renderSearchResults };`
+    `${parts.join('\n')}\nreturn { escapeChatHtml, formatMarkdown, renderSearchResults };`
   )();
+  escapeChatHtml = api.escapeChatHtml;
   formatMarkdown = api.formatMarkdown;
   renderSearchResults = api.renderSearchResults;
 } catch (err) {
@@ -68,7 +71,9 @@ try {
 }
 check(
   'the extracted functions evaluate',
-  typeof formatMarkdown === 'function' && typeof renderSearchResults === 'function'
+  typeof escapeChatHtml === 'function'
+  && typeof formatMarkdown === 'function'
+  && typeof renderSearchResults === 'function'
 );
 if (typeof renderSearchResults !== 'function') { process.exit(1); }
 
@@ -85,6 +90,180 @@ check(
   && md.includes('href="https://a.example/"'),
   `a renderer that escaped everything would pass the safety checks below.\n      got: ${md}`
 );
+
+const injectionPayload = '<img src=x onerror=alert(1)>';
+
+function liveHtmlFlags(html) {
+  return {
+    imgOnError: /<img\b[^>]*\sonerror\s*=/i.test(html),
+    script: /<script\b/i.test(html),
+    iframe: /<iframe\b/i.test(html),
+  };
+}
+
+function hasLiveInjection(node) {
+  return Boolean(node && node._liveHtml && (
+    node._liveHtml.imgOnError || node._liveHtml.script || node._liveHtml.iframe
+  ));
+}
+
+function fakeDocument(nodes) {
+  return {
+    createElement() {
+      const node = { className: '', _html: '', _text: '', _liveHtml: liveHtmlFlags('') };
+      Object.defineProperty(node, 'innerHTML', {
+        get() { return this._html; },
+        set(value) {
+          this._html = String(value);
+          this._liveHtml = liveHtmlFlags(this._html);
+        },
+      });
+      Object.defineProperty(node, 'textContent', {
+        get() { return this._text; },
+        set(value) {
+          this._text = String(value);
+          this._html = '';
+          this._liveHtml = liveHtmlFlags('');
+        },
+      });
+      nodes.push(node);
+      return node;
+    },
+  };
+}
+
+const escapedProbe = escapeChatHtml('&<>"');
+check(
+  'escapeChatHtml escapes the load-bearing HTML text characters',
+  escapedProbe === '&amp;&lt;&gt;&quot;',
+  `got: ${escapedProbe}`
+);
+check(
+  'escapeChatHtml leaves no tag opener for the classic payload',
+  !/<img\b/i.test(escapeChatHtml(injectionPayload))
+  && escapeChatHtml(injectionPayload).includes('&lt;img'),
+  `got: ${escapeChatHtml(injectionPayload)}`
+);
+
+const appendMessageSource = extract('appendMessage');
+check(
+  'legacy appendMessage was found',
+  Boolean(appendMessageSource),
+  'the user-bubble path must be exercised, not inferred from formatMarkdown'
+);
+
+if (appendMessageSource) {
+  const rendered = [];
+  const messagesEl = {
+    appendChild(node) { this.lastChild = node; },
+    scrollHeight: 1,
+    scrollTop: 0,
+    lastChild: null,
+  };
+  const documentStub = fakeDocument(rendered);
+  // eslint-disable-next-line no-new-func
+  const appendMessage = new Function(
+    'document',
+    'formatMarkdown',
+    'messagesEl',
+    `${appendMessageSource}\nreturn appendMessage;`
+  )(documentStub, formatMarkdown, messagesEl);
+
+  const unsafeNodes = [];
+  const unsafeMessages = { appendChild(node) { this.lastChild = node; }, scrollHeight: 1, scrollTop: 0 };
+  const unsafeDocument = fakeDocument(unsafeNodes);
+  // eslint-disable-next-line no-new-func
+  const unsafeAppend = new Function(
+    'document',
+    'messagesEl',
+    'function appendMessage(role, content) {\n'
+    + '  var div = document.createElement("div");\n'
+    + '  div.className = "frost-msg frost-msg-" + role;\n'
+    + '  div.innerHTML = content;\n'
+    + '  messagesEl.appendChild(div);\n'
+    + '  return div;\n'
+    + '}\nreturn appendMessage;'
+  )(unsafeDocument, unsafeMessages);
+
+  const unsafeRendered = unsafeAppend('user', injectionPayload);
+  check(
+    'CONTROL: rendered injection detector sees a live user-bubble payload',
+    hasLiveInjection(unsafeRendered),
+    `control flags: ${JSON.stringify(unsafeRendered && unsafeRendered._liveHtml)}`
+  );
+
+  const legacyUser = appendMessage('user', injectionPayload);
+  const legacyAssistant = appendMessage('assistant', injectionPayload);
+  check(
+    'legacy user bubble renders the injected payload as inert text',
+    !hasLiveInjection(legacyUser)
+    && legacyUser.innerHTML.includes('&lt;img')
+    && !/<img\b/i.test(legacyUser.innerHTML),
+    `got: ${legacyUser && legacyUser.innerHTML}`
+  );
+  check(
+    'legacy assistant bubble renders the injected payload as inert text',
+    !hasLiveInjection(legacyAssistant)
+    && legacyAssistant.innerHTML.includes('&lt;img')
+    && !/<img\b/i.test(legacyAssistant.innerHTML),
+    `got: ${legacyAssistant && legacyAssistant.innerHTML}`
+  );
+}
+
+function extractFrom(source, fnName) {
+  const start = source.indexOf(`function ${fnName}(`);
+  if (start === -1) return null;
+  let depth = 0;
+  let seenBrace = false;
+  for (let i = start; i < source.length; i++) {
+    if (source[i] === '{') { depth++; seenBrace = true; }
+    else if (source[i] === '}') {
+      depth--;
+      if (seenBrace && depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+const appendMessageToChatSource = extractFrom(frostSrc, 'appendMessageToChat');
+check(
+  'modular appendMessageToChat was found',
+  Boolean(appendMessageToChatSource),
+  'the voice chat path must be exercised independently from app.js'
+);
+
+if (appendMessageToChatSource) {
+  const nodes = [];
+  const messages = {
+    appendChild(node) { this.children.push(node); },
+    children: [],
+    scrollHeight: 1,
+    scrollTop: 0,
+  };
+  const panel = { querySelector() { return messages; } };
+  // eslint-disable-next-line no-new-func
+  const appendMessageToChat = new Function(
+    'document',
+    `${appendMessageToChatSource}\nreturn appendMessageToChat;`
+  )(fakeDocument(nodes));
+
+  appendMessageToChat(panel, 'user', injectionPayload);
+  appendMessageToChat(panel, 'assistant', injectionPayload);
+  check(
+    'modular user bubble inserts the injected payload as textContent',
+    messages.children[0]
+    && messages.children[0].textContent === injectionPayload
+    && !hasLiveInjection(messages.children[0]),
+    JSON.stringify(messages.children[0])
+  );
+  check(
+    'modular assistant bubble inserts the injected payload as textContent',
+    messages.children[1]
+    && messages.children[1].textContent === injectionPayload
+    && !hasLiveInjection(messages.children[1]),
+    JSON.stringify(messages.children[1])
+  );
+}
 
 // --- script injection -------------------------------------------------------
 const s1 = formatMarkdown('<script>alert(1)</script>');
