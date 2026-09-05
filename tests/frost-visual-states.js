@@ -54,7 +54,10 @@ const VISUAL_STATES = [
   'listening',
   'transcribing',
   'thinking',
+  'streaming',
+  'synthesizing',
   'executing',
+  'confirming',
   'speaking',
   'interrupted',
   'degraded',
@@ -82,6 +85,20 @@ check('interrupted is not painted as an error',
 check('interrupted is distinguishable from idle',
   interruptedRule.trim().length > 0,
   'otherwise a barge-in looks like nothing happened');
+
+check('confirming has a warning treatment distinct from busy accent',
+  (() => {
+    const rule = (cssNoComments.match(
+      /\.frost-cc-state\[data-state="confirming"\]::before\s*\{[^}]*\}/,
+    ) || [''])[0];
+    return rule.includes('var(--warn') && !rule.includes('var(--accent');
+  })(),
+  'confirmation must ask for attention rather than look like background work');
+
+check('streaming and synthesizing use distinct motion identities',
+  /data-state="streaming"[\s\S]*?frost-cc-stream/.test(cssNoComments)
+    && /data-state="synthesizing"[\s\S]*?frost-cc-synthesize/.test(cssNoComments),
+  'model output and audio preparation must not collapse into one busy state');
 
 // ---------------------------------------------------------------------------
 // Ambient is the flag-off view, so it is defined by absence: no surface, no

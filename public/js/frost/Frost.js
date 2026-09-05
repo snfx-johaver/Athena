@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=29';
+import { VoiceController } from './VoiceController.js?v=30';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=4';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 
@@ -918,25 +918,47 @@ async function setupVoice() {
       if (!statusEl) return;
       const mic = panel.querySelector('.frost-mic-btn');
       const micIcon = panel.querySelector('.frost-mic-icon');
+      const stateFromFlags = resolveStateFromFlags();
+      const visualState = stateFromFlags ? stateFromFlags(state) : null;
 
-      if (state.isSpeaking) {
+      if (visualState === 'speaking') {
         setStatus('🔊 Speaking...');
         if (mic) mic.classList.add('active');
         if (window._frostSetSpeaking) window._frostSetSpeaking(true);
         if (window._frostSetListening) window._frostSetListening(false);
-      } else if (state.isProcessing) {
-        setStatus('⚡ Processing...');
+      } else if (visualState === 'synthesizing') {
+        setStatus('🧪 Synthesizing...');
         if (mic) mic.classList.add('active');
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         if (window._frostSetListening) window._frostSetListening(false);
-      } else if (state.isRecording) {
+      } else if (visualState === 'streaming') {
+        setStatus('✨ Streaming...');
+        if (mic) mic.classList.add('active');
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
+      } else if (visualState === 'thinking') {
+        setStatus('⚡ Thinking...');
+        if (mic) mic.classList.add('active');
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
+      } else if (visualState === 'transcribing') {
+        setStatus('📝 Transcribing...');
+        if (mic) mic.classList.add('active');
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
+      } else if (visualState === 'confirming') {
+        setStatus('⚠️ Confirmation needed...');
+        if (mic) mic.classList.add('active');
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
+      } else if (visualState === 'listening') {
         setStatus('🎙️ Listening...');
         if (mic) mic.classList.add('active');
         if (micIcon) micIcon.textContent = '⏹️';
         if (window._frostSetListening) window._frostSetListening(true);
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         resetAssistantDelta(); // New turn — next response gets fresh message
-      } else if (state.conversationActive) {
+      } else if (visualState === 'arming') {
         setStatus('⏳ Waiting for Frost...');
         if (mic) mic.classList.add('active');
       } else {

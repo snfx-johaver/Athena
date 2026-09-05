@@ -270,6 +270,9 @@ export class VoiceController {
     this.isRecording = false;
     this.isProcessing = false;
     this.isTranscribing = false;
+    this.isStreaming = false;
+    this.isSynthesizing = false;
+    this.isConfirming = false;
     this.isSpeaking = false;
     this.conversationActive = false;
 
@@ -333,6 +336,9 @@ export class VoiceController {
       // Without this line, setting isTranscribing changes the object but never
       // reaches stateFromFlags -- the flag would be correct and invisible.
       isTranscribing: this.isTranscribing,
+      isStreaming: this.isStreaming,
+      isSynthesizing: this.isSynthesizing,
+      isConfirming: this.isConfirming,
       isSpeaking: this.isSpeaking,
       conversationActive: this.conversationActive,
       // Device capability, not turn state. Broadcast so the header's Mic meter
@@ -502,6 +508,9 @@ export class VoiceController {
     this.isRecording = false;
     this.isProcessing = false;
     this.isTranscribing = false;
+    this.isStreaming = false;
+    this.isSynthesizing = false;
+    this.isConfirming = false;
     this.isSpeaking = false;
     // micPermission is DELIBERATELY not reset here.
     //
@@ -514,7 +523,7 @@ export class VoiceController {
     // rather than stored -- a finished turn does not change what the detector
     // is doing, and _wakeWordStatus() will report 'paused' or 'listening' from
     // the detector itself.
-    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isSpeaking: false, conversationActive: false, micPermission: this.micPermission, wakeWord: this._wakeWordStatus() });
+    this.onStateChange({ isListening: false, isRecording: false, isProcessing: false, isTranscribing: false, isStreaming: false, isSynthesizing: false, isConfirming: false, isSpeaking: false, conversationActive: false, micPermission: this.micPermission, wakeWord: this._wakeWordStatus() });
   }
 
   // The deadline lives in errors.js so that its expiry carries OUR name.
@@ -1656,6 +1665,7 @@ export class VoiceController {
   async _doChat(userText) {
     try {
       this._setState('isProcessing', true);
+      this._setState('isStreaming', true);
 
       this.chatHistory.push({ role: 'user', content: userText });
 
@@ -1717,6 +1727,7 @@ export class VoiceController {
         }
       }
 
+      this._setState('isStreaming', false);
       this.chatHistory.push({ role: 'assistant', content: assistantText });
       this._setState('isProcessing', false);
 
@@ -1731,6 +1742,8 @@ export class VoiceController {
       // have known the connection was the problem either.
       this.onError('Chat failed. See the console for details.');
       this._setState('isProcessing', false);
+      this._setState('isStreaming', false);
+      this._setState('isSynthesizing', false);
       this._setState('isSpeaking', false);
       this._activeSpeech = null;
       this.resumeListening();
@@ -1830,27 +1843,40 @@ export class VoiceController {
   // ordering and interruption logic lives in speechPipeline.js where it can be
   // tested against fakes.
   async _synthesizeSpeech(text) {
-    const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: this.config.TTS_MODEL,
-        input: text,
-        voice: this.config.VOICE_ID,
-        speed: this.config.SPEECH_SPEED,
-      }),
-    }, { timeoutMs: 30000, maxRetries: 2 });
+    this._setState('isSynthesizing', true);
+    try {
+      const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.config.TTS_MODEL,
+          input: text,
+          voice: this.config.VOICE_ID,
+          speed: this.config.SPEECH_SPEED,
+        }),
+      }, { timeoutMs: 30000, maxRetries: 2 });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
-      throw new Error('TTS returned ' + res.status);
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
+        throw new Error('TTS returned ' + res.status);
+      }
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('audio')) throw new Error('TTS returned non-audio response');
+
+      const blob = await res.blob();
+      return { blob, url: URL.createObjectURL(blob) };
+    } finally {
+      this._setState('isSynthesizing', false);
     }
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('audio')) throw new Error('TTS returned non-audio response');
+  }
 
-    const blob = await res.blob();
-    return { blob, url: URL.createObjectURL(blob) };
+  beginConfirmation() {
+    this._setState('isConfirming', true);
+  }
+
+  resolveConfirmation() {
+    this._setState('isConfirming', false);
   }
 
   // Playback only. Resolves when the clip finishes.

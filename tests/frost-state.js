@@ -17,6 +17,7 @@ const {
   TRANSITIONS,
   canTransition,
   FrostState,
+  stateFromFlags,
 } = require('../public/js/frost/FrostState');
 
 function test(name, fn) {
@@ -79,6 +80,15 @@ test('walks a complete happy-path turn', () => {
   assert.ok(s.transition(STATES.SPEAKING), 'answer is spoken');
   assert.ok(s.transition(STATES.IDLE), 'back to rest');
   assert.strictEqual(s.rejectedTransitions, 0);
+});
+
+test('maps each busy phase to its distinct visual state', () => {
+  assert.strictEqual(stateFromFlags({ isTranscribing: true, isProcessing: true }), STATES.TRANSCRIBING);
+  assert.strictEqual(stateFromFlags({ isStreaming: true, isProcessing: true }), STATES.STREAMING);
+  assert.strictEqual(stateFromFlags({ isSynthesizing: true, isSpeaking: true }), STATES.SYNTHESIZING);
+  assert.strictEqual(stateFromFlags({ isConfirming: true, isProcessing: true }), STATES.CONFIRMING);
+  assert.strictEqual(stateFromFlags({ isSpeaking: true }), STATES.SPEAKING);
+  assert.strictEqual(stateFromFlags({ isProcessing: true }), STATES.THINKING);
 });
 
 test('supports continuous conversation without a second wake word', () => {

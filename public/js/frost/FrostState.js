@@ -54,8 +54,14 @@ const STATES = {
   TRANSCRIBING: 'transcribing',
   // Transcript in flight to the model.
   THINKING: 'thinking',
+  // The model is sending a response stream.
+  STREAMING: 'streaming',
+  // Text is being converted into audio before playback.
+  SYNTHESIZING: 'synthesizing',
   // A tool or command is running on the user's behalf.
   EXECUTING: 'executing',
+  // Frost is waiting for the user to approve an action.
+  CONFIRMING: 'confirming',
   // Frost is talking.
   SPEAKING: 'speaking',
   // The user cut Frost off. Its own state because it is not an error and not
@@ -88,8 +94,11 @@ const TRANSITIONS = {
   // trigger that got as far as the recorder. There is nothing to answer, so the
   // turn ends rather than sending an empty prompt to the model.
   [STATES.TRANSCRIBING]: [STATES.THINKING, STATES.IDLE, STATES.ERROR],
-  [STATES.THINKING]: [STATES.SPEAKING, STATES.EXECUTING, STATES.IDLE, STATES.ERROR],
+  [STATES.THINKING]: [STATES.STREAMING, STATES.SYNTHESIZING, STATES.SPEAKING, STATES.EXECUTING, STATES.CONFIRMING, STATES.IDLE, STATES.ERROR],
+  [STATES.STREAMING]: [STATES.SYNTHESIZING, STATES.SPEAKING, STATES.EXECUTING, STATES.CONFIRMING, STATES.IDLE, STATES.ERROR],
+  [STATES.SYNTHESIZING]: [STATES.SPEAKING, STATES.IDLE, STATES.ERROR],
   [STATES.EXECUTING]: [STATES.SPEAKING, STATES.IDLE, STATES.ERROR],
+  [STATES.CONFIRMING]: [STATES.IDLE, STATES.LISTENING, STATES.EXECUTING, STATES.ERROR],
   // SPEAKING -> LISTENING is the continuous-conversation path: Frost finishes
   // and listens again without needing the wake word.
   [STATES.SPEAKING]: [STATES.IDLE, STATES.LISTENING, STATES.INTERRUPTED, STATES.ERROR],
@@ -115,7 +124,10 @@ const WAKE_WORD_MUST_BE_OFF = new Set([
   STATES.LISTENING,
   STATES.TRANSCRIBING,
   STATES.THINKING,
+  STATES.STREAMING,
+  STATES.SYNTHESIZING,
   STATES.EXECUTING,
+  STATES.CONFIRMING,
   STATES.SPEAKING,
   STATES.INTERRUPTED,
 ]);
@@ -124,6 +136,9 @@ const WAKE_WORD_MUST_BE_OFF = new Set([
 // interrupting SPEAKING -- if the answer is slow, the user gets to give up.
 const INTERRUPTIBLE_STATES = new Set([
   STATES.THINKING,
+  STATES.STREAMING,
+  STATES.SYNTHESIZING,
+  STATES.CONFIRMING,
   STATES.EXECUTING,
   STATES.SPEAKING,
 ]);
@@ -310,7 +325,11 @@ class FrostState {
  *
  *   recording beats speaking, because if the user is talking that is the more
  *   interesting fact and it is what the interface should reflect;
- *   speaking beats processing, because playback has visibly begun;
+ *   confirming beats all background work because it needs a user decision;
+ *   synthesizing beats streaming and processing because audio preparation is
+ *   the current bottleneck;
+ *   streaming beats processing because model output has visibly begun;
+ *   speaking beats the remaining processing because playback has visibly begun;
  *   processing beats merely being in a conversation;
  *   and conversationActive on its own is the gap between turns.
  *
@@ -321,11 +340,14 @@ class FrostState {
 function stateFromFlags(flags) {
   const f = flags || {};
   if (f.isRecording) return STATES.LISTENING;
-  if (f.isSpeaking) return STATES.SPEAKING;
   // BEFORE isProcessing, because the transcribe path sets both. Transcribing is
   // the more specific claim: it says which wait the user is in, where
   // `thinking` only says that some wait is happening.
   if (f.isTranscribing) return STATES.TRANSCRIBING;
+  if (f.isConfirming) return STATES.CONFIRMING;
+  if (f.isSynthesizing) return STATES.SYNTHESIZING;
+  if (f.isStreaming) return STATES.STREAMING;
+  if (f.isSpeaking) return STATES.SPEAKING;
   if (f.isProcessing) return STATES.THINKING;
   if (f.conversationActive) return STATES.ARMING;
   return STATES.IDLE;
