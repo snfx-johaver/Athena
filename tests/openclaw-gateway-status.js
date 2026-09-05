@@ -70,9 +70,9 @@ const REAL_SHAPED_HELLO = {
     uptimeMs: 93246135,
     updateAvailable: { currentVersion: '2026.7.1', latestVersion: '2026.9.1', channel: 'latest' },
     presence: [
-      { host: 'nas-host', ip: '192.168.80.2', mode: 'gateway', reason: 'self', version: '2026.7.1' },
-      { host: 'cli', ip: '192.168.1.39', mode: 'backend', reason: 'connect' },
-      { host: 'cli', ip: '192.168.1.39', mode: 'backend', reason: 'disconnect' },
+      { host: 'nas-host', ip: '10.99.99.1', mode: 'gateway', reason: 'self', version: '2026.7.1' },
+      { host: 'cli', ip: '10.99.99.2', mode: 'backend', reason: 'connect' },
+      { host: 'cli', ip: '10.99.99.2', mode: 'backend', reason: 'disconnect' },
     ],
     health: {
       ok: true,
