@@ -835,6 +835,7 @@ snfx-online/
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
+    uploadFilename.js         Strict upload filename and extension validation
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
     postGallery.js            Re-export of public/utils/postGallery.js for the server
@@ -971,6 +972,7 @@ snfx-online/
                              npm run test:gallery-editor-mutations
     uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
     uploads-durability.js     An absent mount refuses the write instead of losing it silently
+    hotpatch-extension-safety.js  Upload filenames and hot-patch binaries fail closed
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
     model-warmer.js           Warm-ups stay harmless when the model server is down
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default

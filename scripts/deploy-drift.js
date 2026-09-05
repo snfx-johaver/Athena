@@ -972,7 +972,7 @@ const INERT_EXT = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.bmp',
   '.woff', '.woff2', '.ttf', '.otf', '.eot',
   '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.mp4', '.webm',
-  '.glb', '.gltf', '.bin', '.onnx',
+  '.glb', '.gltf', '.onnx',
   '.map', '.txt', '.log', '.md', '.csv', '.pdf',
 ]);
 
