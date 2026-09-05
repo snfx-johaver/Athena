@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.10](https://github.com/snfx-johaver/snfx-online/compare/v5.8.9...v5.8.10) (2026-09-05)
+
+
+### Documentation
+
+* **report:** record Lesson 190 on failure messages as executing prose ([#149](https://github.com/snfx-johaver/snfx-online/issues/149)) ([9daff79](https://github.com/snfx-johaver/snfx-online/commit/9daff798993c8facc6f83e53746e43db2f43af4e)), closes [#136](https://github.com/snfx-johaver/snfx-online/issues/136)
+
 ## [5.8.9](https://github.com/snfx-johaver/snfx-online/compare/v5.8.8...v5.8.9) (2026-09-04)
 
 
