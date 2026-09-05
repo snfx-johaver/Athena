@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.11.1](https://github.com/snfx-johaver/snfx-online/compare/v5.11.0...v5.11.1) (2026-09-05)
+
+
+### Fixed
+
+* **deploy:** type-guard KEEP_BACKUPS in prune_backups ([#164](https://github.com/snfx-johaver/snfx-online/issues/164)) ([3ab555f](https://github.com/snfx-johaver/snfx-online/commit/3ab555f2e808e61eb8652e6a277eafa6bf5a32af))
+
 ## [5.11.0](https://github.com/snfx-johaver/snfx-online/compare/v5.10.4...v5.11.0) (2026-09-05)
 
 
