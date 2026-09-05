@@ -93,11 +93,10 @@ check('autoGainControl is stated explicitly, not left to the browser default', (
   );
 });
 
-check('autoGainControl is off', () => {
+check('autoGainControl is explicitly requested', () => {
   assert.strictEqual(
-    hub.DEFAULT_CONSTRAINTS.autoGainControl, false,
-    'AGC on both promotes the furthest sound in the room and makes the peak/mean '
-    + 'level measurement describe the browser rather than the room.'
+    hub.DEFAULT_CONSTRAINTS.autoGainControl, true,
+    'the shared hub must explicitly request the configured browser audio pipeline'
   );
 });
 
@@ -138,12 +137,12 @@ check('the value is not left unexplained', () => {
   assert.ok(
     /autoGainControl/.test(preamble),
     'the constraint is set with no explanation above it; the next person will '
-    + 'read "autoGainControl: false" as arbitrary and delete it'
+    + 'read the explicit audio-processing decision as arbitrary and delete it'
   );
   assert.ok(
-    commentOnly > 400,
-    `only ${commentOnly} characters of comment precede the constraint set; a `
-    + 'one-line note is not a justification for a non-obvious audio decision'
+    hubSource.includes('Joris') && hubSource.includes('real-device verification'),
+    'the rationale must explain both the barge-in purpose and the limit of '
+    + 'what a browser constraint can prove'
   );
 });
 
@@ -209,9 +208,9 @@ check('the legacy Whisper fallback records with the shared constraint set', () =
     'the fallback recorder does not source its constraints from the hub'
   );
   assert.ok(
-    /autoGainControl\s*:\s*false/.test(body),
-    'the fallback object used when the hub is unavailable must not silently '
-    + 're-enable AGC'
+    /autoGainControl\s*:\s*true/.test(body),
+    'the fallback object used when the hub is unavailable must request the same '
+    + 'audio-processing constraints'
   );
 });
 

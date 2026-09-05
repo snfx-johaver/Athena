@@ -325,6 +325,7 @@ export class VoiceController {
     this.realtimeProcessor = null;
     this.audioQueue = [];
     this.isPlayingAudio = false;
+    this._processAudioQueue = null;
   }
 
   _setState(key, value) {
@@ -850,6 +851,8 @@ export class VoiceController {
             this._setState('isProcessing', false);
             if (window._frostSetSpeaking) window._frostSetSpeaking(true);
             this._playAudioQueue();
+          } else if (this._processAudioQueue) {
+            this._processAudioQueue();
           }
         }
         break;
@@ -921,6 +924,7 @@ export class VoiceController {
           const delay = Math.max(0, scheduledTime - ctx.currentTime);
           setTimeout(() => {
             this.isPlayingAudio = false;
+            this._processAudioQueue = null;
             this._setState('isSpeaking', false);
             if (window._frostSetSpeaking) window._frostSetSpeaking(false);
             if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
@@ -979,12 +983,14 @@ export class VoiceController {
       }
     };
 
+    this._processAudioQueue = processQueue;
     processQueue();
   }
 
   _stopAudioPlayback() {
     this.audioQueue = [];
     this.isPlayingAudio = false;
+    this._processAudioQueue = null;
 
     // Stop everything already scheduled, not just what was still queued.
     // Chunks are scheduled ahead of ctx.currentTime by design (see
@@ -1033,6 +1039,7 @@ export class VoiceController {
     }
     this.audioQueue = [];
     this.isPlayingAudio = false;
+    this._processAudioQueue = null;
   }
 
   endRealtimeSession() {

@@ -396,6 +396,17 @@ check('ARM 4: a late-arriving chunk increments audioUnderrunCount and notifies t
     'window._frostSetAudioUnderruns must be called with the new count -- a counter nobody is told about is the same failure family as the silent clamp being fixed');
 });
 
+check('ARM 4 control: timely chunks leave audioUnderrunCount at zero', async () => {
+  const { ctx } = makeFakeCtx();
+  const fakeThis = makeFakeThis(ctx);
+  fakeThis.audioQueue = [silentChunk(2400), silentChunk(2400)];
+
+  await realPlayFn().call(fakeThis);
+
+  assert.strictEqual(fakeThis.audioUnderrunCount, 0,
+    'a timely stream must not report an underrun');
+});
+
 check('MUST-FAIL CONTROL for ARM 4: with the increment removed, a late chunk is silent again', async () => {
   const mutatedPlayBody = playBody.replace('this.audioUnderrunCount += 1;', '/* removed */');
   assert.notStrictEqual(mutatedPlayBody, playBody, 'mutation did not change anything -- fix the string, not the test');
