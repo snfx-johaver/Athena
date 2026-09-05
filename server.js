@@ -2595,6 +2595,12 @@ function getLocalAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.localaiKey) || process.env.LOCALAI_API_KEY || '';
 }
+function describeAiProxyFailure(status) {
+  if (status === 401 || status === 403) {
+    return { status, error: `AI backend authentication failed (HTTP ${status})` };
+  }
+  return { status, error: `AI backend service error (HTTP ${status})` };
+}
 function getSearxngBase() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.searxngUrl) || process.env.SEARXNG_BASE_URL || 'http://192.168.1.5:10002';
@@ -2721,7 +2727,10 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     const resp = await fetch(LOCALAI_BASE + '/v1/models', {
       headers: LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {},
     });
-    if (!resp.ok) return res.status(502).json({ error: 'LocalAI unreachable' });
+    if (!resp.ok) {
+      const failure = describeAiProxyFailure(resp.status);
+      return res.status(failure.status).json({ error: failure.error });
+    }
     const data = await resp.json();
     res.json(data);
   } catch (e) {

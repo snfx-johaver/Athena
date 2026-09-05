@@ -33,6 +33,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
+const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 
 let failures = 0;
 function check(name, ok, detail) {
@@ -69,23 +70,27 @@ console.log('\nFrost error honesty (refusal is not an outage)\n');
 
 const probeSrc = extract(frostSrc, 'describeProbeFailure');
 const chatMsgSrc = extract(appSrc, 'chatFailureMessage');
+const aiProxyFailureSrc = extract(serverSrc, 'describeAiProxyFailure');
 
 check(
-  'both failure classifiers were found in the shipped sources',
-  Boolean(probeSrc) && Boolean(chatMsgSrc),
+  'all failure classifiers were found in the shipped sources',
+  Boolean(probeSrc) && Boolean(chatMsgSrc) && Boolean(aiProxyFailureSrc),
   'the slice failed, so every assertion below would pass against nothing'
 );
-if (!probeSrc || !chatMsgSrc) { process.exit(1); }
+if (!probeSrc || !chatMsgSrc || !aiProxyFailureSrc) { process.exit(1); }
 
 let describeProbeFailure;
 let chatFailureMessage;
+let describeAiProxyFailure;
 try {
   // eslint-disable-next-line no-new-func
   const api = new Function(
-    `${probeSrc}\n${chatMsgSrc}\nreturn { describeProbeFailure, chatFailureMessage };`
+    `${probeSrc}\n${chatMsgSrc}\n${aiProxyFailureSrc}\n`
+    + 'return { describeProbeFailure, chatFailureMessage, describeAiProxyFailure };'
   )();
   describeProbeFailure = api.describeProbeFailure;
   chatFailureMessage = api.chatFailureMessage;
+  describeAiProxyFailure = api.describeAiProxyFailure;
 } catch (err) {
   check('the extracted classifiers evaluate', false, String(err));
   process.exit(1);
@@ -93,7 +98,9 @@ try {
 
 check(
   'the extracted classifiers evaluate',
-  typeof describeProbeFailure === 'function' && typeof chatFailureMessage === 'function'
+  typeof describeProbeFailure === 'function'
+    && typeof chatFailureMessage === 'function'
+    && typeof describeAiProxyFailure === 'function'
 );
 if (typeof describeProbeFailure !== 'function') { process.exit(1); }
 
@@ -114,8 +121,13 @@ check(
 );
 check(
   'a 401 says what actually happened',
-  /sign in/i.test(auth401.text),
-  `401 produced "${auth401.text}" -- the owner needs the real remedy, not a guess`
+  /auth|credential|sign in/i.test(auth401.text) && auth401.text.includes('401'),
+  `401 produced "${auth401.text}" -- the owner needs the real auth failure, not a guess`
+);
+check(
+  'a 403 says what actually happened',
+  /auth|credential|sign in/i.test(auth403.text) && auth403.text.includes('403'),
+  `403 produced "${auth403.text}"`
 );
 
 // The other half of the property. A classifier that answered "sign in" to
@@ -139,9 +151,52 @@ check(
 
 const err500 = describeProbeFailure(500);
 check(
-  'an unclassified status carries its own number rather than a guess',
-  err500.text.includes('500'),
+  'a 500 is reported as a service error with its own number',
+  /service error/i.test(err500.text) && err500.text.includes('500'),
   `500 produced "${err500.text}"`
+);
+
+// --- the server-side probe proxy: do not hide upstream HTTP status -----------
+
+const backend401 = describeAiProxyFailure(401);
+const backend403 = describeAiProxyFailure(403);
+const backend500 = describeAiProxyFailure(500);
+
+check(
+  'the model proxy preserves upstream 401 as an auth failure',
+  backend401.status === 401
+    && /auth/i.test(backend401.error)
+    && backend401.error.includes('401')
+    && !/unreachable/i.test(backend401.error),
+  `401 mapped to ${backend401.status} "${backend401.error}"`
+);
+check(
+  'the model proxy preserves upstream 403 as an auth failure',
+  backend403.status === 403
+    && /auth/i.test(backend403.error)
+    && backend403.error.includes('403')
+    && !/unreachable/i.test(backend403.error),
+  `403 mapped to ${backend403.status} "${backend403.error}"`
+);
+check(
+  'the model proxy preserves upstream 500 as a service error',
+  backend500.status === 500
+    && /service error/i.test(backend500.error)
+    && backend500.error.includes('500')
+    && !/unreachable/i.test(backend500.error),
+  `500 mapped to ${backend500.status} "${backend500.error}"`
+);
+
+const modelsRouteStart = serverSrc.indexOf("app.get('/api/ai/models'");
+const modelsRouteEnd = serverSrc.indexOf('// Web search via SearXNG', modelsRouteStart);
+const modelsRoute = modelsRouteStart === -1 || modelsRouteEnd === -1
+  ? ''
+  : serverSrc.slice(modelsRouteStart, modelsRouteEnd);
+check(
+  'the model probe route uses the proxy failure classifier',
+  /describeAiProxyFailure\(resp\.status\)/.test(modelsRoute)
+    && !/LocalAI unreachable/.test(modelsRoute),
+  'the route can regress by re-collapsing upstream 401/403/500 into a guessed outage'
 );
 
 // Reaching a *failure* classifier with a 2xx means the response arrived and the
