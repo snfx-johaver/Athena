@@ -4295,6 +4295,7 @@
       // Load configured default chat model from integrations
       fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
         if (cfg && cfg.chatModel) currentModel = cfg.chatModel;
+        if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
       }).catch(function() {});
 
       // Build DOM
@@ -4317,7 +4318,7 @@
           '</div>' +
         '</div>' +
         '<div class="frost-panel-mid">' +
-          '<div class="frost-header-status">Local models</div>' +
+          '<div class="frost-header-status">Ollama models</div>' +
           '<div class="frost-messages">' +
             '<div class="frost-msg frost-msg-assistant" data-frost-greeting>Hey 👋 Ask me anything.<span data-frost-wake-promise> Say <strong>"Hey Frost"</strong> to wake me.</span></div>' +
           '</div>' +
@@ -5242,7 +5243,7 @@
         });
       }
 
-      // Stream chat from LocalAI
+      // Stream chat from the configured AI provider
       function doChat() {
         isStreaming = true;
         sendBtn.disabled = true;

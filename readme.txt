@@ -816,6 +816,7 @@ snfx-online/
     frostSynopsis.js          Conversation synopsis generation
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
+    aiProvider.js             Resolves the configured AI provider display name
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
@@ -913,6 +914,7 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
+    ai-provider-name.js       Configured provider display names and env fallback
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks
     docker-build-context.js   COPY sources survive .dockerignore
