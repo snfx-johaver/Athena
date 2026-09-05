@@ -27,15 +27,14 @@
 // single illustrated post now depends on eight uploaded files surviving a
 // rebuild rather than one.
 //
-// SHADOWING, and why this test does not also demand a .dockerignore entry.
+// SHADOWING, and why this test also checks the .dockerignore entry.
 // A bind mount replaces whatever the image holds at that path, so once this
 // line exists the host directory is the sole source of truth and whatever the
-// build baked in is invisible. Excluding public/uploads from the build context
-// as well would be tidier -- it would stop shipping user content inside the
-// image -- but tests/docker-build-context.js walks every COPYd tree against
-// .dockerignore, and the mount ALONE fixes the durability bug. The exclusion is
-// an optimisation; the mount is the fix. This test therefore asserts the fix
-// and deliberately does not require the optimisation.
+// build baked in is invisible. The bind mount fixes durability; the
+// .dockerignore rule additionally keeps user content out of every image layer.
+// tests/docker-build-context.js checks the rule's last-match semantics, while
+// this test keeps the intended rule and .gitkeep exception explicit here beside
+// the mount contract.
 //
 // Run: node tests/uploads-volume.js
 
@@ -51,6 +50,7 @@ function ok(cond, name, detail) {
 const ROOT = path.join(__dirname, '..');
 const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yml');
 const DOCKERFILE_PATH = path.join(ROOT, 'Dockerfile');
+const DOCKERIGNORE_PATH = path.join(ROOT, '.dockerignore');
 const UPLOADS_DIR = path.join(ROOT, 'public', 'uploads');
 
 console.log('\nuploads volume durability\n' + '\u2500'.repeat(52));
@@ -61,13 +61,15 @@ console.log('\nuploads volume durability\n' + '\u2500'.repeat(52));
 // ---------------------------------------------------------------------------
 ok(fs.existsSync(COMPOSE_PATH), 'docker-compose.yml is tracked at the repo root');
 ok(fs.existsSync(DOCKERFILE_PATH), 'Dockerfile is tracked at the repo root');
-if (!fs.existsSync(COMPOSE_PATH) || !fs.existsSync(DOCKERFILE_PATH)) {
-  console.error('\n  cannot continue without both files\n');
+ok(fs.existsSync(DOCKERIGNORE_PATH), '.dockerignore is tracked at the repo root');
+if (!fs.existsSync(COMPOSE_PATH) || !fs.existsSync(DOCKERFILE_PATH) || !fs.existsSync(DOCKERIGNORE_PATH)) {
+  console.error('\n  cannot continue without the Docker deployment files\n');
   process.exit(1);
 }
 
 const COMPOSE = fs.readFileSync(COMPOSE_PATH, 'utf8');
 const DOCKERFILE = fs.readFileSync(DOCKERFILE_PATH, 'utf8');
+const DOCKERIGNORE = fs.readFileSync(DOCKERIGNORE_PATH, 'utf8');
 
 // ---------------------------------------------------------------------------
 // The premise. If the Dockerfile ever stops copying public/ into the image the
@@ -79,6 +81,11 @@ const copiesPublic = /^\s*COPY\s+public\/\s+\.\/public\//m.test(DOCKERFILE);
 ok(copiesPublic,
   'the Dockerfile still bakes public/ into the image (the premise of this test)',
   'if this COPY is gone, uploads are no longer shadowed by the image and this file needs rewriting rather than the Dockerfile');
+
+ok(/^public\/uploads\/\*\*$/m.test(DOCKERIGNORE),
+  '.dockerignore excludes uploaded files from the image context');
+ok(/^!public\/uploads\/\.gitkeep$/m.test(DOCKERIGNORE),
+  '.dockerignore keeps the tracked uploads mount point');
 
 // ---------------------------------------------------------------------------
 // Minimal compose reader.

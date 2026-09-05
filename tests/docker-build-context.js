@@ -147,6 +147,12 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('bin/yt-dlp', rules), true, 'bin/ is excluded');
   eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
   eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');
+  eq(isExcluded('public/uploads/user-upload.png', rules), true,
+    'runtime uploads are excluded from the build context');
+  eq(isExcluded('public/uploads', rules), false,
+    'the public/uploads directory itself remains available for the runtime mount point');
+  eq(isExcluded('public/uploads/.gitkeep', rules), false,
+    'public/uploads/.gitkeep survives so the empty mount point exists after checkout');
   eq(isExcluded('Deployment/server.js', rules), true, 'a legacy Deployment/ copy is excluded from the build context');
   eq(isExcluded('server.js', rules), false, 'an ordinary source file is not excluded');
 
