@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.10.4](https://github.com/snfx-johaver/snfx-online/compare/v5.10.3...v5.10.4) (2026-09-05)
+
+
+### Fixed
+
+* **security:** harden hotpatch extension filtering ([#157](https://github.com/snfx-johaver/snfx-online/issues/157)) ([2e1d6e5](https://github.com/snfx-johaver/snfx-online/commit/2e1d6e5e74fcb25d9b930045accf9afdacd51463))
+
 ## [5.10.3](https://github.com/snfx-johaver/snfx-online/compare/v5.10.2...v5.10.3) (2026-09-05)
 
 
