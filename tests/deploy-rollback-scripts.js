@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 87;
+const BASH_BLOCK_CHECKS = 91;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -480,6 +480,67 @@ if (bash.status === 0) {
     pruneFn.includes('owned_backups() {') && pruneFn.includes('owned_backups "$BACKUP_DIR"'),
     'the slice calls owned_backups but does not define it -- the arms below '
     + 'would run against a program whose file listing is always empty');
+
+  // THE ASYMMETRY BETWEEN THE TWO SERIES, which is a property of the CALL SITES
+  // and therefore invisible to every arm below -- those extract prune_backups
+  // and drive it directly, so they cannot see what the script does or does not
+  // check before invoking it.
+  //
+  // prune_backups justifies deletion with `gzip -t` on the newest file. For
+  // *.tar.gz that is sufficient, because a MISSING archive never reaches
+  // retention at all: `[ -f "$BACKUP" ] || die` aborts first. Missing and
+  // corrupt are both covered.
+  //
+  // For *.sql.gz only the corrupt arm is covered. The database backup warns
+  // instead of dying -- deliberately, so postgres hiccuping cannot block an
+  // urgent deploy -- so control reaches retention with no new dump when the
+  // container is down or pg_dump fails. The newest *.sql.gz is then an OLD
+  // dump, `gzip -t` passes on it because it is a good old dump, and history is
+  // pruned on a run that backed nothing up.
+  //
+  // The path that makes this a gate rather than a comment: a dump that is
+  // VALID GZIP BUT INCOMPLETE passes `gzip -t`. The script has already counted
+  // its rows against the live table and already said "The backup is
+  // incomplete; do not rely on it" -- and then relied on it. dump_rows exists
+  // because "a dump that failed halfway still exits 0 through a pipe, still
+  // gzips, and still looks like a backup"; `gzip -t` IS that property. The
+  // stronger verdict was in DB_BACKUP_OK the whole time.
+  //
+  // Asserted structurally rather than by string, so a reword of the gate does
+  // not pass and a deletion of it cannot.
+  const sqlPruneIsGated = (src) => {
+    const at = src.indexOf("prune_backups '.sql.gz'");
+    if (at < 0) return false;
+    const prior = src.slice(0, at).split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+    return /^if\b/.test(prior[prior.length - 1] || '')
+      && /DB_BACKUP_OK/.test(prior[prior.length - 1] || '');
+  };
+
+  check('the *.sql.gz prune is gated on a verified dump, not on gzip -t alone',
+    sqlPruneIsGated(deploy),
+    'prune_backups is invoked for *.sql.gz without DB_BACKUP_OK guarding it -- '
+    + 'a run that took no dump, or took an incomplete one, will still delete '
+    + 'the dumps it failed to replace');
+
+  const ungated = deploy.replace(
+    'if [ "$DRY_RUN" = 1 ] || [ -n "$DB_BACKUP_OK" ]; then', 'if true; then');
+  check('CONTROL: the gate mutation actually applied',
+    ungated !== deploy,
+    'the replacement matched nothing, so the must-fail arm below proves nothing');
+  check('CONTROL: the gate predicate reports false once the gate is removed',
+    !sqlPruneIsGated(ungated),
+    'the predicate still passes against a source with no DB_BACKUP_OK gate, so '
+    + 'it is not reading the thing it claims to read');
+
+  // The other half of the asymmetry. If this die is ever softened to a warn,
+  // the tarball series acquires the same hole and the gate above must grow a
+  // twin -- so pin it here, next to the reasoning, rather than alone upstream.
+  check('a missing *.tar.gz backup still aborts before retention is reached',
+    /\[ -f "\$BACKUP" \] \|\| die/.test(deploy),
+    'the tarball existence check is gone or reworded -- retention would now '
+    + 'prune archives on a run that produced none');
 
   if (pruneFn) {
     // Returns the surviving basenames, sorted, so an assertion can name WHICH
