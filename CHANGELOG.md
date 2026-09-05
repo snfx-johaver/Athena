@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.12.0](https://github.com/snfx-johaver/snfx-online/compare/v5.11.1...v5.12.0) (2026-09-05)
+
+
+### Added
+
+* **ai:** use configured provider names ([#159](https://github.com/snfx-johaver/snfx-online/issues/159)) ([e3040af](https://github.com/snfx-johaver/snfx-online/commit/e3040afb593fbedd2adfd522980951e16a5d18b0))
+
 ## [5.11.1](https://github.com/snfx-johaver/snfx-online/compare/v5.11.0...v5.11.1) (2026-09-05)
 
 
