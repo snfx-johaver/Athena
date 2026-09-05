@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.12.1](https://github.com/snfx-johaver/snfx-online/compare/v5.12.0...v5.12.1) (2026-09-05)
+
+
+### Fixed
+
+* **frost:** harden chat escaping and reconcile command-centre states ([#138](https://github.com/snfx-johaver/snfx-online/issues/138)) ([ef31216](https://github.com/snfx-johaver/snfx-online/commit/ef31216c6f5579d1f02e8e8e3c1a0542bab6c151))
+
 ## [5.12.0](https://github.com/snfx-johaver/snfx-online/compare/v5.11.1...v5.12.0) (2026-09-05)
 
 
