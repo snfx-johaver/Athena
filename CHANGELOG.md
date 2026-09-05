@@ -3,6 +3,22 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.10.0](https://github.com/snfx-johaver/snfx-online/compare/v5.8.13...v5.10.0) (2026-09-05)
+
+
+### Added
+
+* **deploy:** assert manifest coverage and record what was hashed ([#128](https://github.com/snfx-johaver/snfx-online/issues/128)) ([2e9c85b](https://github.com/snfx-johaver/snfx-online/commit/2e9c85b396d6518d62dcf4cd1f825f9f7a2524fc))
+* **seo:** add Open Graph image ([#144](https://github.com/snfx-johaver/snfx-online/issues/144)) ([b7e0018](https://github.com/snfx-johaver/snfx-online/commit/b7e00186f98e09f5ace070e266ea0d6239e7454e))
+* **ui:** distinguish Frost processing states ([#155](https://github.com/snfx-johaver/snfx-online/issues/155)) ([af5712d](https://github.com/snfx-johaver/snfx-online/commit/af5712dac400cb7c4c0fde8b72dd06b0871c0833))
+
+
+### Fixed
+
+* **docker:** exclude public/uploads from build context ([#153](https://github.com/snfx-johaver/snfx-online/issues/153)) ([f82f2e2](https://github.com/snfx-johaver/snfx-online/commit/f82f2e299c15bd852a4e2aec4f808f06754ba992))
+* **frost:** report 401 auth failures accurately in health probes ([#154](https://github.com/snfx-johaver/snfx-online/issues/154)) ([d8928a7](https://github.com/snfx-johaver/snfx-online/commit/d8928a7254d259f6a92f9c2e346738be48aede0e))
+* **release:** align package version with newest tag ([#160](https://github.com/snfx-johaver/snfx-online/issues/160)) ([f1b106e](https://github.com/snfx-johaver/snfx-online/commit/f1b106e8bab4f56f15040919255a1fdd0ee3d25b))
+
 ## [5.8.13](https://github.com/snfx-johaver/snfx-online/compare/v5.8.12...v5.8.13) (2026-09-05)
 
 
