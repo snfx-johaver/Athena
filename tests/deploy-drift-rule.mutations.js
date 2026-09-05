@@ -309,6 +309,57 @@ const MUTATIONS = [
   ['probe: a missing probe is no longer required',
     "  const REQUIRED_PROBES = ['type-disjoint'];",
     '  const REQUIRED_PROBES = [];'],
+
+  // --- coverage contradiction (M48) ----------------------------------------
+  // Numbered from 48 rather than 41: main landed M41-M43 for the duplicate-row
+  // guard while this branch was in flight, and reusing an ID would make two
+  // different mutations answer to one name in the log.
+  //
+  // The circular-coverage hole this guards is not hypothetical: with the final
+  // stage reduced to two COPY lines, the real 5.7.5 artefact scored differ 0,
+  // unmeasured 0, 278 identical, reasons [] and trustworthy TRUE. Every guard
+  // that existed passed on a manifest certified against a two-file image.
+  ['M48 the coverage contradiction is computed but never reaches the verdict',
+    "if (underclaimed.length) reasons.push('coverage-contradiction');",
+    ''],
+
+  // The asymmetry is the mechanism. `identical` is evidence of PRESENCE, so the
+  // check must run over rows that MATCHED; scoring differing rows too would
+  // report a contradiction from a row that proves nothing about the container.
+  // One comparison covers both the differing and the absent case -- an earlier
+  // version had a separate `tree.has()` guard and this harness proved it was an
+  // EQUIVALENT MUTANT, since tree.get() returns undefined for a missing path and
+  // undefined never equals a sha. The redundant line was removed rather than
+  // given a test it could not fail.
+  ['M49 any manifest row is treated as evidence the file was in the container',
+    '    if (tree.get(r.path) !== r.sha) continue;',
+    ''],
+
+  // --- source header (M50-M53) ---------------------------------------------
+  ['M50 an unstated source stops being a reason',
+    "  if (!source) reasons.push('source-unstated');",
+    ''],
+
+  // The single-arm design is load-bearing and easy to undo by accident. This
+  // reintroduces exactly the legacy allowance that Lesson 173 rejected: it makes
+  // the guard pass on the one real artefact, which is the only input anyone
+  // would cite as evidence it works.
+  ['M51 a legacy allowance is reintroduced for artefacts that predate the header',
+    "  if (!source) reasons.push('source-unstated');",
+    "  if (!source && !manifestPath.includes('prod-manifest-5.7.5')) reasons.push('source-unstated');"],
+
+  // A declaration nobody checks reads as evidence. This mutation was found by
+  // running the control rather than by review -- the first implementation
+  // accepted `#source container-fs raw-sha1` over 278 git-blob-equal rows.
+  ['M52 the declared construction is never checked against the rows',
+    "  if (source && source.construction === 'raw-sha1' && identical > 0) {",
+    '  if (false) {'],
+
+  // Accepting an unrecognised value is the same failure as silently ignoring an
+  // unknown directive: a claim from a newer generator, carried through unread.
+  ['M53 an unrecognised source value is accepted instead of refused',
+    "  if (!SOURCE_OBJECTS.has(object)) return { object, construction, ok: false };",
+    ''],
 ];
 
 function runSuite() {
