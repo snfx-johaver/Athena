@@ -269,7 +269,7 @@ function defaultIntegrations(settings = {}) {
     aiProviderName: process.env.AI_PROVIDER || '',
     sttUrl: '',
     coquiTtsUrl: '',
-    cloudProvider: 'local', // 'local' | 'openai' | 'anthropic'
+    cloudProvider: 'local', // 'local' | 'openai' | 'anthropic' | 'hermes' | 'openclaw'
     openaiApiKey: '',
     anthropicApiKey: '',
     openaiModel: 'gpt-4o',
@@ -2531,7 +2531,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   // Cloud provider
   if ('cloudProvider' in body) {
     const p = String(body.cloudProvider || '').trim();
-    updated.cloudProvider = ['local', 'openai', 'anthropic'].includes(p) ? p : 'local';
+    updated.cloudProvider = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'].includes(p) ? p : 'local';
   }
   // OpenAI
   if ('openaiApiKey' in body) {
@@ -2735,6 +2735,10 @@ function getAiProviderName() {
   const settings = readJSON('settings.json');
   return resolveAiProviderName(settings.integrations || {});
 }
+function getGatewayEnv() {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  return gatewayRuntimeEnv(settings.integrations || {});
+}
 function getOpenAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.openaiApiKey) || process.env.OPENAI_API_KEY || '';
@@ -2742,6 +2746,20 @@ function getOpenAIKey() {
 function getAnthropicKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.anthropicApiKey) || process.env.ANTHROPIC_API_KEY || '';
+}
+function getHermesChatConfig() {
+  const env = getGatewayEnv();
+  const baseUrl = String(env.HERMES_BASE_URL || '').replace(/\/+$/, '');
+  const apiKey = String(env.HERMES_API_KEY || '');
+  const enabled = env.HERMES_ENABLED !== 'false';
+  const timeoutMs = Number.parseInt(env.HERMES_TIMEOUT_MS, 10);
+  return {
+    enabled,
+    baseUrl,
+    apiKey,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 30000) : 4000,
+    configured: enabled && Boolean(baseUrl),
+  };
 }
 
 const aiLimiter = rateLimit({
@@ -2776,6 +2794,8 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // getSttBase(). Do not reintroduce it here.
     cloudProvider: int.cloudProvider || 'local',
     providerName: resolveAiProviderName(int),
+    openclawEnabled: int.openclawEnabled === true,
+    hermesEnabled: int.hermesEnabled === true,
   });
 });
 
@@ -2937,6 +2957,62 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       pumpAnthropic();
       req.on('close', function() { reader.cancel(); });
+
+    } else if (provider === 'hermes') {
+      const cfg = getHermesChatConfig();
+      if (!cfg.configured) {
+        return res.status(424).json({ error: 'Hermes chat is not configured', provider: 'hermes', reason: 'not_configured' });
+      }
+      if (!cfg.apiKey) {
+        return res.status(424).json({ error: 'Hermes chat is missing its API key', provider: 'hermes', reason: 'missing_api_key' });
+      }
+      const hermesModel = model || 'hermes-agent';
+      const hermesBody = { model: hermesModel, messages: clean, stream: true };
+      const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + cfg.apiKey,
+        },
+        body: JSON.stringify(hermesBody),
+        signal: AbortSignal.timeout(cfg.timeoutMs),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        console.error('[AI] Hermes error:', resp.status, err.slice(0, 200));
+        const failure = resp.status === 401 || resp.status === 403
+          ? { error: 'Hermes authentication failed', provider: 'hermes', reason: 'auth_failed' }
+          : { error: 'Hermes service error', provider: 'hermes', reason: 'upstream_error' };
+        return res.status(502).json(failure);
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = resp.body.getReader();
+      function pumpHermes() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pumpHermes();
+        }).catch(function() { res.end(); });
+      }
+      pumpHermes();
+      req.on('close', function() { reader.cancel(); });
+
+    } else if (provider === 'openclaw') {
+      const openclaw = await getOpenclawStatus({ env: getGatewayEnv(), force: true });
+      if (!openclaw.reachable) {
+        return res.status(424).json({
+          error: 'OpenClaw gateway chat is unavailable',
+          provider: 'openclaw',
+          reason: openclaw.reason || 'unreachable',
+        });
+      }
+      return res.status(424).json({
+        error: 'OpenClaw gateway reached, but chat routing requires paired/scoped RPC access that password auth does not grant',
+        provider: 'openclaw',
+        reason: 'device_pairing_required',
+      });
 
     } else {
       // Local: Ollama

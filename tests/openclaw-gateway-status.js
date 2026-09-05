@@ -521,6 +521,12 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.match(serverJs, /hermesEnabled/);
   });
 
+  await check('admin provider selector exposes Hermes and OpenClaw chat choices', () => {
+    assert.match(adminHtml, /name="cloudProvider" value="hermes"/);
+    assert.match(adminHtml, /name="cloudProvider" value="openclaw"/);
+    assert.match(serverJs, /\['local', 'openai', 'anthropic', 'hermes', 'openclaw'\]/);
+  });
+
   await check('admin integration GET masks gateway and Hermes secrets', () => {
     assert.match(serverJs, /maskGatewaySecrets/);
     const routeStart = serverJs.indexOf("app.get('/api/admin/integrations'");
@@ -554,6 +560,49 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.ok(response.hermesApiKey.startsWith('••'));
     assert.ok(!JSON.stringify(response).includes('gateway-secret-value'));
     assert.ok(!JSON.stringify(response).includes('hermes-secret-value'));
+  });
+
+  await check('AI config exposes only enablement for gateway providers', () => {
+    const routeStart = serverJs.indexOf("app.get('/api/ai/config'");
+    const route = serverJs.slice(routeStart, serverJs.indexOf("app.get('/api/ai/models'", routeStart));
+    assert.match(route, /openclawEnabled/);
+    assert.match(route, /hermesEnabled/);
+    assert.doesNotMatch(route, /openclawUrl|openclawPassword|hermesUrl|hermesApiKey/);
+  });
+
+  await check('Hermes chat provider routes through the authenticated OpenAI-compatible endpoint', () => {
+    assert.match(serverJs, /provider === 'hermes'/);
+    assert.match(serverJs, /cfg\.baseUrl \+ '\/v1\/chat\/completions'/);
+    assert.match(serverJs, /missing_api_key/);
+    assert.match(serverJs, /auth_failed/);
+  });
+
+  await check('OpenClaw chat provider fails honestly until paired scoped RPC is available', () => {
+    assert.match(serverJs, /provider === 'openclaw'/);
+    assert.match(serverJs, /getOpenclawStatus\(\{ env: getGatewayEnv\(\), force: true \}\)/);
+    assert.match(serverJs, /device_pairing_required/);
+    assert.doesNotMatch(serverJs, /OpenClaw[\s\S]{0,200}LOCALAI_BASE/);
+  });
+
+  await check('diff secret scanner has a positive control and no fixture secret escapes', () => {
+    const fakeSecret = 'fake-openclaw-secret-positive-control';
+    function containsForbiddenSecret(text, secrets) {
+      return secrets.some((secret) => secret && text.includes(secret));
+    }
+    assert.strictEqual(containsForbiddenSecret(fakeSecret, [fakeSecret]), true, 'positive control did not fire');
+    const committedText = [
+      serverJs,
+      adminHtml,
+      adminJs,
+      fs.readFileSync(path.join(root, 'docs/openclaw-gateway.md'), 'utf8'),
+      fs.readFileSync(path.join(root, 'lib/openclawGateway.js'), 'utf8'),
+      fs.readFileSync(path.join(root, 'lib/hermesAgent.js'), 'utf8'),
+    ].join('\n');
+    assert.strictEqual(
+      containsForbiddenSecret(committedText, ['gateway-secret-value', 'hermes-secret-value', fakeSecret]),
+      false,
+      'test fixture secret escaped outside the masking assertions'
+    );
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

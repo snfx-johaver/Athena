@@ -548,6 +548,8 @@
                 <label class="provider-radio"><input type="radio" name="cloudProvider" value="local" checked /> <span class="provider-label">🏠 Local <small>(Ollama + Coqui + Whisper)</small></span></label>
                 <label class="provider-radio"><input type="radio" name="cloudProvider" value="openai" /> <span class="provider-label">🟢 OpenAI</span></label>
                 <label class="provider-radio"><input type="radio" name="cloudProvider" value="anthropic" /> <span class="provider-label">🟣 Anthropic</span></label>
+                <label class="provider-radio"><input type="radio" name="cloudProvider" value="hermes" /> <span class="provider-label">🪽 Hermes <small>(OpenAI-compatible)</small></span></label>
+                <label class="provider-radio"><input type="radio" name="cloudProvider" value="openclaw" /> <span class="provider-label">🧊 OpenClaw <small>(gateway)</small></span></label>
               </div>
             </div>
             <div class="form-group">
@@ -706,7 +708,7 @@
           <!-- OpenClaw + Hermes -->
           <div class="content-block">
             <h3>🧊 Frost infrastructure — OpenClaw + Hermes</h3>
-            <p class="block-desc">Optional read-only status probes. Secrets are never returned after saving; leave a secret blank to keep it unchanged.</p>
+            <p class="block-desc">Optional server-side status and chat routing. Secrets are never returned after saving; leave a secret blank to keep it unchanged.</p>
             <div class="form-group">
               <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw status</label>
             </div>

@@ -157,7 +157,7 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | ---- | ---- |
 | `lib/openclawGateway.js` | WS handshake probe + allowlist summariser |
 | `lib/hermesAgent.js` | authenticated Hermes probe |
-| `server.js` | `GET /api/frost/gateway/status` |
+| `server.js` | `GET /api/frost/gateway/status` and guarded chat provider routing |
 | `tests/openclaw-gateway-status.js` | regression suite (fail-safe, honesty, non-leakage) |
 
 ### Fail-safe contract
@@ -228,9 +228,39 @@ disabled, which is the default.
 | `HERMES_API_KEY` | Hermes `API_SERVER_KEY` |
 | `HERMES_TIMEOUT_MS` | default 4000 |
 
-## 7. Not done tonight
+The same values are also editable in the existing authenticated admin
+integrations panel. Secrets follow the existing convention used for LocalAI,
+OpenAI and Anthropic: `GET /api/admin/integrations` returns a mask only, blank
+or already-masked `PUT` values preserve the stored secret, and plaintext secrets
+are accepted only from an authenticated CSRF-protected save.
 
-- **Chat routing.** This is status only; the existing chat backend is untouched.
-- **Device pairing**, which is what would unlock `status`, `ps` and `agents.list`.
+The gateway token is intentionally not a saved setting. A live control using
+the running container's environment showed the password completes `hello-ok`,
+while the token fails both when placed in `auth.password` and when sent as
+`auth.token`. If a future OpenClaw release changes that contract, add the token
+as a second masked secret then, with a fresh must-fail control.
+
+## 7. Chat routing status
+
+The Frost chat provider selector can now choose:
+
+- `hermes` — server-side proxy to Hermes' OpenAI-compatible
+  `/v1/chat/completions`, using the masked admin/API key configuration.
+- `openclaw` — server-side gateway reachability check followed by an honest
+  `424` response with `reason: "device_pairing_required"` when the password
+  handshake succeeds but yields no operator scopes.
+
+That second branch is deliberate. Password auth currently exposes handshake and
+scope-free status data only; it does **not** grant a confirmed chat RPC method.
+Falling back silently to LocalAI would make the provider selector lie, and
+inventing a route would be worse. Once device pairing is available, replace the
+`device_pairing_required` branch with the measured scoped RPC call and its own
+invented-method control.
+
+## 8. Not done tonight
+
+- **Scoped OpenClaw chat.** The UI can select OpenClaw now, but password auth
+  reaches a hard wall at missing scopes. Device pairing is still needed before
+  a real OpenClaw chat method can be called.
 - **UniFi.** OpenClaw's environment carries UniFi network credentials. Noted as
   existing; deliberately not built on.
