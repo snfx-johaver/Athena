@@ -3404,6 +3404,32 @@ app.get('/api/version', (req, res) => {
   });
 });
 
+// Command Centre "Site" telemetry panel.
+//
+// Every field below is read from something the process already knows about
+// itself -- nothing here is sampled from the host, shelled out for, or
+// invented to fill a slot. `dal.pgAvailable` is the same flag the DAL sets
+// after its own `SELECT 1` at startup and on pool error (migrate/dal.js), so
+// this reports the connection this process is actually holding rather than
+// probing a fresh one. Deliberately excludes anything not already tracked
+// in-process: there is no request counter anywhere in server.js, so no
+// request-count field exists here rather than a fabricated one.
+//
+// Public and unauthenticated, like /api/health and /api/version: only
+// process-level facts, no paths, no hostnames, no credentials.
+app.get('/api/telemetry', (req, res) => {
+  const mem = process.memoryUsage();
+  res.status(200).json({
+    uptime: Math.floor(process.uptime()),
+    version: pkg.version,
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    memHeapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
+    db: { connected: dal.pgAvailable },
+  });
+});
+
 // Unmatched API routes must 404 as JSON. Without this they fall through to the
 // SPA fallback below and return 200 + index.html, so a typo'd or removed
 // endpoint looks like a success to any client checking res.ok. Mounted as a

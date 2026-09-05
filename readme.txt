@@ -996,6 +996,7 @@ snfx-online/
     frost-markdown-escaping.js  Chat markdown escapes HTML and allow-lists link schemes
     frost-error-honesty.js    A refusal is never reported as an outage
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
+    frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     voice-conversation-bound.js  One wake word may not hold the microphone open forever
     voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate

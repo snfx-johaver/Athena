@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=31';
+import { VoiceController } from './VoiceController.js?v=32';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=4';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 
@@ -455,6 +455,89 @@ async function setupVoice() {
       model: row('Model'),
     };
 
+    // ---- Clock widget --------------------------------------------------
+    //
+    // The one widget that needs no backend: local wall-clock time and date,
+    // read straight off `new Date()`. Placed first in the left rail so the
+    // surface never opens to an empty column while the service probes above
+    // are still in flight.
+    const clockPanel = document.createElement('section');
+    clockPanel.className = 'frost-cc-panel';
+
+    const clockTitle = document.createElement('h2');
+    clockTitle.className = 'frost-cc-title';
+    clockTitle.textContent = 'Clock';
+    clockPanel.appendChild(clockTitle);
+
+    const clockKv = document.createElement('dl');
+    clockKv.className = 'frost-cc-kv';
+    clockPanel.appendChild(clockKv);
+
+    function clockRow(label) {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = '';
+      clockKv.appendChild(dt);
+      clockKv.appendChild(dd);
+      return { set(text) { dd.textContent = text; } };
+    }
+
+    const clockRows = { time: clockRow('Time'), date: clockRow('Date') };
+
+    function renderClock() {
+      const now = new Date();
+      clockRows.time.set(now.toLocaleTimeString());
+      clockRows.date.set(now.toLocaleDateString(undefined, {
+        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+      }));
+    }
+
+    railLeft.appendChild(clockPanel);
+
+    // ---- Site telemetry panel -------------------------------------------
+    //
+    // Same honesty rule as the Service panel above: every field comes from
+    // /api/telemetry, which reports only what server.js already knows about
+    // its own process (see the route's comment in server.js). No request
+    // counts, no host metrics, nothing shelled out -- if a candidate metric
+    // is not already tracked in-process it is simply not a row here.
+    const sitePanel = document.createElement('section');
+    sitePanel.className = 'frost-cc-panel';
+
+    const siteTitle = document.createElement('h2');
+    siteTitle.className = 'frost-cc-title';
+    siteTitle.textContent = 'Site';
+    sitePanel.appendChild(siteTitle);
+
+    const siteKv = document.createElement('dl');
+    siteKv.className = 'frost-cc-kv';
+    sitePanel.appendChild(siteKv);
+
+    function siteRow(label) {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = '';
+      siteKv.appendChild(dt);
+      siteKv.appendChild(dd);
+      return {
+        set(text, bad) {
+          dd.textContent = text === null || text === undefined ? '' : String(text);
+          if (bad) dd.setAttribute('data-bad', 'true');
+          else dd.removeAttribute('data-bad');
+        },
+      };
+    }
+
+    const siteRows = {
+      version: siteRow('Version'),
+      node: siteRow('Node'),
+      uptime: siteRow('Uptime'),
+      db: siteRow('Database'),
+    };
+
+    railLeft.appendChild(sitePanel);
     railLeft.appendChild(svcPanel);
 
     // ---- Right rail: real tool activity (spec 264-266, addendum 439) -----
@@ -579,7 +662,7 @@ async function setupVoice() {
     return {
       surface, scrim, state,
       micMeter, wakeMeter, linkMeter, replyMeter, thinkMeter,
-      rows,
+      rows, siteRows, renderClock,
     };
   }
 
@@ -876,6 +959,31 @@ async function setupVoice() {
     }
   }
 
+  // Site telemetry: same honesty rule and same polling discipline as
+  // refreshServiceStatus above. /api/telemetry is public and unauthenticated,
+  // like /api/health, so this needs no session handling of its own.
+  async function refreshSiteTelemetry() {
+    if (!surfaceEls) return;
+    const rows = surfaceEls.siteRows;
+    try {
+      const res = await fetchWithDeadline('/api/telemetry', 5000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const info = await res.json();
+      rows.version.set(info.version || null);
+      rows.node.set(info.node || null);
+      rows.uptime.set(formatUptime(info.uptime));
+      rows.db.set(
+        info.db && info.db.connected ? 'connected' : 'disconnected',
+        !(info.db && info.db.connected),
+      );
+    } catch (err) {
+      rows.version.set(null);
+      rows.node.set(null);
+      rows.uptime.set(null);
+      rows.db.set('no data', true);
+    }
+  }
+
   if (surfaceEls) {
     // Polling runs only while the command centre is actually on screen.
     //
@@ -883,11 +991,20 @@ async function setupVoice() {
     // the lifetime of the tab, to update rows nobody is looking at. Starting
     // and stopping it with the mode keeps the cost proportional to the use.
     let statusTimer = null;
+    // The clock needs no network, so it runs on its own, much shorter
+    // interval -- once a second is enough to look alive without busy-looping
+    // -- and is torn down the same way: started when the surface becomes the
+    // active mode, cleared when it stops being.
+    let clockTimer = null;
 
     const startStatus = () => {
       if (statusTimer !== null) return;
       refreshServiceStatus();
-      statusTimer = setInterval(refreshServiceStatus, 30000);
+      refreshSiteTelemetry();
+      statusTimer = setInterval(() => {
+        refreshServiceStatus();
+        refreshSiteTelemetry();
+      }, 30000);
     };
     const stopStatus = () => {
       if (statusTimer === null) return;
@@ -895,11 +1012,27 @@ async function setupVoice() {
       statusTimer = null;
     };
 
+    const startClock = () => {
+      if (clockTimer !== null) return;
+      surfaceEls.renderClock();
+      clockTimer = setInterval(surfaceEls.renderClock, 1000);
+    };
+    const stopClock = () => {
+      if (clockTimer === null) return;
+      clearInterval(clockTimer);
+      clockTimer = null;
+    };
+
     modes.onChange((mode) => {
       const active = mode === 'command-center';
       surfaceEls.surface.setAttribute('aria-hidden', active ? 'false' : 'true');
-      if (active) startStatus();
-      else stopStatus();
+      if (active) {
+        startStatus();
+        startClock();
+      } else {
+        stopStatus();
+        stopClock();
+      }
     });
 
     // Reflect a connection change immediately rather than up to 30s later.
