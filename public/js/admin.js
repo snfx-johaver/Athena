@@ -2960,6 +2960,16 @@
 
       // Google Analytics
       document.getElementById('int-ga-id').value = data.gaId || '';
+      document.getElementById('int-openclaw-enabled').checked = data.openclawEnabled === true;
+      document.getElementById('int-openclaw-url').value = data.openclawUrl || '';
+      document.getElementById('int-openclaw-password').value = '';
+      document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
+      document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
+      document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
+      document.getElementById('int-hermes-url').value = data.hermesUrl || '';
+      document.getElementById('int-hermes-key').value = '';
+      document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
+      document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
 
       // Status badges
       updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
@@ -3110,12 +3120,22 @@
       msClientId: document.getElementById('int-ms-client-id').value.trim(),
       msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
+      openclawEnabled: document.getElementById('int-openclaw-enabled').checked,
+      openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
+      openclawPassword: document.getElementById('int-openclaw-password').value.trim(),
+      openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
+      hermesEnabled: document.getElementById('int-hermes-enabled').checked,
+      hermesUrl: document.getElementById('int-hermes-url').value.trim(),
+      hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
+      hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
     };
 
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
     if (!data.openaiApiKey) delete data.openaiApiKey;
     if (!data.anthropicApiKey) delete data.anthropicApiKey;
+    if (!data.openclawPassword) delete data.openclawPassword;
+    if (!data.hermesApiKey) delete data.hermesApiKey;
 
     try {
       const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });

@@ -825,6 +825,9 @@ snfx-online/
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
+    gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
+    openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
+    hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
     publicPayloadGuard.js     Strips private-network addresses from public responses
@@ -929,6 +932,7 @@ snfx-online/
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
     tts-provider-health.js    XTTS liveness probe, Kokoro fallback, FROST_ENABLED
+    openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     trusted-ip.js             Proxy / trusted-IP handling
     proxy-identity-probe.js   Hairpin vs broken forwarding; the health warning
     client-js-parse.js        Browser JS under public/ actually parses

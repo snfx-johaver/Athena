@@ -60,6 +60,13 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
+const { getGatewayStatus: getOpenclawStatus } = require('./lib/openclawGateway');
+const { getHermesStatus } = require('./lib/hermesAgent');
+const {
+  applyGatewaySettings,
+  gatewayRuntimeEnv,
+  maskGatewaySecrets,
+} = require('./lib/gatewayIntegrationSettings');
 const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
@@ -262,12 +269,20 @@ function defaultIntegrations(settings = {}) {
     aiProviderName: process.env.AI_PROVIDER || '',
     sttUrl: '',
     coquiTtsUrl: '',
-    cloudProvider: 'local', // 'local' | 'openai' | 'anthropic'
+    cloudProvider: 'local', // 'local' | 'openai' | 'anthropic' | 'hermes' | 'openclaw'
     openaiApiKey: '',
     anthropicApiKey: '',
     openaiModel: 'gpt-4o',
     anthropicModel: 'claude-sonnet-4-20250514',
     openaiTtsVoice: 'nova',
+    openclawEnabled: Boolean(process.env.OPENCLAW_GATEWAY_URL),
+    openclawUrl: '',
+    openclawPassword: '',
+    openclawTimeoutMs: '4000',
+    hermesEnabled: Boolean(process.env.HERMES_BASE_URL),
+    hermesUrl: '',
+    hermesApiKey: '',
+    hermesTimeoutMs: '4000',
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
@@ -1121,6 +1136,33 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to load boards' });
   }
+});
+
+// Upstream agent-infrastructure status: OpenClaw gateway + Hermes.
+//
+// SESSION-AUTHENTICATED, deliberately. The payload names internal services and
+// their versions, and an unauthenticated version report is free reconnaissance.
+// It is also NOT part of the public settings payload for the same reason.
+//
+// Both probes are fail-safe by construction (see lib/openclawGateway.js and
+// lib/hermesAgent.js): unconfigured or unreachable upstreams resolve to a
+// reason code rather than throwing, so this route answers 200 with an honest
+// "down" instead of 500. Promise.all is therefore safe here -- neither branch
+// can reject -- and the two probes run concurrently so one dead host does not
+// serialise its timeout behind the other.
+//
+// NO FAKE DATA. Every field is measured or absent. `reachable: false` carries a
+// reason and nothing else; there is no default version, no placeholder uptime.
+app.get('/api/frost/gateway/status', requireAuth, async (req, res) => {
+  const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+  const env = gatewayRuntimeEnv(integrations);
+  const [openclaw, hermes] = await Promise.all([
+    getOpenclawStatus({ env }),
+    getHermesStatus({ env }),
+  ]);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({ openclaw, hermes });
 });
 
 // Admin — flip visibility / remove a board.
@@ -2395,7 +2437,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
   if (normalizedResult.changed) writeJSON('settings.json', normalizedResult.settings);
   const settings = normalizedResult.settings;
-  const integrations = settings.integrations || {};
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const microsoftAuth = getMicrosoftAuthConfig(settings);
   const redisConfig = getSavedRedisConfig();
   // Mask API keys — only show last 4 chars
@@ -2417,6 +2459,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       ? '••••••••' + masked.anthropicApiKey.slice(-4)
       : '••••';
   }
+  Object.assign(masked, maskGatewaySecrets(integrations));
   masked.redis = {
     host: resolveRedisHost(redisConfig.host),
     port: resolveRedisPort(redisConfig.port),
@@ -2488,7 +2531,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   // Cloud provider
   if ('cloudProvider' in body) {
     const p = String(body.cloudProvider || '').trim();
-    updated.cloudProvider = ['local', 'openai', 'anthropic'].includes(p) ? p : 'local';
+    updated.cloudProvider = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'].includes(p) ? p : 'local';
   }
   // OpenAI
   if ('openaiApiKey' in body) {
@@ -2509,6 +2552,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const url = String(body.searxngUrl || '').slice(0, 300).trim();
     updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
   }
+  Object.assign(updated, applyGatewaySettings(updated, body));
 
   // Microsoft Auth
   Object.assign(updated, sanitizeMicrosoftAuth(updated, body));
@@ -2539,6 +2583,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if (updated.localaiUrl) process.env.LOCALAI_BASE_URL = updated.localaiUrl;
   if (updated.localaiKey) process.env.LOCALAI_API_KEY = updated.localaiKey;
   if (updated.searxngUrl) process.env.SEARXNG_BASE_URL = updated.searxngUrl;
+  Object.assign(process.env, gatewayRuntimeEnv(updated));
 
   dal.audit.log(req.session.username, 'integrations_updated', null, req.ip);
   console.log(`[ADMIN] Integrations updated by ${req.session.username}`);
@@ -2690,6 +2735,10 @@ function getAiProviderName() {
   const settings = readJSON('settings.json');
   return resolveAiProviderName(settings.integrations || {});
 }
+function getGatewayEnv() {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  return gatewayRuntimeEnv(settings.integrations || {});
+}
 function getOpenAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.openaiApiKey) || process.env.OPENAI_API_KEY || '';
@@ -2697,6 +2746,20 @@ function getOpenAIKey() {
 function getAnthropicKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.anthropicApiKey) || process.env.ANTHROPIC_API_KEY || '';
+}
+function getHermesChatConfig() {
+  const env = getGatewayEnv();
+  const baseUrl = String(env.HERMES_BASE_URL || '').replace(/\/+$/, '');
+  const apiKey = String(env.HERMES_API_KEY || '');
+  const enabled = env.HERMES_ENABLED !== 'false';
+  const timeoutMs = Number.parseInt(env.HERMES_TIMEOUT_MS, 10);
+  return {
+    enabled,
+    baseUrl,
+    apiKey,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 30000) : 4000,
+    configured: enabled && Boolean(baseUrl),
+  };
 }
 
 const aiLimiter = rateLimit({
@@ -2731,6 +2794,8 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // getSttBase(). Do not reintroduce it here.
     cloudProvider: int.cloudProvider || 'local',
     providerName: resolveAiProviderName(int),
+    openclawEnabled: int.openclawEnabled === true,
+    hermesEnabled: int.hermesEnabled === true,
   });
 });
 
@@ -2892,6 +2957,62 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       pumpAnthropic();
       req.on('close', function() { reader.cancel(); });
+
+    } else if (provider === 'hermes') {
+      const cfg = getHermesChatConfig();
+      if (!cfg.configured) {
+        return res.status(424).json({ error: 'Hermes chat is not configured', provider: 'hermes', reason: 'not_configured' });
+      }
+      if (!cfg.apiKey) {
+        return res.status(424).json({ error: 'Hermes chat is missing its API key', provider: 'hermes', reason: 'missing_api_key' });
+      }
+      const hermesModel = model || 'hermes-agent';
+      const hermesBody = { model: hermesModel, messages: clean, stream: true };
+      const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + cfg.apiKey,
+        },
+        body: JSON.stringify(hermesBody),
+        signal: AbortSignal.timeout(cfg.timeoutMs),
+      });
+      if (!resp.ok) {
+        const err = await resp.text().catch(() => 'unknown');
+        console.error('[AI] Hermes error:', resp.status, err.slice(0, 200));
+        const failure = resp.status === 401 || resp.status === 403
+          ? { error: 'Hermes authentication failed', provider: 'hermes', reason: 'auth_failed' }
+          : { error: 'Hermes service error', provider: 'hermes', reason: 'upstream_error' };
+        return res.status(502).json(failure);
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = resp.body.getReader();
+      function pumpHermes() {
+        reader.read().then(function({ done, value }) {
+          if (done) { res.end(); return; }
+          res.write(value);
+          pumpHermes();
+        }).catch(function() { res.end(); });
+      }
+      pumpHermes();
+      req.on('close', function() { reader.cancel(); });
+
+    } else if (provider === 'openclaw') {
+      const openclaw = await getOpenclawStatus({ env: getGatewayEnv(), force: true });
+      if (!openclaw.reachable) {
+        return res.status(424).json({
+          error: 'OpenClaw gateway chat is unavailable',
+          provider: 'openclaw',
+          reason: openclaw.reason || 'unreachable',
+        });
+      }
+      return res.status(424).json({
+        error: 'OpenClaw gateway reached, but chat routing requires paired/scoped RPC access that password auth does not grant',
+        provider: 'openclaw',
+        reason: 'device_pairing_required',
+      });
 
     } else {
       // Local: Ollama
