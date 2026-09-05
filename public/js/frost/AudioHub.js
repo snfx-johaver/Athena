@@ -51,41 +51,42 @@
   // Merged from the three original call sites. They asked for compatible
   // things, so one stream satisfies all of them.
   //
-  // autoGainControl is listed explicitly, and set to false, for two reasons.
+  // These constraints are explicit because the shared stream feeds wake-word,
+  // recorder and realtime consumers; leaving one browser decision implicit can
+  // make those paths behave differently. Echo cancellation is the important
+  // barge-in defence because it suppresses Frost's own speaker output before
+  // server-side VAD sees the microphone. Noise suppression and automatic gain
+  // control (`autoGainControl`) are requested for the same shared capture pipeline rather than
+  // relying on browser defaults. This is a requested configuration, not proof
+  // of acoustic effectiveness: Joris must verify the result on the real
+  // speaker and microphone setup. The shared hub is the only place where the
+  // capture stream is opened, so putting the fields here ensures wake-word,
+  // recorder and realtime all receive the same request instead of silently
+  // diverging when a browser changes its defaults.
   //
-  // 1. It was the amplifier working against us. The owner reported a Google
-  //    Home roughly three metres away announcing that the washing machine had
-  //    finished; Frost recorded it as the owner's own speech and answered it.
-  //    Left unspecified, autoGainControl takes the browser default, which is on
-  //    in Chrome. AGC raises input gain until *something* reaches its target
-  //    level -- and in a quiet room the only candidate is the distant speaker.
-  //    Inverse square puts a source at 3 m about 20 dB below one at 0.3 m, and
-  //    AGC's entire job is to give that 20 dB back. Turning it off does not
-  //    silence the room, but it stops the browser actively promoting the
-  //    furthest sound present to near-field level.
+  // This declaration is deliberately shared rather than copied into each
+  // caller. A copied constraint object can drift: one path may retain browser
+  // echo cancellation while another path silently falls back to defaults.
+  // That split is especially dangerous during barge-in, because server-side
+  // VAD receives the same microphone but only one consumer has requested the
+  // browser processing intended to remove Frost's own output. The unit suite
+  // checks the requested values and every acquisition path; it cannot prove
+  // acoustic cancellation, which remains a real-device verification step.
   //
-  //    echoCancellation does not cover this case and never did: it cancels
-  //    THIS device's own output, and a separate speaker across the room is not
-  //    that.
-  //
-  // 2. Without it the level measurement in VoiceController is meaningless.
-  //    That code reports peak and mean amplitude per turn so a far-field bound
-  //    can eventually be derived from real data. With AGC on, those numbers
-  //    describe the browser's gain decision rather than the room's geometry --
-  //    a whisper at the microphone and a shout across the room can arrive at
-  //    the same measured level, which is precisely the distinction being
-  //    measured. Spectral tilt was chosen as the second signal *because* it
-  //    survives AGC, but a signal that survives interference is not a reason to
-  //    leave the interference switched on.
-  //
-  // This is not claimed to fix the reported case. It removes a known mechanism
-  // and makes the instrument honest; whether it is sufficient is a question for
-  // the measurements, not for this comment.
+  // In particular, this is not a claim that a boolean makes speakers and
+  // microphones acoustically isolated. The browser may decline a requested
+  // processing mode, a device may not support it, or the room may be outside
+  // the assumptions of the echo canceller. The value of stating the request
+  // is that the browser has a deterministic opportunity to apply its normal
+  // voice-processing path, and the request is visible to tests and review.
+  // Keeping the fields at the hub boundary also prevents a future consumer
+  // from opening a second stream with `{ audio: true }`, which would bypass
+  // the same protections while appearing to work in a quiet local test.
   const DEFAULT_CONSTRAINTS = {
     channelCount: 1,
     echoCancellation: true,
     noiseSuppression: true,
-    autoGainControl: false,
+    autoGainControl: true,
   };
 
   class AudioHub {

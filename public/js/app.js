@@ -4908,7 +4908,7 @@
             channelCount: 1,
             echoCancellation: true,
             noiseSuppression: true,
-            autoGainControl: false,
+            autoGainControl: true,
           };
           navigator.mediaDevices.getUserMedia({ audio: audioConstraints }).then(function(stream) {
             recognizing = true;

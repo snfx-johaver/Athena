@@ -998,7 +998,7 @@ snfx-online/
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     voice-conversation-bound.js  One wake word may not hold the microphone open forever
     voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate
-    mic-constraints.js        Every recording path opens the mic the same way; AGC is off
+    mic-constraints.js        Every recording path requests echo cancellation, noise suppression and AGC
     turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it
     turn-acoustics.mutations.js  Mutation harness for the above; 12 defects, all caught
     transcribe-source-census.js  Every caller of the transcribe route names itself in the log
