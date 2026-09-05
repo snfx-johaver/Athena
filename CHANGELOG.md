@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.13.1](https://github.com/snfx-johaver/snfx-online/compare/v5.13.0...v5.13.1) (2026-09-05)
+
+
+### Fixed
+
+* **audit:** guard npm audit success path against false or empty reports ([#162](https://github.com/snfx-johaver/snfx-online/issues/162)) ([bafe088](https://github.com/snfx-johaver/snfx-online/commit/bafe0884274a50d971ac3bebfd2decc7ef773361))
+
 ## [5.13.0](https://github.com/snfx-johaver/snfx-online/compare/v5.12.1...v5.13.0) (2026-09-05)
 
 
