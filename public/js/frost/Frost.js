@@ -135,7 +135,11 @@ async function setupVoice() {
   // It is described by what it IS rather than who makes it. Same reasoning as
   // describeProbeFailure: a name that cannot be wrong beats a name that
   // happens to be right.
-  const IDLE_STATUS_TEXT = 'Local models';
+  let providerName = window.frostProviderName || 'Ollama';
+  const IDLE_STATUS_TEXT = 'Ollama models';
+  const idleStatusText = () => providerName === 'Ollama'
+    ? IDLE_STATUS_TEXT
+    : `${providerName} models`;
 
   // The status label has ELEVEN writers and no owner.
   //
@@ -167,11 +171,13 @@ async function setupVoice() {
   // Errors claim; status updates do not.
   let statusClaimUntil = 0;
   let statusReleaseTimer = null;
+  let statusIsIdle = true;
 
   function setStatus(text, claimMs) {
     if (!statusEl) return;
 
     if (claimMs) {
+      statusIsIdle = false;
       statusClaimUntil = Date.now() + claimMs;
       statusEl.textContent = text;
       // Release explicitly rather than trusting a later state change to arrive.
@@ -182,13 +188,15 @@ async function setupVoice() {
         statusReleaseTimer = null;
         if (Date.now() >= statusClaimUntil) {
           statusClaimUntil = 0;
-          statusEl.textContent = IDLE_STATUS_TEXT;
+          statusIsIdle = true;
+          statusEl.textContent = idleStatusText();
         }
       }, claimMs);
       return;
     }
 
     if (Date.now() < statusClaimUntil) return;
+    statusIsIdle = text === idleStatusText();
     statusEl.textContent = text;
   }
   const micBtn = panel.querySelector('.frost-mic-btn');
@@ -435,6 +443,9 @@ async function setupVoice() {
       kv.appendChild(dt);
       kv.appendChild(dd);
       return {
+        label(text) {
+          dt.textContent = text === null || text === undefined ? '' : String(text);
+        },
         set(text, bad) {
           dd.textContent = text === null || text === undefined ? '' : String(text);
           if (bad) dd.setAttribute('data-bad', 'true');
@@ -450,7 +461,7 @@ async function setupVoice() {
       // Labelled by function, not by vendor. See IDLE_STATUS_TEXT above: this
       // row said "LocalAI" while the endpoint was an Ollama container, so the
       // rail was reporting a true status under a false component name.
-      localai: row('Local models'),
+      provider: row(`${providerName} models`),
       network: row('Network'),
       model: row('Model'),
     };
@@ -539,6 +550,18 @@ async function setupVoice() {
 
     railLeft.appendChild(sitePanel);
     railLeft.appendChild(svcPanel);
+
+    fetch('/api/ai/config')
+      .then((res) => res.ok ? res.json() : null)
+      .then((config) => {
+        if (!config || !config.providerName) return;
+        providerName = String(config.providerName).trim() || providerName;
+        rows.provider.label(`${providerName} models`);
+        if (statusIsIdle) {
+          setStatus(idleStatusText());
+        }
+      })
+      .catch(() => {});
 
     // ---- Right rail: real tool activity (spec 264-266, addendum 439) -----
     //
@@ -935,7 +958,7 @@ async function setupVoice() {
       rows.build.set(null);
     }
 
-    // LocalAI reachability, and the only honest source for it.
+    // Provider reachability, and the only honest source for it.
     //
     // NOTE THE PATH. `/api/ai/models` proxies LocalAI and answers 502 when it
     // cannot be reached. `/api/models` -- same shape, one segment shorter --
@@ -945,17 +968,17 @@ async function setupVoice() {
     //
     // The count is free and real: a 200 carries the actual list, so the number
     // is read rather than asserted.
-    let localaiStatus = 0;
+    let providerStatus = 0;
     try {
       const res = await fetchWithDeadline('/api/ai/models', 4000);
-      localaiStatus = res.status;
+      providerStatus = res.status;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       const list = payload && Array.isArray(payload.data) ? payload.data : null;
-      rows.localai.set(list ? `reachable, ${list.length} models` : 'reachable');
+      rows.provider.set(list ? `reachable, ${list.length} models` : 'reachable');
     } catch (err) {
-      const d = describeProbeFailure(localaiStatus);
-      rows.localai.set(d.text, d.warn);
+      const d = describeProbeFailure(providerStatus);
+      rows.provider.set(d.text, d.warn);
     }
   }
 
@@ -1095,7 +1118,7 @@ async function setupVoice() {
         setStatus('⏳ Waiting for Frost...');
         if (mic) mic.classList.add('active');
       } else {
-        setStatus(IDLE_STATUS_TEXT);
+        setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
         if (mic) mic.classList.remove('active');
         if (micIcon) micIcon.textContent = '🎙️';
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
@@ -1217,7 +1240,7 @@ async function setupVoice() {
         // Not 'Online': stopping a conversation says nothing about whether the
         // backend is up. The provider label is the honest resting state, and
         // the command-center left rail carries the actual reachability.
-        setStatus(IDLE_STATUS_TEXT);
+        setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '🎙️';
         micBtn.classList.remove('active');
@@ -1314,7 +1337,7 @@ async function setupVoice() {
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '🎙️';
       }
-      setStatus(IDLE_STATUS_TEXT);
+      setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
       // Leaving the command centre is an explicit dismissal. Without this the
       // request flag survives the close and the next wake word reopens into a
       // full-screen view the user just dismissed.

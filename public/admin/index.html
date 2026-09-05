@@ -550,15 +550,20 @@
                 <label class="provider-radio"><input type="radio" name="cloudProvider" value="anthropic" /> <span class="provider-label">🟣 Anthropic</span></label>
               </div>
             </div>
+            <div class="form-group">
+              <label for="int-ai-provider-name">Display name</label>
+              <input type="text" id="int-ai-provider-name" class="input" maxlength="80" placeholder="Ollama" />
+              <small class="form-hint">Used in Frost status and diagnostics. Leave blank to use <code>AI_PROVIDER</code> or Ollama.</small>
+            </div>
           </div>
 
           <!-- Local Pipeline (shown when provider=local) -->
           <div class="content-block" id="int-section-local">
-            <h3>🏠 Local Pipeline — Ollama + Coqui XTTS + Faster-Whisper</h3>
-            <p class="block-desc">Self-hosted AI services on your network. Chat via Ollama, TTS via Coqui XTTS, STT via Faster-Whisper.</p>
+            <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
+            <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
-              <label for="int-localai-url">LLM Base URL (Ollama)</label>
+              <label for="int-localai-url">LLM Base URL</label>
               <input type="text" id="int-localai-url" class="input" placeholder="http://192.168.1.5:10000" />
             </div>
             <div class="form-group">
@@ -579,13 +584,13 @@
               <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://192.168.1.5:10024" />
               <small class="form-hint">Coqui XTTS server for the Frost custom voice.</small>
             </div>
-            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test Connection</button>
+            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test AI Connection</button>
 
             <div class="int-models-section" id="int-models-section">
               <div class="int-models-header">
                 <div>
                   <h4>Model Selection</h4>
-                  <p class="block-desc">Select which model to use for each capability. Connect to Ollama first to populate options.</p>
+                  <p class="block-desc">Select which model to use for each capability. Connect to the AI provider first to populate options.</p>
                 </div>
                 <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
               </div>
@@ -621,7 +626,7 @@
                 <small class="form-hint">Detects when speech starts and stops in the audio stream, so the voice pipeline knows an utterance has ended. Leave unset to use <code>silero-vad-ggml</code>.</small>
               </div>
               <div class="form-group">
-                <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / LocalAI — leave empty to use Coqui)</small></label>
+                <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / configured AI provider — leave empty to use Coqui)</small></label>
                 <input type="text" id="int-localai-tts-url" class="input" placeholder="http://192.168.1.5:5001" />
               </div>
               <div class="form-group">
@@ -1256,7 +1261,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=43"></script>
+  <script src="/js/admin.js?v=45"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

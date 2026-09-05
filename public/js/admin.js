@@ -2928,7 +2928,8 @@
       radios.forEach(r => { r.checked = r.value === provider; });
       toggleProviderSections(provider);
 
-      // LocalAI / Local pipeline
+      // Configured local pipeline
+      document.getElementById('int-ai-provider-name').value = data.aiProviderName || '';
       document.getElementById('int-localai-url').value = data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
       document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
@@ -3086,6 +3087,7 @@
     saveBtn.textContent = 'Saving...';
     const data = {
       cloudProvider: document.querySelector('input[name="cloudProvider"]:checked')?.value || 'local',
+      aiProviderName: document.getElementById('int-ai-provider-name').value.trim(),
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
       localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
@@ -3148,7 +3150,7 @@
     }, 2500);
   });
 
-  // Test LocalAI (manual re-test)
+  // Test the configured AI provider (manual re-test)
   document.getElementById('test-localai-btn').addEventListener('click', async () => {
     // Preserve current dropdown selections before re-populating
     const currentSelections = getCurrentModelSelections();

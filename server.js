@@ -53,6 +53,7 @@ const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics')
 const { previewText } = require('./lib/logPreview');
 const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
 const { createModelWarmer } = require('./lib/modelWarmer');
+const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
   isCommandCenterEnabled,
@@ -258,6 +259,7 @@ function defaultIntegrations(settings = {}) {
     localaiWhisperModel: '',
     localaiTtsModel: '',
     localaiTtsVoice: '',
+    aiProviderName: process.env.AI_PROVIDER || '',
     sttUrl: '',
     coquiTtsUrl: '',
     cloudProvider: 'local', // 'local' | 'openai' | 'anthropic'
@@ -2439,7 +2441,10 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
 
   const updated = { ...current };
 
-  // LocalAI
+  // Local pipeline
+  if ('aiProviderName' in body) {
+    updated.aiProviderName = String(body.aiProviderName || '').slice(0, 80).trim();
+  }
   if ('localaiUrl' in body) {
     const url = String(body.localaiUrl || '').slice(0, 300).trim();
     updated.localaiUrl = url && /^https?:\/\//i.test(url) ? url : '';
@@ -2540,7 +2545,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   res.json({ success: true });
 });
 
-// Test LocalAI connection
+// Test local model service connection
 app.post('/api/admin/integrations/test-localai', requireAuth, async (req, res) => {
   const settings = readJSON('settings.json');
   const integrations = settings.integrations || {};
@@ -2681,6 +2686,10 @@ function getCloudProvider() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.cloudProvider) || 'local';
 }
+function getAiProviderName() {
+  const settings = readJSON('settings.json');
+  return resolveAiProviderName(settings.integrations || {});
+}
 function getOpenAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.openaiApiKey) || process.env.OPENAI_API_KEY || '';
@@ -2721,6 +2730,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // through /api/ai/transcribe, so the address stays server-side in
     // getSttBase(). Do not reintroduce it here.
     cloudProvider: int.cloudProvider || 'local',
+    providerName: resolveAiProviderName(int),
   });
 });
 
@@ -2734,12 +2744,12 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     });
     if (!resp.ok) {
       const failure = describeAiProxyFailure(resp.status);
-      return res.status(failure.status).json({ error: failure.error });
+      return res.status(failure.status).json({ error: `${getAiProviderName()}: ${failure.error}` });
     }
     const data = await resp.json();
     res.json(data);
   } catch (e) {
-    res.status(502).json({ error: 'Cannot reach LocalAI' });
+    res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });
   }
 });
 
@@ -2918,7 +2928,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
-        console.error('[AI] LocalAI error:', resp.status, err.slice(0, 200));
+        console.error(`[AI] ${getAiProviderName()} error:`, resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'AI service temporarily unavailable' });
       }
       res.setHeader('Content-Type', 'text/event-stream');
@@ -3285,7 +3295,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       pump();
       req.on('close', function() { reader.cancel(); });
     } else {
-      // Fallback: Kokoro or LocalAI TTS
+      // Fallback: Kokoro or the configured local AI provider TTS
       const isKokoro = ttsUrl && ttsUrl.includes(':5001');
       // A Frost request that got here was degraded away from XTTS, so it goes
       // to Kokoro explicitly rather than to LocalAI. A request that was never
@@ -3557,7 +3567,7 @@ initData().then(async () => {
     console.warn('[Social] Init warning:', err.message);
   });
 
-  // WebSocket proxy for /api/ai/realtime → LocalAI realtime pipeline
+  // WebSocket proxy for /api/ai/realtime → configured realtime pipeline
   const { WebSocketServer } = require('ws');
   const wss = new WebSocketServer({ noServer: true });
 
@@ -3659,7 +3669,7 @@ initData().then(async () => {
       });
 
       upstream.on('open', () => {
-        console.log('[WS] Realtime pipeline connected to LocalAI');
+        console.log(`[WS] Realtime pipeline connected to ${getAiProviderName()}`);
 
         clientWs.on('message', (data, isBinary) => {
           // --- WS message rate limit ---
