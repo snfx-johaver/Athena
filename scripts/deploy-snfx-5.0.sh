@@ -905,16 +905,43 @@ fi
 # THE PUBLIC FRONT DOOR -- NOT THIS SCRIPT'S TO FIX, AND NOTHING ELSE LOOKS AT IT.
 #
 # Measured 2026-09-04: http://snfx.nl/ answers 200 with a 494-byte Synology DSM
-# page whose script sends the browser to https://<host>:5001 -- the NAS admin
-# login. A visitor who types "snfx.nl" gets that, because browsers still default
-# to http. HTTPS is correct and unaffected, so every check above stays green
-# while the first thing a stranger touches is a storage appliance's login form.
+# page whose script sends the browser to https://<host>:5001. A visitor who types
+# "snfx.nl" gets that, because browsers still default to http. HTTPS is correct
+# and unaffected, so every check above stays green while the first thing a
+# stranger touches is a storage appliance's landing page.
 #
-# Two consequences beyond the bad landing. The DSM console is advertised to the
-# public internet, and the domain cannot be HSTS-preloaded: hstspreload.org
-# rejects it with `redirects.http.no_redirect` AND `max_age.below_1_year`
-# (the proxy sends 15768000, the list needs 31536000). Until preload lands, the
-# upgrade only protects repeat visitors, so first contact is the exposed case.
+# SEVERITY CORRECTED 2026-09-05 -- DOWNWARDS, WHICH IS THE HARDER DIRECTION.
+# This block used to say the DSM console was "advertised to the public internet"
+# and that the page "sends visitors to the NAS admin login". Both overstated it.
+# Re-measured against the public IP from this host's hairpinning vantage point,
+# with :443 as a known-positive control and a junk port plus :2201 as
+# known-negatives, so the probe could be shown capable of saying both words:
+# 5000 and 5001 are BOTH FILTERED from outside. The redirect therefore dead-ends
+# in a connection timeout. The login form is not reachable and never was; what
+# leaks is the appliance's identity and its port numbers. That is information
+# disclosure, not an exposed admin console.
+#
+# The distinction is not pedantry, because it changes what a reader does next.
+# "Admin console on the internet" reads as drop-everything, and the fastest fix
+# to hand -- closing :80 at the gateway -- is the one that quietly breaks the
+# Let's Encrypt renewal that issues the certificate this site serves on :443.
+# An overstated severity is not a safe error: it buys urgency with a worse fix.
+#
+# What survives the correction is still worth fixing. First contact lands on a
+# dead page, and the domain cannot be HSTS-preloaded: hstspreload.org rejects it
+# with `redirects.http.no_redirect` AND `max_age.below_1_year` (the proxy sends
+# 15768000, the list needs 31536000). Until preload lands, the upgrade only
+# protects repeat visitors, so first contact is the exposed case.
+#
+# AND THE OBVIOUS REMEDIATION HAS A TRAP. The natural DSM action is a reverse
+# proxy rule for :80, and for the bare apex it happens to work: the app's own
+# lib/canonicalHost.js answers `snfx.nl` with a 301 to https://www.snfx.nl. But
+# that module deliberately excludes the www host to avoid a redirect loop, so
+# the same rule applied to www.snfx.nl proxies cleartext straight through and
+# answers 200 over http. HSTS is ignored when it arrives over http, so that
+# outcome serves the whole site unencrypted -- strictly worse than the dead page
+# it replaced, and it would look like a fix. It has to be a real 301 on BOTH
+# names, with /.well-known/acme-challenge left reachable.
 #
 # Checked HERE because this host's vantage point was verified to be the public
 # one: it resolves snfx.nl to 62.45.77.146 and hairpins back through the same
@@ -970,10 +997,15 @@ case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in
   REDIRECT)
     ok "public front door redirects http -> https (${FRONT_CODE})" ;;
   DSM)
-    warn "public front door serves the SYNOLOGY DSM console (HTTP ${FRONT_CODE}).
-    http://${FRONT_HOST}/ sends visitors to the NAS admin login on :5001.
+    warn "public front door serves the SYNOLOGY DSM landing page (HTTP ${FRONT_CODE}).
+    http://${FRONT_HOST}/ bounces to :5001, which is FILTERED from outside, so
+    visitors hit a dead end. This is NOT a reachable admin login (measured).
     HTTPS is unaffected; this is the port-80 forward, not the container.
-    Fix on the DSM: point port 80 at a 301 -> https://${FRONT_HOST}/
+    Fix on the DSM (192.168.1.2, behind the UniFi gateway): a real 301 covering
+    BOTH ${FRONT_HOST} AND www.${FRONT_HOST}. A plain reverse-proxy rule is not
+    enough and makes it worse for www -- read the block comment above this check
+    before changing anything, and keep /.well-known/acme-challenge reachable or
+    the Let's Encrypt renewal for this site's certificate breaks.
     Then raise the proxy's HSTS max-age to 31536000 and submit to
     https://hstspreload.org/?domain=${FRONT_HOST}
     Verify: curl -sI http://${FRONT_HOST}/ | head -1    (want 301, not 200)" ;;
