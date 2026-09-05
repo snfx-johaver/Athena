@@ -17,9 +17,9 @@
  *
  * and `stateFromFlags` had five outcomes. So:
  *
- *     CSS styles                 11 states
- *     STATES declares            10 states   (`confirming` is CSS-only)
- *     stateFromFlags produces     5 states
+ *     CSS styles                 12 states
+ *     STATES declares            13 states   (`idle` is the neutral default)
+ *     stateFromFlags produces     9 states
  *
  * Six styled states could not occur. `FrostState.js` also exports a full
  * TRANSITIONS table -- documented in its own header as "the specification of
@@ -31,9 +31,9 @@
  *
  *   - the 5.2.x triptych fix (frost-cc-tick / breathe / ring) split animations
  *     for `transcribing` and `executing`, neither of which could occur
- *   - a peer's "idle and confirming are visually identical" finding, argued as
- *     a functional defect, was about a state with no constant that nothing can
- *     set -- it cannot lose information because it never renders
+ *   - a peer's "idle and confirming are visually identical" finding was correct:
+ *     confirmation had a CSS rule but no producer, so the one moment needing
+ *     attention could never reach the UI
  *   - a planned experiment to stop `ollama` in production to reach `degraded`
  *     would have caused an outage and produced `idle`, and the wrong cause
  *     would have been recorded
@@ -79,7 +79,6 @@ const UNREACHABLE = {
   interrupted: 'barge-in cuts playback but sets no flag; a transient state needs a timer, deferred deliberately',
   degraded: 'provider health is computed for the status rail (describeProbeFailure) but never reaches the voice state',
   error: 'errors call onError() and fall back to idle; no flag survives long enough to render',
-  confirming: 'styled in CSS only -- not a STATES constant, and no confirmation flow exists to produce it',
 };
 
 // A ratchet, asserted EXACT rather than as an upper bound.
@@ -88,7 +87,7 @@ const UNREACHABLE = {
 // raising this to 50 left the suite green. Exact equality means the only edit
 // that passes is one that matches reality, so wiring a state up FORCES this
 // number down and nothing can quietly widen it.
-const EXPECTED_UNREACHABLE = 5;
+const EXPECTED_UNREACHABLE = 4;
 
 let failed = 0;
 let checks = 0;
@@ -319,6 +318,19 @@ check('the flag is cleared in a finally, not per exit path',
 
 check('the flag is reset with the rest of the state',
   /_resetState\(\)\s*\{[\s\S]{0,400}?isTranscribing = false/.test(vcRaw));
+
+check('streaming, synthesis and confirmation flags are broadcast',
+  /isStreaming:\s*this\.isStreaming/.test(vcRaw)
+    && /isSynthesizing:\s*this\.isSynthesizing/.test(vcRaw)
+    && /isConfirming:\s*this\.isConfirming/.test(vcRaw));
+
+check('streaming and synthesis flags have clear/reset lifecycle writes',
+  /_setState\('isStreaming',\s*true\)/.test(vcRaw)
+    && /_setState\('isStreaming',\s*false\)/.test(vcRaw)
+    && /_setState\('isSynthesizing',\s*true\)/.test(vcRaw)
+    && /_setState\('isSynthesizing',\s*false\)/.test(vcRaw)
+    && /beginConfirmation\(\)/.test(vcRaw)
+    && /resolveConfirmation\(\)/.test(vcRaw));
 
 console.log('\n' + checks + ' checks, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

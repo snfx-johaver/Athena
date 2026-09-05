@@ -57,7 +57,7 @@ test('synthesis and playback are separable', () => {
   assert.match(src, /play: \(handle, text\) => this\._playSynthesized/);
 });
 
-test('_synthesizeSpeech does not play or change state', () => {
+test('_synthesizeSpeech does not play and exposes synthesis state', () => {
   // If it did, the pipeline could not synthesise ahead: it would start playing
   // the next sentence over the current one.
   const start = src.indexOf('async _synthesizeSpeech');
@@ -66,7 +66,10 @@ test('_synthesizeSpeech does not play or change state', () => {
   const body = src.slice(start, end);
   assert.doesNotMatch(body, /new Audio\(/, 'synthesis must not construct a player');
   assert.doesNotMatch(body, /\.play\(\)/, 'synthesis must not start playback');
-  assert.doesNotMatch(body, /_setState/, 'synthesis must not drive UI state');
+  assert.match(body, /_setState\('isSynthesizing', true\)/,
+    'synthesis must expose its distinct visual state');
+  assert.match(body, /_setState\('isSynthesizing', false\)/,
+    'synthesis must clear its visual state on every exit');
 });
 
 test('INTERRUPTION ABANDONS QUEUED AND IN-FLIGHT SPEECH', () => {
