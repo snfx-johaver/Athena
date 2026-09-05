@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.9.0](https://github.com/snfx-johaver/snfx-online/compare/v5.8.13...v5.9.0) (2026-09-05)
+
+
+### Added
+
+* **seo:** add Open Graph image ([#144](https://github.com/snfx-johaver/snfx-online/issues/144)) ([b7e0018](https://github.com/snfx-johaver/snfx-online/commit/b7e00186f98e09f5ace070e266ea0d6239e7454e))
+
 ## [5.8.13](https://github.com/snfx-johaver/snfx-online/compare/v5.8.12...v5.8.13) (2026-09-05)
 
 
