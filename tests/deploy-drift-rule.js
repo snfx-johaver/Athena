@@ -1369,7 +1369,7 @@ check('a hot patch is anything not demonstrably inert', () => {
   // The allowlist covered .js/.mjs/.cjs/.sh/.json/.ts. Everything below was
   // "not on the list" and therefore silently scored as a clean absence -- which
   // is the exact failure mode this comparison exists to prevent.
-  for (const p of ['x.wasm', 'a.node', 'conf.yml', 'Dockerfile', '.env',
+  for (const p of ['x.wasm', 'a.node', 'x.bin', 'conf.yml', 'Dockerfile', '.env',
     'lib/patched.mjs', 'run', 'server.js']) {
     assert.strictEqual(isHotPatchSignature(p), true, `${p} must be reported`);
   }

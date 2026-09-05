@@ -972,7 +972,6 @@ snfx-online/
                              npm run test:gallery-editor-mutations
     uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
     uploads-durability.js     An absent mount refuses the write instead of losing it silently
-    hotpatch-extension-safety.js  Upload filenames and hot-patch binaries fail closed
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
     model-warmer.js           Warm-ups stay harmless when the model server is down
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
