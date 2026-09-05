@@ -703,6 +703,48 @@
             </div>
           </div>
 
+          <!-- OpenClaw + Hermes -->
+          <div class="content-block">
+            <h3>🧊 Frost infrastructure — OpenClaw + Hermes</h3>
+            <p class="block-desc">Optional read-only status probes. Secrets are never returned after saving; leave a secret blank to keep it unchanged.</p>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw status</label>
+            </div>
+            <div class="form-group">
+              <label for="int-openclaw-url">OpenClaw WebSocket endpoint</label>
+              <input type="text" id="int-openclaw-url" class="input" placeholder="ws://host:port/" />
+            </div>
+            <div class="form-group">
+              <label for="int-openclaw-password">OpenClaw gateway password</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-openclaw-password" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-openclaw-password" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="int-openclaw-timeout">OpenClaw timeout (ms)</label>
+              <input type="number" id="int-openclaw-timeout" class="input" min="1" max="30000" step="1" />
+            </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes status</label>
+            </div>
+            <div class="form-group">
+              <label for="int-hermes-url">Hermes API endpoint</label>
+              <input type="text" id="int-hermes-url" class="input" placeholder="http://host:port" />
+            </div>
+            <div class="form-group">
+              <label for="int-hermes-key">Hermes API key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-hermes-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-hermes-key" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="int-hermes-timeout">Hermes timeout (ms)</label>
+              <input type="number" id="int-hermes-timeout" class="input" min="1" max="30000" step="1" />
+            </div>
+          </div>
+
           <!-- SearXNG -->
           <div class="content-block">
             <h3>🔎 Web Search (SearXNG)</h3>
@@ -1261,7 +1303,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=45"></script>
+  <script src="/js/admin.js?v=46"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

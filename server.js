@@ -63,6 +63,11 @@ const {
 const { getGatewayStatus: getOpenclawStatus } = require('./lib/openclawGateway');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
+  applyGatewaySettings,
+  gatewayRuntimeEnv,
+  maskGatewaySecrets,
+} = require('./lib/gatewayIntegrationSettings');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -270,6 +275,14 @@ function defaultIntegrations(settings = {}) {
     openaiModel: 'gpt-4o',
     anthropicModel: 'claude-sonnet-4-20250514',
     openaiTtsVoice: 'nova',
+    openclawEnabled: Boolean(process.env.OPENCLAW_GATEWAY_URL),
+    openclawUrl: '',
+    openclawPassword: '',
+    openclawTimeoutMs: '4000',
+    hermesEnabled: Boolean(process.env.HERMES_BASE_URL),
+    hermesUrl: '',
+    hermesApiKey: '',
+    hermesTimeoutMs: '4000',
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
@@ -1141,7 +1154,12 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
 // NO FAKE DATA. Every field is measured or absent. `reachable: false` carries a
 // reason and nothing else; there is no default version, no placeholder uptime.
 app.get('/api/frost/gateway/status', requireAuth, async (req, res) => {
-  const [openclaw, hermes] = await Promise.all([getOpenclawStatus(), getHermesStatus()]);
+  const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+  const env = gatewayRuntimeEnv(integrations);
+  const [openclaw, hermes] = await Promise.all([
+    getOpenclawStatus({ env }),
+    getHermesStatus({ env }),
+  ]);
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({ openclaw, hermes });
@@ -2419,7 +2437,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
   if (normalizedResult.changed) writeJSON('settings.json', normalizedResult.settings);
   const settings = normalizedResult.settings;
-  const integrations = settings.integrations || {};
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const microsoftAuth = getMicrosoftAuthConfig(settings);
   const redisConfig = getSavedRedisConfig();
   // Mask API keys — only show last 4 chars
@@ -2441,6 +2459,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       ? '••••••••' + masked.anthropicApiKey.slice(-4)
       : '••••';
   }
+  Object.assign(masked, maskGatewaySecrets(integrations));
   masked.redis = {
     host: resolveRedisHost(redisConfig.host),
     port: resolveRedisPort(redisConfig.port),
@@ -2533,6 +2552,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const url = String(body.searxngUrl || '').slice(0, 300).trim();
     updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
   }
+  Object.assign(updated, applyGatewaySettings(updated, body));
 
   // Microsoft Auth
   Object.assign(updated, sanitizeMicrosoftAuth(updated, body));
@@ -2563,6 +2583,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if (updated.localaiUrl) process.env.LOCALAI_BASE_URL = updated.localaiUrl;
   if (updated.localaiKey) process.env.LOCALAI_API_KEY = updated.localaiKey;
   if (updated.searxngUrl) process.env.SEARXNG_BASE_URL = updated.searxngUrl;
+  Object.assign(process.env, gatewayRuntimeEnv(updated));
 
   dal.audit.log(req.session.username, 'integrations_updated', null, req.ip);
   console.log(`[ADMIN] Integrations updated by ${req.session.username}`);

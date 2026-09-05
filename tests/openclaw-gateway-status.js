@@ -34,6 +34,13 @@ const root = path.join(__dirname, '..');
 const gateway = require(path.join(root, 'lib/openclawGateway.js'));
 const hermes = require(path.join(root, 'lib/hermesAgent.js'));
 const { containsPrivateHost } = require(path.join(root, 'lib/publicPayloadGuard.js'));
+const {
+  applyGatewaySettings,
+  maskGatewaySecrets,
+} = require(path.join(root, 'lib/gatewayIntegrationSettings.js'));
+const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const adminHtml = fs.readFileSync(path.join(root, 'public/admin/index.html'), 'utf8');
+const adminJs = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
 
 let passed = 0;
 let failed = 0;
@@ -500,6 +507,53 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
       ),
       'upstream probe awaited during module initialisation'
     );
+  });
+
+  await check('admin integrations expose enablement, endpoints and secret fields', () => {
+    for (const id of [
+      'int-openclaw-enabled', 'int-openclaw-url', 'int-openclaw-password',
+      'int-hermes-enabled', 'int-hermes-url', 'int-hermes-key',
+    ]) {
+      assert.ok(adminHtml.includes(`id="${id}"`), `${id} is missing from the integrations panel`);
+      assert.ok(adminJs.includes(id), `${id} is not wired in admin.js`);
+    }
+    assert.match(serverJs, /openclawEnabled/);
+    assert.match(serverJs, /hermesEnabled/);
+  });
+
+  await check('admin integration GET masks gateway and Hermes secrets', () => {
+    assert.match(serverJs, /maskGatewaySecrets/);
+    const routeStart = serverJs.indexOf("app.get('/api/admin/integrations'");
+    const route = serverJs.slice(routeStart, serverJs.indexOf("app.put('/api/admin/integrations'", routeStart));
+    assert.doesNotMatch(route, /res\.json\(\s*integrations\s*\)/);
+  });
+
+  await check('admin integration PUT preserves blank secrets and updates runtime config', () => {
+    assert.match(serverJs, /applyGatewaySettings/);
+    assert.match(serverJs, /gatewayRuntimeEnv/);
+    assert.match(serverJs, /verifyCsrf/);
+  });
+
+  await check('admin integration settings round-trip without disclosing secrets', () => {
+    const saved = applyGatewaySettings({}, {
+      openclawEnabled: true,
+      openclawUrl: 'ws://gateway.example/',
+      openclawPassword: 'gateway-secret-value',
+      hermesEnabled: true,
+      hermesUrl: 'https://hermes.example',
+      hermesApiKey: 'hermes-secret-value',
+    });
+    const preserved = applyGatewaySettings(saved, {
+      openclawPassword: '',
+      hermesApiKey: '••••••••alue',
+    });
+    assert.strictEqual(preserved.openclawPassword, 'gateway-secret-value');
+    assert.strictEqual(preserved.hermesApiKey, 'hermes-secret-value');
+    const response = { ...preserved, ...maskGatewaySecrets(preserved) };
+    assert.ok(response.openclawPassword.startsWith('••'));
+    assert.ok(response.hermesApiKey.startsWith('••'));
+    assert.ok(!JSON.stringify(response).includes('gateway-secret-value'));
+    assert.ok(!JSON.stringify(response).includes('hermes-secret-value'));
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

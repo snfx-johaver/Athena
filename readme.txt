@@ -825,6 +825,7 @@ snfx-online/
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
+    gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
