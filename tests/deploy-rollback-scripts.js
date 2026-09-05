@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 91;
+const BASH_BLOCK_CHECKS = 97;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -757,6 +757,7 @@ if (bash.status === 0) {
     // useless ones to test. The whitespace values are the load-bearing arms.
     for (const [label, bad] of [
       ['a single space', ' '], ['a tab', '\t'], ['an empty string', ''],
+      ['leading whitespace', ' 10'], ['trailing whitespace', '10 '],
       ['a decimal', '2.5'], ['a negative', '-4'], ['letters', 'abc'],
     ]) {
       const hostile = runPrune(many, bad, '.tar.gz');
