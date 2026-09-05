@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.13](https://github.com/snfx-johaver/snfx-online/compare/v5.8.12...v5.8.13) (2026-09-05)
+
+
+### Fixed
+
+* **deploy:** gate the dump prune on a verified backup, not on gzip -t ([#152](https://github.com/snfx-johaver/snfx-online/issues/152)) ([e872e8d](https://github.com/snfx-johaver/snfx-online/commit/e872e8da0627d8a22af4429b860762caafc2e387))
+
 ## [5.8.12](https://github.com/snfx-johaver/snfx-online/compare/v5.8.11...v5.8.12) (2026-09-05)
 
 
