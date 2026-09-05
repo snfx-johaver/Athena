@@ -5,6 +5,9 @@ name: Release
 on:
   push:
     branches: [main]
+    # Do not add paths/paths-ignore here. Any merge to main can change the
+    # release inputs (including package metadata or changelog state), and
+    # filtering it would silently skip a required release run.
 
 # SERIALISED. This workflow is not idempotent and not commutative: it bumps
 # package.json, writes CHANGELOG.md, creates an annotated tag and then runs

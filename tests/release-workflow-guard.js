@@ -113,6 +113,9 @@ const on = doc && (doc.on !== undefined ? doc.on : doc[true]);
 ok(on && on.push && Array.isArray(on.push.branches) && on.push.branches.includes('main'),
   'the workflow still triggers on push to main -- the trigger this guard is about',
   JSON.stringify(on));
+ok(on && on.push && on.push.paths === undefined && on.push['paths-ignore'] === undefined,
+  'the release trigger has no path filter that could silently skip a required release',
+  JSON.stringify(on && on.push));
 
 // --- the claim ---------------------------------------------------------------
 const v = serialisationVerdict(doc);
