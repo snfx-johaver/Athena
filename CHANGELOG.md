@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.8.11](https://github.com/snfx-johaver/snfx-online/compare/v5.8.10...v5.8.11) (2026-09-05)
+
+
+### Documentation
+
+* **report:** record Lesson 191 on the shelf life of repair instructions ([#150](https://github.com/snfx-johaver/snfx-online/issues/150)) ([6fff6eb](https://github.com/snfx-johaver/snfx-online/commit/6fff6eb7538e9ccfc8743c0598ce1b5cb9138947)), closes [#136](https://github.com/snfx-johaver/snfx-online/issues/136)
+
 ## [5.8.10](https://github.com/snfx-johaver/snfx-online/compare/v5.8.9...v5.8.10) (2026-09-05)
 
 
