@@ -73,6 +73,10 @@ const MUTATIONS = [
     /branches: \[main\]/,
     'branches: [release-staging]'],
 
+  ['the push trigger adds paths-ignore, so required releases can be silently skipped',
+    /branches: \[main\]/,
+    'branches: [main]\n    paths-ignore: [docs/**]'],
+
   // The pairing mutation. This one is the reason the pairing check exists: it
   // leaves the concurrency block untouched and CORRECT -- named group, ref-keyed,
   // cancel-in-progress false -- and every other assertion in the guard still
