@@ -125,7 +125,7 @@ jobs:
             # a literal here would be a number people bump until it means
             # nothing, and this one never needs raising.
             printf '%s' "$OUT" > audit.json
-            COV=$(node -e 'const r=require("./audit.json"),p=require("./package.json");const m=r&&r.metadata&&r.metadata.dependencies;const prod=m?Number(m.prod):NaN;console.log((Number.isFinite(prod)?prod:-1)+" "+Object.keys(p.dependencies||{}).length);')
+            COV=$(node -e 'const r=require("./audit.json"),p=require("./package.json");const ver=r&&typeof r.auditReportVersion==="number"&&r.auditReportVersion>=1;const vuln=r&&typeof r.vulnerabilities==="object"&&r.vulnerabilities!==null&&!Array.isArray(r.vulnerabilities);const meta=r&&typeof r.metadata==="object"&&r.metadata!==null;const mv=meta&&typeof r.metadata.vulnerabilities==="object"?r.metadata.vulnerabilities:null;const mvCounts=mv&&typeof mv.high==="number"&&typeof mv.critical==="number";const noErr=r&&!r.error&&!r.message;const structValid=ver&&vuln&&meta&&mv&&mvCounts&&noErr?1:0;const isClean=structValid&&mv.high===0&&mv.critical===0?1:0;const m=meta&&r.metadata.dependencies;const prod=m&&typeof m.prod==="number"&&Number.isFinite(m.prod)?m.prod:-1;const declared=Object.keys(p.dependencies||{}).length;console.log(prod+" "+declared+" "+structValid+" "+isClean);')
             rm -f audit.json
             set -- $COV
             if [ "$2" -lt 1 ]; then
@@ -138,11 +138,21 @@ jobs:
               rm -f audit.err
               exit 1
             fi
+            if [ "$3" -ne 1 ]; then
+              echo "::error::npm audit report is malformed, suppressed, or invalid -- an INSTRUMENT failure, NOT a clean audit."
+              rm -f audit.err
+              exit 1
+            fi
             echo "audit coverage: $1 production dependencies audited (floor $2 declared)"
             if [ "$CODE" -eq 0 ]; then
-              echo "audit clean (attempt $attempt)"
+              if [ "$4" -eq 1 ]; then
+                echo "audit clean (attempt $attempt)"
+                rm -f audit.err
+                exit 0
+              fi
+              echo "::error::npm audit exited 0 but report contains advisories or is not clean -- an INSTRUMENT failure, NOT a clean audit."
               rm -f audit.err
-              exit 0
+              exit 1
             fi
             echo "::error::npm audit found advisories at high or above"
             printf '%s' "$OUT" | head -c 20000

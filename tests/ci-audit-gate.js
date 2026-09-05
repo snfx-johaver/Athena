@@ -124,7 +124,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // ONE number, used by the skip path and audited by the run path below, for the
 // same reason deploy-rollback-scripts.js carries one: a hand-kept count that is
 // never compared against reality drifts in the flattering direction.
-const BASH_BLOCK_CHECKS = 23;
+const BASH_BLOCK_CHECKS = 27;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0 && block) {
@@ -262,13 +262,32 @@ if (bash.status === 0 && block) {
   // --- the arm this change is about --------------------------------------
   //
   // Exit 0 with nothing behind it. A stub npm on PATH, a wrapper that swallows
-  // its child, a future change in exit semantics. Before the discriminator was
-  // hoisted above the branch, every one of these printed "audit clean" and let
-  // the release through.
+  // its child, a future change in exit semantics, or a false/suppressed audit output.
+  // Before the discriminator was hoisted above the branch, every one of these
+  // printed "audit clean" and let the release through.
   for (const [what, body] of [
     ['emits nothing at all', ''],
     ['emits a non-report object', ENDPOINT_500],
     ['emits unparseable noise', 'command not found: npm'],
+    ['emits a report missing auditReportVersion', JSON.stringify({
+      metadata: { dependencies: { prod: 97, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 97 }, vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } },
+      vulnerabilities: {},
+    })],
+    ['emits a report with null vulnerabilities', JSON.stringify({
+      auditReportVersion: 2,
+      metadata: { dependencies: { prod: 97, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 97 }, vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } },
+      vulnerabilities: null,
+    })],
+    ['emits a report missing metadata.vulnerabilities', JSON.stringify({
+      auditReportVersion: 2,
+      metadata: { dependencies: { prod: 97, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 97 } },
+      vulnerabilities: {},
+    })],
+    ['emits a report showing high advisories despite exit 0', JSON.stringify({
+      auditReportVersion: 2,
+      metadata: { dependencies: { prod: 97, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 97 }, vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 } },
+      vulnerabilities: { tar: { severity: 'high' } },
+    })],
   ]) {
     const r = run(body, 0);
     check(`MUST-FAIL: an npm that exits 0 but ${what} is not a clean audit`,
