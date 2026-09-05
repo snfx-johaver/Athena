@@ -187,9 +187,21 @@ const MUTATIONS = [
   // the shaped set against itself always agrees, so the report survives, stays
   // silent forever, and looks exactly like a directory with nothing to report.
   // A guard that cannot disagree is not a guard.
+  //
+  // ANCHORED ON THE ARGUMENT LIST, NOT THE ASSIGNMENT. This anchor rotted once
+  // already: it named the whole `loose="$(owned_backups ... | wc -l ...)"` line,
+  // and the DRY_RUN rewrite split that assignment across `loose="$(`, a brace
+  // group and a pipeline. The string stopped existing, the mutation stopped
+  // applying, and the summary went on reporting a perfect ratio because it was
+  // computed over APPLIED mutations. Undetected across four merges, because
+  // this suite is not in `npm test` and CI therefore never ran it.
+  //
+  // `'*'` appears exactly once in the script and is the entire substance of the
+  // mutation, so anchoring on the call's arguments survives any reformatting of
+  // the assignment around it.
   ['M-w  the loose count is taken with the stamp, so it can never diverge',
-    'loose="$(owned_backups "$BACKUP_DIR" "$prefix" \'*\' "$suffix" | wc -l | tr -d \' \')"',
-    'loose="$(owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix" | wc -l | tr -d \' \')"'],
+    'owned_backups "$BACKUP_DIR" "$prefix" \'*\' "$suffix"',
+    'owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix"'],
 
   // The trailing hyphen makes the prefix a token boundary. Without it
   // `snfx-5.0*` matches `snfx-5.0.8-...`, and both labels exist in the live
@@ -275,7 +287,15 @@ const after = run();
 console.log('');
 console.log(`  restored byte-identical        ${restored}`);
 console.log(`  after restore                  passed=${after.passed} failed=${after.failed}`);
-console.log(`\n  ${caught}/${applied} applied mutations caught (${MUTATIONS.length} defined)\n`);
+// Denominator is DEFINED, not APPLIED. Computed over applied, this line read
+// `22/22 applied mutations caught (23 defined)` while an anchor had rotted --
+// a perfect ratio, with the real number in a parenthetical nobody diffs. The
+// exit code below was correct throughout and nobody read it, because the
+// sentence above it said the score was perfect. A summary must be able to fall.
+const rotted = MUTATIONS.length - applied;
+console.log(`\n  ${caught}/${MUTATIONS.length} defined mutations caught`
+  + (rotted ? ` -- ${rotted} ANCHOR${rotted > 1 ? 'S' : ''} ROTTED, never applied` : '')
+  + '\n');
 
 process.exit(
   restored && after.failed === 0 && caught === applied && applied === MUTATIONS.length ? 0 : 1,

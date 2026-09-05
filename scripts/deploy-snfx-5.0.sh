@@ -615,7 +615,47 @@ PRUNE_LIST
 }
 
 prune_backups '.tar.gz' "$KEEP_BACKUPS"
-prune_backups '.sql.gz' "$KEEP_BACKUPS"
+
+# GATE THE DUMP PRUNE ON THE VERDICT THIS SCRIPT ALREADY REACHED, rather than
+# on the weaker one prune_backups can reach by itself.
+#
+# The two series are not symmetric, and the asymmetry is invisible from inside
+# prune_backups, which sees only a directory and a suffix.
+#
+# The TARBALL series is covered on both arms. Missing: the `[ -f "$BACKUP" ]
+# || die` above returns before retention is ever reached. Corrupt: the
+# `gzip -t "$newest"` inside prune_backups refuses to delete anything. So
+# "deleting old backups is only justified by a good new one" is genuinely
+# enforced for *.tar.gz.
+#
+# The DUMP series is covered on one arm. The database backup deliberately
+# warns instead of dying -- a deploy has no known path to data loss, so
+# refusing to ship an urgent fix because postgres hiccuped trades a certain
+# cost against a hypothetical one. That call is right, and its consequence is
+# that control reaches retention with NO new dump in two of the failure paths:
+# the container not running, and pg_dump failing, which removes the partial
+# file. In both, the newest *.sql.gz on disk is an OLD dump, `gzip -t` passes
+# because it is a perfectly good old dump, and the prune proceeds -- deleting
+# dump history on a run that took no dump.
+#
+# The remaining path is the reason this is a gate and not a comment. When the
+# dump is VALID GZIP BUT INCOMPLETE, the file exists, it sorts newest, and
+# `gzip -t` passes. This script has already counted its rows against the live
+# table and already printed "The backup is incomplete; do not rely on it" --
+# and then, thirty lines later, relies on it. dump_rows exists precisely
+# because "a dump that failed halfway still exits 0 through a pipe, still
+# gzips, and still looks like a backup". `gzip -t` IS that property. The
+# stronger verdict was sitting in a variable the whole time; the instrument
+# existed and was never pointed at the second site.
+#
+# DRY_RUN has no dump to verify and must still exercise the retention report,
+# so it keeps the path it always had.
+if [ "$DRY_RUN" = 1 ] || [ -n "$DB_BACKUP_OK" ]; then
+  prune_backups '.sql.gz' "$KEEP_BACKUPS"
+else
+  warn "retention: NOT pruning *.sql.gz -- no verified new dump this run. Old
+       dumps are kept precisely because this run failed to replace them."
+fi
 ok "backup dir is now $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 
 if [ -n "$BACKUP_ONLY" ]; then
