@@ -835,6 +835,7 @@ snfx-online/
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
+    uploadFilename.js         Strict upload filename and extension validation
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
     postGallery.js            Re-export of public/utils/postGallery.js for the server

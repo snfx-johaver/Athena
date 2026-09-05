@@ -33,6 +33,10 @@ const { validateLinkedInUrl } = require('./lib/linkedInUrl');
 const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
 const {
+  uploadExtension,
+  sanitiseUploadFilename,
+} = require('./lib/uploadFilename');
+const {
   resolveFrostEnabled,
   shouldProbeXtts,
   selectTtsProvider,
@@ -1980,15 +1984,16 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
     return res.status(400).json({ error: 'Missing data or filename' });
   }
 
-  // Validate file extension
+  // Validate the raw filename before deriving an extension or sanitising it.
+  // Sanitising first would turn traversal-shaped input into an apparently safe
+  // name while still allowing the validator to reason about the wrong value.
   // --- SECURITY: .svg is deliberately absent. An SVG served as image/svg+xml
   // and navigated to directly is a document context, so inline <script> inside
   // it executes in this origin — nosniff does not prevent that, and uploads are
   // cached immutable for 7d, making such a payload durable. There is no use
   // case here that a PNG does not cover. ---
-  const ext = path.extname(filename).toLowerCase();
-  const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.mp4', '.webm', '.ogg', '.mov'];
-  if (!allowed.includes(ext)) {
+  const ext = uploadExtension(filename);
+  if (!ext) {
     return res.status(400).json({ error: 'File type not allowed' });
   }
 
@@ -2051,7 +2056,7 @@ app.post('/api/admin/upload', uploadLimiter, requireAuth, verifyCsrf, (req, res)
   }
 
   // Generate unique filename (sanitized)
-  const safeName = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  const safeName = sanitiseUploadFilename(filename, ext);
   const uniqueName = Date.now() + '-' + safeName;
   const filePath = path.join(UPLOADS_DIR, uniqueName);
 

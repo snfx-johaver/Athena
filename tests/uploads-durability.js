@@ -32,6 +32,7 @@ function ok(cond, name, detail) {
 
 const ROOT = path.join(__dirname, '..');
 const uploadsMount = require(path.join(ROOT, 'lib', 'uploadsMount'));
+const uploadFilename = require(path.join(ROOT, 'lib', 'uploadFilename'));
 const auditLib = require(path.join(ROOT, 'scripts', 'uploads-audit'));
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-uploads-'));
@@ -394,6 +395,25 @@ const before = fs.readdirSync(fixture).sort().join(',');
 auditLib.audit([{ postId: 1, title: 'x', ref: '/uploads/vanished.png', where: 'image' }], files);
 ok(fs.readdirSync(fixture).sort().join(',') === before,
   'auditing deletes nothing -- image weight is out of scope by construction');
+
+// Upload filenames are validated before extension extraction or sanitisation.
+for (const filename of ['photo.PNG', 'clip.MP4', 'audio.ogg']) {
+  ok(uploadFilename.uploadExtension(filename) === path.extname(filename).toLowerCase(),
+    `${filename} is accepted case-insensitively`);
+}
+for (const filename of [
+  '../payload.png', '..\\payload.png', '/tmp/payload.png', 'photo.png/../../server.js',
+  'photo.png\0', 'photo.png\n', '.env', 'Dockerfile', 'payload.svg', 'payload.js',
+  'payload.node', 'payload.wasm', 'payload.exe', 'payload.dll', 'payload.so',
+  'payload.bin', 'payload',
+]) {
+  ok(uploadFilename.uploadExtension(filename) === null,
+    `unsafe upload filename is rejected: ${JSON.stringify(filename)}`);
+}
+ok(uploadFilename.sanitiseUploadFilename('holiday photo.png', '.png') === 'holiday_photo.png',
+  'sanitisation preserves an approved extension');
+ok(uploadFilename.sanitiseUploadFilename('wrong.jpg', '.png') === 'upload.png',
+  'sanitisation cannot change the approved extension');
 
 fs.rmSync(TMP, { recursive: true, force: true });
 
