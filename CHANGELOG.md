@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.13.0](https://github.com/snfx-johaver/snfx-online/compare/v5.12.1...v5.13.0) (2026-09-05)
+
+
+### Added
+
+* **frost:** add fail-safe OpenClaw gateway and Hermes status surface ([#147](https://github.com/snfx-johaver/snfx-online/issues/147)) ([5b83d02](https://github.com/snfx-johaver/snfx-online/commit/5b83d027ca8386c638088645d2474e172d2453ef))
+
 ## [5.12.1](https://github.com/snfx-johaver/snfx-online/compare/v5.12.0...v5.12.1) (2026-09-05)
 
 
