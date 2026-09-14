@@ -933,6 +933,7 @@ snfx-online/
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
     tts-provider-health.js    XTTS liveness probe, Kokoro fallback, FROST_ENABLED
+    tts-fallback-honesty.js   Probe timeout is ambiguous not fatal; degradation is shown and clears
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     trusted-ip.js             Proxy / trusted-IP handling

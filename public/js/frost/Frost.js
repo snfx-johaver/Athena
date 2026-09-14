@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=33';
+import { VoiceController } from './VoiceController.js?v=34';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=4';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=1';
 
@@ -464,6 +464,18 @@ async function setupVoice() {
       provider: row(`${providerName} models`),
       network: row('Network'),
       model: row('Model'),
+      // Which engine actually SPOKE, and why it was not the one asked for.
+      //
+      // Blank until Frost has said something, for the same reason every other
+      // row here is blank before its probe resolves: no utterance has happened
+      // yet, so there is no measurement, and a row reading "XTTS" before a
+      // single request has been made would be an assumption wearing a fact.
+      //
+      // This is the SELF-CLEARING half of the degradation report. The activity
+      // rail on the right keeps the history; this row always shows the current
+      // truth, so a turn that recovers onto XTTS overwrites the warning and
+      // drops the bad flag without anyone dismissing anything.
+      voice: row('Voice'),
     };
 
     // ---- Clock widget --------------------------------------------------
@@ -660,6 +672,28 @@ async function setupVoice() {
 
     window.addEventListener('frost:activity', function(ev) {
       addActivity(ev && ev.detail);
+    });
+
+    // The current speech engine, from VoiceController._noteTtsEngine, which
+    // reads the X-TTS-Provider / X-TTS-Fallback headers the TTS route has been
+    // setting all along. Dispatched on EVERY successful utterance, not only on
+    // degraded ones -- that is precisely what lets a recovered turn clear the
+    // warning instead of leaving it to rot.
+    //
+    // The engine name is shown even when nothing is wrong, because "which
+    // voice am I actually hearing" is the question the owner could not answer
+    // from the interface at all, and answering it only in the failure case
+    // means the healthy case stays unverifiable.
+    window.addEventListener('frost:voice-engine', function(ev) {
+      const d = (ev && ev.detail) || {};
+      // Formatted by the shared module rather than here, so the rail and the
+      // rule cannot word the same degradation differently. textContent, like
+      // every other value in these rails.
+      const api = window.FrostTtsEngineReport;
+      const text = api && typeof api.formatEngineStatus === 'function'
+        ? api.formatEngineStatus(d)
+        : String(d.engine || 'unknown');
+      rows.voice.set(text, Boolean(d.degraded));
     });
 
     surface.appendChild(railLeft);

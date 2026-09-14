@@ -1917,6 +1917,66 @@ export class VoiceController {
     if (!this._continueConversation(400, true)) this.resumeListening();
   }
 
+  // Report which engine actually spoke, and why it was not the one asked for.
+  //
+  // THE DEFECT THIS CLOSES
+  //
+  // server.js has set `X-TTS-Fallback` on every degraded response since the
+  // health-first selection landed, and nothing in the browser ever read it.
+  // So a Frost request that quietly came back in Kokoro's `af_heart` -- a
+  // different voice, a different gender -- arrived as an ordinary HTTP 200
+  // with audio in it, and the ONLY way to discover the substitution was to
+  // recognise the voice by ear. The owner did not, and had no reason to. That
+  // is the same dishonest-fallback shape already eliminated on the chat side:
+  // a mechanism reporting success while delivering something else.
+  //
+  // WHAT THIS DOES NOT DO
+  //
+  // It does not change the fallback. Degrading to Kokoro is deliberate and
+  // correct -- silence is worse than the wrong voice, which is argued at the
+  // top of lib/ttsProvider.js. This makes the substitution HONEST, not absent.
+  //
+  // TWO SIGNALS, BECAUSE THEY ANSWER DIFFERENT QUESTIONS
+  //
+  //   `frost:activity` (right rail) is a LOG. It is emitted only on a
+  //   degradation, carries the verbatim server reason, and is marked ok:false
+  //   so it renders with the rail's existing failure styling. It is history:
+  //   it should still be there afterwards, because "it degraded twice during
+  //   that call" is exactly the thing worth knowing later.
+  //
+  //   `frost:voice-engine` (left rail) is a STATUS. It is emitted on EVERY
+  //   response, including healthy ones, which is what makes it self-clearing:
+  //   the next turn that genuinely reaches XTTS overwrites the row with
+  //   "XTTS (frost)" and drops the bad flag. A warning that had to be
+  //   dismissed by hand, or that lingered after recovery, would be the same
+  //   class of lie in the other direction.
+  //
+  // Neither is modal and neither steals focus. This site is used constantly;
+  // an alert over the interface every time a probe loses a race would be
+  // worse than the defect.
+  _noteTtsEngine(res) {
+    try {
+      const api = typeof window !== 'undefined' ? window.FrostTtsEngineReport : null;
+      if (!api) return;
+      const report = api.describeTtsEngine(res);
+      const events = api.ttsEngineEvents(report);
+      if (!events.status) return;
+
+      if (events.activity) {
+        const a = events.activity;
+        console.warn(`[Frost] TTS degraded: spoke via ${report.engine} -- ${report.reason}`);
+        recordVoiceActivity(a.kind, a.label, a.detail, a.ms, a.ok);
+      }
+
+      if (typeof window === 'undefined') return;
+      window.dispatchEvent(new CustomEvent('frost:voice-engine', {
+        detail: { ...events.status, at: Date.now() },
+      }));
+    } catch (e) {
+      // Instrumentation must never break the feature it observes.
+    }
+  }
+
   // Synthesis only -- no playback, no state changes, no listening transitions.
   //
   // Split out of speak() so the streaming pipeline can start synthesising the
@@ -1957,6 +2017,10 @@ export class VoiceController {
         console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
         throw new Error('TTS returned ' + res.status);
       }
+      // Only on a successful response. A 502 carries no provider headers, and
+      // reporting "engine: unknown, not degraded" from one would CLEAR a real
+      // degradation that is still in force.
+      this._noteTtsEngine(res);
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('audio')) throw new Error('TTS returned non-audio response');
 
@@ -2113,6 +2177,9 @@ export class VoiceController {
         console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
         throw new Error('TTS returned ' + res.status);
       }
+
+      // Only on a successful response -- see _noteTtsEngine.
+      this._noteTtsEngine(res);
 
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('audio')) {
