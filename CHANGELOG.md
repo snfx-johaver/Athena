@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.16.2](https://github.com/snfx-johaver/snfx-online/compare/v5.16.1...v5.16.2) (2026-09-14)
+
+
+### Fixed
+
+* **tts:** show when the voice degrades, and stop the probe inventing failures ([#172](https://github.com/snfx-johaver/snfx-online/issues/172)) ([0ee19d3](https://github.com/snfx-johaver/snfx-online/commit/0ee19d3a8ea7fc694f7c3a3e0a77412ce77e4866))
+
 ## [5.16.1](https://github.com/snfx-johaver/snfx-online/compare/v5.16.0...v5.16.1) (2026-09-14)
 
 
