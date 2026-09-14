@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.16.1](https://github.com/snfx-johaver/snfx-online/compare/v5.16.0...v5.16.1) (2026-09-14)
+
+
+### Fixed
+
+* **tts:** do not speak emoji aloud, but keep them in the transcript ([#171](https://github.com/snfx-johaver/snfx-online/issues/171)) ([3c3d1e8](https://github.com/snfx-johaver/snfx-online/commit/3c3d1e80d3abd96bacb6b5df9c0f639836e617de))
+
 ## [5.16.0](https://github.com/snfx-johaver/snfx-online/compare/v5.15.0...v5.16.0) (2026-09-14)
 
 
