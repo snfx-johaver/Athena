@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.13.2](https://github.com/snfx-johaver/snfx-online/compare/v5.13.1...v5.13.2) (2026-09-14)
+
+
+### Documentation
+
+* **frost:** correct stale right-activity-rail verdict and reconcile line refs ([#166](https://github.com/snfx-johaver/snfx-online/issues/166)) ([20a9d9a](https://github.com/snfx-johaver/snfx-online/commit/20a9d9a5c0c6eaa57a371c57ae96ee17a91526e2)), closes [#147](https://github.com/snfx-johaver/snfx-online/issues/147)
+
 ## [5.13.1](https://github.com/snfx-johaver/snfx-online/compare/v5.13.0...v5.13.1) (2026-09-05)
 
 
