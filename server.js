@@ -3500,15 +3500,25 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     // The probe is skipped entirely when FROST_ENABLED is off, so a disabled
     // flag means XTTS is never contacted at all.
     const frostEnabled = getFrostEnabled();
+    const coquiBase = getCoquiTtsUrl();
     let xttsHealthy = null;
+    let xttsDetail = '';
     if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
-      xttsHealthy = await checkXttsHealth(getCoquiTtsUrl());
+      xttsHealthy = await checkXttsHealth(coquiBase);
+      // The probe's own account of itself, so a degradation can say WHY. A
+      // stopped container and a container busy synthesising both used to
+      // report the same bare "probe failed".
+      const verdict = typeof checkXttsHealth.lastVerdict === 'function'
+        ? checkXttsHealth.lastVerdict(coquiBase)
+        : null;
+      xttsDetail = (verdict && verdict.detail) || '';
     }
-    const selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy });
+    const selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy, xttsDetail });
     const useXtts = selection.provider === 'xtts';
     // A degradation must be VISIBLE. Hearing the wrong voice is the whole
     // failure mode this guards against, and it is not something a caller can
-    // detect from a 200 alone.
+    // detect from a 200 alone. The client reads this header and surfaces it --
+    // see VoiceController._noteTtsEngine.
     if (selection.fellBack) {
       res.setHeader('X-TTS-Fallback', selection.reason);
       console.warn(`[TTS] Falling back to Kokoro for voice "${voiceName}": ${selection.reason}`);
@@ -3516,7 +3526,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 
     if (useXtts) {
       // Route to Coqui XTTS for Frost custom voice
-      const coquiUrl = getCoquiTtsUrl();
+      const coquiUrl = coquiBase;
       const endpoint = coquiUrl + '/tts_to_audio/';
       debugEndpoint = endpoint;
 
@@ -3531,6 +3541,15 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
+        // Revoke the liveness grace. The probe may have waved this request
+        // through on the strength of a recent success, on the theory that an
+        // unanswered probe means "busy" rather than "dead". A real synthesis
+        // failure is the evidence that disproves that theory, so the next
+        // ambiguous probe must degrade at once instead of riding out the rest
+        // of the grace window. See XTTS_RECENT_SUCCESS_GRACE_MS.
+        if (typeof checkXttsHealth.reportSynthesisFailure === 'function') {
+          checkXttsHealth.reportSynthesisFailure(coquiBase, `synthesis returned HTTP ${resp.status}`);
+        }
         return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
       }
       res.setHeader('X-TTS-Provider', 'xtts');
