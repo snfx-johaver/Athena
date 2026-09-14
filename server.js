@@ -61,6 +61,7 @@ const {
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
 const { getGatewayStatus: getOpenclawStatus } = require('./lib/openclawGateway');
+const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
   applyGatewaySettings,
@@ -3000,25 +3001,44 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       req.on('close', function() { reader.cancel(); });
 
     } else if (provider === 'openclaw') {
-      const openclaw = await getOpenclawStatus({ env: getGatewayEnv(), force: true });
-      if (!openclaw.reachable) {
+      res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
+      const result = await runOpenclawAgentTurn({
+        env: getGatewayEnv(),
+        messages: clean,
+        sessionId: req.sessionID,
+        clientVersion: pkg.version,
+      });
+      if (!result.ok) {
+        const pairing = result.pairingRequestId
+          ? { pairingRequestId: result.pairingRequestId }
+          : {};
         return res.status(424).json({
           error: 'OpenClaw gateway chat is unavailable',
           provider: 'openclaw',
-          reason: openclaw.reason || 'unreachable',
+          reason: result.reason,
+          ...pairing,
         });
       }
-      return res.status(424).json({
-        error: 'OpenClaw gateway reached, but chat routing requires paired/scoped RPC access that password auth does not grant',
-        provider: 'openclaw',
-        reason: 'device_pairing_required',
-      });
+      const label = `OpenClaw / ${result.agentName || result.agentId}`;
+      res.setHeader('X-SNFX-AI-Label', label);
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.write(`data: ${JSON.stringify({
+        choices: [{ delta: { content: result.text }, index: 0, finish_reason: null }],
+      })}\n\n`);
+      res.write(`data: ${JSON.stringify({
+        choices: [{ delta: {}, index: 0, finish_reason: 'stop' }],
+      })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      return res.end();
 
     } else {
       // Local: Ollama
       const LOCALAI_BASE = getLocalAIBase();
       const LOCALAI_API_KEY = getLocalAIKey();
       const localModel = model || 'qwen3:8b';
+      res.setHeader('X-SNFX-AI-Label', localModel);
       // Reasoning is disabled by default. See lib/aiChatOptions.js for the
       // measurements: it costs ~1.9 s of silence before the first spoken word
       // and produces text that no client in this codebase ever reads.

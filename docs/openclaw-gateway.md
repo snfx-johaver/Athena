@@ -156,9 +156,11 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | file | role |
 | ---- | ---- |
 | `lib/openclawGateway.js` | WS handshake probe + allowlist summariser |
+| `lib/openclawAgent.js` | paired `operator.write` client + real `agent` turns |
 | `lib/hermesAgent.js` | authenticated Hermes probe |
 | `server.js` | `GET /api/frost/gateway/status` and guarded chat provider routing |
-| `tests/openclaw-gateway-status.js` | regression suite (fail-safe, honesty, non-leakage) |
+| `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
+| `tests/openclaw-agent-chat.js` | paired-agent, terminal-result, and activity-label regression suite |
 
 ### Fail-safe contract
 
@@ -224,6 +226,7 @@ disabled, which is the default.
 | `OPENCLAW_GATEWAY_URL` | `ws://<host>:<port>/` — absent disables the probe |
 | `OPENCLAW_GATEWAY_PASSWORD` | gateway password (**not** `OPENCLAW_GATEWAY_TOKEN`) |
 | `OPENCLAW_GATEWAY_TIMEOUT_MS` | default 4000 |
+| `OPENCLAW_AGENT_TIMEOUT_MS` | agent-turn budget, default 120000 |
 | `HERMES_BASE_URL` | `http://<host>:<port>` — absent disables the probe |
 | `HERMES_API_KEY` | Hermes `API_SERVER_KEY` |
 | `HERMES_TIMEOUT_MS` | default 4000 |
@@ -246,21 +249,33 @@ The Frost chat provider selector can now choose:
 
 - `hermes` — server-side proxy to Hermes' OpenAI-compatible
   `/v1/chat/completions`, using the masked admin/API key configuration.
-- `openclaw` — server-side gateway reachability check followed by an honest
-  `424` response with `reason: "device_pairing_required"` when the password
-  handshake succeeds but yields no operator scopes.
+- `openclaw` — a signed, paired device requests only `operator.write`, calls
+  `agent` for the default `main`/Frost agent, waits for the exact run through
+  `agent.wait`, and reads the persisted assistant result through `chat.history`.
 
-That second branch is deliberate. Password auth currently exposes handshake and
-scope-free status data only; it does **not** grant a confirmed chat RPC method.
-Falling back silently to LocalAI would make the provider selector lie, and
-inventing a route would be worse. Once device pairing is available, replace the
-`device_pairing_required` branch with the measured scoped RPC call and its own
-invented-method control.
+The first OpenClaw chat attempt creates `data/openclaw-device.json` with a
+private Ed25519 identity and returns `424` with
+`reason: "device_pairing_required"` plus the pending request id. Review that
+request on the gateway host and approve only that exact id:
+
+```sh
+openclaw devices approve <requestId>
+```
+
+The next connection receives a scoped device token, persisted separately in
+`data/openclaw-device-auth.json`. Both files are runtime secrets in the
+bind-mounted data directory; neither belongs in source control or an image.
+
+The branch never silently falls back to LocalAI. Pairing, scope, timeout,
+terminal-run, history, and empty-output failures remain explicit 424 responses.
+Successful output is converted to the same OpenAI-compatible SSE shape the
+browser already consumes.
+
+The server also sends `X-SNFX-AI-Label`. The activity rail reads this
+authoritative value, so an OpenClaw turn is labelled `OpenClaw / Frost` rather
+than the request body's stale local model name.
 
 ## 8. Not done tonight
 
-- **Scoped OpenClaw chat.** The UI can select OpenClaw now, but password auth
-  reaches a hard wall at missing scopes. Device pairing is still needed before
-  a real OpenClaw chat method can be called.
 - **UniFi.** OpenClaw's environment carries UniFi network credentials. Noted as
   existing; deliberately not built on.

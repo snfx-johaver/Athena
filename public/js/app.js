@@ -5290,6 +5290,7 @@
           : currentModel;
 
         var chatStarted = performance.now();
+        var activityLabel = chatModel;
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -5297,6 +5298,7 @@
         })
         .then(function(response) {
           hideTyping();
+          activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
           if (!response.ok) {
             // Carry the status. Without it the catch below cannot tell an
             // expired session from a dead backend, and it used to tell the
@@ -5347,7 +5349,7 @@
                 sendBtn.disabled = false;
                 recordActivity(
                   'model',
-                  chatModel,
+                  activityLabel,
                   tokenCount + (tokenCount === 1 ? ' token' : ' tokens'),
                   performance.now() - chatStarted,
                   true
@@ -5396,7 +5398,7 @@
           // the defect this release already fixed once.
           recordActivity(
             'model',
-            chatModel,
+            activityLabel || chatModel,
             err && err.status ? 'failed, HTTP ' + err.status : 'failed, no response',
             performance.now() - chatStarted,
             false

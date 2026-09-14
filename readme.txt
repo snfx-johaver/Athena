@@ -826,6 +826,7 @@ snfx-online/
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
+    openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
@@ -932,6 +933,7 @@ snfx-online/
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
     tts-provider-health.js    XTTS liveness probe, Kokoro fallback, FROST_ENABLED
+    openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     trusted-ip.js             Proxy / trusted-IP handling
     proxy-identity-probe.js   Hairpin vs broken forwarding; the health warning
