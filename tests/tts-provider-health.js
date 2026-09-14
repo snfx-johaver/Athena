@@ -335,6 +335,14 @@ function fakeXtts({ up = true } = {}) {
   const GETTER_SRC = ['getFrostEnabled', 'getKokoroTtsUrl', 'getTtsFallbackVoice', 'getCoquiTtsUrl']
     .map(name => (new RegExp(`^function ${name}\\(\\) \\{[^]*?^\\}$`, 'm').exec(SERVER_JS) || [null])[0]);
 
+  // Anti-vacuous: the handler must actually call the decoupled resolver, not a
+  // reintroduced `getCloudProvider() === 'openai'` check. If a future edit put
+  // the old coupling back, this would still lift a valid-looking handler and
+  // every behavioural assertion below would quietly test the wrong thing.
+  ok(typeof HANDLER_SRC === 'string' && HANDLER_SRC.includes('getTtsRoute()'),
+    'the /api/ai/tts handler resolves its route via getTtsRoute(), not getCloudProvider() directly',
+    'the handler no longer calls getTtsRoute() -- the voice/chat coupling this suite guards against may be back');
+
   // Anti-vacuous. A failed lift would leave every assertion below exercising an
   // empty string, and the suite would report success while the route went
   // unchecked -- the same shape of silent green this whole file exists to stop.
@@ -367,7 +375,10 @@ function fakeXtts({ up = true } = {}) {
   }
 
   // Runs the SHIPPED handler with stubbed upstreams and returns what it did.
-  async function invokeTts({ voice, env = {}, integrations = {}, xtts = 'up' }) {
+  // `ttsRoute` defaults to 'coqui' -- the new decoupled default -- so every
+  // existing assertion below still exercises the self-hosted path unless a
+  // test explicitly asks for 'openai'.
+  async function invokeTts({ voice, env = {}, integrations = {}, xtts = 'up', ttsRoute = 'coqui' }) {
     const fetched = [];
     const headers = {};
     const chunks = [];
@@ -388,6 +399,7 @@ function fakeXtts({ up = true } = {}) {
       selectTtsProvider,
       readJSON: () => JSON.parse(JSON.stringify(settings)),
       getCloudProvider: () => 'local',
+      getTtsRoute: () => ttsRoute,
       getOpenAIKey: () => '',
       getLocalAIBase: () => 'http://192.168.1.5:10000',
       getLocalAIKey: () => '',
@@ -567,6 +579,118 @@ function fakeXtts({ up = true } = {}) {
     'server.js does not concatenate /health onto the XTTS base URL');
   ok(/getCoquiTtsUrl\(\)/.test(codeOnly(HANDLER_SRC || '')) && /checkXttsHealth\(/.test(codeOnly(HANDLER_SRC || '')),
     'the handler probes the configured XTTS base before using it');
+
+  // =========================================================================
+  // G. Voice/chat decoupling — the regression this section exists to catch.
+  // =========================================================================
+  // THE BUG: /api/ai/tts and /api/ai/transcribe used to derive their routing
+  // from getCloudProvider() directly. Picking 'openai' as the CHAT provider
+  // therefore ALSO forced OpenAI's cloud voice and Whisper transcription, with
+  // no way to keep a self-hosted Coqui voice while chatting through OpenAI.
+  //
+  // This proves the fix two ways: (1) against the real resolver in
+  // lib/ttsProvider.js directly, and (2) against server.js's actual
+  // getTtsRoute()/getSttRoute() SOURCE, lifted and executed exactly like the
+  // route handler above — so a regression that reintroduced
+  // `getCloudProvider() === 'openai'` inline would be caught even if someone
+  // "fixed" only the lib function and left the server.js getters alone.
+  console.log('\n  voice/chat provider decoupling');
+
+  const {
+    resolveTtsProviderMode,
+    resolveSttProviderMode,
+    resolveEffectiveTtsRoute,
+    resolveEffectiveSttRoute,
+  } = require('../lib/ttsProvider');
+
+  // (1) The lib-level resolver — this is the assertion that encodes Joris's
+  // actual requirement: an absent ttsProvider/sttProvider key (every
+  // deployment that predates this feature, including today's production
+  // settings.json) must resolve to the self-hosted voice EVEN WHEN
+  // cloudProvider is 'openai'. This is the one that must fail against the
+  // pre-fix code, where TTS/STT routing came straight from cloudProvider.
+  eq(resolveEffectiveTtsRoute(undefined, 'openai'), 'coqui',
+    'MIGRATION DEFAULT: absent ttsProvider + cloudProvider=openai still resolves to the self-hosted voice');
+  eq(resolveEffectiveSttRoute(undefined, 'openai'), 'local',
+    'MIGRATION DEFAULT: absent sttProvider + cloudProvider=openai still resolves to self-hosted STT');
+  eq(resolveEffectiveTtsRoute('', 'openai'), 'coqui',
+    'an empty-string ttsProvider (the literal stored value for every existing settings.json) behaves the same as absent');
+  eq(resolveEffectiveTtsRoute(undefined, 'local'), 'coqui',
+    'absent ttsProvider + cloudProvider=local resolves to self-hosted (unchanged from before)');
+  eq(resolveEffectiveTtsRoute(undefined, 'anthropic'), 'coqui',
+    'absent ttsProvider + cloudProvider=anthropic resolves to self-hosted (unchanged from before)');
+  eq(resolveEffectiveTtsRoute(undefined, 'openclaw'), 'coqui',
+    'absent ttsProvider + cloudProvider=openclaw resolves to self-hosted -- the OpenClaw cutover must not cost the custom voice');
+
+  // Explicit overrides remain fully selectable in both directions.
+  eq(resolveEffectiveTtsRoute('openai', 'local'), 'openai',
+    'explicit ttsProvider=openai wins even while chatting through local (the inverse case stays supported)');
+  eq(resolveEffectiveTtsRoute('coqui', 'openai'), 'coqui',
+    'explicit ttsProvider=coqui pins the self-hosted voice even while chatting through openai');
+  eq(resolveEffectiveSttRoute('openai', 'local'), 'openai',
+    'explicit sttProvider=openai wins even while chatting through local');
+
+  // 'auto' is offered as an explicit opt-in to the OLD mirroring behaviour --
+  // it must still exist as a real option, just not be what an absent key does.
+  eq(resolveEffectiveTtsRoute('auto', 'openai'), 'openai',
+    "explicit ttsProvider='auto' reproduces the legacy mirrored behaviour on request");
+  eq(resolveEffectiveTtsRoute('auto', 'local'), 'coqui',
+    "explicit ttsProvider='auto' mirrors cloudProvider=local to the self-hosted voice");
+  eq(resolveEffectiveSttRoute('auto', 'openai'), 'openai',
+    "explicit sttProvider='auto' reproduces the legacy mirrored behaviour on request");
+
+  // An unrecognised value is not a vote -- same discipline as the rest of this
+  // module's tri-state resolvers -- and must not crash the route.
+  eq(resolveTtsProviderMode('not-a-real-value'), 'coqui', 'an invalid ttsProvider value falls back to the self-hosted default, not a throw');
+  eq(resolveSttProviderMode('not-a-real-value'), 'local', 'an invalid sttProvider value falls back to the self-hosted default, not a throw');
+
+  // (2) The actual server.js getters, lifted and executed exactly like the
+  // route handler above -- proves the real wiring, not just the lib function.
+  const GET_TTS_ROUTE_SRC = (/^function getTtsRoute\(\) \{[^]*?^\}$/m.exec(SERVER_JS) || [null])[0];
+  const GET_STT_ROUTE_SRC = (/^function getSttRoute\(\) \{[^]*?^\}$/m.exec(SERVER_JS) || [null])[0];
+  const GET_CLOUD_PROVIDER_SRC = (/^function getCloudProvider\(\) \{[^]*?^\}$/m.exec(SERVER_JS) || [null])[0];
+
+  ok(typeof GET_TTS_ROUTE_SRC === 'string', 'getTtsRoute() was lifted out of server.js');
+  ok(typeof GET_STT_ROUTE_SRC === 'string', 'getSttRoute() was lifted out of server.js');
+  ok(typeof GET_CLOUD_PROVIDER_SRC === 'string', 'getCloudProvider() was lifted out of server.js');
+
+  function runGetterWithSettings(getterSrc, settingsIntegrations) {
+    const sandbox = {
+      readJSON: () => ({ integrations: settingsIntegrations }),
+      resolveEffectiveTtsRoute,
+      resolveEffectiveSttRoute,
+      getCloudProvider: undefined, // populated below once its own source is loaded
+    };
+    vm.createContext(sandbox);
+    if (GET_CLOUD_PROVIDER_SRC) vm.runInContext(GET_CLOUD_PROVIDER_SRC, sandbox);
+    vm.runInContext(getterSrc, sandbox);
+    return sandbox;
+  }
+
+  if (GET_TTS_ROUTE_SRC && GET_CLOUD_PROVIDER_SRC) {
+    const sandboxOpenai = runGetterWithSettings(GET_TTS_ROUTE_SRC, { cloudProvider: 'openai' });
+    eq(sandboxOpenai.getTtsRoute(), 'coqui',
+      'REAL WIRING: server.js getTtsRoute() with cloudProvider=openai and no ttsProvider set still returns coqui');
+
+    const sandboxExplicitOpenai = runGetterWithSettings(GET_TTS_ROUTE_SRC, { cloudProvider: 'local', ttsProvider: 'openai' });
+    eq(sandboxExplicitOpenai.getTtsRoute(), 'openai',
+      'REAL WIRING: server.js getTtsRoute() honours an explicit ttsProvider=openai override');
+  }
+  if (GET_STT_ROUTE_SRC && GET_CLOUD_PROVIDER_SRC) {
+    const sandboxSttOpenai = runGetterWithSettings(GET_STT_ROUTE_SRC, { cloudProvider: 'openai' });
+    eq(sandboxSttOpenai.getSttRoute(), 'local',
+      'REAL WIRING: server.js getSttRoute() with cloudProvider=openai and no sttProvider set still returns local');
+  }
+
+  // (3) End-to-end through the actual /api/ai/tts handler: explicit
+  // ttsProvider=openai must reach OpenAI's endpoint even while xtts is up.
+  if (HANDLER_SRC && GETTER_SRC.every(Boolean)) {
+    const r = await invokeTts({ voice: 'frost', xtts: 'up', ttsRoute: 'openai' });
+    eq(r.headers['X-TTS-Provider'], 'openai', 'ttsRoute=openai reaches the /api/ai/tts OpenAI branch even for the frost voice');
+    ok(r.urls.some(u => u.startsWith('https://api.openai.com/v1/audio/speech')), 'the OpenAI TTS endpoint was actually called',
+      `called: ${r.urls.join(', ') || '(nothing)'}`);
+    ok(!r.urls.some(u => u.startsWith(COQUI_BASE)), 'Coqui/XTTS was NOT called when ttsRoute is explicitly openai');
+  }
 
   ok(pass + fail >= MIN_ASSERTIONS,
     `the suite ran a meaningful number of assertions (${pass + fail})`,

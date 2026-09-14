@@ -280,3 +280,34 @@ than the request body's stale local model name.
 
 - **UniFi.** OpenClaw's environment carries UniFi network credentials. Noted as
   existing; deliberately not built on.
+
+## 9. Voice (TTS/STT) is independent of the chat provider
+
+Cutting over `cloudProvider` to `openclaw` (or any non-`local` provider) does
+**not** change which voice or speech-to-text engine serves the user. Chat
+provider and voice pipeline are two separate settings:
+
+- `integrations.cloudProvider` — which backend answers a chat turn
+  (`local` / `openai` / `anthropic` / `hermes` / `openclaw`).
+- `integrations.ttsProvider` — which engine synthesises speech
+  (unset/`''` or `coqui` → self-hosted XTTS/Kokoro; `openai` → OpenAI TTS;
+  `auto` → mirror `cloudProvider`, i.e. the pre-decoupling behaviour).
+- `integrations.sttProvider` — which engine transcribes speech
+  (unset/`''` or `local` → self-hosted Whisper; `openai` → OpenAI Whisper;
+  `auto` → mirror `cloudProvider`).
+
+**The default (absent key, i.e. every settings.json that predates this
+feature) resolves to the self-hosted voice/STT, never `'auto'`.** This was a
+deliberate choice: `'auto'` would faithfully reproduce the old coupling, where
+picking a cloud chat provider silently took away a self-hosted custom voice.
+`'auto'` remains available as an explicit opt-in for anyone who actually wants
+that mirroring.
+
+Resolution lives in `resolveEffectiveTtsRoute()` / `resolveEffectiveSttRoute()`
+in `lib/ttsProvider.js`, called from `server.js`'s `getTtsRoute()` /
+`getSttRoute()`, which `/api/ai/tts` and `/api/ai/transcribe` use instead of
+reading `getCloudProvider()` directly. `/api/ai/chat`'s own provider dispatch
+is untouched. See `tests/tts-provider-health.js` §"voice/chat provider
+decoupling" for the regression coverage, including the exact case this exists
+to prevent: an OpenClaw (or OpenAI) chat cutover must not cost the configured
+custom voice.

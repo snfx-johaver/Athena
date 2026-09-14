@@ -559,6 +559,32 @@
             </div>
           </div>
 
+          <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
+          <div class="content-block">
+            <h3>🎙️ Voice (TTS/STT) Provider</h3>
+            <p class="block-desc">Your custom voice and transcription pipeline, selected independently of which AI backend answers chat. Choosing OpenAI/Anthropic/Hermes/OpenClaw for chat above does NOT change your voice unless you set it here.</p>
+            <div class="form-group">
+              <label for="int-tts-provider">Text-to-speech</label>
+              <select id="int-tts-provider" class="input">
+                <option value="">🎙️ Self-hosted (Coqui/Kokoro) — default</option>
+                <option value="coqui">🎙️ Self-hosted (Coqui/Kokoro), always</option>
+                <option value="openai">🟢 OpenAI TTS, always</option>
+                <option value="auto">🔁 Auto (mirror chat provider — legacy behavior)</option>
+              </select>
+              <small class="form-hint">Default keeps your self-hosted voice regardless of the chat provider. "Auto" reproduces the old behavior where OpenAI chat also forced OpenAI's voice.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-stt-provider">Speech-to-text</label>
+              <select id="int-stt-provider" class="input">
+                <option value="">🎙️ Self-hosted (Faster-Whisper) — default</option>
+                <option value="local">🎙️ Self-hosted (Faster-Whisper), always</option>
+                <option value="openai">🟢 OpenAI Whisper, always</option>
+                <option value="auto">🔁 Auto (mirror chat provider — legacy behavior)</option>
+              </select>
+              <small class="form-hint">Default keeps self-hosted transcription regardless of the chat provider.</small>
+            </div>
+          </div>
+
           <!-- Local Pipeline (shown when provider=local) -->
           <div class="content-block" id="int-section-local">
             <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
@@ -1305,7 +1331,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=46"></script>
+  <script src="/js/admin.js?v=47"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
