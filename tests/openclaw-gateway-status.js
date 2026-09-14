@@ -29,6 +29,7 @@ const assert = require('assert');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const gateway = require(path.join(root, 'lib/openclawGateway.js'));
@@ -583,6 +584,153 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.match(serverJs, /X-SNFX-AI-Label/);
     assert.match(serverJs, /pairingRequestId/);
     assert.doesNotMatch(serverJs, /OpenClaw[\s\S]{0,200}LOCALAI_BASE/);
+  });
+
+  // -------------------------------------------------------------------------
+  // Runtime provider switching (picker + localStorage persistence).
+  //
+  // The picker's stored choice is untrusted client input. `isChatProviderUsable`
+  // is the single source of truth for both what the picker is allowed to offer
+  // (/api/ai/config's `configuredProviders`) and what /api/ai/chat accepts at
+  // request time -- executed here directly, not just pattern-matched, so a
+  // regression in its actual logic (not merely its presence) is caught.
+  // -------------------------------------------------------------------------
+  console.log('\nRuntime provider switching\n');
+
+  const CHAT_PROVIDER_FN_SRC = (() => {
+    const start = serverJs.indexOf('function isChatProviderUsable');
+    assert.ok(start > -1, 'isChatProviderUsable not found in server.js');
+    const end = serverJs.indexOf('\n}\n', start) + 3;
+    return serverJs.slice(start, end);
+  })();
+
+  function runIsChatProviderUsable(providerId, int, getters = {}) {
+    const ctx = vm.createContext({
+      getOpenAIKey: getters.getOpenAIKey || (() => ''),
+      getAnthropicKey: getters.getAnthropicKey || (() => ''),
+      getHermesChatConfig: getters.getHermesChatConfig || (() => ({ configured: false, apiKey: '' })),
+      getGatewayEnv: getters.getGatewayEnv || (() => ({})),
+      __providerId: providerId,
+      __int: int,
+    });
+    return vm.runInContext(`${CHAT_PROVIDER_FN_SRC}\nisChatProviderUsable(__providerId, __int);`, ctx);
+  }
+
+  await check('isChatProviderUsable: local is always usable regardless of configuration', () => {
+    assert.strictEqual(runIsChatProviderUsable('local', {}), true);
+    assert.strictEqual(runIsChatProviderUsable('local', { openclawEnabled: false }), true);
+  });
+
+  await check('isChatProviderUsable: openai/anthropic follow whether a key is actually present', () => {
+    assert.strictEqual(runIsChatProviderUsable('openai', {}, { getOpenAIKey: () => '' }), false);
+    assert.strictEqual(runIsChatProviderUsable('openai', {}, { getOpenAIKey: () => 'sk-real' }), true);
+    assert.strictEqual(runIsChatProviderUsable('anthropic', {}, { getAnthropicKey: () => '' }), false);
+    assert.strictEqual(runIsChatProviderUsable('anthropic', {}, { getAnthropicKey: () => 'sk-ant-real' }), true);
+  });
+
+  await check('isChatProviderUsable: hermes requires BOTH configured=true and a real api key', () => {
+    assert.strictEqual(
+      runIsChatProviderUsable('hermes', {}, { getHermesChatConfig: () => ({ configured: false, apiKey: 'x' }) }),
+      false,
+      'configured=false must not be usable even with a key'
+    );
+    assert.strictEqual(
+      runIsChatProviderUsable('hermes', {}, { getHermesChatConfig: () => ({ configured: true, apiKey: '' }) }),
+      false,
+      'configured=true with no key must not be usable'
+    );
+    assert.strictEqual(
+      runIsChatProviderUsable('hermes', {}, { getHermesChatConfig: () => ({ configured: true, apiKey: 'x' }) }),
+      true
+    );
+  });
+
+  await check('isChatProviderUsable: openclaw requires BOTH openclawEnabled AND a gateway URL', () => {
+    assert.strictEqual(
+      runIsChatProviderUsable('openclaw', { openclawEnabled: false }, { getGatewayEnv: () => ({ OPENCLAW_GATEWAY_URL: 'ws://x' }) }),
+      false,
+      'a gateway URL alone is not enough -- the admin toggle must also be on'
+    );
+    assert.strictEqual(
+      runIsChatProviderUsable('openclaw', { openclawEnabled: true }, { getGatewayEnv: () => ({ OPENCLAW_GATEWAY_URL: '' }) }),
+      false,
+      'openclawEnabled alone is not enough -- a real gateway URL is required'
+    );
+    assert.strictEqual(
+      runIsChatProviderUsable('openclaw', { openclawEnabled: true }, { getGatewayEnv: () => ({ OPENCLAW_GATEWAY_URL: 'ws://192.168.1.5:10003' }) }),
+      true
+    );
+  });
+
+  await check('isChatProviderUsable: an unrecognised id is unusable, not a throw', () => {
+    assert.strictEqual(runIsChatProviderUsable('not-a-real-provider', {}), false);
+  });
+
+  await check('/api/ai/chat: an unrecognised provider is rejected with 400, before any usability check', () => {
+    const start = serverJs.indexOf("app.post('/api/ai/chat'");
+    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/ai/transcribe'", start));
+    assert.match(route, /if \(!CHAT_PROVIDERS\.includes\(requested\)\)/);
+    assert.match(route, /res\.status\(400\)\.json\(\{ error: 'Invalid provider' \}\)/);
+  });
+
+  await check('/api/ai/chat: a valid but unconfigured provider is an honest 424, never a silent fallback', () => {
+    const start = serverJs.indexOf("app.post('/api/ai/chat'");
+    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/ai/transcribe'", start));
+    assert.match(route, /if \(!isChatProviderUsable\(requested, int\)\)/);
+    assert.match(route, /res\.status\(424\)\.json\(\{/);
+    assert.match(route, /reason: 'not_configured'/);
+    // The 424 branch must `return` -- if it fell through, `provider` would
+    // later be assigned from the (rejected) requested value and the request
+    // would proceed against an unconfigured backend instead of stopping.
+    const rejectIdx = route.indexOf("reason: 'not_configured'");
+    assert.match(route.slice(Math.max(0, rejectIdx - 200), rejectIdx + 50), /return res\.status\(424\)/);
+  });
+
+  await check('/api/ai/chat: every one of the 5 provider branches sets X-SNFX-AI-Label', () => {
+    const start = serverJs.indexOf("app.post('/api/ai/chat'");
+    const end = serverJs.indexOf("app.post('/api/ai/transcribe'", start);
+    const route = serverJs.slice(start, end);
+    const labelCount = (route.match(/X-SNFX-AI-Label/g) || []).length;
+    // One assignment per branch (openai, anthropic, hermes, openclaw x2 --
+    // an initial optimistic label plus the real agent-name label once the
+    // turn resolves --, local) is the shipped shape; this asserts there are
+    // enough distinct label sites that no branch was skipped, rather than
+    // pinning an exact count that a harmless refactor could break.
+    assert.ok(labelCount >= 5, `expected at least 5 X-SNFX-AI-Label sites (one per provider branch), found ${labelCount}`);
+    for (const marker of [
+      /provider === 'openai'[\s\S]{0,1500}X-SNFX-AI-Label/,
+      /provider === 'anthropic'[\s\S]{0,1500}X-SNFX-AI-Label/,
+      /provider === 'hermes'[\s\S]{0,1500}X-SNFX-AI-Label/,
+      /provider === 'openclaw'[\s\S]{0,300}X-SNFX-AI-Label/,
+      /\/\/ Local: Ollama[\s\S]{0,300}X-SNFX-AI-Label/,
+    ]) {
+      assert.match(route, marker, `a provider branch is missing its X-SNFX-AI-Label (pattern: ${marker})`);
+    }
+  });
+
+  await check('/api/ai/config exposes configuredProviders as the single source of truth for the picker', () => {
+    assert.match(serverJs, /configuredProviders: CHAT_PROVIDERS\.filter\(\(p\) => isChatProviderUsable\(p, int\)\)/);
+  });
+
+  await check('the picker (app.js) sends its choice and never overwrites localStorage on a fallback read', () => {
+    const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+    assert.match(appJs, /frost-provider-select/);
+    assert.match(appJs, /FROST_PROVIDER_KEY = 'frost:chatProvider'/);
+    assert.match(appJs, /provider: currentProvider/, 'doChat does not send the picked provider');
+    // Fallback-to-admin-default must not persist -- only an explicit user
+    // pick (the change listener) may call frostWriteStoredProvider.
+    const configFetchStart = appJs.indexOf("fetch('/api/ai/config')");
+    const configFetchEnd = appJs.indexOf('}).catch(function() {});', configFetchStart);
+    const configFetchBody = appJs.slice(configFetchStart, configFetchEnd);
+    assert.doesNotMatch(configFetchBody, /frostWriteStoredProvider/, 'the config-load fallback path must not persist a provider the user did not choose');
+    assert.match(appJs, /providerSelect\.addEventListener\('change'/);
+  });
+
+  await check('the picker gives an honest, provider-specific message for a 424 not_configured response', () => {
+    const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+    assert.match(appJs, /status === 424 && reason === 'not_configured'/);
+    assert.match(appJs, /httpErr\.reason = body && body\.reason/);
+    assert.match(appJs, /httpErr\.provider = body && body\.provider/);
   });
 
   await check('diff secret scanner has a positive control and no fixture secret escapes', () => {

@@ -3188,8 +3188,10 @@ body.cursor-hover .cursor-ring {
 .frost-model-row {
   display: flex;
   justify-content: center;
+  gap: 8px;
 }
-.frost-model-select {
+.frost-model-select,
+.frost-provider-select {
   background: rgba(108, 140, 255, 0.04);
   border: 1px solid rgba(108, 140, 255, 0.15);
   border-radius: 8px;
@@ -3200,9 +3202,13 @@ body.cursor-hover .cursor-ring {
   cursor: pointer;
   max-width: 180px;
 }
-.frost-model-select option {
+.frost-model-select option,
+.frost-provider-select option {
   background: #1a1a2e;
   color: #e2e0dd;
+}
+.frost-provider-select option:disabled {
+  color: rgba(226, 224, 221, 0.35);
 }
 
 /* Light theme overrides */
@@ -3263,14 +3269,19 @@ body.cursor-hover .cursor-ring {
   border-color: rgba(108, 99, 255, 0.25);
   color: #555;
 }
-[data-theme="light"] .frost-model-select {
+[data-theme="light"] .frost-model-select,
+[data-theme="light"] .frost-provider-select {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.12);
   color: #555;
 }
-[data-theme="light"] .frost-model-select option {
+[data-theme="light"] .frost-model-select option,
+[data-theme="light"] .frost-provider-select option {
   background: #fff;
   color: #333;
+}
+[data-theme="light"] .frost-provider-select option:disabled {
+  color: rgba(51, 51, 51, 0.35);
 }
 
 /* Light mode: about section text */
