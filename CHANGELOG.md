@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.16.0](https://github.com/snfx-johaver/snfx-online/compare/v5.15.0...v5.16.0) (2026-09-14)
+
+
+### Added
+
+* **chat:** runtime AI provider switching with localStorage persistence ([#170](https://github.com/snfx-johaver/snfx-online/issues/170)) ([a2df5ae](https://github.com/snfx-johaver/snfx-online/commit/a2df5ae199ed00eeaabb98f9dce1f668b64deaf6))
+
 ## [5.15.0](https://github.com/snfx-johaver/snfx-online/compare/v5.14.1...v5.15.0) (2026-09-14)
 
 
