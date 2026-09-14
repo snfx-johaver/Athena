@@ -287,23 +287,55 @@ count from the same 200.
 
 ## 4. Right activity rail (addendum 215-242)
 
-**Missing — and its data source is not the obvious one.**
+**Implemented — and its data source is not the obvious one.**
+
+> **Correction: this section previously said "Missing."** It shipped. The rail
+> is built in `Frost.js` (`railRight = document.createElement('aside')` at
+> line 588, populated by the same `buildCommandCenterSurface()` covered in
+> §7 below), it listens for the event described below
+> (`window.addEventListener('frost:activity', …)` at `Frost.js:661`), and it is
+> fed by **7** `recordActivity(...)` call sites in `app.js` (the function itself
+> is defined at `app.js:5166`; the call sites are the transcribe
+> success/failure pair at `4950`/`4958`, the search success/result-count/
+> failure triple at `5217`/`5218`/`5240`, and the chat/model completion
+> success/failure pair at `5313`/`5362` — no TTS call site exists) —
+> mirroring §3's left rail, which was already marked complete. Verified by
+> reading the current file, not by re-running the earlier reasoning below with
+> fresher labels.
 
 Acceptance criterion 439 requires *"real tool activity appears in the activity
-rail"*. The intuitive source is OpenClaw. **OpenClaw cannot supply it:** there is
-a container on the NAS, but `server.js` has no integration — the only occurrence
-of the string in the served tree is a comment at `Frost.js:345` saying exactly
-that.
+rail"*. The intuitive source is OpenClaw. At the time this section was first
+written, OpenClaw could not supply it: there was a container on the NAS, but
+`server.js` had no integration — the only occurrence of the string in the served
+tree was a comment saying exactly that.
+
+**That has partially changed and is worth recording precisely.** `server.js`
+now exposes `GET /api/frost/gateway/status` (`server.js:1156`, added in
+`5b83d02` / #147, "add fail-safe OpenClaw gateway and Hermes status surface")
+backed by `lib/openclawGateway.js`. But this endpoint is session-authenticated
+status telemetry for an admin/ops surface, not tool-activity data, and it is
+**not consumed by the rail**: the string `openclaw` (case-insensitive) appears
+twice in `Frost.js` (lines 571-572, both inside the same explanatory comment
+quoted above) and once in `app.js` (line 5149, likewise a comment) — never in a
+fetch call or an event handler wired to `railRight`. So the
+decision recorded below — that the rail's real source is the AI pipeline, not
+OpenClaw — is unchanged and still correct; what changed is that "OpenClaw has
+zero integration anywhere in the codebase" is no longer true, only "OpenClaw is
+not integrated into this rail" is.
 
 **Decision: the activity rail's data source is the existing AI pipeline, not
 OpenClaw.** Every one of these is a real operation with a real measured duration:
 
 | endpoint | line | what it is |
 |---|---|---|
-| `/api/ai/search` | 2576 | **SearXNG — a genuine external tool call**, real query, real result count |
-| `/api/ai/transcribe` | 2773 | STT, real duration |
-| `/api/ai/chat` | 2598 | model, real duration and token count |
-| `/api/ai/tts` | 2835 | TTS, real duration |
+| `/api/ai/search` | 2822 | **SearXNG — a genuine external tool call**, real query, real result count |
+| `/api/ai/chat` | 2844 | model, real duration and token count |
+| `/api/ai/transcribe` | 3076 | STT, real duration |
+| `/api/ai/tts` | 3302 | TTS, real duration |
+
+> Line numbers corrected from an earlier pass of this table, which had drifted
+> as `server.js` grew; re-measured directly against the current file
+> (`grep -n "app\.(get\|post)\('/api/ai/(search\|transcribe\|chat\|tts)'"`).
 
 `/api/ai/search` is the strongest: a web search is a tool call by any definition,
 with a query in and results out. `Search — "x" — 4 results — 820 ms` satisfies
@@ -362,10 +394,16 @@ the activation affordance is restrained (the orb), and the transition into
 conversation is seamless.
 
 Violated: line 297 says command-center panels must not load until needed. The
-surface is built **eagerly at init** — `Frost.js:380`. Feature-off is safe
-because line 176 gates the build on the flag, but with the flag on it is built
-whether or not the user ever opens it. This is a lazy-build change, not a
-redesign.
+surface is built **eagerly at init** — `buildCommandCenterSurface()` is called
+unconditionally at `Frost.js:692`, inside the same `initFrostVoice` IIFE that
+reads the feature flag, regardless of whether the user ever opens the panel.
+Feature-off is safe because the function itself checks `commandCenterEnabled`
+at `Frost.js:290` and returns `null` before building anything — but with the
+flag on, the surface is built whether or not the panel is ever opened. This is
+a lazy-build change, not a redesign.
+
+> Line numbers corrected from an earlier pass (`Frost.js:380`, `:176`), which
+> had drifted as the file grew; re-measured directly against the current file.
 
 ## 8. Mobile experience (addendum 301-316)
 
