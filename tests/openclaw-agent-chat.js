@@ -160,7 +160,7 @@ function fakePackages(scenario = {}) {
     assert.strictEqual(result.text, 'OPENCLAW_CHAT_OK');
     assert.strictEqual(result.agentName, 'Frost');
     const client = scenario.clients[0];
-    assert.deepStrictEqual(client.options.scopes, ['operator.write']);
+    assert.deepStrictEqual(client.options.scopes, ['operator.read', 'operator.write']);
     assert.strictEqual(client.options.mode, 'backend');
     assert.strictEqual(scenario.agentParams.agentId, 'main');
     assert.strictEqual(scenario.agentParams.message, 'Say hello.');

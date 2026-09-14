@@ -156,7 +156,7 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | file | role |
 | ---- | ---- |
 | `lib/openclawGateway.js` | WS handshake probe + allowlist summariser |
-| `lib/openclawAgent.js` | paired `operator.write` client + real `agent` turns |
+| `lib/openclawAgent.js` | paired `operator.read` + `operator.write` client + real `agent` turns |
 | `lib/hermesAgent.js` | authenticated Hermes probe |
 | `server.js` | `GET /api/frost/gateway/status` and guarded chat provider routing |
 | `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
@@ -249,7 +249,8 @@ The Frost chat provider selector can now choose:
 
 - `hermes` — server-side proxy to Hermes' OpenAI-compatible
   `/v1/chat/completions`, using the masked admin/API key configuration.
-- `openclaw` — a signed, paired device requests only `operator.write`, calls
+- `openclaw` — a signed, paired device requests `operator.read` and
+  `operator.write`, calls
   `agent` for the default `main`/Frost agent, waits for the exact run through
   `agent.wait`, and reads the persisted assistant result through `chat.history`.
 
