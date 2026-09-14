@@ -1863,9 +1863,37 @@ export class VoiceController {
     };
   }
 
+  // THE speech-text sanitiser, resolved through the window global that
+  // speechText.js publishes (classic script, same loading convention as
+  // speechChunker/speechPipeline).
+  //
+  // Missing global -> identity. If that script ever fails to load, Frost keeps
+  // talking and merely says an emoji out loud again; the alternative, throwing
+  // on the speech path, would trade a cosmetic defect for silence. Same
+  // reasoning as the streaming-speech fallback above.
+  _speechText() {
+    const api = typeof window !== 'undefined' ? window.FrostSpeechText : null;
+    if (api && typeof api.sanitizeForSpeech === 'function') return api;
+    return {
+      sanitizeForSpeech: (t) => (typeof t === 'string' ? t : ''),
+      hasSpeakableText: (t) => Boolean(t && String(t).trim()),
+    };
+  }
+
   // Strip markup that should never be read aloud. Was inline in _doChat; shared
   // now that chunks are cleaned individually rather than the whole answer at
   // once.
+  //
+  // EMOJI ARE NOT REMOVED HERE, AND THAT IS THE POINT.
+  //
+  // The output of this function reaches the TRANSCRIPT -- it is passed as
+  // `syncText` and revealed word by word on screen. The owner asked not to
+  // HEAR emoji; he did not ask to lose them from the conversation he can see.
+  // Stripping them at this level would have been the smaller diff and would
+  // have silently deleted them from the visible chat, so the emoji rule lives
+  // one level lower, at the TTS request boundary in `speak()` and
+  // `_synthesizeSpeech()`, where it affects only what is sent to the
+  // synthesiser. See public/js/frost/speechText.js.
   _cleanForSpeech(text) {
     if (!text) return '';
     return text
@@ -1897,6 +1925,20 @@ export class VoiceController {
   // ordering and interruption logic lives in speechPipeline.js where it can be
   // tested against fakes.
   async _synthesizeSpeech(text) {
+    // Emoji are removed for SPEECH ONLY, at the request boundary. `text` is
+    // not reused for display on this path -- the transcript is driven by
+    // `syncText` in _playSynthesized -- so nothing visible loses a glyph here.
+    const speech = this._speechText();
+    const spoken = speech.sanitizeForSpeech(text);
+    // An emoji-only chunk sanitises to nothing. Returning null rather than
+    // posting an empty body is deliberate: speechPipeline treats a null handle
+    // as "skip this chunk" and carries on with the rest of the answer, so the
+    // turn is unaffected, and Coqui is never asked to synthesise the empty
+    // string. See speechText.hasSpeakableText.
+    if (!speech.hasSpeakableText(spoken)) {
+      console.log('[Frost] TTS skipped: nothing speakable after emoji removal');
+      return null;
+    }
     this._setState('isSynthesizing', true);
     try {
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
@@ -1904,7 +1946,7 @@ export class VoiceController {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: this.config.TTS_MODEL,
-          input: text,
+          input: spoken,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
         }),
@@ -2025,10 +2067,34 @@ export class VoiceController {
   async speak(text, { syncText } = {}) {
     if (!text) return;
 
+    // Emoji are removed for SPEECH ONLY. `syncText` -- the transcript copy --
+    // is deliberately left alone below, so the owner still SEES the 🎉 he
+    // asked not to HEAR. See public/js/frost/speechText.js.
+    const speech = this._speechText();
+    const spoken = speech.sanitizeForSpeech(text);
+
+    if (!speech.hasSpeakableText(spoken)) {
+      // An emoji-only message. No request is made at all: posting an empty
+      // string to Coqui buys a round-trip for a silent clip at best, and an
+      // upstream error reported as a TTS failure at worst.
+      //
+      // The two things that MUST still happen do happen. The transcript is
+      // revealed -- skipping it would delete the message from the visible
+      // conversation, which is the very outcome this work exists to prevent --
+      // and the conversation loop is handed back to the microphone. An early
+      // `return` here without `_afterSpeaking()` would strand the voice loop:
+      // Frost would never resume listening, and a single 🎉 would end the
+      // conversation.
+      console.log('[Frost] TTS skipped: nothing speakable after emoji removal');
+      if (syncText) this.onResponse(syncText);
+      this._afterSpeaking();
+      return;
+    }
+
     try {
       if (this.wakeWordDetector) this.wakeWordDetector.pause();
       this._setState('isSpeaking', true);
-      console.log('[Frost] TTS speaking:', text.slice(0, 80) + (text.length > 80 ? '...' : ''));
+      console.log('[Frost] TTS speaking:', spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
       console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
 
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
@@ -2036,7 +2102,7 @@ export class VoiceController {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: this.config.TTS_MODEL,
-          input: text,
+          input: spoken,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
         }),
