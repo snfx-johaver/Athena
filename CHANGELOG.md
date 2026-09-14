@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.14.1](https://github.com/snfx-johaver/snfx-online/compare/v5.14.0...v5.14.1) (2026-09-14)
+
+
+### Fixed
+
+* **openclaw:** request read scope for agent replies ([#168](https://github.com/snfx-johaver/snfx-online/issues/168)) ([08cf9ef](https://github.com/snfx-johaver/snfx-online/commit/08cf9ef848360928f7b7692557b7b52d68c083a7))
+
 ## [5.14.0](https://github.com/snfx-johaver/snfx-online/compare/v5.13.2...v5.14.0) (2026-09-14)
 
 
