@@ -577,10 +577,11 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.match(serverJs, /auth_failed/);
   });
 
-  await check('OpenClaw chat provider fails honestly until paired scoped RPC is available', () => {
+  await check('OpenClaw chat provider uses paired agent RPC without local fallback', () => {
     assert.match(serverJs, /provider === 'openclaw'/);
-    assert.match(serverJs, /getOpenclawStatus\(\{ env: getGatewayEnv\(\), force: true \}\)/);
-    assert.match(serverJs, /device_pairing_required/);
+    assert.match(serverJs, /runOpenclawAgentTurn\(\{/);
+    assert.match(serverJs, /X-SNFX-AI-Label/);
+    assert.match(serverJs, /pairingRequestId/);
     assert.doesNotMatch(serverJs, /OpenClaw[\s\S]{0,200}LOCALAI_BASE/);
   });
 
