@@ -311,3 +311,46 @@ is untouched. See `tests/tts-provider-health.js` §"voice/chat provider
 decoupling" for the regression coverage, including the exact case this exists
 to prevent: an OpenClaw (or OpenAI) chat cutover must not cost the configured
 custom voice.
+
+## 10. Runtime chat provider switching (picker vs. admin default)
+
+`integrations.cloudProvider` in the admin panel is **only the default for a
+browser that has never chosen its own provider.** Every configured provider
+(`local`/`openai`/`anthropic`/`hermes`/`openclaw`) stays live in parallel —
+switching the admin default does not disable or reconfigure the others.
+
+- **`GET /api/ai/config`** returns `configuredProviders`: the subset of the
+  five fixed IDs that are *currently usable* (real key/URL/enablement present),
+  computed by `isChatProviderUsable()` in `server.js`. It never reveals *what*
+  is configured (keys, URLs) — only *whether*, so the frontend picker can grey
+  out an option without leaking credential state.
+- **The chat picker** (`.frost-provider-select` in `public/js/app.js`)
+  persists the user's explicit choice to `localStorage`
+  (`frost:chatProvider`) and it survives a page reload. The admin default is
+  only consulted (a) on a browser that has never picked, or (b) as a
+  same-load fallback when the stored pick is no longer in
+  `configuredProviders` — that fallback is intentionally **not** written back
+  to `localStorage`, so the original preference re-applies automatically once
+  that provider is configured again (e.g. OpenClaw re-paired) without the user
+  re-picking it.
+- **`POST /api/ai/chat`** accepts an optional `provider` field in the request
+  body — the picker's current choice. It is treated as untrusted client input
+  exactly like `localStorage` itself:
+  - not one of the five fixed IDs → `400 { error: 'Invalid provider' }`
+  - a real ID but not currently usable → `424 { error, provider, reason:
+    'not_configured' }`
+  - absent entirely → falls back to the admin default (`getCloudProvider()`),
+    unchanged from before this feature.
+  There is **no silent fallback to a different provider** at any point in this
+  chain — an honest error is always returned to the caller instead.
+- **`X-SNFX-AI-Label`** is now set on every one of the five provider branches
+  (`local`, `openai`, `anthropic`, `hermes`, `openclaw`). Before this feature,
+  only `local` and `openclaw` set it; `openai`/`anthropic`/`hermes` silently
+  fell back to the request body's `model` field on the activity rail, which
+  becomes actively misleading once a user can switch providers mid-session.
+
+See `tests/openclaw-gateway-status.js` §"Runtime provider switching" for the
+regression coverage: allowlist validation, the honest 424 (never a fallback),
+universal `X-SNFX-AI-Label` coverage, and that `configuredProviders` never
+leaks secrets.
+

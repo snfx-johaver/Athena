@@ -4327,10 +4327,64 @@
       var isSearchEnabled = false;
       var isStreaming = false;
 
+      // ---- Runtime chat provider switch ----
+      //
+      // The admin `cloudProvider` setting is only "the default for a browser
+      // that has never chosen" (Joris's explicit intent). Once this browser
+      // has picked a provider, that pick survives a page reload via
+      // localStorage and wins over the admin default until changed again --
+      // it is never re-derived from the admin setting on every load.
+      //
+      // The stored value is untrusted client input exactly like anything
+      // else in localStorage: it is re-validated against the server's own
+      // CHAT_PROVIDERS allowlist on every /api/ai/chat call (see doChat), so
+      // a stale or tampered value can only ever be rejected, never used to
+      // reach an unconfigured backend.
+      var FROST_PROVIDER_KEY = 'frost:chatProvider';
+      var PROVIDER_LABELS = {
+        local: '🏠 Local',
+        openai: '🟢 OpenAI',
+        anthropic: '🟣 Anthropic',
+        hermes: '🪽 Hermes',
+        openclaw: '🧊 OpenClaw',
+      };
+      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
+      var currentProvider = 'local'; // overwritten once /api/ai/config resolves
+      function frostReadStoredProvider() {
+        try { return localStorage.getItem(FROST_PROVIDER_KEY) || ''; } catch (e) { return ''; }
+      }
+      function frostWriteStoredProvider(v) {
+        try { localStorage.setItem(FROST_PROVIDER_KEY, v); } catch (e) { /* ignore */ }
+      }
+
       // Load configured default chat model from integrations
       fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
         if (cfg && cfg.chatModel) currentModel = cfg.chatModel;
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
+        var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
+        var adminDefault = (cfg && cfg.cloudProvider) || 'local';
+        var stored = frostReadStoredProvider();
+        // A stored pick that is no longer configured (removed, renamed, or
+        // never valid) falls back to the admin default silently *as far as
+        // dispatch goes* -- but the picker itself must show the fallback
+        // happened, per the "never ambiguous" requirement, so it is NOT
+        // re-written to localStorage here. If the stored provider becomes
+        // configured again later (e.g. OpenClaw re-paired), this browser's
+        // original preference is honoured again without the user re-picking.
+        currentProvider = (stored && configured.indexOf(stored) !== -1) ? stored : adminDefault;
+
+        if (providerSelect) {
+          providerSelect.innerHTML = '';
+          PROVIDER_ORDER.forEach(function(id) {
+            var opt = document.createElement('option');
+            opt.value = id;
+            var isConfigured = configured.indexOf(id) !== -1;
+            opt.textContent = (PROVIDER_LABELS[id] || id) + (isConfigured ? '' : ' (not configured)');
+            opt.disabled = !isConfigured;
+            if (id === currentProvider) opt.selected = true;
+            providerSelect.appendChild(opt);
+          });
+        }
       }).catch(function() {});
 
       // Build DOM
@@ -4376,6 +4430,7 @@
             '</div>' +
           '</div>' +
           '<div class="frost-model-row">' +
+            '<select class="frost-provider-select" title="Chat provider — switches which AI backend answers"></select>' +
             '<select class="frost-model-select"></select>' +
           '</div>' +
         '</div>';
@@ -4809,6 +4864,7 @@
       var sendBtn = panel.querySelector('.frost-send-btn');
       var searchToggle = panel.querySelector('.frost-search-toggle');
       var modelSelect = panel.querySelector('.frost-model-select');
+      var providerSelect = panel.querySelector('.frost-provider-select');
       var closeBtn = panel.querySelector('.frost-close-btn');
 
       // Show orb
@@ -4835,6 +4891,17 @@
       modelSelect.addEventListener('change', function() {
         currentModel = modelSelect.value;
       });
+
+      if (providerSelect) {
+        providerSelect.addEventListener('change', function() {
+          // A user's own explicit pick is the only thing that writes to
+          // localStorage -- the load path above deliberately does not, so a
+          // temporary fallback (stored provider currently unconfigured) never
+          // overwrites the browser's real preference.
+          currentProvider = providerSelect.value;
+          frostWriteStoredProvider(currentProvider);
+        });
+      }
 
       // Toggle panel
       orb.addEventListener('click', function() {
@@ -5156,9 +5223,22 @@
       //
       // Same defect as the left rail's `unreachable`, same rule: an error
       // branch must preserve what happened rather than substituting a guess.
-      function chatFailureMessage(status) {
+      function chatFailureMessage(status, reason, provider) {
         if (status === 401 || status === 403) {
           return 'Your session expired. Sign in again to keep chatting.';
+        }
+        // Honest, provider-specific message for the runtime-switch case: the
+        // picker offered a provider that has since lost its configuration
+        // (or was never reachable). Never silently retried against a
+        // different provider -- the user sees exactly what happened and
+        // picks what to do next.
+        if (status === 424 && reason === 'not_configured' && provider) {
+          return 'Sorry, ' + (PROVIDER_LABELS[provider] || provider).replace(/^[^\s]+\s/, '') +
+            ' isn\'t configured right now. Pick another provider below.';
+        }
+        if (status === 424 && provider) {
+          return 'Sorry, ' + (PROVIDER_LABELS[provider] || provider).replace(/^[^\s]+\s/, '') +
+            ' is unreachable right now (error 424). Pick another provider or try again shortly.';
         }
         if (status === 502 || status === 503 || status === 504) {
           // Named by function, not vendor. This said "LocalAI. Make sure it's
@@ -5294,18 +5374,25 @@
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: chatModel, messages: chatHistory }),
+          body: JSON.stringify({ model: chatModel, messages: chatHistory, provider: currentProvider }),
         })
         .then(function(response) {
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
           if (!response.ok) {
-            // Carry the status. Without it the catch below cannot tell an
-            // expired session from a dead backend, and it used to tell the
-            // owner to restart LocalAI in both cases.
-            var httpErr = new Error('AI error');
-            httpErr.status = response.status;
-            throw httpErr;
+            // Carry the status AND the honest reason/provider the server sent
+            // (e.g. `not_configured` for a provider the picker offered but
+            // that lost its configuration since page load). Without this the
+            // catch below cannot distinguish "this specific provider isn't
+            // usable right now" from a generic dead backend, and it must
+            // never silently retry a different provider on the user's behalf.
+            return response.json().catch(function() { return null; }).then(function(body) {
+              var httpErr = new Error('AI error');
+              httpErr.status = response.status;
+              httpErr.reason = body && body.reason;
+              httpErr.provider = body && body.provider;
+              throw httpErr;
+            });
           }
           // Keep speaking state active during streaming (snowflake stays red)
           window._frostSetSpeaking(true);
@@ -5403,7 +5490,7 @@
             performance.now() - chatStarted,
             false
           );
-          appendMessage('assistant', chatFailureMessage(err && err.status));
+          appendMessage('assistant', chatFailureMessage(err && err.status, err && err.reason, err && err.provider));
           isStreaming = false;
           sendBtn.disabled = false;
         });

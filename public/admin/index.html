@@ -540,10 +540,10 @@
         <div class="settings-sections">
           <!-- AI Pipeline Provider -->
           <div class="content-block">
-            <h3>🤖 AI Pipeline Provider</h3>
-            <p class="block-desc">Select which AI backend powers Frost — local self-hosted services or a cloud provider.</p>
+            <h3>🤖 AI Chat Provider — default</h3>
+            <p class="block-desc">Every provider below (Local, OpenAI, Anthropic, Hermes, OpenClaw) keeps its own configuration at all times, independently of which one is active — saving here never clears another provider's settings. This selector only sets the <strong>default</strong> provider for a new chat session. Joris's chat picker can switch providers on the fly from any of the ones configured below; this default is only what a browser uses before it has made its own choice.</p>
             <div class="form-group">
-              <label>Provider</label>
+              <label>Default provider</label>
               <div class="provider-radio-group" id="int-cloud-provider-group">
                 <label class="provider-radio"><input type="radio" name="cloudProvider" value="local" checked /> <span class="provider-label">🏠 Local <small>(Ollama + Coqui + Whisper)</small></span></label>
                 <label class="provider-radio"><input type="radio" name="cloudProvider" value="openai" /> <span class="provider-label">🟢 OpenAI</span></label>

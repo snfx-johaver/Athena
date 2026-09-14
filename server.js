@@ -2797,6 +2797,28 @@ function getHermesChatConfig() {
   };
 }
 
+// Every chat provider a request is allowed to name, in the runtime
+// provider-switch feature. Client input is validated against this fixed list
+// ONLY — never against whatever happens to be configured, so an invalid guess
+// cannot be used to fingerprint which providers hold credentials.
+const CHAT_PROVIDERS = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
+
+// Whether a given provider id has enough configuration to actually be usable
+// right now. Local always is (it has an env/URL default even with no admin
+// config). This is the single source of truth for both the picker's
+// "configured providers" list and the /api/ai/chat allowlist gate — it must
+// never leak *what* is configured (keys, URLs), only whether it is.
+function isChatProviderUsable(providerId, int) {
+  switch (providerId) {
+    case 'local': return true;
+    case 'openai': return Boolean(getOpenAIKey());
+    case 'anthropic': return Boolean(getAnthropicKey());
+    case 'hermes': return getHermesChatConfig().configured && Boolean(getHermesChatConfig().apiKey);
+    case 'openclaw': return int.openclawEnabled === true && Boolean(getGatewayEnv().OPENCLAW_GATEWAY_URL);
+    default: return false;
+  }
+}
+
 const aiLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
   max: 30,
@@ -2831,6 +2853,11 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     providerName: resolveAiProviderName(int),
     openclawEnabled: int.openclawEnabled === true,
     hermesEnabled: int.hermesEnabled === true,
+    // Runtime provider switching: the picker needs to know WHICH providers
+    // are usable right now, never what their credentials are. `cloudProvider`
+    // above remains "the default for a browser that has never chosen" — the
+    // picker's own choice (persisted client-side) takes over from there.
+    configuredProviders: CHAT_PROVIDERS.filter((p) => isChatProviderUsable(p, int)),
   });
 });
 
@@ -2888,7 +2915,35 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     content: String(m.content || '').slice(0, 10000),
   }));
 
-  const provider = getCloudProvider();
+  // Runtime provider switching: an optional, request-scoped override of the
+  // admin default. `req.body.provider` may originate from the chat picker's
+  // localStorage-persisted choice — untrusted client input regardless of
+  // where it came from — so it is validated against the FIXED allowlist
+  // above, never against what happens to be configured (that would let a
+  // client fingerprint which providers hold credentials by probing).
+  //
+  // Absent -> the admin default (getCloudProvider()), unchanged from before.
+  // Present + invalid id -> 400. Present + valid but not usably configured ->
+  // honest 424, never a silent fallback to another provider.
+  let provider;
+  if ('provider' in req.body) {
+    const requested = String(req.body.provider || '').trim().toLowerCase();
+    if (!CHAT_PROVIDERS.includes(requested)) {
+      return res.status(400).json({ error: 'Invalid provider' });
+    }
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    if (!isChatProviderUsable(requested, int)) {
+      return res.status(424).json({
+        error: `${requested} is not configured`,
+        provider: requested,
+        reason: 'not_configured',
+      });
+    }
+    provider = requested;
+  } else {
+    provider = getCloudProvider();
+  }
 
   try {
     if (provider === 'openai') {
@@ -2907,8 +2962,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] OpenAI error:', resp.status, err.slice(0, 200));
-        return res.status(502).json({ error: 'OpenAI service error' });
+        return res.status(502).json({ error: 'OpenAI service error', provider: 'openai', reason: 'upstream_error' });
       }
+      // The rail must say which provider actually served the turn, not the
+      // request body's model name -- this branch used to set no label at
+      // all, which is exactly the class of bug the OpenClaw cutover's rail
+      // fix was meant to close everywhere, not just for OpenClaw.
+      res.setHeader('X-SNFX-AI-Label', `OpenAI / ${openaiModel}`);
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
@@ -2951,8 +3011,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] Anthropic error:', resp.status, err.slice(0, 200));
-        return res.status(502).json({ error: 'Anthropic service error' });
+        return res.status(502).json({ error: 'Anthropic service error', provider: 'anthropic', reason: 'upstream_error' });
       }
+      // Same rail-honesty fix as the OpenAI branch above.
+      res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
@@ -3020,6 +3082,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           : { error: 'Hermes service error', provider: 'hermes', reason: 'upstream_error' };
         return res.status(502).json(failure);
       }
+      // Same rail-honesty fix as the OpenAI/Anthropic branches above.
+      res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
@@ -3104,7 +3168,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error(`[AI] ${getAiProviderName()} error:`, resp.status, err.slice(0, 200));
-        return res.status(502).json({ error: 'AI service temporarily unavailable' });
+        return res.status(502).json({ error: 'AI service temporarily unavailable', provider: 'local', reason: 'upstream_error' });
       }
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
@@ -3121,7 +3185,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       req.on('close', function() { reader.cancel(); });
     }
   } catch (e) {
-    res.status(502).json({ error: 'Cannot reach AI service' });
+    // `provider` is always assigned before this point (validated above), so
+    // an honest client-visible error still says which provider it was even
+    // when the failure is a thrown exception rather than a non-2xx response.
+    // Never falls back to another provider — the caller decides what's next.
+    res.status(502).json({ error: 'Cannot reach AI service', provider, reason: 'exception' });
   }
 });
 
