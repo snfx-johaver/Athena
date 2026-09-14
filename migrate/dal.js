@@ -191,6 +191,15 @@ function mapPostRow(row) {
     excerpt: formatter.normalizeForLinkedIn(row.excerpt || '') || formatter.deriveExcerpt(content),
     content: content,
     image: metadata.image || '',
+    // Same allow-list as `image` above (same-origin /uploads/... or https:),
+    // via the shared validator -- these are admin-written today, but String()
+    // alone would preserve a javascript:/data: payload intact into an
+    // <img>/<source> context. One URL rule, no second path around it. Absent
+    // (rather than empty-string) when unset or invalid, so the front end's
+    // `post.imageWebp ?` stays a clean presence check and an invalid stored
+    // value degrades to "no variant" -- the PNG -- not a broken source.
+    ...(postGallery.isPostImageUrl(metadata.imageWebp) ? { imageWebp: postGallery.normalizePostImageUrl(metadata.imageWebp) } : {}),
+    ...(postGallery.isPostImageUrl(metadata.imageWebpThumb) ? { imageWebpThumb: postGallery.normalizePostImageUrl(metadata.imageWebpThumb) } : {}),
     // Site-only inline images. Read through the shared validator rather than
     // handed out raw: metadata is a jsonb document that predates every rule in
     // postGallery.js, so an entry stored before a rule tightened must not reach
@@ -533,5 +542,9 @@ module.exports = {
   posts,
   audit,
   frost,
+  // Exported for tests only: lets a test call the real row->API-object mapper
+  // with a synthetic Postgres row, so a test can catch a field silently
+  // dropped by this function without needing a live database connection.
+  mapPostRow,
   get pgAvailable() { return pgAvailable; },
 };

@@ -633,7 +633,10 @@
           </button>
           <div class="blog-reader-date" id="blogReaderDate"></div>
         </div>
-        <img class="blog-reader-image hidden" id="blogReaderImage" alt="" />
+        <picture>
+          <source id="blogReaderImageSource" type="image/webp">
+          <img class="blog-reader-image hidden" id="blogReaderImage" alt="" />
+        </picture>
         <h2 class="blog-reader-title" id="blogReaderTitle"></h2>
         <div class="blog-reader-nav blog-reader-nav-top">
           <button class="blog-reader-nav-btn" id="blogReaderTopPrev">
@@ -686,7 +689,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/app.js?v=42"></script>
+  <script src="/js/app.js?v=43"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
   <!-- Loaded as classic scripts so they are available to the module below and
        to Node's test suite from the same file. See speechChunker.js. -->
