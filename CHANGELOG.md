@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.14.0](https://github.com/snfx-johaver/snfx-online/compare/v5.13.2...v5.14.0) (2026-09-14)
+
+
+### Added
+
+* **ai:** route chat through paired OpenClaw agent ([#167](https://github.com/snfx-johaver/snfx-online/issues/167)) ([7a68368](https://github.com/snfx-johaver/snfx-online/commit/7a683682fada479967263b080d46388eb994407e))
+
 ## [5.13.2](https://github.com/snfx-johaver/snfx-online/compare/v5.13.1...v5.13.2) (2026-09-14)
 
 
