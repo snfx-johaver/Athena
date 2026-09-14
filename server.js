@@ -41,6 +41,10 @@ const {
   shouldProbeXtts,
   selectTtsProvider,
   createXttsHealthChecker,
+  resolveEffectiveTtsRoute,
+  resolveEffectiveSttRoute,
+  TTS_PROVIDER_VALUES,
+  STT_PROVIDER_VALUES,
 } = require('./lib/ttsProvider');
 const {
   REASONING_EFFORTS,
@@ -271,6 +275,11 @@ function defaultIntegrations(settings = {}) {
     sttUrl: '',
     coquiTtsUrl: '',
     cloudProvider: 'local', // 'local' | 'openai' | 'anthropic' | 'hermes' | 'openclaw'
+    // Independent from cloudProvider on purpose — see lib/ttsProvider.js.
+    // Absent/empty resolves to the self-hosted voice/STT (NOT 'auto'), so an
+    // existing deployment's Coqui voice survives switching cloudProvider.
+    ttsProvider: '', // '' (self-hosted default) | 'coqui' | 'openai' | 'auto'
+    sttProvider: '', // '' (self-hosted default) | 'local' | 'openai' | 'auto'
     openaiApiKey: '',
     anthropicApiKey: '',
     openaiModel: 'gpt-4o',
@@ -2534,6 +2543,18 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const p = String(body.cloudProvider || '').trim();
     updated.cloudProvider = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'].includes(p) ? p : 'local';
   }
+  // Voice (TTS/STT) provider — independent of cloudProvider. An unrecognised
+  // or empty value is stored as '' (not coerced to a guessed valid value), so
+  // the self-hosted default in resolveTtsProviderMode/resolveSttProviderMode
+  // is what actually takes effect, exactly like an absent key.
+  if ('ttsProvider' in body) {
+    const p = String(body.ttsProvider || '').trim().toLowerCase();
+    updated.ttsProvider = TTS_PROVIDER_VALUES.includes(p) ? p : '';
+  }
+  if ('sttProvider' in body) {
+    const p = String(body.sttProvider || '').trim().toLowerCase();
+    updated.sttProvider = STT_PROVIDER_VALUES.includes(p) ? p : '';
+  }
   // OpenAI
   if ('openaiApiKey' in body) {
     const key = String(body.openaiApiKey || '').slice(0, 500).trim();
@@ -2731,6 +2752,19 @@ const modelWarmer = createModelWarmer({
 function getCloudProvider() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.cloudProvider) || 'local';
+}
+// The route TTS should actually use for this request, decoupled from chat
+// provider selection except when explicitly set to 'auto'. See lib/ttsProvider.js
+// for why the default (absent setting) resolves to 'coqui', not 'auto'.
+function getTtsRoute() {
+  const settings = readJSON('settings.json');
+  const configured = settings.integrations ? settings.integrations.ttsProvider : undefined;
+  return resolveEffectiveTtsRoute(configured, getCloudProvider());
+}
+function getSttRoute() {
+  const settings = readJSON('settings.json');
+  const configured = settings.integrations ? settings.integrations.sttProvider : undefined;
+  return resolveEffectiveSttRoute(configured, getCloudProvider());
 }
 function getAiProviderName() {
   const settings = readJSON('settings.json');
@@ -3098,7 +3132,10 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
   if (!audio) return res.status(400).json({ error: 'Missing audio data' });
 
   try {
-    const provider = getCloudProvider();
+    // STT route is resolved independently of the chat provider — see
+    // lib/ttsProvider.js. This used to be `getCloudProvider() === 'openai'`,
+    // coupling STT to the chat provider exactly like the TTS bug above.
+    const sttRoute = getSttRoute();
 
     // Convert base64 audio to buffer
     const audioBuffer = Buffer.from(audio, 'base64');
@@ -3109,7 +3146,7 @@ app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
 
     let targetUrl, modelName, authHeaders;
 
-    if (provider === 'openai') {
+    if (sttRoute === 'openai') {
       targetUrl = 'https://api.openai.com/v1/audio/transcriptions';
       modelName = 'whisper-1';
       authHeaders = { 'Authorization': `Bearer ${getOpenAIKey()}` };
@@ -3333,12 +3370,18 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';
   try {
-    const provider = getCloudProvider();
+    // Voice provider is resolved independently of the chat provider — see
+    // lib/ttsProvider.js. This used to be `getCloudProvider() === 'openai'`,
+    // which meant picking OpenAI for CHAT also silently forced OpenAI's cloud
+    // voice, with no way to keep a self-hosted Coqui voice on that chat
+    // provider. getTtsRoute() defaults to 'coqui' unless ttsProvider is
+    // explicitly 'openai', or 'auto' (mirrors cloudProvider, the old behaviour).
+    const ttsRoute = getTtsRoute();
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
 
     // OpenAI TTS — use their native API
-    if (provider === 'openai') {
+    if (ttsRoute === 'openai') {
       const apiKey = getOpenAIKey();
       const openaiVoice = String(voice || int.openaiTtsVoice || 'nova').slice(0, 50);
       const endpoint = 'https://api.openai.com/v1/audio/speech';
