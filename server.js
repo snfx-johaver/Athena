@@ -41,6 +41,7 @@ const {
   shouldProbeXtts,
   selectTtsProvider,
   createXttsHealthChecker,
+  createSingleFlightQueue,
   resolveEffectiveTtsRoute,
   resolveEffectiveSttRoute,
   TTS_PROVIDER_VALUES,
@@ -2742,6 +2743,10 @@ const checkXttsHealth = createXttsHealthChecker({
     console.log(`[TTS] XTTS liveness ${healthy ? 'OK' : 'DOWN'} via ${url} (${detail})`);
   },
 });
+// One process-wide queue, for the same reason the checker is process-wide: a
+// per-request queue would serialise nothing. Every XTTS synthesis in this
+// process passes through it, whichever client asked for it.
+const xttsSynthesisQueue = createSingleFlightQueue();
 // Keeps the local chat model resident so the first interaction of a session
 // does not pay a cold start. Reads its configuration lazily on every tick, so
 // an admin changing the model or URL takes effect without a restart.
@@ -3563,16 +3568,55 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       const endpoint = coquiUrl + '/tts_to_audio/';
       debugEndpoint = endpoint;
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: String(input).slice(0, 5000),
-          speaker_wav: voiceName,
-          language: 'en',
-        }),
+      // Serialised: xtts-api-server serves one caller another caller's audio
+      // when two syntheses overlap. See createSingleFlightQueue in
+      // lib/ttsProvider.js for the reproduction and the constraints.
+      //
+      // The lock is held until the response body has been fully relayed, not
+      // merely until headers arrive. fetch() resolves when XTTS starts
+      // replying, but the audio is still being read off the far side at that
+      // point -- and the other arm of this same defect is a response that
+      // aborts mid-copy, which is what an overwritten output file would look
+      // like. Releasing at headers would let the next synthesis start while
+      // the previous one is still being drained, which is the overlap we are
+      // here to prevent. Streaming to the client is preserved; only the
+      // START of the next synthesis waits.
+      const relayed = await xttsSynthesisQueue(async () => {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: String(input).slice(0, 5000),
+            speaker_wav: voiceName,
+            language: 'en',
+          }),
+        });
+        if (!resp.ok) return { resp, ok: false };
+
+        res.setHeader('X-TTS-Provider', 'xtts');
+        res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
+        res.setHeader('Cache-Control', 'no-cache');
+        const reader = resp.body.getReader();
+        req.on('close', function() { reader.cancel().catch(function() {}); });
+        // Resolves when the audio has been fully relayed OR the transfer
+        // ended early. Either way the far side is done with this request and
+        // the next synthesis may start. This never rejects: a broken transfer
+        // must not poison the queue for every later caller.
+        await new Promise(function(resolve) {
+          function pump() {
+            reader.read().then(function({ done, value }) {
+              if (done) { res.end(); resolve(); return; }
+              res.write(value);
+              pump();
+            }).catch(function() { res.end(); resolve(); });
+          }
+          pump();
+        });
+        return { resp, ok: true };
       });
-      if (!resp.ok) {
+
+      const resp = relayed.resp;
+      if (!relayed.ok) {
         const err = await resp.text().catch(() => 'unknown');
         // Revoke the liveness grace. The probe may have waved this request
         // through on the strength of a recent success, on the theory that an
@@ -3585,19 +3629,6 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         }
         return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
       }
-      res.setHeader('X-TTS-Provider', 'xtts');
-      res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
-      res.setHeader('Cache-Control', 'no-cache');
-      const reader = resp.body.getReader();
-      function pump() {
-        reader.read().then(function({ done, value }) {
-          if (done) { res.end(); return; }
-          res.write(value);
-          pump();
-        }).catch(function() { res.end(); });
-      }
-      pump();
-      req.on('close', function() { reader.cancel(); });
     } else {
       // Fallback: Kokoro or the configured local AI provider TTS
       const isKokoro = ttsUrl && ttsUrl.includes(':5001');
