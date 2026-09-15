@@ -209,7 +209,10 @@ check('dismiss() exists on VoiceController',
   /\n  dismiss\(\)\s*\{/.test(vc));
 
 check('an in-flight recording is stopped',
-  dismiss.includes('_stopRecorder()'));
+  // Matches the call, not its argument list. Stop paths carry a reason label
+  // now ('dismiss' here) so the turn corpus can say WHY a turn ended; the
+  // assertion is that dismiss still stops the recorder, which is unchanged.
+  /_stopRecorder\(/.test(dismiss));
 
 // The peer's finding was about the microphone, but this is the one the owner
 // would actually notice: closing the panel while Frost is mid-answer used to
@@ -240,8 +243,23 @@ check('the state machine returns to waiting for the wake word',
 // Ordering is load-bearing: the recorder's onstop fires asynchronously and
 // re-arms the conversation. Stopping after _endConversation() would let it
 // re-open the conversation that was just closed.
+//
+// Compared by SEARCH POSITION, with both positions checked for -1 first.
+// This was `dismiss.indexOf('_stopRecorder()') < dismiss.indexOf(...)`, and
+// when the stop paths gained a reason label the literal stopped matching:
+// indexOf returned -1, `-1 < n` is true, and the check went on passing while
+// testing nothing at all. It would have passed with the call deleted outright.
+// A position comparison is only meaningful once both positions are known to
+// exist, so that is now asserted separately rather than assumed.
+const stopAt = dismiss.search(/_stopRecorder\(/);
+const endAt = dismiss.search(/_endConversation\(/);
+
+check('CONTROL: both ordered calls were actually found in dismiss()',
+  stopAt !== -1 && endAt !== -1,
+  `_stopRecorder@${stopAt} _endConversation@${endAt}`);
+
 check('capture is stopped BEFORE the conversation is ended',
-  dismiss.indexOf('_stopRecorder()') < dismiss.indexOf('_endConversation()'));
+  stopAt !== -1 && endAt !== -1 && stopAt < endAt);
 
 // ---------------------------------------------------------------------------
 // Group 2 -- the microphone is actually released.

@@ -2933,6 +2933,10 @@
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
       document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
+      // Empty when unset, so the field shows the placeholder (1500) rather
+      // than a number the operator never chose. `|| ''` is safe here because
+      // 0 is not a legal value -- the server floor is 500.
+      document.getElementById('int-voice-silence-after-speech').value = data.voiceSilenceAfterSpeechMs || '';
       // `=== true` so an absent key loads as unchecked, matching the server's
       // migration default (see sttStreaming in /api/ai/config).
       document.getElementById('int-stt-streaming').checked = data.sttStreaming === true;
@@ -3107,6 +3111,11 @@
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
       voiceChatProvider: document.getElementById('int-voice-chat-provider').value,
+      // Sent as the raw trimmed string. Deliberately NOT parsed here: the
+      // server is the only validator, so a browser that disagrees about what
+      // counts as a number cannot smuggle a value past the range check or
+      // mangle one into something the operator did not type.
+      voiceSilenceAfterSpeechMs: document.getElementById('int-voice-silence-after-speech').value.trim(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
