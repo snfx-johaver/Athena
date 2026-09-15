@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.19.0](https://github.com/snfx-johaver/snfx-online/compare/v5.18.0...v5.19.0) (2026-09-15)
+
+
+### Added
+
+* **voice:** make the end-of-utterance wait tunable and raise its default ([#180](https://github.com/snfx-johaver/snfx-online/issues/180)) ([5e35f69](https://github.com/snfx-johaver/snfx-online/commit/5e35f698e167f6ecf5b6caae444ed57bb16a3f2a))
+
 ## [5.18.0](https://github.com/snfx-johaver/snfx-online/compare/v5.17.4...v5.18.0) (2026-09-15)
 
 
