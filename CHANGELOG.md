@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.17.3](https://github.com/snfx-johaver/snfx-online/compare/v5.17.2...v5.17.3) (2026-09-15)
+
+
+### Fixed
+
+* serialise xtts synthesis so concurrent turns stop sharing audio ([#177](https://github.com/snfx-johaver/snfx-online/issues/177)) ([6c504b9](https://github.com/snfx-johaver/snfx-online/commit/6c504b984b904fcc119d712bdaf31437ecd2ff8e))
+
 ## [5.17.2](https://github.com/snfx-johaver/snfx-online/compare/v5.17.1...v5.17.2) (2026-09-15)
 
 
