@@ -4503,7 +4503,14 @@
             frost.muteVoice();
           } else {
             vc.muted = true;
-            if (vc.wakeWordDetector) vc.wakeWordDetector.pause();
+            // Reaches both trigger sources. The old line named the detector
+            // directly and would have been a no-op in speech-then-confirm
+            // mode -- a mute button that muted nothing.
+            if (typeof vc._pauseTriggerSources === 'function') {
+              vc._pauseTriggerSources();
+            } else if (vc.wakeWordDetector) {
+              vc.wakeWordDetector.pause();
+            }
             vc._setState('isListening', false);
           }
         }

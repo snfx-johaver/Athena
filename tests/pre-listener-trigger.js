@@ -1,0 +1,624 @@
+'use strict';
+
+/**
+ * The speech-then-confirm trigger: settings, name matching, and the two
+ * properties that make it safe to leave a microphone open.
+ *
+ * WHY THIS SUITE IS SHAPED THIS WAY
+ *
+ * The change replaces a wake-word model with an energy gate plus a Whisper
+ * confirmation. Measured against its own ONNX graphs offline, the retired
+ * model scored digital silence at 0.098 but ROOM TONE at 0.878 and hiss at
+ * 0.855 -- so in a real room it fired on the room. Live, it fired 8 times in
+ * 20 minutes, 6 of them with nobody speaking, and rejected the owner's
+ * loudest recorded speech (RMS 0.335) at a score of 0.607. The distribution
+ * is inverted, not merely mis-thresholded, so no dial could fix it.
+ *
+ * That history dictates what is worth asserting. Three failure modes here are
+ * invisible to any test that only checks "the resolver returns 600":
+ *
+ *   1. THE TWO WINDOWS COLLAPSE. A later change notices that 600 and 1500 are
+ *      "both the silence window" and shares one constant. Conversation turns
+ *      then start truncating mid-sentence -- reopening #180's tuning -- and
+ *      every naive test still passes because both values still resolve. So
+ *      this suite asserts they are INDEPENDENT, and the mutation suite proves
+ *      that assertion is not vacuous.
+ *
+ *   2. THE FEEDBACK LOOP. Frost's own text-to-speech says the word "Frost". A
+ *      transcript matcher pointed at Frost's own output does not misfire
+ *      occasionally, it matches correctly and re-triggers every reply. There
+ *      are two sites in VoiceController.js that begin speaking, and a change
+ *      applied to one and not the other reintroduces it. Both must route
+ *      through one helper.
+ *
+ *   3. NOT-MEASURED PAINTED AS MEASURED. "Nothing was transcribed", "a
+ *      transcript came back and did not contain the name", and "the request
+ *      failed" are three different facts. The whole value of the surface the
+ *      owner asked for -- "display what it hears" -- is that it can tell him
+ *      which one happened. Folding them together makes a working listener and
+ *      a dead one look identical.
+ *
+ * Source regions are extracted from the shipped files rather than
+ * reimplemented. A copy of the logic always agrees with itself.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const {
+  TRIGGER_MODES,
+  TRIGGER_MODE_DEFAULT,
+  PRELISTENER_SILENCE_DEFAULT_MS,
+  PRELISTENER_SILENCE_MIN_MS,
+  PRELISTENER_SILENCE_MAX_MS,
+  PRELISTENER_MIN_INTERVAL_MS,
+  PRELISTENER_MAX_PER_MINUTE,
+  PRELISTENER_SERVER_MAX_PER_MINUTE,
+  CONVERSATION_TURN_MIN_REQUESTS,
+  readTriggerMode,
+  resolveTriggerMode,
+  readPreListenerSilenceMs,
+  resolvePreListenerSilenceMs,
+} = require('../lib/preListener');
+
+const {
+  SILENCE_AFTER_SPEECH_DEFAULT_MS,
+} = require('../lib/voiceTuning');
+
+const matcher = require('../public/js/frost/frostNameMatch.js');
+
+let passed = 0;
+let failed = 0;
+function check(name, condition, detail) {
+  if (condition) {
+    passed += 1;
+    console.log('  \u2713 ' + name);
+  } else {
+    failed += 1;
+    console.log('  \u2717 ' + name);
+    if (detail) console.log('      ' + detail);
+  }
+}
+
+const ROOT = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+const VC = read('public/js/frost/VoiceController.js');
+const PL = read('public/js/frost/PreListener.js');
+const FROST = read('public/js/frost/Frost.js');
+const CONFIG_JS = read('public/js/frost/config.js');
+const SERVER = read('server.js');
+const ADMIN_HTML = read('public/admin/index.html');
+const ADMIN_JS = read('public/js/admin.js');
+const INDEX_HTML = read('public/index.html');
+const TURN_ACOUSTICS = read('lib/turnAcoustics.js');
+
+// ---------------------------------------------------------------------------
+console.log('\ntwo windows, two jobs: they must not collapse into one');
+// ---------------------------------------------------------------------------
+
+// The headline assertion of this file.
+//
+// A pre-listener waits for two words; a conversation turn waits for a
+// sentence. Same mechanism, different jobs. The owner ruled the shortening in
+// explicitly as a NEW constant rather than a mutation of #180's tuning, so
+// both numbers are pinned and their INDEPENDENCE is pinned separately -- a
+// test that would still pass if someone collapsed them is not a test.
+check('the conversation window is still 1500 ms -- #180 is not reopened',
+  SILENCE_AFTER_SPEECH_DEFAULT_MS === 1500,
+  'got ' + SILENCE_AFTER_SPEECH_DEFAULT_MS);
+
+check('the pre-listener window is 600 ms',
+  PRELISTENER_SILENCE_DEFAULT_MS === 600,
+  'got ' + PRELISTENER_SILENCE_DEFAULT_MS);
+
+check('the two windows are different numbers',
+  PRELISTENER_SILENCE_DEFAULT_MS !== SILENCE_AFTER_SPEECH_DEFAULT_MS);
+
+// Different VALUES is not the same claim as different CONSTANTS. Two modules
+// could hold one shared number today and diverge tomorrow only by accident.
+// Assert the pre-listener default is declared in lib/preListener.js as its own
+// literal, and that the module does not import the conversation tuning at all.
+//
+// Comments are stripped first: lib/preListener.js DISCUSSES the conversation
+// window at length, deliberately, and an assertion that fired on prose would
+// punish the file for explaining itself.
+const PRELISTENER_LIB = read('lib/preListener.js');
+const PRELISTENER_CODE = PRELISTENER_LIB
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+check('CONTROL: the pre-listener default is declared in lib/preListener.js',
+  /PRELISTENER_SILENCE_DEFAULT_MS\s*=\s*600/.test(PRELISTENER_CODE));
+
+check('CONTROL: comment stripping left the code intact',
+  /function readPreListenerSilenceMs/.test(PRELISTENER_CODE)
+  && !/A pre-listener waits for two words/.test(PRELISTENER_CODE));
+
+check('the pre-listener window is NOT derived from the conversation window',
+  !/require\(['"]\.\/voiceTuning['"]\)/.test(PRELISTENER_CODE)
+  && !/SILENCE_AFTER_SPEECH_DEFAULT_MS/.test(PRELISTENER_CODE));
+
+// The client's copy must agree with the server's, or the admin panel tunes a
+// number the browser never uses -- the exact defect #180's suite was written
+// to catch on the other window.
+check('the client default agrees with the server default',
+  new RegExp('PRE_LISTENER_SILENCE_MS:\\s*' + PRELISTENER_SILENCE_DEFAULT_MS + '\\b').test(CONFIG_JS));
+
+check('the client bounds agree with the server bounds',
+  new RegExp('PRE_LISTENER_SILENCE_MIN_MS:\\s*' + PRELISTENER_SILENCE_MIN_MS + '\\b').test(CONFIG_JS)
+  && new RegExp('PRE_LISTENER_SILENCE_MAX_MS:\\s*' + PRELISTENER_SILENCE_MAX_MS + '\\b').test(CONFIG_JS));
+
+check('the client default trigger mode agrees with the server default',
+  new RegExp("VOICE_TRIGGER_MODE:\\s*'" + TRIGGER_MODE_DEFAULT + "'").test(CONFIG_JS));
+
+// ---------------------------------------------------------------------------
+console.log('\nthe window: bounds, and reject rather than clamp');
+// ---------------------------------------------------------------------------
+
+check('bounds are ordered and the default sits inside them',
+  PRELISTENER_SILENCE_MIN_MS < PRELISTENER_SILENCE_DEFAULT_MS
+  && PRELISTENER_SILENCE_DEFAULT_MS < PRELISTENER_SILENCE_MAX_MS);
+
+check('an absent value is not an error -- it means "use the default"',
+  readPreListenerSilenceMs(undefined).state === 'absent'
+  && readPreListenerSilenceMs('').state === 'absent'
+  && readPreListenerSilenceMs(null).state === 'absent');
+
+check('a value inside the range is accepted and returned as a number',
+  readPreListenerSilenceMs('800').state === 'valid'
+  && readPreListenerSilenceMs('800').value === 800);
+
+// Both ends, stated as their own cases. An out-of-band value must FAIL the
+// save rather than being stored and quietly resolved to the default at read
+// time, which would leave the admin panel redisplaying a number that is not
+// in force -- the operator would then tune against a value the system ignores.
+check('below the minimum is REFUSED, not clamped',
+  readPreListenerSilenceMs(String(PRELISTENER_SILENCE_MIN_MS - 1)).state === 'invalid');
+
+check('above the maximum is REFUSED, not clamped',
+  readPreListenerSilenceMs(String(PRELISTENER_SILENCE_MAX_MS + 1)).state === 'invalid');
+
+check('the boundaries themselves are inside the range',
+  readPreListenerSilenceMs(String(PRELISTENER_SILENCE_MIN_MS)).state === 'valid'
+  && readPreListenerSilenceMs(String(PRELISTENER_SILENCE_MAX_MS)).state === 'valid');
+
+check('non-numeric input is refused',
+  readPreListenerSilenceMs('soon').state === 'invalid'
+  && readPreListenerSilenceMs('600ms').state === 'invalid');
+
+check('an absent key resolves to the default',
+  resolvePreListenerSilenceMs({}) === PRELISTENER_SILENCE_DEFAULT_MS
+  && resolvePreListenerSilenceMs(undefined) === PRELISTENER_SILENCE_DEFAULT_MS);
+
+check('a stored key resolves to the stored value',
+  resolvePreListenerSilenceMs({ voicePreListenerSilenceMs: '900' }) === 900);
+
+// ---------------------------------------------------------------------------
+console.log('\ntrigger mode: a closed set, and a default that switches the model off');
+// ---------------------------------------------------------------------------
+
+check('the mode set is exactly the three designed modes',
+  Array.isArray(TRIGGER_MODES)
+  && TRIGGER_MODES.length === 3
+  && TRIGGER_MODES.includes('speech-then-confirm')
+  && TRIGGER_MODES.includes('wake-word-model')
+  && TRIGGER_MODES.includes('off'),
+  JSON.stringify(TRIGGER_MODES));
+
+// The retired model is RETAINED, not deleted. The owner ruled this as a
+// setting rather than a removal so the change is reversible from the admin
+// panel without a deploy, and so the evidence of how it failed survives.
+check('the wake word model is still selectable -- retired, not deleted',
+  TRIGGER_MODES.includes('wake-word-model'));
+
+// This default deliberately departs from the house rule that an absent key
+// resolves to the pre-upgrade behaviour. That rule protects a working
+// feature; there is none here to protect.
+check('an absent key defaults to speech-then-confirm, not the model',
+  resolveTriggerMode({}) === 'speech-then-confirm'
+  && resolveTriggerMode(undefined) === 'speech-then-confirm');
+
+check('a stored mode is honoured',
+  resolveTriggerMode({ voiceTriggerMode: 'wake-word-model' }) === 'wake-word-model'
+  && resolveTriggerMode({ voiceTriggerMode: 'off' }) === 'off');
+
+check('an unrecognised mode is REFUSED, not silently defaulted at save time',
+  readTriggerMode('always').state === 'invalid'
+  && readTriggerMode('SPEECH-THEN-CONFIRM').state === 'valid');
+
+check('an empty mode is absent, not invalid',
+  readTriggerMode('').state === 'absent'
+  && readTriggerMode(undefined).state === 'absent');
+
+// ---------------------------------------------------------------------------
+console.log('\nname matching: tolerant, bounded, and honest about both directions');
+// ---------------------------------------------------------------------------
+
+const m = (s) => matcher.matchFrostName(s);
+
+check('the bare name matches',
+  m('frost').matched === true && m('Frost').matched === true);
+
+check('punctuation and surrounding words do not defeat it',
+  m('Hey, Frost.').matched === true
+  && m('frost?').matched === true
+  && m('Okay Frost can you turn the lights on').matched === true);
+
+// KNOWN, ACCEPTED FALSE ACCEPT. Whisper can render an English "frost" as
+// `vorst` when its language detection swings Dutch, so the token stays in the
+// accept set. The cost is that a genuine Dutch weather sentence containing
+// "vorst" opens the panel. The owner has been told this directly; it is a
+// deliberate trade, not an oversight, and it is asserted here so that
+// removing it is a decision rather than an accident.
+check('KNOWN FALSE ACCEPT: the Dutch rendering `vorst` matches',
+  m('vorst').matched === true);
+
+check('...and therefore a real Dutch weather sentence also matches',
+  m('het vriest, er is vorst vannacht').matched === true);
+
+// The other direction. These are the near-misses that make a loose rule
+// useless, and each is a word that appears in ordinary speech.
+check('`first` does not match',
+  m('first').matched === false);
+check('`forest` does not match',
+  m('a walk in the forest').matched === false);
+check('`voorst` does not match',
+  m('voorst').matched === false);
+
+// A bounded token list matches whole words only, so inflections are missed.
+// Asserted rather than left implicit: this is a KNOWN FALSE REJECT and the
+// display is what will tell us whether it matters in practice.
+check('KNOWN FALSE REJECT: `frosty` does not match',
+  m('frosty').matched === false);
+
+// Three states, not two. `not-measured` must never be reported as `no-match`:
+// one means the request produced nothing to score, the other means something
+// was scored and rejected. The whole attribution surface rests on the
+// difference.
+check('nothing transcribed reports `not-measured`, NOT `no-match`',
+  m('').matched === false && m('').reason === 'not-measured'
+  && m('   ').reason === 'not-measured'
+  && m(null).reason === 'not-measured');
+
+check('a scored non-match reports `no-match`',
+  m('turn the lights on').reason === 'no-match');
+
+check('the two reasons are distinguishable',
+  m('').reason !== m('turn the lights on').reason);
+
+check('a match reports which token fired',
+  m('Hey Frost').token === 'frost' && m('vorst').token === 'vorst');
+
+// Accent folding. NFD plus combining-mark removal means a model that emits
+// `frôst` or a decomposed `fro\u0301st` still matches -- the diacritic is
+// noise from the transcriber, not a different word. Asserted as a MATCH,
+// which is the designed behaviour: folding exists precisely so these are not
+// silent misses.
+check('combining marks are folded, so accented renderings still match',
+  m('fr\u00f6st').matched === true && m('fro\u0301st').matched === true);
+
+check('CONTROL: the matcher module actually exported something',
+  typeof matcher.matchFrostName === 'function'
+  && Array.isArray(matcher.NAME_TOKENS)
+  && matcher.NAME_TOKENS.length > 0);
+
+// ---------------------------------------------------------------------------
+console.log('\nthe feedback loop: both speaking sites must pause both triggers');
+// ---------------------------------------------------------------------------
+
+// Locate the speaking transitions by index rather than asserting one regex,
+// so that "the helper is mentioned somewhere" cannot pass on a missing call.
+const speakingSites = [];
+let at = VC.indexOf("_setState('isSpeaking', true)");
+while (at !== -1) {
+  speakingSites.push(at);
+  at = VC.indexOf("_setState('isSpeaking', true)", at + 1);
+}
+
+check('CONTROL: the speaking transitions were found in VoiceController.js',
+  speakingSites.length >= 2,
+  'found ' + speakingSites.length);
+
+// The realtime pipeline's audio-delta handler also flips this flag, but its
+// session paused the trigger at connect time, so it is excluded by looking
+// only at sites with a pause immediately above them. What must hold is that
+// NO site pauses a single trigger source directly.
+check('no speaking site pauses the detector directly',
+  !/wakeWordDetector\.pause\(\);\s*\n\s*this\._setState\('isSpeaking', true\)/.test(VC));
+
+check('the TTS speaking sites pause BOTH trigger sources',
+  (VC.match(/this\._pauseTriggerSources\(\);\s*\n\s*this\._setState\('isSpeaking', true\)/g) || []).length === 2,
+  'matched ' + ((VC.match(/this\._pauseTriggerSources\(\);\s*\n\s*this\._setState\('isSpeaking', true\)/g) || []).length));
+
+// The helper itself. Indirection is only safe if the thing it points at does
+// the whole job -- otherwise it is a way to LOSE the property, not keep it.
+const pauseHelperAt = VC.indexOf('_pauseTriggerSources() {');
+check('CONTROL: _pauseTriggerSources() was found',
+  pauseHelperAt !== -1);
+const pauseHelper = pauseHelperAt === -1 ? '' : VC.slice(pauseHelperAt, pauseHelperAt + 400);
+check('_pauseTriggerSources() pauses the wake word detector',
+  /wakeWordDetector\.pause\(\)/.test(pauseHelper));
+check('_pauseTriggerSources() pauses the pre-listener',
+  /preListener\.pause\(\)/.test(pauseHelper));
+
+// Pause is not release. The pre-listener must keep the device across a spoken
+// sentence, or every reply would flicker the browser's recording indicator
+// and re-run permission checks.
+const plPauseAt = PL.indexOf('\n  pause() {');
+check('CONTROL: the pre-listener pause() was found',
+  plPauseAt !== -1);
+const plPause = plPauseAt === -1 ? '' : PL.slice(plPauseAt, plPauseAt + 1400);
+check('the pre-listener pause() does NOT release the hub claim',
+  plPause.length > 0 && !/release\(/.test(plPause));
+check('the pre-listener pause() discards any capture in flight',
+  /_chunks\s*=\s*\[\]/.test(plPause),
+  'audio recorded up to the moment Frost starts speaking must not be sent');
+
+// Mute is the master switch, and the one path that DOES release.
+const suspendHelperAt = VC.indexOf('_suspendTriggerSources() {');
+check('CONTROL: _suspendTriggerSources() was found',
+  suspendHelperAt !== -1);
+const suspendHelper = suspendHelperAt === -1 ? '' : VC.slice(suspendHelperAt, suspendHelperAt + 400);
+check('_suspendTriggerSources() reaches the pre-listener',
+  /preListener\.suspend\(\)/.test(suspendHelper));
+
+const plSuspendAt = PL.indexOf('\n  suspend() {');
+check('CONTROL: the pre-listener suspend() was found',
+  plSuspendAt !== -1);
+const plSuspend = plSuspendAt === -1 ? '' : PL.slice(plSuspendAt, plSuspendAt + 800);
+check('the pre-listener suspend() DOES release the device',
+  /_teardown\(|release\(/.test(plSuspend));
+
+check('mute in Frost.js routes through the trigger-source helper',
+  /_suspendTriggerSources\(\)/.test(FROST));
+
+// ---------------------------------------------------------------------------
+console.log('\nno third path opens the panel');
+// ---------------------------------------------------------------------------
+
+// The owner verified there are exactly two writers of the panel's `open`
+// class, and ruled that this design must not add a third. The pre-listener
+// routes into the existing onWakeWord entry instead.
+const openWriters = (FROST.match(/classList\.add\('open'\)/g) || []).length
+  + (read('public/js/app.js').match(/classList\.add\('open'\)/g) || []).length;
+check('CONTROL: the `open` writers were actually found',
+  openWriters > 0);
+check('there are still exactly two paths that add the `open` class',
+  openWriters === 2,
+  'found ' + openWriters);
+check('PreListener.js does not open the panel itself',
+  !/classList/.test(PL));
+check('the pre-listener trigger routes into the existing onWakeWord entry',
+  /this\.onWakeWord\(verdict\)/.test(VC));
+
+// ---------------------------------------------------------------------------
+console.log('\nthe transcription request');
+// ---------------------------------------------------------------------------
+
+// Forced, not auto-detected. Whisper's language detection is least reliable
+// on the shortest input it will ever see, and a two-word name is exactly
+// that. The owner confirms he pronounces the name the English way.
+check("the pre-listener forces language 'en'",
+  /language:\s*'en'/.test(PL));
+
+// tests/transcribe-source-census.js asserts both directions of this
+// separately; here it is pinned as a property of the pre-listener itself,
+// because a caller that does not name itself makes every row it produces
+// indistinguishable from a conversation turn.
+check('the pre-listener names itself as the source',
+  /source:\s*'frost-pre-listener'/.test(PL));
+check('the source is declared server-side too',
+  /'frost-pre-listener'/.test(TURN_ACOUSTICS));
+
+// A dropped hallucination is not a match and is not an empty transcript.
+check('a server-filtered transcript never reaches the matcher',
+  /if \(data\.filtered\)/.test(PL));
+
+// A failed request is not a non-match. Reporting it as one would put a dead
+// backend and a silent room in the same bucket.
+check('a failed request is reported as an instrument failure',
+  /transcribe-failed/.test(PL));
+check('a missing matcher script is reported, not treated as no-match',
+  /matcher-missing/.test(PL));
+
+// Rate bounds, enforced client-side regardless of room behaviour. aiLimiter
+// is 30 requests/minute SHARED ACROSS EVERY /api/ai ROUTE, so an unbounded
+// pre-listener in a talkative room can starve the conversation turn that
+// matters -- Frost going silent while appearing healthy.
+check('a minimum interval between transcriptions is enforced',
+  PRELISTENER_MIN_INTERVAL_MS > 0 && /_lastSendAt/.test(PL));
+check('a per-minute ceiling is enforced',
+  PRELISTENER_MAX_PER_MINUTE > 0 && /_sendTimes/.test(PL));
+check('the ceiling leaves headroom under aiLimiter (30/min, shared)',
+  PRELISTENER_MAX_PER_MINUTE <= 15,
+  'got ' + PRELISTENER_MAX_PER_MINUTE);
+
+// ---------------------------------------------------------------------------
+console.log('\na speculative consumer cannot starve a committed one');
+
+// The client bounds above are ADVISORY. Two tabs honour them independently, a
+// stale cached bundle honours whatever it shipped with, and any client bug
+// removes them. So the budget invariant is expressed against what the SERVER
+// can be forced into, not against what a well-behaved client promises.
+//
+// This is deliberately a property and not a constant comparison. Asserting
+// PRELISTENER_MIN_INTERVAL_MS === 2000 would pass forever and defend nothing;
+// this goes red if anyone points the pre-listener back at the shared pool,
+// lowers the interval, or adds a sixth consumer to aiLimiter.
+
+const AI_LIMITER_MAX = (() => {
+  const m = SERVER.match(/const aiLimiter = rateLimit\(\{[\s\S]{0,200}?max:\s*(\d+)/);
+  return m ? Number(m[1]) : null;
+})();
+check('CONTROL: aiLimiter\'s ceiling was actually located in server.js',
+  AI_LIMITER_MAX !== null, 'the regex found nothing, so every number below would be a guess');
+check('aiLimiter is still the 30/min this invariant was computed against',
+  AI_LIMITER_MAX === 30, 'got ' + AI_LIMITER_MAX);
+
+// The turn cost must be TRUE, not merely declared. Derive it from the routes
+// one real turn actually touches -- transcribe, chat, tts -- so that a later
+// edit understating it is caught here rather than quietly weakening every
+// assertion built on it. Asserted present in server.js, because a constant
+// describing routes that do not exist describes nothing.
+const TURN_ROUTES = ['transcribe', 'chat', 'tts'];
+const turnRoutesPresent = TURN_ROUTES
+  .filter((r) => new RegExp("app\\.post\\('/api/ai/" + r + "'").test(SERVER));
+check('CONTROL: every route a conversation turn uses was located',
+  turnRoutesPresent.length === TURN_ROUTES.length,
+  'found ' + turnRoutesPresent.join(', '));
+check('the declared turn cost matches the routes a turn really touches',
+  CONVERSATION_TURN_MIN_REQUESTS === turnRoutesPresent.length,
+  'declared ' + CONVERSATION_TURN_MIN_REQUESTS + ', routes ' + turnRoutesPresent.length);
+
+// Enumerate the routes drawing on the shared pool, so adding one is visible.
+const SHARED_POOL_ROUTES = (SERVER.match(/app\.post\('\/api\/ai\/[a-z-]+', aiLimiter,/g) || []);
+check('CONTROL: the shared-pool route enumeration found routes',
+  SHARED_POOL_ROUTES.length > 0);
+check('the pre-listener\'s transcription path is NOT on the shared pool',
+  !/app\.post\('\/api\/ai\/transcribe', aiLimiter,/.test(SERVER)
+  && /app\.post\('\/api\/ai\/transcribe', transcribeLimiter,/.test(SERVER));
+
+check('a dedicated limiter exists with its own bounded budget',
+  /const preListenerLimiter = rateLimit\(\{/.test(SERVER)
+  && /max:\s*PRELISTENER_SERVER_MAX_PER_MINUTE/.test(SERVER));
+
+check('the server enforces exactly what the client promises',
+  PRELISTENER_SERVER_MAX_PER_MINUTE === PRELISTENER_MAX_PER_MINUTE,
+  'two different numbers would make one of them a lie');
+
+check('the dispatcher routes ONLY the declared pre-listener source off the shared pool',
+  /req\.body\.source === PRE_LISTENER_SOURCE/.test(SERVER)
+  && /return preListenerLimiter\(req, res, next\);/.test(SERVER));
+
+check('an unknown or absent source falls through to the COMMITTED pool',
+  /return aiLimiter\(req, res, next\);/.test(SERVER),
+  'failing open the other way would let anything claim the speculative exemption');
+
+// The invariant itself. Worst case the server can be FORCED into by
+// speculative traffic, given the client bounds are unenforceable.
+const speculativeDrawOnSharedPool =
+  /app\.post\('\/api\/ai\/transcribe', transcribeLimiter,/.test(SERVER) ? 0 : AI_LIMITER_MAX;
+const budgetLeftForARealTurn = AI_LIMITER_MAX - speculativeDrawOnSharedPool;
+
+check('sustained speculative load leaves a complete conversation turn affordable',
+  budgetLeftForARealTurn >= CONVERSATION_TURN_MIN_REQUESTS,
+  'transcribe + chat + tts is ' + CONVERSATION_TURN_MIN_REQUESTS
+  + ' requests; budget left under sustained speculative load is ' + budgetLeftForARealTurn);
+
+// TTS is chunked, so the floor above is not the real cost of a long answer.
+// The mid-sentence 429 -- chat succeeded, chunk one played, chunk three
+// refused, every indicator green -- is the failure this margin buys off.
+const CHUNKED_TTS_ANSWER = CONVERSATION_TURN_MIN_REQUESTS + 5;
+check('a chunked answer is still affordable under sustained speculative load',
+  budgetLeftForARealTurn >= CHUNKED_TTS_ANSWER,
+  'need ' + CHUNKED_TTS_ANSWER + ', have ' + budgetLeftForARealTurn);
+
+// ---------------------------------------------------------------------------
+console.log('\nboth options surface in the admin panel');
+// ---------------------------------------------------------------------------
+
+check('the trigger mode has a control',
+  /id="int-voice-trigger-mode"/.test(ADMIN_HTML));
+check('the pre-listener window has a control',
+  /id="int-prelistener-silence"/.test(ADMIN_HTML));
+
+// The control's bounds must match the server's, or the browser refuses a
+// value the server would accept, or worse, accepts one it will reject.
+check('the window control advertises the server bounds',
+  new RegExp('id="int-prelistener-silence"[^>]*min="' + PRELISTENER_SILENCE_MIN_MS + '"').test(ADMIN_HTML)
+  && new RegExp('id="int-prelistener-silence"[^>]*max="' + PRELISTENER_SILENCE_MAX_MS + '"').test(ADMIN_HTML));
+
+check('the window control advertises the default as its placeholder',
+  new RegExp('id="int-prelistener-silence"[^>]*placeholder="' + PRELISTENER_SILENCE_DEFAULT_MS + '"').test(ADMIN_HTML));
+
+// Every legal mode must be offered, or a mode becomes unreachable from the
+// panel and the retirement stops being reversible without a deploy.
+TRIGGER_MODES.forEach((mode) => {
+  check('the panel offers the `' + mode + '` mode',
+    new RegExp('<option value="' + mode + '"').test(ADMIN_HTML));
+});
+
+// An empty option is how "absent" is expressed. Without it the operator
+// cannot return a deployment to the migration default once they have saved.
+check('the panel offers an empty option meaning "use the default"',
+  /id="int-voice-trigger-mode"[\s\S]{0,400}<option value=""/.test(ADMIN_HTML));
+
+check('the panel LOADS both values',
+  /int-voice-trigger-mode'\)\.value\s*=\s*data\.voiceTriggerMode/.test(ADMIN_JS)
+  && /int-prelistener-silence'\)\.value\s*=\s*data\.voicePreListenerSilenceMs/.test(ADMIN_JS));
+
+check('the panel SAVES both values',
+  /voiceTriggerMode:\s*document\.getElementById\('int-voice-trigger-mode'\)/.test(ADMIN_JS)
+  && /voicePreListenerSilenceMs:\s*document\.getElementById\('int-prelistener-silence'\)/.test(ADMIN_JS));
+
+// The save key and the read key must be the same string, or the panel writes
+// a setting nothing ever reads -- silent, and indistinguishable from the
+// feature simply not working.
+check('the save key matches the key the resolver reads',
+  /voicePreListenerSilenceMs/.test(PRELISTENER_LIB)
+  && /'voicePreListenerSilenceMs' in body/.test(SERVER));
+
+check('the server validates both keys on save',
+  /'voiceTriggerMode' in body/.test(SERVER)
+  && /'voicePreListenerSilenceMs' in body/.test(SERVER));
+
+check('the server publishes both to the client config',
+  /voiceTriggerMode:\s*resolveTriggerMode\(int\)/.test(SERVER)
+  && /preListenerSilenceMs:\s*resolvePreListenerSilenceMs\(int\)/.test(SERVER));
+
+// ---------------------------------------------------------------------------
+console.log('\nthe "what it heard" surface');
+// ---------------------------------------------------------------------------
+
+// BLANK MEANS NOT MEASURED. Painting a plausible-looking zero over an absence
+// is the discipline failure this whole investigation kept running into.
+check('a null result hides the surface rather than showing an empty transcript',
+  /if \(!result\) \{[^}]*display\s*=\s*'none'/.test(FROST));
+
+check('a pending transcription is its own state, not an empty transcript',
+  /result\.pending/.test(FROST) && /transcribing/.test(FROST));
+
+check('a server-filtered transcript is shown as discarded, not as a non-match',
+  /result\.filtered/.test(FROST) && /discarded/.test(FROST));
+
+check('`not-measured` has its own wording',
+  /not-measured/.test(FROST) && /nothing transcribed/.test(FROST));
+
+check('an instrument failure is visibly distinct from a non-match',
+  /result\.ok === false/.test(FROST));
+
+// ---------------------------------------------------------------------------
+console.log('\nassets: the new scripts are actually loaded');
+// ---------------------------------------------------------------------------
+
+// The matcher is a classic script and the pre-listener is an ES module
+// imported by VoiceController. If the classic script is missing from the page
+// the pre-listener reports `matcher-missing` rather than failing silently --
+// but it still never triggers, so the load is asserted here.
+check('frostNameMatch.js is loaded as a classic script',
+  /<script src="\/js\/frost\/frostNameMatch\.js\?v=\d+"><\/script>/.test(INDEX_HTML));
+
+check('it is loaded BEFORE the Frost module',
+  INDEX_HTML.indexOf('frostNameMatch.js') !== -1
+  && INDEX_HTML.indexOf('frostNameMatch.js') < INDEX_HTML.indexOf('/js/frost/Frost.js'));
+
+check('PreListener.js is imported by VoiceController',
+  /import \{ PreListener[^}]*\} from '\.\/PreListener\.js\?v=\d+'/.test(VC));
+
+// A module graph that loads two copies of config.js would give the
+// pre-listener and the conversation different settings objects, so every
+// importer must agree on the version.
+const configVersions = new Set();
+[VC, FROST, PL].forEach((src) => {
+  const found = src.match(/config\.js\?v=(\d+)/g) || [];
+  found.forEach((f) => configVersions.add(f));
+});
+check('CONTROL: config.js imports were found',
+  configVersions.size > 0);
+check('every importer of config.js agrees on one version',
+  configVersions.size === 1,
+  Array.from(configVersions).join(', '));
+
+console.log('\n' + (passed + failed) + ' checks, ' + failed + ' failed');
+process.exit(failed === 0 ? 0 : 1);

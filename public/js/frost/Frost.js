@@ -1,5 +1,5 @@
-import { VoiceController } from './VoiceController.js?v=43';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=6';
+import { VoiceController } from './VoiceController.js?v=44';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=7';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -1353,12 +1353,116 @@ async function setupVoice() {
     window.addEventListener('offline', refreshServiceStatus);
   }
 
+  // ---- "What it heard": the pre-listener's readout ----
+  //
+  // The owner's words: "I think it would be good to have an indicator next to
+  // it, I mean display what it hears. I now do not know if the panel is just
+  // slow or it doesnt hear me."
+  //
+  // That is an ATTRIBUTION instrument, not decoration. The panel opening with
+  // nothing shown here means the opening was not the pre-listener, which is
+  // the third answer to "was it me or static" that neither reading of the
+  // symptom had allowed for.
+  //
+  // It is also the only thing that will ever tell us how Whisper actually
+  // renders his pronunciation of the name, from his room, on his hardware.
+  // The accept list in frostNameMatch.js is a bounded guess until this has
+  // run for a day; then it can be tightened from evidence.
+  //
+  // Styled inline rather than in style.css on purpose. It is one element with
+  // no states a stylesheet could express better, and a second concurrent
+  // session is editing shared files in this release -- adding another
+  // versioned asset would buy a collision for no benefit.
+  let heardEl = null;
+
+  function ensureHeardEl() {
+    if (heardEl) return heardEl;
+    if (typeof document === 'undefined' || !document.body) return null;
+    heardEl = document.createElement('div');
+    heardEl.className = 'frost-heard';
+    heardEl.setAttribute('aria-live', 'polite');
+    heardEl.style.cssText = [
+      'position:fixed', 'bottom:34px', 'left:170px', 'z-index:9001',
+      'max-width:min(420px, 50vw)', 'padding:6px 10px', 'border-radius:10px',
+      'font-size:11px', 'line-height:1.35', 'letter-spacing:0.3px',
+      'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
+      'background:rgba(108, 140, 255, 0.08)', 'backdrop-filter:blur(16px)',
+      '-webkit-backdrop-filter:blur(16px)',
+      'border:1px solid rgba(140, 180, 255, 0.18)',
+      'color:var(--text-primary)', 'pointer-events:none',
+      'transition:opacity 0.3s ease', 'display:none',
+    ].join(';');
+    document.body.appendChild(heardEl);
+    return heardEl;
+  }
+
+  /**
+   * Render one pre-listener outcome.
+   *
+   * BLANK MEANS NOT MEASURED. The element is hidden, not emptied to a
+   * plausible-looking zero, whenever nothing was actually observed. Every
+   * other outcome gets its own wording, because the whole value of this
+   * surface is that a dropped hallucination, a heard-but-unmatched sentence,
+   * a dead backend and a missing script are four different facts and were
+   * previously all "the panel did not open".
+   */
+  function renderHeard(result) {
+    const el = ensureHeardEl();
+    if (!el) return;
+
+    if (!result) { el.style.display = 'none'; el.textContent = ''; return; }
+
+    if (result.pending) {
+      // A measurement IN FLIGHT. Deliberately not rendered as an empty
+      // transcript: "transcribing" and "transcribed to nothing" are different
+      // facts and conflating them is how a working listener gets reported as
+      // deaf.
+      el.textContent = '· transcribing…';
+      el.style.color = 'rgba(200, 215, 255, 0.55)';
+      el.style.display = 'block';
+      return;
+    }
+
+    let label;
+    let tone = 'rgba(200, 215, 255, 0.75)';
+
+    if (result.ok === false) {
+      // Instrument failure, not a non-match. Never silently downgraded to
+      // "heard nothing", which would hide a broken deploy behind a quiet room.
+      if (result.reason === 'matcher-missing') label = '⚠ name matcher did not load';
+      else if (result.reason === 'transcribe-failed') label = `⚠ transcribe failed (${result.status})`;
+      else label = `⚠ ${result.message || 'listener error'}`;
+      tone = 'rgba(255, 190, 140, 0.9)';
+    } else if (result.filtered) {
+      // The server's hallucination verdict. Distinct from an empty transcript
+      // and distinct from a non-match -- see lib/speechEvidence.js.
+      label = `· discarded (${result.filtered})`;
+    } else if (result.verdict && result.verdict.reason === 'not-measured') {
+      // Nothing came back to score. Not the same fact as "scored, no match".
+      label = '· nothing transcribed';
+    } else if (result.verdict && result.verdict.matched) {
+      label = `✨ “${result.text}”`;
+      tone = 'rgba(170, 200, 255, 1)';
+    } else {
+      label = `· “${result.text}”`;
+    }
+
+    el.textContent = label;
+    el.style.color = tone;
+    el.style.display = 'block';
+  }
+
   const voiceController = new VoiceController(VOICE_CONFIG, {
     onStateChange: (state) => {
       // Mode first, and outside the statusEl guard. The status element is
       // optional; the mode is not, and hanging it off `if (!statusEl) return`
       // would mean a missing element silently disables the whole 5.0 surface.
       reportVoiceState(state);
+
+      // A pending transcription is visible immediately, so a two-second wait
+      // reads as "working" rather than "did not hear me" -- the exact
+      // ambiguity this surface was asked for.
+      if (state.preListenerState === 'transcribing') renderHeard({ pending: true });
 
       if (!statusEl) return;
       const mic = panel.querySelector('.frost-mic-btn');
@@ -1430,6 +1534,10 @@ async function setupVoice() {
 
       // Speak a greeting, then start listening for user input
       voiceController.speak('Hey! What can I help you with?');
+    },
+
+    onHeard: (result) => {
+      renderHeard(result);
     },
 
     onTranscript: (text) => {
@@ -1664,13 +1772,19 @@ async function setupVoice() {
 
   // Initialize wake word detection — request mic permission if needed
   async function startVoice() {
-    // Already initialised: just un-pause the detector.
-    if (voiceController.wakeWordDetector) {
+    // Already initialised: just un-pause whichever trigger is armed.
+    //
+    // activeTrigger() rather than `.wakeWordDetector`: that field is null in
+    // speech-then-confirm mode, and testing it directly would fall through to
+    // the initialise path and build a SECOND trigger against a microphone the
+    // pre-listener already holds.
+    const armedTrigger = voiceController.activeTrigger();
+    if (armedTrigger) {
       voiceController.muted = false;
-      // A SUSPENDED detector cannot come back this way, and saying otherwise
+      // A SUSPENDED trigger cannot come back this way, and saying otherwise
       // is the defect this branch used to ship.
       //
-      // resumeListening() -> resume() refuses on a suspended detector by
+      // resumeListening() -> resume() refuses on a suspended trigger by
       // design, and correctly leaves `isListening` false. But this function
       // returned `true` regardless, and `app.js` treats that return as "the
       // microphone is live" -- it keeps the unmuted button on a true and
@@ -1681,7 +1795,7 @@ async function setupVoice() {
       // now calls suspend(), which makes mute -> unmute the ordinary path
       // straight through here. resumeFromSuspend() is the only way back, and
       // rearm() is the only caller that knows it.
-      if (voiceController.wakeWordDetector.suspended) {
+      if (armedTrigger.suspended) {
         return await voiceController.rearm();
       }
       voiceController.resumeListening();
@@ -1925,7 +2039,12 @@ async function setupVoice() {
    * made.
    */
   function syncVoiceArmed() {
-    const d = voiceController.wakeWordDetector;
+    // activeTrigger(), not `.wakeWordDetector`: in speech-then-confirm mode
+    // that field is null, so reading it directly would report the microphone
+    // as disarmed while the pre-listener is holding it open -- a mic button
+    // contradicting the device, which is the exact class of defect the
+    // `suspended` read below exists to prevent.
+    const d = voiceController.activeTrigger();
     voiceArmed = !!(d && !d.suspended);
   }
 
@@ -1948,8 +2067,11 @@ async function setupVoice() {
    */
   function muteVoice() {
     voiceController.muted = true;
-    const d = voiceController.wakeWordDetector;
-    if (d && typeof d.suspend === 'function') d.suspend();
+    // Suspends WHICHEVER trigger is armed. Mute is the master switch and the
+    // only remaining teardown path, so a mute that reached one trigger and
+    // not the other would leave the microphone open for the life of the tab
+    // with the button claiming it was off.
+    voiceController._suspendTriggerSources();
     voiceController._setState('isListening', false);
     syncVoiceArmed();
   }

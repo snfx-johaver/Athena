@@ -619,7 +619,27 @@
             </div>
           </div>
 
-          <!-- Local Pipeline (shown when provider=local) -->
+          <!-- Wake trigger — what opens the panel when it is closed -->
+          <div class="content-block">
+            <h3>👂 Wake Trigger</h3>
+            <p class="block-desc">What makes Frost open the command centre while the panel is closed.</p>
+            <div class="form-group">
+              <label for="int-voice-trigger-mode">Trigger</label>
+              <select id="int-voice-trigger-mode" class="input">
+                <option value="">Default — speech, then confirm by transcript</option>
+                <option value="speech-then-confirm">Speech, then confirm by transcript</option>
+                <option value="wake-word-model">Wake word model (frost.onnx)</option>
+                <option value="off">Off — nothing opens the panel by itself</option>
+              </select>
+              <small class="form-hint"><strong>Speech, then confirm</strong> is the default. The microphone watches for speech energy, records the utterance, transcribes it through Faster-Whisper, and only opens the panel if the transcript contains Frost's name. Costs about a second after you stop talking, and one transcription per utterance it hears.<br><br><strong>Wake word model</strong> is the older path and is retained for comparison, not recommended. Measured offline against its own ONNX graphs, it scored room tone at <strong>0.878</strong> and hiss at <strong>0.855</strong> while digital silence scored 0.098 — so in a real room it fires on the room. In 20 minutes of live use it fired 8 times, 6 of them with nobody speaking, and rejected the loudest real speech it recorded (RMS 0.335, score 0.607). The cause is in the training data: the negatives were Gaussian noise only, so the model never learned that a room is not a wake word.<br><br><strong>Off</strong> leaves the orb as the only way in.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-prelistener-silence">Pre-listener endpoint (ms)</label>
+              <input type="number" id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" />
+              <small class="form-hint">How long the pre-listener waits after speech stops before it sends what it heard for transcription. <strong>Leave empty for the default of 600 ms.</strong> This is <em>not</em> the Turn-Taking value above and changing it does not affect conversation turns: a pre-listener is waiting for two words, a conversation turn is waiting for a sentence, so they are deliberately separate numbers. Allowed range is <strong>200–1500 ms</strong> and a value outside it is refused rather than quietly adjusted. Only applies when the trigger is set to speech-then-confirm.</small>
+            </div>
+          </div>
+
           <div class="content-block" id="int-section-local">
             <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
             <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics.</p>
@@ -1365,7 +1385,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=50"></script>
+  <script src="/js/admin.js?v=51"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

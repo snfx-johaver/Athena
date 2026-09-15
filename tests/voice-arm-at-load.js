@@ -262,6 +262,29 @@ function buildHarness(source, opts) {
       return await this.wakeWordDetector.resumeFromSuspend();
     },
 
+    // Mirrors VoiceController.activeTrigger(). The fake only ever arms a wake
+    // word detector, so the pre-listener arm is deliberately absent rather
+    // than stubbed -- a stub here would let this harness pass while the real
+    // speech-then-confirm path was broken, which is worse than not covering
+    // it. tests/pre-listener-trigger.js covers that arm directly.
+    activeTrigger() {
+      return this.wakeWordDetector || null;
+    },
+
+    // Mirrors VoiceController._suspendTriggerSources(). Suspend, not pause:
+    // this is the one path in the whole controller that closes the device,
+    // and the control below mutates it to pause() to prove the distinction is
+    // actually load-bearing here.
+    _suspendTriggerSources() {
+      const d = this.wakeWordDetector;
+      if (d && typeof d.suspend === 'function') d.suspend();
+    },
+
+    _pauseTriggerSources() {
+      const d = this.wakeWordDetector;
+      if (d && typeof d.pause === 'function') d.pause();
+    },
+
     async resumeListening() {
       if (this.muted) return;
       if (this.wakeWordDetector && this.wakeWordDetector.modelsLoaded) {
@@ -514,8 +537,8 @@ check('CONTROL: removing the page-load arming line goes red', async () => {
 
 check('CONTROL: mute using pause() instead of suspend() goes red', async () => {
   const mutated = mutate(
-    "if (d && typeof d.suspend === 'function') d.suspend();",
-    "if (d && typeof d.pause === 'function') d.pause();",
+    "voiceController._suspendTriggerSources();",
+    "voiceController._pauseTriggerSources();",
   );
   await expectRed(mutated, async (src) => {
     const h = buildHarness(src, { stored: 'false', permission: 'granted' });

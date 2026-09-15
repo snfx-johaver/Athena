@@ -64,6 +64,15 @@ const {
   readSilenceAfterSpeechMs,
   resolveSilenceAfterSpeechMs,
 } = require('./lib/voiceTuning');
+const {
+  TRIGGER_MODES,
+  readTriggerMode,
+  resolveTriggerMode,
+  readPreListenerSilenceMs,
+  resolvePreListenerSilenceMs,
+  PRELISTENER_SERVER_MAX_PER_MINUTE,
+  PRE_LISTENER_SOURCE,
+} = require('./lib/preListener');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
@@ -2640,6 +2649,33 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     // field rather than vanishing; the resolver treats '' and missing alike.
     updated.voiceSilenceAfterSpeechMs = verdict.state === 'valid' ? String(verdict.value) : '';
   }
+
+  // How Frost decides someone is talking to him. Same reject-never-clamp rule
+  // as the window above: an unrecognised mode fails the save with a message
+  // naming the legal values rather than being stored and quietly resolved to
+  // the default at read time, which would leave the panel redisplaying a mode
+  // that is not in force.
+  if ('voiceTriggerMode' in body) {
+    const verdict = readTriggerMode(body.voiceTriggerMode);
+    if (verdict.state === 'invalid') {
+      return res.status(400).json({
+        error: `Voice trigger mode: ${verdict.reason}`,
+      });
+    }
+    updated.voiceTriggerMode = verdict.state === 'valid' ? verdict.value : '';
+  }
+
+  // The pre-listener's end-of-utterance window. Separate from the conversation
+  // window above by design -- see lib/preListener.js.
+  if ('voicePreListenerSilenceMs' in body) {
+    const verdict = readPreListenerSilenceMs(body.voicePreListenerSilenceMs);
+    if (verdict.state === 'invalid') {
+      return res.status(400).json({
+        error: `Pre-listener silence window: ${verdict.reason}`,
+      });
+    }
+    updated.voicePreListenerSilenceMs = verdict.state === 'valid' ? String(verdict.value) : '';
+  }
   if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
   if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
 
@@ -2969,6 +3005,52 @@ const aiLimiter = rateLimit({
   message: { error: 'Too many AI requests, please slow down' },
 });
 
+/**
+ * A SEPARATE pool for speculative pre-listener transcriptions.
+ *
+ * aiLimiter is one budget of 30/minute keyed by IP, shared by /api/ai/search,
+ * /chat, /transcribe, /wake-word-report and /tts. One complete conversation
+ * turn costs at least three of those (transcribe + chat + tts), and TTS is
+ * chunked, so a long answer costs more.
+ *
+ * The pre-listener fires on a guess about a noise. If it drew on the same
+ * pool it would always win, because it wins on volume, and the failure would
+ * not be a visible refusal -- it would be `chat` succeeding, the first TTS
+ * chunk playing, and the third returning 429, so Frost stops speaking
+ * mid-sentence with every indicator green. A false trigger is visible; that
+ * is not.
+ *
+ * So the rule is separation, not a smaller share: a speculative consumer must
+ * never be able to starve a committed one. These requests are capped at
+ * PRELISTENER_SERVER_MAX_PER_MINUTE here and never decrement aiLimiter, which
+ * leaves its full 30/minute available to turns the owner actually initiated.
+ *
+ * The client carries the same bounds, but those are advisory -- two tabs
+ * honour them independently, a stale cached bundle honours whatever it shipped
+ * with, and a client bug removes them. This is where the invariant is real.
+ */
+const preListenerLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: PRELISTENER_SERVER_MAX_PER_MINUTE,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Pre-listener transcription budget exhausted', speculative: true },
+});
+
+/**
+ * Choose the pool by declared source.
+ *
+ * An unrecognised or absent source falls through to aiLimiter, which is the
+ * safe direction: a request that does not prove it is speculative is treated
+ * as committed. Getting this backwards would let anything claim the exemption.
+ */
+function transcribeLimiter(req, res, next) {
+  if (req.body && req.body.source === PRE_LISTENER_SOURCE) {
+    return preListenerLimiter(req, res, next);
+  }
+  return aiLimiter(req, res, next);
+}
+
 // AI config endpoint — provides Frost frontend with configured model names
 app.get('/api/ai/config', requireAuth, (req, res) => {
   const settings = readJSON('settings.json');
@@ -2998,6 +3080,27 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // turn-corpus row: only the client knows which value it actually used, and
     // a cached browser can still be running the previous one.
     silenceAfterSpeechMs: resolveSilenceAfterSpeechMs(int),
+
+    // How Frost decides someone is talking to him.
+    //
+    // Resolved rather than read raw, so an absent key becomes the default and
+    // nothing is written back to settings.json by this read.
+    //
+    // NOTE THE DEFAULT IS NOT THE PRE-UPGRADE BEHAVIOUR, and that is
+    // deliberate. Every other setting here resolves absent to what the
+    // deployment already did; this one resolves absent to
+    // 'speech-then-confirm', so upgrading switches the wake-word model off.
+    // The usual rule protects a working feature, and there is none here to
+    // protect -- the model was measured scoring a silent room at 0.9694 and
+    // the owner's loudest speech at 0.6065. The old path stays selectable so
+    // the change is reversible from the admin panel without a deploy. See
+    // lib/preListener.js for the full argument and the measurements.
+    voiceTriggerMode: resolveTriggerMode(int),
+
+    // The pre-listener's own end-of-utterance window. A SEPARATE number from
+    // silenceAfterSpeechMs above: that one waits for the end of a sentence,
+    // this one waits for a name.
+    preListenerSilenceMs: resolvePreListenerSilenceMs(int),
     // `sttUrl` deliberately removed. It served an internal LAN address to the
     // browser, and no client code has ever read it. Transcription is proxied
     // through /api/ai/transcribe, so the address stays server-side in
@@ -3414,7 +3517,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
-app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
+app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) => {
   const { audio, model, language } = req.body;
   if (!audio) return res.status(400).json({ error: 'Missing audio data' });
 

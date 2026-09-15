@@ -287,8 +287,8 @@ console.log('\nrelease: the microphone ends with MUTE, not with the panel');
 // Located by index rather than asserted by one regex, so that "the guard
 // mentions muted" cannot pass on a missing call. An absent match read as a
 // pass is the failure family this suite has hit four times.
-const suspendAt = dismiss.indexOf('wakeWordDetector.suspend()');
-check('CONTROL: the wake-word suspend call was found in dismiss()',
+const suspendAt = dismiss.indexOf('_suspendTriggerSources()');
+check('CONTROL: the trigger suspend call was found in dismiss()',
   suspendAt !== -1);
 
 const guardAt = suspendAt === -1 ? -1 : dismiss.lastIndexOf('if (', suspendAt);
@@ -308,7 +308,22 @@ check('dismiss() releases the wake word claim WHEN MUTED',
 // Frost" has no audio to be heard in. This is the assertion that replaces
 // #75's, stated as its own case rather than as the absence of case 1.
 check('dismiss() does NOT release it when unmuted -- the guard is conditional',
-  suspendGuard.length > 0 && /if\s*\(\s*this\.muted\s*&&/.test(suspendGuard));
+  suspendGuard.length > 0 && /if\s*\(\s*this\.muted\s*[&)]/.test(suspendGuard));
+
+// The helper the call above delegates to must reach BOTH trigger sources.
+//
+// Without this, the indirection would be a way to LOSE the property the two
+// cases above protect: dismiss() would still look correct while suspending
+// only the detector, and in speech-then-confirm mode -- the default -- the
+// detector is null, so a muted dismiss would release nothing at all and the
+// microphone would stay open for the life of the tab.
+const suspendHelper = methodBody(vc, '\n  _suspendTriggerSources()');
+check('CONTROL: _suspendTriggerSources() was found and has a body',
+  suspendHelper.length > 0);
+check('_suspendTriggerSources() suspends the wake word detector',
+  /wakeWordDetector\.suspend\(\)/.test(suspendHelper));
+check('_suspendTriggerSources() suspends the pre-listener',
+  /preListener\.suspend\(\)/.test(suspendHelper));
 
 check('suspend() exists on WakeWordDetector and releases the hub claim',
   methodBody(wwd, '\n  suspend()').includes('release(AUDIO_CONSUMER_ID)'));
