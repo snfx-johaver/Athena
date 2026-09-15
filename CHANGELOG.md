@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.18.0](https://github.com/snfx-johaver/snfx-online/compare/v5.17.4...v5.18.0) (2026-09-15)
+
+
+### Added
+
+* **voice:** route spoken chat turns by voiceChatProvider ([#179](https://github.com/snfx-johaver/snfx-online/issues/179)) ([1d14db1](https://github.com/snfx-johaver/snfx-online/commit/1d14db1e968725741e7160302e53feedc5df3a50))
+
 ## [5.17.4](https://github.com/snfx-johaver/snfx-online/compare/v5.17.3...v5.17.4) (2026-09-15)
 
 
