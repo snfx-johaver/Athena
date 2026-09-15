@@ -88,7 +88,14 @@ test('INTERRUPTION ABANDONS QUEUED AND IN-FLIGHT SPEECH', () => {
 test('the pipeline handle is cleared on the error path', () => {
   // A stale handle would make the next interruption call stop() on a dead
   // pipeline and leave the real one running.
-  const catchIdx = src.indexOf("this.onError('Chat failed");
+  //
+  // Anchored on the onError CALL rather than on the message it renders. It
+  // used to anchor on the literal "Chat failed" string, which broke the moment
+  // that sentence moved into the shared renderer in public/js/chat-failure.js
+  // -- the teardown this test actually guards had not changed at all. An
+  // assertion about state teardown must not be coupled to error WORDING; the
+  // two change for entirely unrelated reasons.
+  const catchIdx = src.indexOf('this.onError(voiceChatFailureMessage(');
   assert.ok(catchIdx !== -1, 'the chat error handler must still exist');
   const handler = src.slice(catchIdx, catchIdx + 400);
   assert.match(handler, /_activeSpeech = null/, 'the handle must be cleared when a turn fails');

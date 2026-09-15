@@ -32,6 +32,11 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+// chatFailureMessage moved OUT of app.js into a shared classic script so the
+// spoken surface renders the same sentences. This suite follows the logic to
+// where it lives: lifting it out of app.js now yields a one-line delegate,
+// which would test nothing while still looking like a passing classifier.
+const chatFailureSrc = fs.readFileSync(path.join(ROOT, 'public/js/chat-failure.js'), 'utf8');
 const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
 const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 
@@ -69,7 +74,7 @@ console.log('\nFrost error honesty (refusal is not an outage)\n');
 // --- the control, before anything is measured -------------------------------
 
 const probeSrc = extract(frostSrc, 'describeProbeFailure');
-const chatMsgSrc = extract(appSrc, 'chatFailureMessage');
+const chatMsgSrc = extract(chatFailureSrc, 'chatFailureMessage');
 const aiProxyFailureSrc = extract(serverSrc, 'describeAiProxyFailure');
 
 check(
@@ -79,13 +84,26 @@ check(
 );
 if (!probeSrc || !chatMsgSrc || !aiProxyFailureSrc) { process.exit(1); }
 
+// chatFailureMessage's two collaborators, lifted from the same shipped file.
+// Lifted rather than stubbed: a stub PROVIDER_LABELS would let the suite keep
+// passing after the real map lost a provider, which is exactly the kind of
+// drift these extractions exist to catch.
+const proseSrc = extract(chatFailureSrc, 'providerProse');
+const labelsMatch = /var PROVIDER_LABELS = \{[^]*?\n  \};/.exec(chatFailureSrc);
+check(
+  'chatFailureMessage\'s collaborators were found in the same shipped file',
+  Boolean(proseSrc) && Boolean(labelsMatch),
+  'without these the classifier cannot be evaluated at all'
+);
+if (!proseSrc || !labelsMatch) { process.exit(1); }
+
 let describeProbeFailure;
 let chatFailureMessage;
 let describeAiProxyFailure;
 try {
   // eslint-disable-next-line no-new-func
   const api = new Function(
-    `${probeSrc}\n${chatMsgSrc}\n${aiProxyFailureSrc}\n`
+    `${probeSrc}\n${labelsMatch[0]}\n${proseSrc}\n${chatMsgSrc}\n${aiProxyFailureSrc}\n`
     + 'return { describeProbeFailure, chatFailureMessage, describeAiProxyFailure };'
   )();
   describeProbeFailure = api.describeProbeFailure;

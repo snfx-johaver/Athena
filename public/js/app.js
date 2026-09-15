@@ -4341,13 +4341,9 @@
       // a stale or tampered value can only ever be rejected, never used to
       // reach an unconfigured backend.
       var FROST_PROVIDER_KEY = 'frost:chatProvider';
-      var PROVIDER_LABELS = {
-        local: '🏠 Local',
-        openai: '🟢 OpenAI',
-        anthropic: '🟣 Anthropic',
-        hermes: '🪽 Hermes',
-        openclaw: '🧊 OpenClaw',
-      };
+      // One label map, shared with the spoken surface via chat-failure.js. Two
+      // copies is how the same backend acquires two names.
+      var PROVIDER_LABELS = window.SNFXChatFailure.PROVIDER_LABELS;
       var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
       var currentProvider = 'local'; // overwritten once /api/ai/config resolves
       function frostReadStoredProvider() {
@@ -5223,41 +5219,13 @@
       //
       // Same defect as the left rail's `unreachable`, same rule: an error
       // branch must preserve what happened rather than substituting a guess.
+      // Delegated to public/js/chat-failure.js so the SPOKEN surface renders
+      // the same message from the same status/reason/provider. This logic used
+      // to live here, which is precisely why voice had one sentence for every
+      // failure while text had six.
       function chatFailureMessage(status, reason, provider) {
-        if (status === 401 || status === 403) {
-          return 'Your session expired. Sign in again to keep chatting.';
-        }
-        // Honest, provider-specific message for the runtime-switch case: the
-        // picker offered a provider that has since lost its configuration
-        // (or was never reachable). Never silently retried against a
-        // different provider -- the user sees exactly what happened and
-        // picks what to do next.
-        if (status === 424 && reason === 'not_configured' && provider) {
-          return 'Sorry, ' + (PROVIDER_LABELS[provider] || provider).replace(/^[^\s]+\s/, '') +
-            ' isn\'t configured right now. Pick another provider below.';
-        }
-        if (status === 424 && provider) {
-          return 'Sorry, ' + (PROVIDER_LABELS[provider] || provider).replace(/^[^\s]+\s/, '') +
-            ' is unreachable right now (error 424). Pick another provider or try again shortly.';
-        }
-        if (status === 502 || status === 503 || status === 504) {
-          // Named by function, not vendor. This said "LocalAI. Make sure it's
-          // running." while LOCALAI_BASE_URL pointed at an Ollama container --
-          // so the one sentence that tells the owner what to DO named a service
-          // that does not exist on his network. The instruction is gone with it:
-          // the gateway failed, which is a fact; which process to restart is a
-          // guess this code is not in a position to make.
-          return 'Sorry, the model service didn\'t respond. It may be starting up or offline.';
-        }
-        if (status) {
-          return 'Sorry, the chat request failed (error ' + status + ').';
-        }
-        // No status at all means fetch itself rejected, so no response ever
-        // arrived. From here that is indistinguishable between a dead server
-        // and a dead network, and saying so is more honest than picking one.
-        return 'Sorry, I couldn\'t reach the server. Check your connection and try again.';
+        return window.SNFXChatFailure.chatFailureMessage(status, reason, provider, false);
       }
-
       // The activity rail's data source.
       //
       // Addendum 439 wants "real tool activity" in the rail. The obvious

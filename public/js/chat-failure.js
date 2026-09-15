@@ -1,0 +1,104 @@
+// ---------------------------------------------------------------------------
+// One failure-message renderer, shared by BOTH chat surfaces.
+// ---------------------------------------------------------------------------
+//
+// This used to live inside app.js's IIFE, which meant the typed surface had an
+// honest, status-aware message and the spoken surface had one sentence:
+// "Chat failed. See the console for details." The server sends `provider` and
+// `reason: 'not_configured'` on a 424 and a 401 on an expired session;
+// VoiceController.js read the status, threw it away, and rendered the same
+// string for all of them. An ordinary logout therefore looked like a voice
+// fault, which cost real diagnostic time.
+//
+// Extracted rather than copied. A second renderer is exactly the divergence
+// the voice/text merge exists to end, and duplicating it here would have meant
+// shipping the divergence one file earlier.
+//
+// WHY A CLASSIC SCRIPT WITH A DUAL EXPORT, and not an ES module: app.js is
+// loaded as a classic script and cannot `import`, while VoiceController.js is
+// an ES module. A classic script that assigns to `window` is readable from
+// both, and `module.exports` makes it testable from Node. This is the same
+// shim FrostState.js already uses for the same reason -- it is the established
+// bridge in this codebase, not a new pattern.
+// ---------------------------------------------------------------------------
+(function () {
+  'use strict';
+
+  // Display names for the chat providers. Shared because the failure message
+  // needs them and the picker needs them, and two copies of a label map is how
+  // the two surfaces start calling the same backend different things.
+  var PROVIDER_LABELS = {
+    local: '\u{1F3E0} Local',
+    openai: '\u{1F7E2} OpenAI',
+    anthropic: '\u{1F7E3} Anthropic',
+    hermes: '\u{1FABD} Hermes',
+    openclaw: '\u{1F9CA} OpenClaw',
+  };
+
+  // The emoji prefix is stripped for prose: "Sorry, OpenClaw isn't configured"
+  // reads as a sentence, "Sorry, 🧊 OpenClaw isn't configured" does not.
+  function providerProse(provider) {
+    return (PROVIDER_LABELS[provider] || provider).replace(/^[^\s]+\s/, '');
+  }
+
+  // status  — HTTP status, or null/undefined when fetch itself rejected
+  // reason  — the server's machine-readable reason, e.g. 'not_configured'
+  // provider— which provider the server was talking about
+  //
+  // `spoken` selects wording for the voice surface. The FACTS are identical on
+  // both surfaces -- same status, same reason, same provider, same distinctions
+  // drawn in the same order. Only the instruction differs, because "Pick
+  // another provider below" names a control that is not on screen during a
+  // spoken turn, and telling someone to click something they cannot see is its
+  // own small dishonesty. If that ever stops being true, delete the flag.
+  function chatFailureMessage(status, reason, provider, spoken) {
+    if (status === 401 || status === 403) {
+      return spoken
+        ? 'Your session expired. Sign in again to keep talking.'
+        : 'Your session expired. Sign in again to keep chatting.';
+    }
+    if (status === 424 && reason === 'not_configured' && provider) {
+      return spoken
+        ? 'Sorry, ' + providerProse(provider) + ' isn\'t configured right now, '
+          + 'so I can\'t answer. Check the voice chat backend in settings.'
+        : 'Sorry, ' + providerProse(provider) + ' isn\'t configured right now. '
+          + 'Pick another provider below.';
+    }
+    if (status === 424 && provider) {
+      return spoken
+        ? 'Sorry, ' + providerProse(provider) + ' is unreachable right now. '
+          + 'Try again shortly.'
+        : 'Sorry, ' + providerProse(provider) + ' is unreachable right now '
+          + '(error 424). Pick another provider or try again shortly.';
+    }
+    if (status === 502 || status === 503 || status === 504) {
+      // Named by function, not vendor. This said "LocalAI. Make sure it's
+      // running." while LOCALAI_BASE_URL pointed at an Ollama container -- so
+      // the one sentence that tells the owner what to DO named a service that
+      // does not exist on his network. The instruction is gone with it: the
+      // gateway failed, which is a fact; which process to restart is a guess
+      // this code is not in a position to make.
+      return 'Sorry, the model service didn\'t respond. It may be starting up or offline.';
+    }
+    if (status) {
+      return 'Sorry, the chat request failed (error ' + status + ').';
+    }
+    // No status at all means fetch itself rejected, so no response ever
+    // arrived. From here that is indistinguishable between a dead server and a
+    // dead network, and saying so is more honest than picking one.
+    return 'Sorry, I couldn\'t reach the server. Check your connection and try again.';
+  }
+
+  var api = {
+    PROVIDER_LABELS: PROVIDER_LABELS,
+    providerProse: providerProse,
+    chatFailureMessage: chatFailureMessage,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+  if (typeof window !== 'undefined') {
+    window.SNFXChatFailure = api;
+  }
+})();

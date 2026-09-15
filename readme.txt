@@ -1063,6 +1063,20 @@ snfx-online/
                              test:unit rather than excluded: it points the suite at a
                              mutated copy in os.tmpdir() via SEARCH_DISPATCH_SRC and
                              never writes to tracked source
+    voice-chat-provider-route.js
+                             The SPOKEN chat turn routes through voiceChatProvider
+                             instead of cloudProvider: absent key defaults to the fast
+                             local model (and is asserted NOT to default to 'auto',
+                             which would silently restore the 37.56 s openclaw path),
+                             'auto' mirrors the text provider verbatim including
+                             unknown values so a misconfiguration becomes a visible
+                             424 rather than a substituted backend, and an explicit
+                             per-request provider still wins because that branch is
+                             tested first. Also pins that text chat is UNCHANGED, that
+                             the option surfaces in the admin Integrations panel, that
+                             X-SNFX-AI-Label stays distinct per arm, and that one
+                             shared renderer (public/js/chat-failure.js) serves both
+                             surfaces so a 401 stops being spoken as "Chat failed"
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts

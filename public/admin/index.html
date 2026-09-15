@@ -589,6 +589,25 @@
             </div>
           </div>
 
+          <!-- Voice chat provider — which MODEL answers a spoken turn -->
+          <div class="content-block">
+            <h3>🗣️ Voice Chat Backend</h3>
+            <p class="block-desc">Which AI backend answers a <strong>spoken</strong> turn. Independent of the chat/LLM provider above, which keeps answering typed turns exactly as it does now — changing this does not change text chat.</p>
+            <div class="form-group">
+              <label for="int-voice-chat-provider">Spoken answers come from</label>
+              <select id="int-voice-chat-provider" class="input">
+                <option value="">🏠 Local model — default</option>
+                <option value="local">🏠 Local model, always</option>
+                <option value="openai">🟢 OpenAI, always</option>
+                <option value="anthropic">🟣 Anthropic, always</option>
+                <option value="hermes">🪽 Hermes, always</option>
+                <option value="openclaw">🧊 OpenClaw, always</option>
+                <option value="auto">🔁 Auto — mirror the text chat provider</option>
+              </select>
+              <small class="form-hint">Defaults to the local model because it is fast enough to hold a conversation: a spoken turn on the OpenClaw route was measured at <strong>37.6 seconds</strong> to answer, which no amount of chunking can hide. "Auto" means <strong>use whatever the chat/LLM provider above is set to</strong>, so voice and text share one assistant — pick it if you would rather have one backend than a fast one. If the selected provider is not configured, spoken turns say so instead of failing silently.</small>
+            </div>
+          </div>
+
           <!-- Local Pipeline (shown when provider=local) -->
           <div class="content-block" id="int-section-local">
             <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
@@ -1335,7 +1354,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=48"></script>
+  <script src="/js/admin.js?v=49"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
