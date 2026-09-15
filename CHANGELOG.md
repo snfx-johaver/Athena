@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.17.0](https://github.com/snfx-johaver/snfx-online/compare/v5.16.3...v5.17.0) (2026-09-15)
+
+
+### Added
+
+* **voice:** stream partial transcripts while the user is still speaking ([#174](https://github.com/snfx-johaver/snfx-online/issues/174)) ([605492b](https://github.com/snfx-johaver/snfx-online/commit/605492b540941ab107cb5c4fb472101482035e74))
+
 ## [5.16.3](https://github.com/snfx-johaver/snfx-online/compare/v5.16.2...v5.16.3) (2026-09-15)
 
 
