@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.17.4](https://github.com/snfx-johaver/snfx-online/compare/v5.17.3...v5.17.4) (2026-09-15)
+
+
+### Fixed
+
+* dispatch the chat turn exactly once, and make the wake-word rule fail safe ([#178](https://github.com/snfx-johaver/snfx-online/issues/178)) ([7e0522f](https://github.com/snfx-johaver/snfx-online/commit/7e0522fbc8f00da454f5bab523e864f31dd5bb6e))
+
 ## [5.17.3](https://github.com/snfx-johaver/snfx-online/compare/v5.17.2...v5.17.3) (2026-09-15)
 
 
