@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.20.1](https://github.com/snfx-johaver/snfx-online/compare/v5.20.0...v5.20.1) (2026-09-15)
+
+
+### Fixed
+
+* **voice:** arm the microphone at page load so the wake word can hear ([e55ba7d](https://github.com/snfx-johaver/snfx-online/commit/e55ba7d5031355a281477df2e6283cd308196e83))
+
 ## [5.20.0](https://github.com/snfx-johaver/snfx-online/compare/v5.19.0...v5.20.0) (2026-09-15)
 
 
