@@ -1009,6 +1009,9 @@ snfx-online/
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     voice-conversation-bound.js  One wake word may not hold the microphone open forever
+    voice-chat-retry-safety.js  A chat turn that times out is never dispatched twice; an
+                             abandoned turn is cancelled at the gateway instead of
+                             running on to completion unread
     voice-far-field-instrumentation.js  Distance is measured and reported, never used as a gate
     mic-constraints.js        Every recording path requests echo cancellation, noise suppression and AGC
     turn-acoustics.js        Every turn leaves a sanitised record; nothing gates on it

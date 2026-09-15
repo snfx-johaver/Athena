@@ -1,6 +1,6 @@
 import { VOICE_CONFIG } from './config.js?v=4';
 import { WakeWordDetector } from './WakeWordDetector.js?v=11';
-import { fetchWithDeadline } from './errors.js?v=1';
+import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -218,6 +218,66 @@ const WAKE_WORD_REPORT_INTERVAL_MS = 15000;
  * on a 50Hz one, for no benefit. 50ms is far finer than the windows above.
  */
 const SILENCE_POLL_MS = 50;
+
+/**
+ * How long the client waits for a chat turn before giving up on it.
+ *
+ * RAISED FROM 30000, AND THE RETRY ON EXPIRY REMOVED. Both halves are
+ * necessary; either alone leaves the defect reachable.
+ *
+ * MEASURED, against the production OpenClaw gateway at 192.168.1.5:10003, from
+ * its own `agent.wait` response times (n=24, the full retained log window):
+ *
+ *     min ....................    709 ms
+ *     p50 ..................... 15 484 ms
+ *     p90 ..................... 46 037 ms
+ *     max ..................... 55 182 ms
+ *     over the old 30 000 budget .. 10 of 24  (42%)
+ *
+ * So the old budget was not a generous bound that the occasional slow turn
+ * tripped. It sat near the MIDDLE of the real distribution, and four turns in
+ * ten were declared failed by the only component in the system that thought
+ * they had failed. The server is willing to wait 120 s
+ * (lib/openclawAgent.js DEFAULT_TIMEOUT_MS) and asks for `agent.wait` with
+ * `config.timeoutMs + 5000`; the browser was giving up at a quarter of that.
+ *
+ * WHAT IT ACTUALLY COST, measured in the gateway's own log rather than
+ * reasoned about. One session key, `snfx-web-662eee08…`, 2026-09-14 23:15:
+ *
+ *     run 988756b2  agent.wait 44 955 ms  "Hey Joris. I'm doing well — …"
+ *     run 50bfe0f7  agent.wait 15 484 ms  "Doing well, Joris. Late Monday …"
+ *     run 6349dc20  agent.wait  5 343 ms  "Hey Joris. 👋"
+ *
+ * Three distinct runIds, on three distinct gateway connections, each executed
+ * to completion and each producing its own answer, for one greeting. Working
+ * back from the end times, the first two are spaced 30.5 s apart -- exactly
+ * `timeoutMs + baseDelayMs`, the retry's signature. The gateway's lane
+ * diagnostics for that session record `activeAhead=1`, i.e. the retry QUEUED
+ * BEHIND the run the client had already abandoned, which is the direct proof
+ * that a client-side abort does not stop the work: the first run was still
+ * executing while the second waited its turn.
+ *
+ * That is the harm, and it is not latency. These agents hold tools -- the host
+ * runs signal-cli-rest-api and whatsapp-server -- so a turn that sends a
+ * message and takes 31 s sends it once per dispatch. Nothing about the old
+ * code bounded that to one.
+ *
+ * CHOOSING 150 000. The rule is that this client must never be the component
+ * that invents a failure, so its budget has to outlast the server's ability to
+ * answer. The server's own ceiling is `agent.wait` at 125 s plus the two
+ * bounded `chat.history` calls either side of it; 150 s clears that with
+ * margin and still terminates, so a genuinely wedged socket cannot hang the
+ * turn forever.
+ *
+ * This is deliberately NOT a licence for a 150 s silent stare. The budget is
+ * the outer bound on being WRONG about failure; making a long wait legible to
+ * the user is a separate, real problem, and it is not solved here.
+ *
+ * FALSIFIABLE. With this value, `agent.wait` durations in the gateway log must
+ * stop being followed 30.5 s later by a second run on the same session key. If
+ * duplicate runIds per session still appear, this change did not work.
+ */
+const CHAT_TIMEOUT_MS = 150000;
 
 /**
  * How long conversation mode may keep the microphone open with nothing usable
@@ -565,7 +625,11 @@ export class VoiceController {
     return fetchWithDeadline(fetch, url, options, timeoutMs);
   }
 
-  async _fetchWithRetry(url, options, { timeoutMs = 30000, maxRetries = 2, baseDelayMs = 500 } = {}) {
+  // `retryOnTimeout` defaults TRUE so every existing caller keeps the exact
+  // behaviour it was written against. Only a caller that knows its request has
+  // side effects on the far side opts out -- see the chat call in _doChat,
+  // where opting in cost the owner duplicate agent runs in production.
+  async _fetchWithRetry(url, options, { timeoutMs = 30000, maxRetries = 2, baseDelayMs = 500, retryOnTimeout = true } = {}) {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         const res = await this._fetchWithTimeout(url, options, timeoutMs);
@@ -573,6 +637,11 @@ export class VoiceController {
         if (attempt >= maxRetries) return res;
       } catch (err) {
         if (attempt >= maxRetries) throw err;
+        // Our own deadline expiring is not evidence the request failed. The
+        // far side never saw an abort -- it is still working -- so a retry
+        // does not re-attempt the turn, it starts a SECOND one. See
+        // isTimeoutError in errors.js.
+        if (!retryOnTimeout && isTimeoutError(err)) throw err;
       }
       await new Promise(r => setTimeout(r, baseDelayMs * attempt));
     }
@@ -1722,7 +1791,7 @@ export class VoiceController {
           model: this.config.CHAT_MODEL,
           messages,
         }),
-      }, { timeoutMs: 30000, maxRetries: 2 });
+      }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 
       if (!res.ok) {
         throw new Error('Chat returned ' + res.status);

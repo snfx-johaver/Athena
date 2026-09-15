@@ -77,6 +77,27 @@ export class FrostTimeoutError extends Error {
  * name check is false, and it passes through unchanged. Correct in both
  * worlds, and it never invents a timeout that did not happen.
  */
+/**
+ * Is this error OUR deadline expiring, as opposed to a real transport failure?
+ *
+ * The distinction is the whole point, and it is the same one lib/ttsProvider.js
+ * had to learn the hard way about the XTTS probe:
+ *
+ *   A TIMEOUT IS NOT EVIDENCE OF FAILURE. A REFUSED CONNECTION IS.
+ *
+ * A retry is the correct response to a transport error -- the request provably
+ * did not land, so sending it again cannot duplicate anything. A retry is the
+ * WRONG response to our own deadline, because the request did land, the far
+ * side is still working on it, and the second attempt is a second unit of real
+ * work, not another chance at the first one. Where that work has side effects,
+ * retrying a timeout executes them twice.
+ *
+ * Callers use this to retry the first class and never the second.
+ */
+export function isTimeoutError(err) {
+  return Boolean(err) && err.name === 'FrostTimeoutError';
+}
+
 export function fetchWithDeadline(fetchImpl, url, options, timeoutMs) {
   if (typeof AbortController === 'undefined') {
     return fetchImpl(url, options);
