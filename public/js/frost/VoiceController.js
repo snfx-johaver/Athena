@@ -1874,6 +1874,34 @@ export class VoiceController {
 
       console.log('[Frost] Transcript:', text);
       recordVoiceActivity('transcribe', 'Transcribe', text, transcribeMs, true);
+
+      // DEFECT: `transcribing` outlived transcription by the length of the
+      // whole turn.
+      //
+      // The flag was raised before the STT request and lowered in the
+      // `finally` at the bottom of this method -- but `await this._doChat()`
+      // sits INSIDE the same try, so the flag spanned the chat dispatch and
+      // its TTS as well. `stateFromFlags` resolves `isTranscribing` FIRST, so
+      // it outranks `isProcessing`, `isStreaming` and `isSpeaking`: whatever
+      // the rest of the turn set, the UI kept saying `transcribing`.
+      //
+      // Measured on a real turn: STT finished in 779 ms, the gateway took
+      // 53 295 ms, and the UI showed `transcribing` for all 53.3 s. The owner
+      // read that as a hung transcription and asked for a rollback of a
+      // release that was not involved.
+      //
+      // Transcription is over at exactly this point: `text` exists. Lower it
+      // here, BEFORE the dispatch, so `isProcessing` can surface as `thinking`
+      // and the later speech states can surface as themselves.
+      //
+      // The `finally` below is deliberately KEPT. It is not redundant: it
+      // covers the no-speech return, the throw, and the catch -- the exit
+      // paths that never reach this line. It was added to fix a stuck
+      // `transcribing` animation and it still does that job. Its comment and
+      // `stateFromFlags`'s ordering comment are each correct on their own;
+      // only the two together produced this bug.
+      this._setState('isTranscribing', false);
+
       this.onTranscript(text);
 
       // Full pipeline: if conversation is active, run chat → TTS → resume listening
@@ -2033,6 +2061,10 @@ export class VoiceController {
     }
 
     const chunker = chunkerApi.createSpeechChunker();
+    // Cleared per utterance, not per chunk: `_playSynthesized` uses it to tell
+    // "first chunk of this answer" from "continuation". See the separator
+    // restoration there.
+    this._revealedChunk = false;
     const pipeline = pipelineApi.createSpeechPipeline({
       synthesize: (text) => this._synthesizeSpeech(text),
       play: (handle, text) => this._playSynthesized(handle, syncText ? text : null),
@@ -2256,6 +2288,29 @@ export class VoiceController {
       // words. That is deliberate and correct; the text is reassembled exactly
       // by joining, with no whitespace guessed at.
       words = syncText.split(/(\s+)/);
+
+      // DEFECT 3: the separator BETWEEN chunks belonged to neither chunk.
+      //
+      // `speechChunker.take()` does `buffer.slice(0, upTo).trim()`, which trims
+      // BOTH ends. That is correct for synthesis -- leading/trailing space in a
+      // TTS payload is noise -- and it is deliberately left alone. But the
+      // reveal path reassembles those already-trimmed chunks by concatenation,
+      // so the space that used to separate them is simply gone.
+      //
+      // Observed eleven times across two real answers, always at a sentence
+      // boundary: "sky, sea, and sadness.It's also the most popular",
+      // "has deep survival roots.In physics, blue light".
+      //
+      // Fixed HERE rather than in the chunker, because the chunker's output is
+      // a synthesis payload and the defect is in presentation. Prepending to
+      // words[0] rather than unshifting keeps the array's [word, sep, word, ...]
+      // interleave intact, so `totalWords` is unchanged, the DEFECT 1 pacing is
+      // unchanged, and the DEFECT 2 flush still joins to byte-identical text.
+      if (this._revealedChunk && words.length > 0) {
+        words[0] = ' ' + words[0];
+      }
+      this._revealedChunk = true;
+
       const totalWords = words.filter((w) => w.trim()).length;
       const estimatedDuration = handle.blob.size / 88000;
       const msPerWord = (estimatedDuration * 1000) / Math.max(totalWords, 1);
