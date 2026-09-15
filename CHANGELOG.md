@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.20.0](https://github.com/snfx-johaver/snfx-online/compare/v5.19.0...v5.20.0) (2026-09-15)
+
+
+### Added
+
+* **wakeword:** pair RMS energy with the score in the wake word corpus ([06a8e75](https://github.com/snfx-johaver/snfx-online/commit/06a8e75e99d01c37a9f00944a5876ab33129ae84))
+
 ## [5.19.0](https://github.com/snfx-johaver/snfx-online/compare/v5.18.0...v5.19.0) (2026-09-15)
 
 
