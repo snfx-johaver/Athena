@@ -874,6 +874,7 @@ snfx-online/
         FrostState.js         Voice state machine (idle/listening/thinking/speaking/...)
         speechChunker.js      Splits a streaming answer into speakable sentences
         speechPipeline.js     Overlaps TTS synthesis with playback, in order
+        sttStream.js          Streams mic audio to Whisper for live partials
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
@@ -990,6 +991,7 @@ snfx-online/
     frost-command-center-wiring.js  The flag stays wired; /api/version exists
     speech-chunker.js         Sentence splitting: decimals, abbreviations, streaming
     speech-pipeline.js        TTS ordering, overlap and interruption
+    streaming-stt.js          Framing, PCM16, silence is sent, transcript replaces
     speech-emoji.js           Emoji are not spoken, but stay in the transcript
     frost-streaming-speech-wiring.js  Streaming speech stays wired in VoiceController
     wakeword-training-integrity.js  Training split, labels and loss stay correct

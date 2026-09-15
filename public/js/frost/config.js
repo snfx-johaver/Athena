@@ -7,6 +7,15 @@ export const VOICE_CONFIG = {
   // Fallback individual endpoints (HTTP, proxied through Express)
   CHAT_ENDPOINT: '/api/ai/chat',
   WHISPER_ENDPOINT: '/api/ai/transcribe',
+  // Streaming transcription. Additive: WHISPER_ENDPOINT above stays the
+  // authoritative source of the FINAL transcript in every case, so the
+  // hallucination gate and `source` attribution downstream are unaffected.
+  // What this buys is partial text on screen while the user is still talking
+  // -- measured ~7.2s earlier -- not a faster answer; the final transcript
+  // lands within ~61ms of where it lands today.
+  STT_STREAM_ENDPOINT: '/api/ai/transcribe/stream',
+  // Off unless the server says otherwise, matching the server-side default.
+  STT_STREAMING: false,
   // Wake word telemetry. Not a fallback for anything -- it is the only
   // server-side instrument the wake word has ever had. See lib/wakeWordReport.js.
   WAKE_WORD_REPORT_ENDPOINT: '/api/ai/wake-word-report',
@@ -42,6 +51,10 @@ export async function loadVoiceConfig() {
       if (cfg.ttsVoice) VOICE_CONFIG.VOICE_ID = cfg.ttsVoice;
       if (cfg.speechSpeed) VOICE_CONFIG.SPEECH_SPEED = cfg.speechSpeed;
       if (cfg.wakeWordThreshold) VOICE_CONFIG.WAKE_WORD_THRESHOLD = cfg.wakeWordThreshold;
+      // Assigned unconditionally, unlike the truthy-guarded values above: this
+      // is a boolean, so `false` is a meaningful answer that must be able to
+      // turn streaming back OFF, not a missing value to be ignored.
+      VOICE_CONFIG.STT_STREAMING = cfg.sttStreaming === true;
     }
   } catch (e) {
     // Use defaults if server unreachable

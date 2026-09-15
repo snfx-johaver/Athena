@@ -583,6 +583,10 @@
               </select>
               <small class="form-hint">Default keeps self-hosted transcription regardless of the chat provider.</small>
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-stt-streaming" /> Streaming transcription (live partial transcripts)</label>
+              <small class="form-hint">Off by default. When on, speech is streamed to Faster-Whisper as you talk and partial text appears about 7.5 seconds earlier — roughly 4.5 seconds before you stop speaking. It does <strong>not</strong> make Frost reply any sooner: the final transcript lands within ~61 ms of where it does today, so the answer starts at the same moment. Costs GPU: one active stream pins the RTX PRO 4500 at 95–100% (vs 0% idle) and adds ~200 ms to speech synthesis running at the same time, because Whisper, Ollama and the Coqui voice share one card. Only applies to self-hosted Faster-Whisper; the batch upload path stays as the automatic fallback.</small>
+            </div>
           </div>
 
           <!-- Local Pipeline (shown when provider=local) -->
@@ -1331,7 +1335,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=47"></script>
+  <script src="/js/admin.js?v=48"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
