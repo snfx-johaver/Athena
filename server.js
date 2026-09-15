@@ -1515,6 +1515,90 @@ app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
   }
 });
 
+// The collection map behind the Galaxy tab.
+//
+// A separate route rather than more fields on /api/kometa/logs/:name, which the
+// Activity tab polls every 30 seconds: an array of every collection with every
+// one of its events has no business riding along with a log tail nobody asked
+// it for. Same single pass, same file, different question.
+//
+// The names have always been parsed -- lib/kometaLog.js has held them in a Set
+// since it was written -- but only `collections: <count>` ever reached a
+// client, so a map of them could not be drawn. That count is untouched here;
+// this adds the names beside it rather than repurposing it.
+app.get('/api/kometa/collections', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+
+  // An explicit ?log= goes through the same allowlist as the log routes: this
+  // refuses the input outright rather than normalising a path and hoping.
+  const requested = req.query.log;
+  if (requested !== undefined && !kometaLog.isValidLogName(String(requested))) {
+    return res.status(400).json({ error: 'Unknown log file' });
+  }
+
+  let stream;
+  try {
+    let name = requested !== undefined ? String(requested) : '';
+    if (!name) {
+      // No log asked for: take the most recently modified one, which is the
+      // run a visitor means by "the galaxy". Sorting by name would put
+      // meta-1.log ahead of meta.log on some rotations.
+      const entries = [];
+      for (const candidate of (await fs.promises.readdir(KOMETA_LOGS_DIR)).filter(kometaLog.isValidLogName)) {
+        try {
+          const st = await fs.promises.stat(path.join(KOMETA_LOGS_DIR, candidate));
+          if (st.isFile()) entries.push({ name: candidate, mtime: st.mtimeMs });
+        } catch {}
+      }
+      entries.sort((a, b) => b.mtime - a.mtime);
+      if (!entries.length) {
+        // The directory exists and holds no log Kometa recognises. That is not
+        // "unconfigured" and it is not an error: it is a configured host with
+        // nothing to show yet, and it says exactly that.
+        return res.json({
+          configured: true, name: '', collections: [], stats: null,
+          truncated: false, maxCollections: kometaLog.MAX_COLLECTIONS_TRACKED,
+          maxEvents: kometaLog.MAX_COLLECTION_EVENTS,
+        });
+      }
+      name = entries[0].name;
+    }
+
+    const filePath = path.join(KOMETA_LOGS_DIR, name);
+    const st = await fs.promises.stat(filePath);
+    if (!st.isFile()) return res.status(400).json({ error: 'Unknown log file' });
+
+    stream = fs.createReadStream(filePath, { encoding: 'utf8' });
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    const acc = kometaLog.createStats();
+    for await (const line of rl) kometaLog.accumulateLine(acc, line);
+
+    const collections = kometaLog.finalizeCollections(acc);
+    res.json({
+      configured: true,
+      name,
+      collections,
+      stats: kometaLog.finalizeStats(acc),
+      // Reported, not hidden. A sky showing 2000 of 5000 constellations has to
+      // be able to say so, or a truncated map and a complete one look alike.
+      truncated: collections.length >= kometaLog.MAX_COLLECTIONS_TRACKED,
+      maxCollections: kometaLog.MAX_COLLECTIONS_TRACKED,
+      maxEvents: kometaLog.MAX_COLLECTION_EVENTS,
+    });
+  } catch (err) {
+    if (stream) stream.destroy();
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+      return res.json({
+        configured: false, name: '', collections: [], stats: null,
+        truncated: false, path: KOMETA_LOGS_DIR,
+      });
+    }
+    logger.error('app', 'Kometa collection map failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to read the collections' });
+  }
+});
+
 // Public settings (non-sensitive, for frontend)
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');

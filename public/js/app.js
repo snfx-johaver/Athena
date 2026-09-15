@@ -1265,6 +1265,12 @@
     peoplePath: '', logsPath: '',
     logs: [], activeLog: '', logData: null, logsConfigured: null,
     autoRefresh: true, loadingLog: false,
+    // Galaxy. `galaxyConfigured: null` means "not asked yet", which is a third
+    // state from "asked and absent" -- the map must not claim either until the
+    // request has actually happened.
+    galaxyLoaded: false, galaxyLoading: false, galaxyConfigured: null,
+    galaxyPath: '', galaxyLog: '', galaxyCollections: [], galaxyStats: null,
+    galaxyTruncated: false, galaxyMaxCollections: 0, galaxySelected: null,
   });
   let kometaState = kometaInitial();
   let kometaTimer = null;
@@ -1397,7 +1403,399 @@
       '<div class="kmt-log" role="log" aria-label="Kometa log tail" tabindex="0">' + lines + '</div>';
   }
 
+  // ---- KOMETA GALAXY ----
+  // A star map of the collections in a Kometa run. Each constellation is one
+  // collection; each star in it is one REAL event the log recorded for that
+  // collection -- its start, its finish, and any error or warning logged while
+  // it was running.
+  //
+  // What is deliberately absent, and why it matters more than what is here:
+  //
+  //   * There are NO decorative background stars. Every star on this map is a
+  //     log event. A scattering of atmospheric points would be indistinguishable
+  //     from data at a glance, and this site does not render plausible shapes
+  //     over absent measurements. The depth in the backdrop is a continuous
+  //     radial gradient, which cannot be mistaken for a point.
+  //   * Star size and colour encode the KIND of event, never a quantity.
+  //     Kometa's log carries no per-collection item counts, poster counts or
+  //     sizes, so there is no magnitude to encode and none is invented.
+  //   * There is no sample or demo galaxy, behind a flag or otherwise. With no
+  //     Kometa on the host the map is empty and says why.
+  //
+  // Layout is a pure function of the data: same collections, same sky, every
+  // reload. Nothing here calls Math.random.
+  const KOMETA_GALAXY_W = 1000;
+  const KOMETA_GALAXY_H = 620;
+  // Above this many constellations the permanent labels are suppressed and the
+  // count is stated, because overlapping text is worse than no text.
+  const KOMETA_GALAXY_LABEL_LIMIT = 40;
+  // Above this many drawn stars the twinkle stops. Measured, not guessed, on a
+  // generated sky using this exact markup and stylesheet: 1800 animated stars
+  // held 59 fps, 3000 fell to 22, 4200 to 15 and 12000 to 5. The same 12000
+  // stars with the animation off held 54 fps, so the cost is the animation and
+  // nothing else. 1500 sits under the lowest measured-good point to leave room
+  // for hardware slower than the machine this was measured on.
+  //
+  // What stops is DECORATION only. Every star, line, label and count is still
+  // drawn and still says exactly what it said before -- this budget removes no
+  // measurement, which is the only reason it is allowed to exist at all.
+  const KOMETA_GALAXY_ANIMATE_LIMIT = 1500;
+  const KOMETA_GALAXY_EVENT = {
+    start:   { r: 2.6, cls: 'is-start',   label: 'started' },
+    finish:  { r: 3.6, cls: 'is-finish',  label: 'finished' },
+    error:   { r: 3.2, cls: 'is-error',   label: 'error logged' },
+    warning: { r: 2.8, cls: 'is-warning', label: 'warning logged' },
+  };
+
+  // FNV-1a. Chosen because it is four lines, has no state and no seed, and
+  // gives the same 32-bit result for the same string in every browser and in
+  // node -- which is what makes the layout testable outside a browser at all.
+  function kometaGalaxyHash(text) {
+    let h = 2166136261;
+    const s = String(text);
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  // Constellation centre: a golden-angle spiral indexed by the order Kometa
+  // touched the collection in, which is itself real data, plus a small offset
+  // derived from the name so the spiral does not read as a machine pattern.
+  // A function of (name, order, count) and nothing else.
+  function kometaGalaxyPoint(name, order, count) {
+    const n = Math.max(1, count);
+    const h = kometaGalaxyHash(name);
+    const jx = ((h & 0xff) / 255 - 0.5) * 26;
+    const jy = (((h >>> 8) & 0xff) / 255 - 0.5) * 26;
+    if (n <= 1) return { x: 500 + jx, y: 310 + jy };
+    const radius = Math.sqrt((order + 0.5) / n);
+    const angle = order * 2.399963229728653;
+    return {
+      x: 500 + Math.cos(angle) * radius * 430 + jx,
+      y: 310 + Math.sin(angle) * radius * 250 + jy,
+    };
+  }
+
+  // Star offset within its constellation. The golden-angle term keeps two
+  // consecutive events of the same collection from landing on top of each
+  // other; the hash term keeps two collections from drawing the same shape.
+  //
+  // `spread` is the one magnitude in the sky, and it is a real one: how long
+  // the collection took. It is passed in rather than derived here so this stays
+  // a pure function of its arguments. A collection whose duration was never
+  // measured is given spread 1 -- the base figure, not a middling plausible
+  // one -- and is drawn with a dashed join that says so on sight.
+  function kometaGalaxyStar(name, index, spread) {
+    const h = kometaGalaxyHash(name + '\u0000' + index);
+    const angle = ((h % 3600) / 3600) * Math.PI * 2 + index * 2.399963229728653;
+    const dist = (9 + ((h >>> 12) % 13)) * (isFinite(spread) && spread > 0 ? spread : 1);
+    return { dx: Math.cos(angle) * dist, dy: Math.sin(angle) * dist };
+  }
+
+  // How much room each constellation gets, from how crowded the sky is. This is
+  // a display scale, not a measurement: six collections in a 1000x620 field can
+  // be drawn large and still never touch, and the same figures at two thousand
+  // would be a smear. It says nothing about the collections themselves, which
+  // is exactly why it is allowed to depend on the count.
+  function kometaGalaxyRoom(count) {
+    const n = Math.max(1, count);
+    return Math.min(3, Math.max(0.6, Math.sqrt(90 / n)));
+  }
+
+  // Duration, expressed as how far a constellation's stars sit from each other,
+  // relative to the longest collection in THIS run. Relative because Kometa
+  // gives no absolute scale to calibrate against -- a run of quick collections
+  // should still be readable -- and the UI says out loud that it is relative.
+  //
+  // Returns exactly 1 when there is nothing to measure against, so an
+  // unmeasured collection is never spread to a plausible middle value.
+  function kometaGalaxySpread(seconds, longest) {
+    if (seconds === null || seconds === undefined || !isFinite(seconds) || seconds < 0) return 1;
+    if (!isFinite(longest) || longest <= 0) return 1;
+    return 1 + 0.9 * Math.sqrt(Math.min(1, seconds / longest));
+  }
+
+  // The longest measured duration in the sky, or 0 when no collection in this
+  // run recorded one. 0 is the signal that the whole dimension is absent.
+  function kometaGalaxyLongest(list) {
+    let longest = 0;
+    for (const col of list) {
+      const d = col && col.durationSeconds;
+      if (d !== null && d !== undefined && isFinite(d) && d > longest) longest = d;
+    }
+    return longest;
+  }
+
+  // "1m 55s", or an em dash when the log did not give us both timestamps. An
+  // unfinished collection has no duration and is not given a plausible one.
+  function kometaGalaxyDuration(seconds) {
+    if (seconds === null || seconds === undefined || !isFinite(seconds)) return '\u2014';
+    const s = Math.max(0, Math.round(seconds));
+    if (s < 60) return s + 's';
+    return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+  }
+
+  function kometaGalaxyStatusLabel(status) {
+    if (status === 'finished') return 'Finished';
+    if (status === 'unfinished') return 'Started, no finish logged';
+    return 'Not measured';
+  }
+
+  function kometaGalaxyConstellation(col, index, count, showLabel, longest) {
+    const centre = kometaGalaxyPoint(col.name, col.order, count);
+    const events = Array.isArray(col.events) ? col.events : [];
+    const measured = col.durationSeconds !== null && col.durationSeconds !== undefined &&
+      isFinite(col.durationSeconds);
+    const spread = kometaGalaxySpread(col.durationSeconds, longest) * kometaGalaxyRoom(count);
+    const points = events.map((ev, i) => {
+      const off = kometaGalaxyStar(col.name, i, spread);
+      return { x: centre.x + off.dx, y: centre.y + off.dy, ev: ev };
+    });
+
+    // Lines join the events in the order the log recorded them, so the figure
+    // is the run's own chronology. One event draws one star and no line --
+    // that is what a collection with only a start looks like, and it is not
+    // padded out into a shape.
+    let joins = '';
+    for (let i = 1; i < points.length; i++) {
+      joins += '<line class="kmt-galaxy-join' + (measured ? '' : ' is-unmeasured') +
+        '" x1="' + points[i - 1].x.toFixed(2) +
+        '" y1="' + points[i - 1].y.toFixed(2) + '" x2="' + points[i].x.toFixed(2) +
+        '" y2="' + points[i].y.toFixed(2) + '" />';
+    }
+
+    const stars = points.map((p, i) => {
+      const spec = KOMETA_GALAXY_EVENT[p.ev && p.ev.kind] || KOMETA_GALAXY_EVENT.start;
+      // A deterministic phase so the twinkle is not synchronised across the
+      // sky. It carries no meaning and is disabled entirely under
+      // prefers-reduced-motion.
+      const phase = (kometaGalaxyHash(col.name + '#' + i) % 4000) / 1000;
+      return '<circle class="kmt-galaxy-star ' + spec.cls + '" cx="' + p.x.toFixed(2) +
+        '" cy="' + p.y.toFixed(2) + '" r="' + spec.r +
+        '" style="animation-delay:' + phase.toFixed(2) + 's" />';
+    }).join('');
+
+    const summary = col.name + ', ' + kometaGalaxyStatusLabel(col.status).toLowerCase() +
+      ', ' + events.length + ' logged event' + (events.length === 1 ? '' : 's') +
+      ', ' + (measured ? 'took ' + kometaGalaxyDuration(col.durationSeconds) : 'duration not measured');
+
+    // An invisible hit target, so a constellation can be clicked by aiming at
+    // it rather than at one 3px star. It is NOT a star and NOT data: it has no
+    // fill, never paints, and is sized from the constellation's own extent. A
+    // browser-driven click at the group's centre missed entirely without it.
+    const reach = points.reduce((r, p) => {
+      const d = Math.sqrt((p.x - centre.x) * (p.x - centre.x) + (p.y - centre.y) * (p.y - centre.y));
+      return d > r ? d : r;
+    }, 0);
+    const hit = '<circle class="kmt-galaxy-hit" cx="' + centre.x.toFixed(2) +
+      '" cy="' + centre.y.toFixed(2) + '" r="' + (reach + 12).toFixed(2) + '" />';
+
+    // The label clears the constellation's OWN lowest star rather than a fixed
+    // offset from the centre. A long-running collection is spread wider, so a
+    // constant offset put the name through the middle of its own stars.
+    const lowest = points.length
+      ? points.reduce((y, p) => (p.y > y ? p.y : y), -Infinity)
+      : centre.y;
+
+    return '<g class="kmt-galaxy-group' + (kometaState.galaxySelected === col.name ? ' is-selected' : '') +
+        '" role="button" tabindex="0" data-kmt-galaxy-name="' + escapeHtml(col.name) + '"' +
+        ' data-kmt-galaxy-x="' + centre.x.toFixed(2) + '" data-kmt-galaxy-y="' + centre.y.toFixed(2) + '"' +
+        ' aria-label="' + escapeHtml(summary) + '">' +
+      hit + joins + stars +
+      (showLabel
+        ? '<text class="kmt-galaxy-label" x="' + centre.x.toFixed(2) + '" y="' + (lowest + 14).toFixed(2) +
+          '" text-anchor="middle">' + escapeHtml(col.name) + '</text>'
+        : '') +
+    '</g>';
+  }
+
+  function kometaGalaxyDetail() {
+    const list = kometaState.galaxyCollections;
+    const col = list.find(c => c.name === kometaState.galaxySelected);
+    if (!col) {
+      return '<div class="kmt-galaxy-detail is-empty">' +
+        '<p>Select a constellation to read what the log recorded for it.</p></div>';
+    }
+    const events = Array.isArray(col.events) ? col.events : [];
+    const rows = [
+      ['Status', kometaGalaxyStatusLabel(col.status)],
+      ['Started', col.startedAt || '\u2014'],
+      ['Finished', col.finishedAt || '\u2014'],
+      ['Duration', kometaGalaxyDuration(col.durationSeconds)],
+      ['Logged events', String(events.length) + (col.eventsTruncated ? ' (truncated)' : '')],
+      ['Errors while running', String(col.errors)],
+      ['Warnings while running', String(col.warnings)],
+    ].map(pair =>
+      '<div class="kmt-galaxy-kv"><dt>' + escapeHtml(pair[0]) + '</dt>' +
+      '<dd>' + escapeHtml(pair[1]) + '</dd></div>').join('');
+
+    return '<div class="kmt-galaxy-detail">' +
+      '<h4 class="kmt-galaxy-detail-title">' + escapeHtml(col.name) + '</h4>' +
+      '<dl class="kmt-galaxy-kvs">' + rows + '</dl>' +
+      // The wording is exact on purpose. The parser attributes a log line to
+      // whichever collection block it sat inside; that is a statement about
+      // position in the file, not about cause.
+      '<p class="kmt-galaxy-note">Error and warning counts are the lines that appeared ' +
+        'between this collection\u2019s start and its finish. That is where they sat in the ' +
+        'log, which is not the same as what produced them.</p>' +
+    '</div>';
+  }
+
+  function kometaRenderGalaxy() {
+    if (kometaState.galaxyConfigured === false) {
+      return kometaUnconfigured('The Kometa log directory', kometaState.galaxyPath);
+    }
+    if (kometaState.galaxyLoading && !kometaState.galaxyLoaded) {
+      return '<p class="kmt-hint">Reading the run log\u2026</p>';
+    }
+    if (kometaState.galaxyLoaded && !kometaState.galaxyLog) {
+      return '<div class="kmt-empty">' +
+        '<h4>No Kometa run log yet</h4>' +
+        '<p>The log directory is present but holds no log Kometa has written. ' +
+        'There is nothing to map until a run has happened.</p></div>';
+    }
+
+    const list = kometaState.galaxyCollections;
+    const count = list.length;
+    const showLabels = count > 0 && count <= KOMETA_GALAXY_LABEL_LIMIT;
+
+    const head = '<div class="kmt-galaxy-bar">' +
+      '<span class="kmt-galaxy-scope">' +
+        escapeHtml(kometaState.galaxyLog || '\u2014') + ' \u2014 ' +
+        count + ' collection' + (count === 1 ? '' : 's') +
+      '</span>' +
+      '<button class="kmt-btn" type="button" data-kmt-galaxy-refresh="1">Refresh</button>' +
+    '</div>';
+
+    if (!count) {
+      // Zero is a real answer here, not a failure. An overlays-only run builds
+      // no collections at all, and an empty sky is the honest picture of that.
+      return head + '<div class="kmt-empty">' +
+        '<h4>This run built no collections</h4>' +
+        '<p>Kometa announced no collections in <code>' + escapeHtml(kometaState.galaxyLog || '') +
+        '</code>. An overlays-only run builds none, and that is what an empty sky means here — ' +
+        'not a map that failed to load.</p></div>';
+    }
+
+    const longest = kometaGalaxyLongest(list);
+    const sky = list.map((col, i) => kometaGalaxyConstellation(col, i, count, showLabels, longest)).join('');
+    const cam = kometaGalaxyCamera();
+    const stars = list.reduce((n, c) => n + (Array.isArray(c.events) ? c.events.length : 0), 0);
+    const still = stars > KOMETA_GALAXY_ANIMATE_LIMIT;
+
+    const notes = [];
+    if (kometaState.galaxyTruncated) {
+      notes.push('Showing the first ' + count + ' collections; the parser stops tracking names at ' +
+        (kometaState.galaxyMaxCollections || count) + ', so this sky is cut short.');
+    }
+    if (list.some(c => c.eventsTruncated)) {
+      notes.push('Some constellations logged more events than are drawn; those are marked ' +
+        '“truncated” in their detail panel.');
+    }
+    if (!showLabels) {
+      notes.push('Names are hidden above ' + KOMETA_GALAXY_LABEL_LIMIT +
+        ' constellations to keep them readable; select a constellation to name it.');
+    }
+
+    if (still) {
+      notes.push('This sky draws ' + stars + ' stars, past the ' + KOMETA_GALAXY_ANIMATE_LIMIT +
+        ' at which the twinkle costs more than it is worth, so the stars are still. ' +
+        'Every star, line and count is drawn exactly as it would be otherwise.');
+    }
+
+    if (!longest) {
+      notes.push('No collection in this run recorded both a start and a finish time, so no ' +
+        'constellation is spread by duration and every join is dashed.');
+    }
+    const unmeasured = list.filter(c => !(c.durationSeconds !== null && c.durationSeconds !== undefined &&
+      isFinite(c.durationSeconds))).length;
+    if (longest && unmeasured) {
+      notes.push(unmeasured + ' of these ' + count + ' collections has no measured duration' +
+        (unmeasured === 1 ? '' : 's') + '; those are drawn at the base width with a dashed join ' +
+        'rather than being placed somewhere plausible on the scale.');
+    }
+
+    return head +
+      '<p class="kmt-hint">Every star is one event Kometa logged: a start, a finish, or an error ' +
+        'or warning recorded in between. Size and colour say which kind — not how big the ' +
+        'collection is. Kometa\u2019s log does not record item counts, so none are shown. ' +
+        'How far apart a constellation\u2019s stars sit is how long it ran, relative to the ' +
+        'longest collection in this run' +
+        (longest ? ' (' + kometaGalaxyDuration(longest) + ')' : '') +
+        '; a dashed join means that collection\u2019s duration was never measured.</p>' +
+      (notes.length ? '<p class="kmt-notice is-info">' + notes.map(escapeHtml).join(' ') + '</p>' : '') +
+      '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
+        '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
+          ' role="group" aria-label="Kometa collection map" preserveAspectRatio="xMidYMid meet">' +
+          '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
+        '</svg>' +
+        kometaGalaxyDetail() +
+      '</div>';
+  }
+
+  // The camera is a plain transform on the whole sky rather than a viewBox
+  // rewrite, so the CSS transition (and its removal under reduced motion) is
+  // one declaration in the stylesheet.
+  function kometaGalaxyCamera() {
+    const sel = kometaState.galaxyCollections.find(c => c.name === kometaState.galaxySelected);
+    if (!sel) return 'translate(0,0) scale(1)';
+    const p = kometaGalaxyPoint(sel.name, sel.order, kometaState.galaxyCollections.length);
+    const s = 1.8;
+    return 'translate(' + (KOMETA_GALAXY_W / 2 - s * p.x).toFixed(2) + ',' +
+      (KOMETA_GALAXY_H / 2 - s * p.y).toFixed(2) + ') scale(' + s + ')';
+  }
+
+  async function kometaLoadGalaxy() {
+    kometaState.galaxyLoading = true;
+    try {
+      const res = await kometaFetch('/api/kometa/collections');
+      if (!res.ok) { kometaSetNotice('error', 'Could not load the collection map.'); return; }
+      const data = await res.json();
+      kometaState.galaxyConfigured = data.configured !== false;
+      kometaState.galaxyPath = data.path || '';
+      kometaState.galaxyLog = data.name || '';
+      kometaState.galaxyCollections = Array.isArray(data.collections) ? data.collections : [];
+      kometaState.galaxyStats = data.stats || null;
+      kometaState.galaxyTruncated = data.truncated === true;
+      kometaState.galaxyMaxCollections = data.maxCollections || 0;
+      // A name that is no longer in the sky must not stay selected, or the
+      // detail panel would describe a constellation that is not drawn.
+      if (kometaState.galaxySelected &&
+          !kometaState.galaxyCollections.some(c => c.name === kometaState.galaxySelected)) {
+        kometaState.galaxySelected = null;
+      }
+      kometaState.galaxyLoaded = true;
+    } catch (e) {
+      kometaSetNotice('error', 'Could not load the collection map.');
+    } finally {
+      kometaState.galaxyLoading = false;
+    }
+  }
+
+  async function kometaShowGalaxy() {
+    if (!kometaState.galaxyLoaded) {
+      kometaPaint();
+      await kometaLoadGalaxy();
+    }
+    kometaPaint();
+  }
+
+  function kometaGalaxySelect(name) {
+    kometaState.galaxySelected = kometaState.galaxySelected === name ? null : name;
+    kometaPaint();
+    // The repaint replaces the element that was just activated, so put the
+    // keyboard back on it -- same reasoning as kometaMove and kometaSort.
+    if (kometaState.galaxySelected) {
+      const again = document.querySelector(
+        '.custom-body--kometa [data-kmt-galaxy-name="' + CSS.escape(name) + '"]');
+      if (again) again.focus();
+    }
+  }
+
   function kometaRenderPanel() {
+    if (kometaState.tab === 'galaxy') return kometaRenderGalaxy();
     return kometaState.tab === 'activity' ? kometaRenderActivity() : kometaRenderPeople();
   }
 
@@ -1585,6 +1983,20 @@
         kometaState.tab = tab.dataset.kmtTab;
         kometaPaint();
         if (kometaState.tab === 'activity') kometaShowActivity(true);
+        if (kometaState.tab === 'galaxy') kometaShowGalaxy();
+        return;
+      }
+      // The galaxy has no auto-refresh: a star map that redraws under the
+      // cursor every 30 seconds is not navigable, and the underlying log only
+      // changes once a day. Refreshing is an explicit act.
+      if (e.target.closest('[data-kmt-galaxy-refresh]')) {
+        kometaState.galaxyLoaded = false;
+        kometaShowGalaxy();
+        return;
+      }
+      const star = e.target.closest('[data-kmt-galaxy-name]');
+      if (star) {
+        kometaGalaxySelect(star.dataset.kmtGalaxyName);
         return;
       }
       const move = e.target.closest('[data-kmt-move]');
@@ -1613,6 +2025,19 @@
         return;
       }
       if (e.target.closest('[data-kmt-log-refresh]')) { kometaShowActivity(true); }
+    });
+
+    // An SVG <g role="button"> is focusable but does not synthesise a click
+    // from Enter or Space the way a real <button> does, so the keyboard path
+    // has to be wired explicitly. Without this the constellations would be
+    // reachable by Tab and impossible to open, which is the shape of an
+    // accessible-looking control that is not one.
+    container.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      const star = e.target.closest && e.target.closest('[data-kmt-galaxy-name]');
+      if (!star) return;
+      e.preventDefault();
+      kometaGalaxySelect(star.dataset.kmtGalaxyName);
     });
 
     container.addEventListener('submit', (e) => {
@@ -1691,6 +2116,7 @@
           '<div class="kmt-tabstrip" role="tablist">' +
             '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="people">People</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
           '</div>' +
           '<div class="kmt-panel" role="tabpanel"></div>' +
         '</div>';

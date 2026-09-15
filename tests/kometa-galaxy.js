@@ -1,0 +1,587 @@
+// Regression probe for the Kometa Media Galaxy: the per-collection parser, the
+// route that exposes it, and the star map that draws it.
+//
+// The defect this feature had to fix is worth naming, because it is the reason
+// the guard below looks the way it does. lib/kometaLog.js has parsed collection
+// NAMES since it was written -- they sat in `acc.collections`, a Set -- and the
+// only thing that ever reached a client was `collections: <count>`. A map of
+// collections was impossible to draw not because the data was missing but
+// because it was thrown away one line before the wire.
+//
+// So the first thing asserted here is that the old contract still holds. The
+// count is what the Activity tab renders and what tests/kometa-log.js pins to
+// exact numbers; a change that surfaced the names by REPLACING the count would
+// have shipped a galaxy and broken a stat card, and nothing in the diff would
+// have looked wrong.
+//
+// The second thing asserted is honesty of the map itself. A star map is an
+// unusually easy place to fabricate: scattering background stars for
+// atmosphere, sizing stars by an invented "popularity", or padding a
+// two-event collection out into a seven-star shape all produce something that
+// looks better and means less. Kometa's log records no per-collection item
+// counts, so every one of those would be a plausible value drawn over an
+// absent measurement. The source-level section refuses them mechanically.
+//
+// This guard can be born vacuous, which is the trap worth naming. Every
+// source-level assertion here is a search, and a search that matches nothing
+// returns the same zero whether the rule is honoured or the pattern is wrong.
+// So each one asserts THAT IT FOUND SOMETHING before it judges what it found,
+// and the fixtures are size-checked before they are parsed.
+//
+// Run: node tests/kometa-galaxy.js
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const ROOT = path.join(__dirname, '..');
+const log = require(path.join(ROOT, 'lib/kometaLog.js'));
+const { stripComments } = require('./helpers/stripComments.js');
+
+let pass = 0, fail = 0;
+function ok(cond, name, detail) {
+  if (cond) { pass++; console.log(`  \u2713 ${name}`); }
+  else { fail++; console.error(`  \u2717 ${name}${detail ? `\n      ${detail}` : ''}`); }
+}
+function eq(actual, expected, name) {
+  ok(actual === expected, name, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+function same(actual, expected, name) {
+  let good = true;
+  try { assert.deepStrictEqual(actual, expected); } catch { good = false; }
+  ok(good, name, `expected ${JSON.stringify(expected)}\n      got      ${JSON.stringify(actual)}`);
+}
+
+console.log('\nkometa media galaxy\n' + '\u2500'.repeat(52));
+
+// ---------------------------------------------------------------------------
+// Layer 0 -- the vacuity floor.
+//
+// Nothing below means anything if the inputs are empty. A parser that finds
+// zero collections in an empty file is indistinguishable from a parser that
+// finds zero in a real one, and a regex that matches nothing in an unread file
+// passes every source rule by default.
+// ---------------------------------------------------------------------------
+
+function readFixture(name) {
+  return fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8').split(/\r?\n/).filter(Boolean);
+}
+
+const FULL = readFixture('kometa-fullrun-excerpt.log');
+const OVERLAYS = readFixture('kometa-meta-excerpt.log');
+const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const cssSrc = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
+const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+const libSrc = fs.readFileSync(path.join(ROOT, 'lib/kometaLog.js'), 'utf8');
+
+ok(FULL.length > 30, 'the full-run fixture has lines to parse', `got ${FULL.length}`);
+ok(OVERLAYS.length > 30, 'the overlays-only fixture has lines to parse', `got ${OVERLAYS.length}`);
+ok(appSrc.length > 100000, 'public/js/app.js was read', `got ${appSrc.length} bytes`);
+ok(cssSrc.length > 100000, 'public/css/style.css was read', `got ${cssSrc.length} bytes`);
+ok(serverSrc.length > 100000, 'server.js was read', `got ${serverSrc.length} bytes`);
+ok(libSrc.length > 5000, 'lib/kometaLog.js was read', `got ${libSrc.length} bytes`);
+
+function parse(lines) {
+  const acc = log.createStats();
+  for (const line of lines) log.accumulateLine(acc, line);
+  return acc;
+}
+
+const fullAcc = parse(FULL);
+const overlaysAcc = parse(OVERLAYS);
+const fullRuns = log.finalizeCollections(fullAcc);
+
+ok(fullRuns.length > 0,
+  'the full run yields collections at all -- without this every assertion below is vacuous',
+  `got ${fullRuns.length}`);
+
+// ---------------------------------------------------------------------------
+// Layer 1 -- the OLD contract, unchanged.
+//
+// tests/kometa-log.js spreads `acc.collections` and asserts the resulting
+// ORDER, and reads `stats.collections` as a number. Both are load-bearing for
+// the Activity tab's stat card. Re-asserted here so that a future change to
+// the galaxy that quietly repurposes either one fails in the galaxy's own
+// suite rather than only in a file nobody expects to be reading.
+// ---------------------------------------------------------------------------
+
+ok(fullAcc.collections instanceof Set, 'acc.collections is still a Set');
+same([...fullAcc.collections], [
+  'MovieCustom-Separators',
+  'Audio Language Collections',
+  'Resolution Collections',
+  'Special Collections',
+  'Franchise Collections',
+  'Favourite Actor Collections',
+], 'acc.collections still spreads to the announced names, in order');
+
+eq(typeof log.finalizeStats(fullAcc).collections, 'number',
+  'stats.collections is still a NUMBER, not the list -- the stat card renders it directly');
+eq(log.finalizeStats(fullAcc).collections, 6, 'stats.collections is still exactly six');
+eq(log.finalizeStats(overlaysAcc).collections, 0,
+  'an overlays-only run still counts zero collections');
+
+// ---------------------------------------------------------------------------
+// Layer 2 -- the per-collection detail, against the real logs.
+// ---------------------------------------------------------------------------
+
+same(fullRuns.map(c => c.name), [...fullAcc.collections],
+  'finalizeCollections returns exactly the names the Set holds, in the same order');
+
+same(fullRuns.map(c => c.status), [
+  'unfinished', 'finished', 'finished', 'finished', 'finished', 'unfinished',
+], 'status distinguishes a collection that finished from one that only started');
+
+const audio = fullRuns.find(c => c.name === 'Audio Language Collections');
+eq(audio.startedAt, '2026-08-31 05:00:42', 'a start timestamp is read from the Running line');
+eq(audio.finishedAt, '2026-08-31 05:00:42', 'a finish timestamp is read from the Finished line');
+eq(audio.durationSeconds, 0, 'a duration is computed when both stamps are present');
+
+const separators = fullRuns.find(c => c.name === 'MovieCustom-Separators');
+eq(separators.finishedAt, null,
+  'a collection Kometa never finished has NO finish time -- not an empty string, not the start time');
+eq(separators.durationSeconds, null,
+  'and no duration, rather than a plausible zero');
+eq(separators.status, 'unfinished',
+  'an unfinished collection is reported as unfinished, not rounded up to finished');
+
+same(log.finalizeCollections(overlaysAcc), [],
+  'an overlays-only run yields no collection records, because it builds none');
+
+// ---------------------------------------------------------------------------
+// Layer 3 -- positional attribution, stated as exactly what it is.
+//
+// An error is attributed to the collection block it sat inside. That is a
+// claim about position in the file and nothing more, and the UI copy says so.
+// The cases that matter are the boundaries: before the first block, and after
+// a block has closed.
+// ---------------------------------------------------------------------------
+
+const SYNTH = [
+  '[2026-09-01 05:00:01,000] [kometa.py:1] [ERROR]   | Plex Error: before any collection |',
+  '[2026-09-01 05:00:02,000] [kometa.py:2] [INFO]    |===== Running Alpha Collection =====|',
+  '[2026-09-01 05:00:03,000] [kometa.py:3] [WARNING] | something inside Alpha |',
+  '[2026-09-01 05:00:04,000] [kometa.py:4] [ERROR]   | something else inside Alpha |',
+  '[2026-09-01 05:00:09,000] [kometa.py:5] [INFO]    |     Finished Alpha Collection     |',
+  '[2026-09-01 05:00:10,000] [kometa.py:6] [ERROR]   | after Alpha closed, inside nothing |',
+  '[2026-09-01 05:00:11,000] [kometa.py:7] [INFO]    |===== Running Beta Collection  =====|',
+];
+const synth = log.finalizeCollections(parse(SYNTH));
+
+eq(synth.length, 2, 'the synthetic log yields its two collections');
+const alpha = synth.find(c => c.name === 'Alpha');
+eq(alpha.errors, 1, 'an error inside a collection block is attributed to it');
+eq(alpha.warnings, 1, 'a warning inside a collection block is attributed to it');
+eq(alpha.durationSeconds, 7, 'duration is the difference between the two stamps');
+const beta = synth.find(c => c.name === 'Beta');
+eq(beta.errors, 0,
+  'an error logged BEFORE a collection opened is not attributed to it');
+eq(beta.warnings, 0, 'and neither is a warning');
+same(alpha.events.map(e => e.kind), ['start', 'warning', 'error', 'finish'],
+  'the events are the real log lines, in the order the log recorded them');
+eq(beta.events.length, 1,
+  'a collection with only a start has exactly ONE event -- it is not padded into a shape');
+
+// The line that sat between two blocks belongs to neither. Counting it twice,
+// or silently assigning it to the next collection to open, would be an
+// invented association.
+eq(synth.reduce((n, c) => n + c.errors, 0), 1,
+  'the error logged between two blocks is attributed to no collection at all');
+
+// ---------------------------------------------------------------------------
+// Layer 4 -- the caps, and the fact that they are reported.
+// ---------------------------------------------------------------------------
+
+ok(log.MAX_COLLECTION_EVENTS > 0, 'a per-collection event cap exists and is exported');
+
+const noisy = ['[2026-09-01 05:00:00,000] [k.py:1] [INFO] |== Running Noisy Collection ==|'];
+for (let i = 0; i < log.MAX_COLLECTION_EVENTS + 50; i++) {
+  noisy.push(`[2026-09-01 05:00:01,000] [k.py:2] [WARNING] | noise ${i} |`);
+}
+const noisyRun = log.finalizeCollections(parse(noisy))[0];
+eq(noisyRun.events.length, log.MAX_COLLECTION_EVENTS,
+  'events stop at the cap rather than growing without limit');
+eq(noisyRun.eventsTruncated, true,
+  'and the record SAYS it was cut -- a shortened list and a short one must not look alike');
+eq(noisyRun.warnings, log.MAX_COLLECTION_EVENTS + 50,
+  'the counts are not capped, only the drawn events: the number stays true');
+
+eq(log.collectionDuration('2026-09-01 05:00:00', null), null,
+  'a missing stamp yields no duration');
+eq(log.collectionDuration(null, '2026-09-01 05:00:00'), null,
+  'and so does a missing start');
+eq(log.collectionDuration('2026-09-01 05:00:10', '2026-09-01 05:00:00'), null,
+  'a negative interval is not measurable and is reported as absent, not as a number');
+eq(log.collectionDuration('2026-09-01 05:00:00', '2026-09-01 05:01:55'), 115,
+  'a real interval is returned in seconds');
+
+// ---------------------------------------------------------------------------
+// Layer 5 -- the geometry, executed rather than eyeballed.
+//
+// The layout functions are pure and self-contained precisely so they can be
+// lifted out of the browser file and run here. A star map that reshuffles on
+// every reload is not navigable, which is the one property the feature was
+// asked for, so determinism is asserted by running it.
+// ---------------------------------------------------------------------------
+
+function sliceFunction(src, name) {
+  const at = src.indexOf(`function ${name}(`);
+  if (at < 0) return null;
+  const open = src.indexOf('{', at);
+  if (open < 0) return null;
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) return src.slice(at, i + 1);
+    }
+  }
+  return null;
+}
+
+const GEOMETRY = ['kometaGalaxyHash', 'kometaGalaxyPoint', 'kometaGalaxyStar',
+  'kometaGalaxySpread', 'kometaGalaxyRoom', 'kometaGalaxyLongest'];
+const geometrySrc = GEOMETRY.map(n => sliceFunction(appSrc, n));
+ok(geometrySrc.every(Boolean),
+  'every galaxy geometry function was located in app.js',
+  GEOMETRY.filter((n, i) => !geometrySrc[i]).join(', ') || '');
+
+const geom = new Function(
+  `${geometrySrc.join('\n')}\nreturn { kometaGalaxyHash, kometaGalaxyPoint, kometaGalaxyStar, ` +
+  'kometaGalaxySpread, kometaGalaxyRoom, kometaGalaxyLongest };')();
+
+eq(typeof geom.kometaGalaxyHash('Franchise Collections'), 'number', 'the hash returns a number');
+eq(geom.kometaGalaxyHash('Franchise Collections'), geom.kometaGalaxyHash('Franchise Collections'),
+  'the hash is stable for the same input');
+ok(geom.kometaGalaxyHash('a') !== geom.kometaGalaxyHash('b'),
+  'the hash separates two different names');
+
+const NAMES = [...fullAcc.collections];
+function skyOf() {
+  return NAMES.map((name, i) => {
+    const p = geom.kometaGalaxyPoint(name, i, NAMES.length);
+    const s = geom.kometaGalaxyStar(name, 0);
+    return [p.x, p.y, s.dx, s.dy].join(',');
+  }).join('|');
+}
+const firstSky = skyOf();
+let stable = true;
+for (let i = 0; i < 100; i++) if (skyOf() !== firstSky) { stable = false; break; }
+ok(stable, 'the same collections produce a byte-identical sky across 100 renders');
+
+ok(NAMES.every((name, i) => {
+  const p = geom.kometaGalaxyPoint(name, i, NAMES.length);
+  return isFinite(p.x) && isFinite(p.y);
+}), 'every constellation lands on a finite coordinate');
+
+const distinct = new Set(NAMES.map((name, i) => {
+  const p = geom.kometaGalaxyPoint(name, i, NAMES.length);
+  return `${p.x.toFixed(3)},${p.y.toFixed(3)}`;
+}));
+eq(distinct.size, NAMES.length, 'no two collections are drawn on top of each other');
+
+const a0 = geom.kometaGalaxyStar('Alpha', 0);
+const a1 = geom.kometaGalaxyStar('Alpha', 1);
+ok(a0.dx !== a1.dx || a0.dy !== a1.dy,
+  'two events of the same collection are offset to different points');
+ok(geom.kometaGalaxyPoint('Alpha', 0, 6).x !== geom.kometaGalaxyPoint('Beta', 0, 6).x ||
+   geom.kometaGalaxyPoint('Alpha', 0, 6).y !== geom.kometaGalaxyPoint('Beta', 0, 6).y,
+  'two different names at the same index draw different constellations');
+
+// ---- duration is the one magnitude in the sky, and it has to be a real one ----
+eq(geom.kometaGalaxySpread(null, 100), 1,
+  'a collection with no measured duration gets the base spread, not a middling plausible one');
+eq(geom.kometaGalaxySpread(undefined, 100), 1, 'an absent duration is treated the same way');
+eq(geom.kometaGalaxySpread(50, 0), 1,
+  'with nothing to scale against every constellation keeps the base spread');
+eq(geom.kometaGalaxySpread(0, 100), 1, 'a zero-second collection sits at the bottom of the scale');
+ok(geom.kometaGalaxySpread(100, 100) > geom.kometaGalaxySpread(10, 100),
+  'a longer collection is spread wider than a shorter one');
+ok(geom.kometaGalaxySpread(10, 100) > geom.kometaGalaxySpread(0, 100),
+  'and the scale is not flat between the extremes');
+eq(geom.kometaGalaxySpread(500, 100), geom.kometaGalaxySpread(100, 100),
+  'a duration beyond the longest is clamped rather than flying off the scale');
+eq(geom.kometaGalaxySpread(50, 100), geom.kometaGalaxySpread(50, 100),
+  'the spread is stable for the same input');
+
+// An unmeasured collection must be indistinguishable from the FLOOR of the
+// scale and never from the middle -- that is what makes the dashed join the
+// only thing carrying the difference, and why the renderer must draw it.
+eq(geom.kometaGalaxySpread(null, 100), geom.kometaGalaxySpread(0, 100),
+  'unmeasured is drawn at the floor of the scale, where a dashed join distinguishes it');
+
+const star0 = geom.kometaGalaxyStar('Alpha', 1, 1);
+const star2 = geom.kometaGalaxyStar('Alpha', 1, 2);
+ok(Math.abs(star2.dx) > Math.abs(star0.dx) || Math.abs(star2.dy) > Math.abs(star0.dy),
+  'the spread actually moves the star further out rather than being accepted and ignored');
+const starDefault = geom.kometaGalaxyStar('Alpha', 1);
+eq(starDefault.dx, star0.dx, 'an omitted spread falls back to the base figure');
+
+eq(geom.kometaGalaxyLongest([]), 0, 'an empty sky has no longest duration');
+eq(geom.kometaGalaxyLongest([{ durationSeconds: null }, { durationSeconds: null }]), 0,
+  'a run where nothing was measured reports 0, which is the signal the dimension is absent');
+eq(geom.kometaGalaxyLongest([{ durationSeconds: 3 }, { durationSeconds: null }, { durationSeconds: 41 }]), 41,
+  'the longest measured duration is found past the unmeasured ones');
+
+// ---------------------------------------------------------------------------
+// Layer 6 -- the animation budget, executed against the real renderer.
+//
+// The budget exists because 12000 animated stars measured 5 fps in a browser
+// against 54 fps for the same 12000 held still. What makes it admissible is
+// that it removes decoration and nothing else, so the assertions below check
+// BOTH halves: that the twinkle stops, and that every star survives it.
+// ---------------------------------------------------------------------------
+
+const RENDER_DEPS = [
+  'KOMETA_GALAXY_W', 'KOMETA_GALAXY_H', 'KOMETA_GALAXY_LABEL_LIMIT',
+  'KOMETA_GALAXY_ANIMATE_LIMIT',
+];
+const constSrc = RENDER_DEPS.map((n) => {
+  const m = appSrc.match(new RegExp(`^  const ${n} = .*$`, 'm'));
+  return m ? m[0] : null;
+});
+ok(constSrc.every(Boolean),
+  'every galaxy budget constant was located in app.js',
+  RENDER_DEPS.filter((n, i) => !constSrc[i]).join(', ') || '');
+
+const RENDER_FNS = [
+  'kometaGalaxyStatusLabel', 'kometaGalaxyDuration', 'kometaGalaxyConstellation',
+  'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaRenderGalaxy',
+];
+const renderFnSrc = RENDER_FNS.map(n => sliceFunction(appSrc, n));
+ok(renderFnSrc.every(Boolean),
+  'every galaxy render function was located in app.js',
+  RENDER_FNS.filter((n, i) => !renderFnSrc[i]).join(', ') || '');
+
+const eventConstSrc = (() => {
+  const from = appSrc.indexOf('  const KOMETA_GALAXY_EVENT = {');
+  const to = appSrc.indexOf('\n  };', from);
+  return from >= 0 && to > from ? appSrc.slice(from, to + 5) : null;
+})();
+ok(eventConstSrc, 'the galaxy event table was located in app.js');
+
+const renderState = {
+  galaxyConfigured: true, galaxyLoaded: true, galaxyLoading: false,
+  galaxyLog: 'meta.log', galaxyCollections: [], galaxySelected: null,
+  galaxyTruncated: false, galaxyMaxCollections: 0,
+};
+const render = new Function('kometaState', 'escapeHtml', 'kometaUnconfigured',
+  [constSrc.join('\n'), eventConstSrc, geometrySrc.join('\n'), renderFnSrc.join('\n')].join('\n') +
+  '\nreturn kometaRenderGalaxy;')(
+  renderState,
+  (s) => String(s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+  () => '<div class="kmt-empty"></div>');
+
+function skyWith(collections, eventsEach, durationOf) {
+  renderState.galaxyCollections = Array.from({ length: collections }, (unused, i) => ({
+    name: 'Collection ' + i,
+    order: i,
+    status: 'finished',
+    errors: 0,
+    warnings: 0,
+    durationSeconds: durationOf ? durationOf(i) : 10,
+    events: Array.from({ length: eventsEach }, (unused2, e) => ({
+      kind: e === 0 ? 'start' : (e === eventsEach - 1 ? 'finish' : 'warning'),
+      at: null,
+    })),
+  }));
+  return render();
+}
+
+const LIMIT = Number((constSrc[3].match(/=\s*(\d+)/) || [])[1]);
+ok(Number.isInteger(LIMIT) && LIMIT > 0, 'the animation limit parsed as a positive integer', String(LIMIT));
+
+const smallStars = 6 * 6;
+const small = skyWith(6, 6);
+ok(small.includes('class="kmt-galaxy"'), 'a small sky renders the galaxy container');
+ok(!small.includes('kmt-galaxy is-still'),
+  'a sky under the animation limit keeps the twinkle', `${smallStars} stars vs limit ${LIMIT}`);
+eq((small.match(/kmt-galaxy-star/g) || []).length, smallStars,
+  'a small sky draws one star per logged event');
+
+const bigCollections = Math.ceil((LIMIT + 1) / 6);
+const big = skyWith(bigCollections, 6);
+ok(big.includes('kmt-galaxy is-still'),
+  'a sky over the animation limit is rendered still',
+  `${bigCollections * 6} stars vs limit ${LIMIT}`);
+eq((big.match(/kmt-galaxy-star/g) || []).length, bigCollections * 6,
+  'the still sky still draws every single star -- the budget costs decoration, not data');
+ok(big.includes(String(bigCollections * 6) + ' stars'),
+  'the still sky states how many stars it drew rather than going quiet about it');
+
+// The boundary itself: exactly at the limit is still animated, one past it is not.
+const atLimit = skyWith(LIMIT, 1);
+ok(!atLimit.includes('kmt-galaxy is-still'),
+  'exactly at the limit the sky is still animated');
+const overLimit = skyWith(LIMIT + 1, 1);
+ok(overLimit.includes('kmt-galaxy is-still'),
+  'one star past the limit the animation stops');
+
+// ---- the label clears its own constellation, at every scale ----
+// A fixed offset from the centre put a name straight through the stars of a
+// long-running collection, because duration spreads the figure wider.
+const labelled = skyWith(6, 4, i => (i + 1) * 40);
+const groups = labelled.split('<g class="kmt-galaxy-group').slice(1);
+eq(groups.length, 6, 'the labelled sky rendered one group per collection');
+let labelsClear = 0;
+for (const g of groups) {
+  const starYs = [...g.matchAll(/class="kmt-galaxy-star[^"]*" cx="[-\d.]+" cy="([-\d.]+)"/g)]
+    .map(m => Number(m[1]));
+  const label = g.match(/class="kmt-galaxy-label" x="[-\d.]+" y="([-\d.]+)"/);
+  if (!label || !starYs.length) continue;
+  const gap = Number(label[1]) - Math.max(...starYs);
+  if (gap > 0 && gap <= 20) labelsClear++;
+}
+eq(labelsClear, 6,
+  'every label sits just below its own lowest star -- clear of the figure, not adrift from it');
+
+renderState.galaxyCollections = [];
+renderState.galaxySelected = null;
+
+// ---- the invisible hit target ----
+const hits = [...labelled.matchAll(/class="kmt-galaxy-hit" cx="[-\d.]+" cy="[-\d.]+" r="([\d.]+)"/g)]
+  .map(m => Number(m[1]));
+eq(hits.length, 6, 'every constellation gets a hit target, so none is unclickable');
+ok(hits.every(r => r >= 12), 'each hit target is at least as large as the padding it promises',
+  JSON.stringify(hits));
+ok(/\.kmt-galaxy-hit\s*\{[^}]*fill:\s*transparent/.test(cssSrc),
+  'the hit target never paints, so it cannot be mistaken for a star');
+
+// ---- room is a display scale, and must behave like one ----
+ok(geom.kometaGalaxyRoom(6) > geom.kometaGalaxyRoom(600),
+  'a sparse sky draws larger figures than a crowded one');
+eq(geom.kometaGalaxyRoom(6), geom.kometaGalaxyRoom(6), 'the room scale is stable for the same count');
+ok(geom.kometaGalaxyRoom(100000) >= 0.6,
+  'the room scale has a floor, so a huge sky does not collapse every figure to a dot');
+ok(geom.kometaGalaxyRoom(1) <= 3,
+  'and a ceiling, so one collection does not fill the sky with a single sprawling figure');
+
+renderState.galaxyCollections = [];
+renderState.galaxySelected = null;
+
+// ---- the duration dimension, through the real renderer ----
+const measuredSky = skyWith(4, 2, i => (i + 1) * 30);
+eq((measuredSky.match(/is-unmeasured/g) || []).length, 0,
+  'a run where every collection was measured draws no dashed joins');
+ok(/longest collection in this run \(2m 0s\)/.test(measuredSky),
+  'the sky states the duration the spread is relative to, so the scale is not a mystery',
+  measuredSky.slice(measuredSky.indexOf('relative to'), measuredSky.indexOf('relative to') + 120));
+
+const mixedSky = skyWith(4, 2, i => (i === 1 ? null : 30));
+eq((mixedSky.match(/is-unmeasured/g) || []).length, 1,
+  'the one collection with no measured duration is the one drawn dashed');
+ok(mixedSky.includes('1 of these 4 collections has no measured duration'),
+  'and the sky counts it out loud rather than letting it pass as a quick run');
+
+const unmeasuredSky = skyWith(3, 2, () => null);
+eq((unmeasuredSky.match(/is-unmeasured/g) || []).length, 3,
+  'a run with no measured durations at all draws every join dashed');
+ok(unmeasuredSky.includes('No collection in this run recorded both a start and a finish time'),
+  'and says so, instead of presenting a flat sky as if every collection took the same time');
+ok(!/relative to the\s+longest collection in this run \(/.test(unmeasuredSky),
+  'and does not quote a longest duration it does not have');
+
+renderState.galaxyCollections = [];
+renderState.galaxySelected = null;
+
+// ---------------------------------------------------------------------------
+// Layer 7 -- honesty, enforced against the source.
+//
+// Each rule below finds its region first and asserts the region was found.
+// ---------------------------------------------------------------------------
+
+const galaxyRegion = (() => {
+  const from = appSrc.indexOf('// ---- KOMETA GALAXY ----');
+  const to = appSrc.indexOf('function kometaRenderPanel(');
+  return from >= 0 && to > from ? appSrc.slice(from, to) : '';
+})();
+ok(galaxyRegion.length > 2000, 'the galaxy region of app.js was located',
+  `got ${galaxyRegion.length} bytes`);
+
+// Comments are stripped before any "this must NOT appear" rule runs. The
+// galaxy's own comments discuss Math.random by name -- they exist to say it is
+// never called -- and a rule that cannot tell prose from code would fire on the
+// very comment documenting the guarantee.
+const galaxyCode = stripComments(galaxyRegion);
+ok(galaxyCode.length > 1000 && galaxyCode.length < galaxyRegion.length,
+  'the galaxy region still has code left after its comments are stripped',
+  `${galaxyRegion.length} bytes -> ${galaxyCode.length}`);
+
+ok(!/Math\.random/.test(galaxyCode),
+  'the galaxy code never calls Math.random -- the layout is a function of the data');
+ok(/kometaState\.galaxyCollections/.test(galaxyCode),
+  'the sky is built from the fetched collections rather than from a literal');
+
+const renderSrc = sliceFunction(appSrc, 'kometaRenderGalaxy');
+ok(renderSrc && renderSrc.length > 500, 'kometaRenderGalaxy was located');
+ok(/galaxyConfigured === false/.test(renderSrc || ''),
+  'an unconfigured host renders the shared not-configured block, not an empty sky');
+ok(/kometaUnconfigured\(/.test(renderSrc || ''),
+  'and it reuses the existing unconfigured renderer rather than inventing a second message');
+ok(/built no collections/.test(renderSrc || ''),
+  'a run that built nothing says so explicitly instead of rendering a blank box');
+
+const detailSrc = sliceFunction(appSrc, 'kometaGalaxyDetail');
+ok(detailSrc && detailSrc.length > 400, 'kometaGalaxyDetail was located');
+ok(/\\u2014/.test(detailSrc || ''),
+  'the detail panel renders an em dash for values the log did not record');
+
+const durationSrc = sliceFunction(appSrc, 'kometaGalaxyDuration');
+ok(durationSrc && /return '\\u2014'/.test(durationSrc),
+  'an absent duration renders as blank rather than as 0s');
+
+const constellationSrc = sliceFunction(appSrc, 'kometaGalaxyConstellation');
+ok(constellationSrc && constellationSrc.length > 500, 'kometaGalaxyConstellation was located');
+ok(/col\.events/.test(constellationSrc || ''),
+  'stars come from the collection\u2019s recorded events');
+// The shape of the fabrication this forbids: a loop that draws a fixed number
+// of stars per constellation regardless of how many events there were.
+ok(!/for\s*\(\s*(?:let|var)\s+\w+\s*=\s*0\s*;\s*\w+\s*<\s*\d+\s*;/.test(stripComments(constellationSrc || '')),
+  'no fixed-count star loop: the number of stars is the number of events');
+
+ok(/data-kmt-tab="galaxy"/.test(appSrc), 'the Galaxy tab is present in the tab strip');
+ok(/tabindex="0"/.test(constellationSrc || ''), 'a constellation is reachable by keyboard');
+ok(/aria-label="/.test(constellationSrc || ''), 'and carries an accessible name');
+ok(/keydown/.test(appSrc.slice(appSrc.indexOf('function kometaWire('))),
+  'Enter and Space are wired, because an SVG group does not synthesise a click');
+
+// ---- the stylesheet ----
+const cssRegion = (() => {
+  const from = cssSrc.indexOf('/* ---- Galaxy (.kmt-galaxy-*) ----');
+  return from >= 0 ? cssSrc.slice(from) : '';
+})();
+ok(cssRegion.length > 1500, 'the galaxy block of style.css was located', `got ${cssRegion.length}`);
+const reduced = cssRegion.slice(cssRegion.indexOf('@media (prefers-reduced-motion: reduce)'));
+ok(cssRegion.includes('@media (prefers-reduced-motion: reduce)'),
+  'the galaxy honours prefers-reduced-motion');
+ok(/\.kmt-galaxy-star\s*\{\s*animation:\s*none/.test(reduced),
+  'and reduced motion actually stops the star animation rather than only declaring a block');
+ok(/\.kmt-galaxy-camera\s*\{\s*transition:\s*none/.test(reduced),
+  'and stops the camera move too');
+ok(/\.kmt-galaxy\.is-still\s+\.kmt-galaxy-star\s*\{\s*animation:\s*none/.test(cssRegion),
+  'the measured animation budget has a stylesheet rule to act on, not just a class name');
+
+// ---- the route ----
+const routeAt = serverSrc.indexOf("app.get('/api/kometa/collections'");
+ok(routeAt > 0, 'the collections route is registered');
+const routeLine = serverSrc.slice(routeAt, routeAt + 200);
+ok(/requireAuth/.test(routeLine), 'the collections route is behind requireAuth');
+ok(!/app\.(put|post|delete)\(\s*'\/api\/kometa\/collections'/.test(serverSrc),
+  'the collections route is read-only: there is no write endpoint to leave unguarded');
+const routeBody = serverSrc.slice(routeAt, serverSrc.indexOf("app.get('/api/settings/public'", routeAt));
+ok(routeBody.length > 500, 'the collections route body was located');
+ok(/isValidLogName/.test(routeBody),
+  'a caller-supplied log name goes through the same allowlist as the log routes');
+ok(/configured: false/.test(routeBody),
+  'an absent Kometa install answers configured:false rather than erroring');
+ok(/no-store/.test(routeBody), 'the response is not cached');
+
+// ---- the parser's own guarantees ----
+ok(/MAX_COLLECTIONS_TRACKED/.test(libSrc), 'the collection cap is still applied');
+ok(/collections: acc\.collections\.size/.test(libSrc),
+  'finalizeStats still returns the SIZE for the stat card, untouched by this feature');
+
+console.log(`\npassed ${pass}   failed ${fail}\n`);
+process.exit(fail ? 1 : 0);
