@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.17.1](https://github.com/snfx-johaver/snfx-online/compare/v5.17.0...v5.17.1) (2026-09-15)
+
+
+### Fixed
+
+* clear transcribing before dispatch and restore chunk separator ([#175](https://github.com/snfx-johaver/snfx-online/issues/175)) ([bb7560b](https://github.com/snfx-johaver/snfx-online/commit/bb7560bc1d5fafdba2faf20165c355072f5e8a64))
+
 ## [5.17.0](https://github.com/snfx-johaver/snfx-online/compare/v5.16.3...v5.17.0) (2026-09-15)
 
 
