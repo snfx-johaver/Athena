@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.21.0](https://github.com/snfx-johaver/snfx-online/compare/v5.20.1...v5.21.0) (2026-09-15)
+
+
+### Added
+
+* **frost:** add Stack Pulse vitals panel to the command centre ([d860b05](https://github.com/snfx-johaver/snfx-online/commit/d860b05c75c6040e87dd1742045a6a60e0cb0ee2))
+
 ## [5.20.1](https://github.com/snfx-johaver/snfx-online/compare/v5.20.0...v5.20.1) (2026-09-15)
 
 
