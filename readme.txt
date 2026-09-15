@@ -1049,6 +1049,20 @@ snfx-online/
                              test:unit rather than excluded, because unlike the other
                              mutation harnesses it writes only to a temp directory and
                              never mutates tracked source
+    search-dispatch-once.js   doSearchThenChat dispatches the chat turn exactly once on
+                             every path, doChat carries its own re-entrancy guard that
+                             is deliberately NOT isStreaming (already true before the
+                             search), and a rendering failure is not reported to the
+                             user as a search failure
+    search-dispatch-once.mutations.js
+                             Mutation control for the suite above: 7/7 killed. It
+                             found that restoring the ORIGINAL .then().catch() shape
+                             survived every behavioural test, because the new guard
+                             refuses the second dispatch on its own -- so the promise
+                             shape is now asserted lexically too. Enrolled in
+                             test:unit rather than excluded: it points the suite at a
+                             mutated copy in os.tmpdir() via SEARCH_DISPATCH_SRC and
+                             never writes to tracked source
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts

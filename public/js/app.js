@@ -5320,6 +5320,41 @@
         messagesEl.scrollTop = messagesEl.scrollHeight;
 
         var searchStarted = performance.now();
+        // EXACTLY ONE DISPATCH, ON EVERY PATH.
+        //
+        // This was `.then(onOk).catch(onErr)` with BOTH handlers ending in
+        // doChat(). The .catch was attached to the chain INCLUDING the .then,
+        // so a synchronous throw inside doChat() itself propagated out of the
+        // success handler and ran the failure handler, which called doChat() a
+        // second time: two POSTs, two assistant bubbles, two `frost-response`
+        // events, and therefore two spoken answers. That is the same shape as
+        // the duplicate-audio defect fixed in 5.17.x, reached from the search
+        // path rather than the TTS path.
+        //
+        // Measured, because the mechanism is narrower than it looks and the
+        // difference decides what this code has to defend against. Counting
+        // dispatches through the shipped shape:
+        //
+        //   throw in renderSearchResults()  -> 1 dispatch, surface says FAILED
+        //   throw in the results forEach    -> 1 dispatch, surface says FAILED
+        //   synchronous throw in doChat()   -> 2 dispatches  <== the double
+        //
+        // So the two throw sites inside the success handler do NOT double
+        // dispatch -- they run before doChat() is reached. What they do is
+        // report a search that SUCCEEDED as a search that failed, because the
+        // only handler that can catch them is the one that owns that message.
+        // Both are real defects; they are different defects, and the fix has to
+        // close both rather than assume one implies the other.
+        //
+        // The two-argument .then(onOk, onErr) form closes the double dispatch --
+        // a throw in onOk cannot reach onErr -- but on its own it converts the
+        // bug into a wedge: the rejection goes unhandled, doChat() never runs,
+        // and isStreaming/sendBtn.disabled stay set with no way back. So the
+        // dispatch is lifted OUT of both handlers into a terminal .then, and
+        // each handler is made incapable of throwing. The turn then survives a
+        // rendering failure, which is the right outcome: the user asked a
+        // question, and a malformed third-party <title> is not a reason to lose
+        // it.
         fetch('/api/ai/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -5328,40 +5363,92 @@
         .then(function(r) { return r.json(); })
         .then(function(data) {
           var searchMs = performance.now() - searchStarted;
-          var found = data.results ? data.results.length : 0;
-          recordActivity('search', 'Search', query, searchMs, true);
-          recordActivity('result', 'Results', found + (found === 1 ? ' result' : ' results'), null, found > 0);
-          if (data.results && data.results.length > 0) {
-            // Show search results.
-            //
-            // SECURITY: r.title and r.url come from SearXNG, i.e. from arbitrary
-            // third-party web pages, and they land in innerHTML. This is a
-            // SHORTER path than the assistant bubble: there is no model in the
-            // loop to maybe-echo the payload -- whatever a page puts in its
-            // <title> is rendered here unconditionally.
-            searchDiv.innerHTML = renderSearchResults(data.results);
-            // Inject search context into chat
-            var searchContext = 'Web search results for "' + query + '":\n';
-            data.results.forEach(function(r, i) {
-              searchContext += (i + 1) + '. ' + r.title + ' (' + r.url + '): ' + r.content + '\n';
-            });
-            chatHistory.push({ role: 'system', content: searchContext + '\nUse these results to answer the user\'s question. Cite sources when relevant.' });
-          } else {
-            searchDiv.innerHTML = '🔍 No web results found.';
+          try {
+            var found = (data && data.results) ? data.results.length : 0;
+            recordActivity('search', 'Search', query, searchMs, true);
+            recordActivity('result', 'Results', found + (found === 1 ? ' result' : ' results'), null, found > 0);
+            if (found > 0) {
+              // Show search results.
+              //
+              // SECURITY: r.title and r.url come from SearXNG, i.e. from arbitrary
+              // third-party web pages, and they land in innerHTML. This is a
+              // SHORTER path than the assistant bubble: there is no model in the
+              // loop to maybe-echo the payload -- whatever a page puts in its
+              // <title> is rendered here unconditionally.
+              searchDiv.innerHTML = renderSearchResults(data.results);
+              // Inject search context into chat
+              var searchContext = 'Web search results for "' + query + '":\n';
+              data.results.forEach(function(r, i) {
+                searchContext += (i + 1) + '. ' + r.title + ' (' + r.url + '): ' + r.content + '\n';
+              });
+              chatHistory.push({ role: 'system', content: searchContext + '\nUse these results to answer the user\'s question. Cite sources when relevant.' });
+            } else {
+              searchDiv.innerHTML = '🔍 No web results found.';
+            }
+          } catch (e) {
+            // The search SUCCEEDED and presenting it did not. Reporting this as
+            // a search failure is the lie the old .catch told, and it is worth a
+            // separate sentence: the distinction is the difference between "the
+            // web is unreachable" and "one result was malformed". textContent,
+            // not innerHTML -- nothing here needs markup, and the value that got
+            // us into this handler came from a third party.
+            searchDiv.textContent = '🔍 Couldn\'t read the web results — answering without web context.';
           }
-          doChat();
-        })
-        .catch(function() {
+        }, function() {
           recordActivity('search', 'Search', query, performance.now() - searchStarted, false);
           searchDiv.innerHTML = '🔍 Search failed — answering without web context.';
-          doChat();
-        });
+        })
+        .then(function() { doChat(); });
       }
 
       // Stream chat from the configured AI provider
+      //
+      // `chatInFlight` is deliberately NOT `isStreaming`. isStreaming is set by
+      // doSearchThenChat() before the search even starts, so it is already true
+      // by the time the legitimate post-search doChat() runs -- guarding on it
+      // would block exactly the dispatch we want. It answers "is a turn
+      // underway", which is a wider question than "has a chat POST already been
+      // sent for this turn", and only the narrow one is a re-entrancy guard.
+      var chatInFlight = false;
+
+      // Every way a chat turn can end, in one place. There were three separate
+      // `isStreaming = false; sendBtn.disabled = false;` sites and now there is
+      // a fourth condition to clear with them; three copies of a two-line
+      // teardown is how one of them gets missed, and a missed clear here does
+      // not fail loudly -- it wedges the composer with no way back.
+      function endChatTurn() {
+        chatInFlight = false;
+        isStreaming = false;
+        sendBtn.disabled = false;
+      }
+
       function doChat() {
+        // The guard lives HERE, with the state it protects, rather than at each
+        // call site. sendMessage() checked isStreaming before calling; nothing
+        // else did, so doSearchThenChat()'s handlers -- and any call site added
+        // later, including the unified voice/text dispatch this is groundwork
+        // for -- could start a second turn on top of a live one. A call site
+        // added later inherits this; a call site added later does not inherit a
+        // convention.
+        if (chatInFlight) return;
+        chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
+
+        try {
+          doChatInner();
+        } catch (err) {
+          // A synchronous throw in the prologue below is the ONLY thing that
+          // ever produced the double dispatch, so it is also the one path that
+          // must not now leave the guard stuck on. Without this, closing the
+          // double dispatch would trade it for a permanently disabled composer.
+          hideTyping();
+          appendMessage('assistant', chatFailureMessage(null, null, null));
+          endChatTurn();
+        }
+      }
+
+      function doChatInner() {
         showTyping();
 
         // Ensure we never send a non-chat model to HTTP chat endpoint
@@ -5432,8 +5519,7 @@
             reader.read().then(function(result) {
               if (result.done) {
                 chatHistory.push({ role: 'assistant', content: assistantText });
-                isStreaming = false;
-                sendBtn.disabled = false;
+                endChatTurn();
                 recordActivity(
                   'model',
                   activityLabel,
@@ -5471,8 +5557,7 @@
               }
               read();
             }).catch(function() {
-              isStreaming = false;
-              sendBtn.disabled = false;
+              endChatTurn();
             });
           }
           read();
@@ -5491,8 +5576,7 @@
             false
           );
           appendMessage('assistant', chatFailureMessage(err && err.status, err && err.reason, err && err.provider));
-          isStreaming = false;
-          sendBtn.disabled = false;
+          endChatTurn();
         });
       }
 
