@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.22.0](https://github.com/snfx-johaver/snfx-online/compare/v5.21.0...v5.22.0) (2026-09-15)
+
+
+### Added
+
+* **voice:** replace the wake word model with speech-then-confirm ([#184](https://github.com/snfx-johaver/snfx-online/issues/184)) ([f194b7e](https://github.com/snfx-johaver/snfx-online/commit/f194b7ee03f7968b3b7798fb4a3c2ddca05272cc)), closes [#180](https://github.com/snfx-johaver/snfx-online/issues/180)
+
 ## [5.21.0](https://github.com/snfx-johaver/snfx-online/compare/v5.20.1...v5.21.0) (2026-09-15)
 
 
