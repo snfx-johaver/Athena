@@ -808,7 +808,7 @@ snfx-online/
   lib/                        Shared modules (COPYed into the image)
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
-    shortLinks.js             Short-link slug/URL validation, derived reserved list, 302 redirect
+    shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     redisDefaults.js          Redis connection defaults
