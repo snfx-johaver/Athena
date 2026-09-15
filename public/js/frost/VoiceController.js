@@ -283,6 +283,37 @@ const SILENCE_POLL_MS = 50;
 const CHAT_TIMEOUT_MS = 150000;
 
 /**
+ * How long a single TTS synthesis may take before the client gives up.
+ *
+ * WAS 30 s, AND THAT BECAME UNSAFE THE MOMENT SYNTHESIS WAS SERIALISED.
+ *
+ * XTTS synthesis is now single-flight server-side (see createSingleFlightQueue
+ * in lib/ttsProvider.js), because xtts-api-server serves one caller another
+ * caller's audio when two syntheses overlap. Serialising is the fix, but it
+ * changes what a caller is waiting for: no longer just its own synthesis, but
+ * every synthesis queued ahead of it.
+ *
+ * Measured on production before serialisation: a single synthesis took 3.4 s
+ * to 20.4 s depending on chunk length and load, and the gap between dispatched
+ * chunk pairs reached 22.75 s -- already 76% of the old 30 s budget with NO
+ * queue at all. Two queued syntheses would have crossed it routinely.
+ *
+ * Crossing it is not a harmless slow path. `_fetchWithRetry` defaulted to
+ * `retryOnTimeout: true` at both TTS call sites, so a timeout did not abandon
+ * the turn -- it started a SECOND synthesis of the same text while the first
+ * was still running. That manufactures the exact duplicate-audio defect the
+ * serialisation exists to remove. Both call sites now pass
+ * `retryOnTimeout: false` explicitly, matching the chat call site, and
+ * tests/tts-retry-safety.js fails if either one stops doing so.
+ *
+ * 120 s covers three worst-observed syntheses queued back to back (61 s) with
+ * roughly double the margin, and still terminates, so a genuinely wedged
+ * socket cannot hang playback forever. It is the outer bound on being WRONG
+ * about failure, not a target.
+ */
+const TTS_TIMEOUT_MS = 120000;
+
+/**
  * How long conversation mode may keep the microphone open with nothing usable
  * coming back.
  *
@@ -2274,7 +2305,7 @@ export class VoiceController {
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
         }),
-      }, { timeoutMs: 30000, maxRetries: 2 });
+      }, { timeoutMs: TTS_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
@@ -2457,7 +2488,7 @@ export class VoiceController {
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
         }),
-      }, { timeoutMs: 30000, maxRetries: 2 });
+      }, { timeoutMs: TTS_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');

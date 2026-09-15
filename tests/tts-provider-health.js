@@ -49,6 +49,7 @@ const {
   shouldProbeXtts,
   selectTtsProvider,
   createXttsHealthChecker,
+  createSingleFlightQueue,
 } = require('../lib/ttsProvider');
 
 let pass = 0, fail = 0;
@@ -349,6 +350,25 @@ function fakeXtts({ up = true } = {}) {
   ok(typeof HANDLER_SRC === 'string' && HANDLER_SRC.includes('checkXttsHealth'),
     'the /api/ai/tts handler was lifted out of server.js',
     'the route was reindented, renamed or removed -- every assertion below would be vacuous');
+
+  // The XTTS synthesis must go THROUGH the queue, not merely alongside it.
+  //
+  // xtts-api-server serves one caller another caller's audio when two
+  // syntheses overlap: reproduced on :10024 with two different sentences,
+  // both 200, both 229,452 bytes, identical md5. That is what Joris hears as
+  // a sentence spoken twice while the next one is never spoken at all.
+  //
+  // Asserting the identifier merely APPEARS would pass on a handler that
+  // declared the queue and then fetched around it, which is precisely the
+  // regression worth catching. So this matches the fetch being lexically
+  // inside the queued task.
+  const queuedSynthesis = /xttsSynthesisQueue\(\s*(async\s*)?\(\s*\)\s*=>[^]*?fetch\(endpoint/.test(
+    typeof HANDLER_SRC === 'string' ? HANDLER_SRC : '',
+  );
+  ok(queuedSynthesis,
+    'the handler posts its XTTS synthesis from inside xttsSynthesisQueue()',
+    'the fetch to /tts_to_audio/ is no longer wrapped by the single-flight queue -- concurrent\n' +
+    '      syntheses will be served each other\'s audio again');
   GETTER_SRC.forEach((src, i) => {
     ok(typeof src === 'string',
       `the ${['getFrostEnabled', 'getKokoroTtsUrl', 'getTtsFallbackVoice', 'getCoquiTtsUrl'][i]} getter was lifted out of server.js`);
@@ -416,6 +436,10 @@ function fakeXtts({ up = true } = {}) {
       // preview that throws, or that emits a raw newline into the log, pass
       // this suite while breaking in production.
       previewText,
+      // The REAL queue, for the same reason. The shipped handler wraps its
+      // XTTS synthesis in this; a stub that simply invoked the task would let
+      // a broken wiring pass here and duplicate audio in production.
+      xttsSynthesisQueue: createSingleFlightQueue(),
       app: { post: (_p, _a, _b, handler) => { sandbox.__handler = handler; } },
       fetch: async (url, opts) => {
         fetched.push({ url, opts });

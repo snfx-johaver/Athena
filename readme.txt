@@ -935,6 +935,10 @@ snfx-online/
     frost-synopsis.js         Synopsis generation
     tts-provider-health.js    XTTS liveness probe, Kokoro fallback, FROST_ENABLED
     tts-fallback-honesty.js   Probe timeout is ambiguous not fatal; degradation is shown and clears
+    tts-single-flight-queue.js  Only one XTTS synthesis on the wire at a time; a failed one
+                             does not poison the queue and an idle one costs nothing
+    tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
+                             turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     trusted-ip.js             Proxy / trusted-IP handling
