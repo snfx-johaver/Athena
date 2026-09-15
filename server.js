@@ -70,6 +70,8 @@ const {
   resolveTriggerMode,
   readPreListenerSilenceMs,
   resolvePreListenerSilenceMs,
+  PRELISTENER_SERVER_MAX_PER_MINUTE,
+  PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
@@ -3003,6 +3005,52 @@ const aiLimiter = rateLimit({
   message: { error: 'Too many AI requests, please slow down' },
 });
 
+/**
+ * A SEPARATE pool for speculative pre-listener transcriptions.
+ *
+ * aiLimiter is one budget of 30/minute keyed by IP, shared by /api/ai/search,
+ * /chat, /transcribe, /wake-word-report and /tts. One complete conversation
+ * turn costs at least three of those (transcribe + chat + tts), and TTS is
+ * chunked, so a long answer costs more.
+ *
+ * The pre-listener fires on a guess about a noise. If it drew on the same
+ * pool it would always win, because it wins on volume, and the failure would
+ * not be a visible refusal -- it would be `chat` succeeding, the first TTS
+ * chunk playing, and the third returning 429, so Frost stops speaking
+ * mid-sentence with every indicator green. A false trigger is visible; that
+ * is not.
+ *
+ * So the rule is separation, not a smaller share: a speculative consumer must
+ * never be able to starve a committed one. These requests are capped at
+ * PRELISTENER_SERVER_MAX_PER_MINUTE here and never decrement aiLimiter, which
+ * leaves its full 30/minute available to turns the owner actually initiated.
+ *
+ * The client carries the same bounds, but those are advisory -- two tabs
+ * honour them independently, a stale cached bundle honours whatever it shipped
+ * with, and a client bug removes them. This is where the invariant is real.
+ */
+const preListenerLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: PRELISTENER_SERVER_MAX_PER_MINUTE,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Pre-listener transcription budget exhausted', speculative: true },
+});
+
+/**
+ * Choose the pool by declared source.
+ *
+ * An unrecognised or absent source falls through to aiLimiter, which is the
+ * safe direction: a request that does not prove it is speculative is treated
+ * as committed. Getting this backwards would let anything claim the exemption.
+ */
+function transcribeLimiter(req, res, next) {
+  if (req.body && req.body.source === PRE_LISTENER_SOURCE) {
+    return preListenerLimiter(req, res, next);
+  }
+  return aiLimiter(req, res, next);
+}
+
 // AI config endpoint — provides Frost frontend with configured model names
 app.get('/api/ai/config', requireAuth, (req, res) => {
   const settings = readJSON('settings.json');
@@ -3469,7 +3517,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
-app.post('/api/ai/transcribe', aiLimiter, requireAuth, async (req, res) => {
+app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) => {
   const { audio, model, language } = req.body;
   if (!audio) return res.status(400).json({ error: 'Missing audio data' });
 

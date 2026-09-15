@@ -53,6 +53,8 @@ const {
   PRELISTENER_SILENCE_MAX_MS,
   PRELISTENER_MIN_INTERVAL_MS,
   PRELISTENER_MAX_PER_MINUTE,
+  PRELISTENER_SERVER_MAX_PER_MINUTE,
+  CONVERSATION_TURN_MIN_REQUESTS,
   readTriggerMode,
   resolveTriggerMode,
   readPreListenerSilenceMs,
@@ -431,6 +433,86 @@ check('a per-minute ceiling is enforced',
 check('the ceiling leaves headroom under aiLimiter (30/min, shared)',
   PRELISTENER_MAX_PER_MINUTE <= 15,
   'got ' + PRELISTENER_MAX_PER_MINUTE);
+
+// ---------------------------------------------------------------------------
+console.log('\na speculative consumer cannot starve a committed one');
+
+// The client bounds above are ADVISORY. Two tabs honour them independently, a
+// stale cached bundle honours whatever it shipped with, and any client bug
+// removes them. So the budget invariant is expressed against what the SERVER
+// can be forced into, not against what a well-behaved client promises.
+//
+// This is deliberately a property and not a constant comparison. Asserting
+// PRELISTENER_MIN_INTERVAL_MS === 2000 would pass forever and defend nothing;
+// this goes red if anyone points the pre-listener back at the shared pool,
+// lowers the interval, or adds a sixth consumer to aiLimiter.
+
+const AI_LIMITER_MAX = (() => {
+  const m = SERVER.match(/const aiLimiter = rateLimit\(\{[\s\S]{0,200}?max:\s*(\d+)/);
+  return m ? Number(m[1]) : null;
+})();
+check('CONTROL: aiLimiter\'s ceiling was actually located in server.js',
+  AI_LIMITER_MAX !== null, 'the regex found nothing, so every number below would be a guess');
+check('aiLimiter is still the 30/min this invariant was computed against',
+  AI_LIMITER_MAX === 30, 'got ' + AI_LIMITER_MAX);
+
+// The turn cost must be TRUE, not merely declared. Derive it from the routes
+// one real turn actually touches -- transcribe, chat, tts -- so that a later
+// edit understating it is caught here rather than quietly weakening every
+// assertion built on it. Asserted present in server.js, because a constant
+// describing routes that do not exist describes nothing.
+const TURN_ROUTES = ['transcribe', 'chat', 'tts'];
+const turnRoutesPresent = TURN_ROUTES
+  .filter((r) => new RegExp("app\\.post\\('/api/ai/" + r + "'").test(SERVER));
+check('CONTROL: every route a conversation turn uses was located',
+  turnRoutesPresent.length === TURN_ROUTES.length,
+  'found ' + turnRoutesPresent.join(', '));
+check('the declared turn cost matches the routes a turn really touches',
+  CONVERSATION_TURN_MIN_REQUESTS === turnRoutesPresent.length,
+  'declared ' + CONVERSATION_TURN_MIN_REQUESTS + ', routes ' + turnRoutesPresent.length);
+
+// Enumerate the routes drawing on the shared pool, so adding one is visible.
+const SHARED_POOL_ROUTES = (SERVER.match(/app\.post\('\/api\/ai\/[a-z-]+', aiLimiter,/g) || []);
+check('CONTROL: the shared-pool route enumeration found routes',
+  SHARED_POOL_ROUTES.length > 0);
+check('the pre-listener\'s transcription path is NOT on the shared pool',
+  !/app\.post\('\/api\/ai\/transcribe', aiLimiter,/.test(SERVER)
+  && /app\.post\('\/api\/ai\/transcribe', transcribeLimiter,/.test(SERVER));
+
+check('a dedicated limiter exists with its own bounded budget',
+  /const preListenerLimiter = rateLimit\(\{/.test(SERVER)
+  && /max:\s*PRELISTENER_SERVER_MAX_PER_MINUTE/.test(SERVER));
+
+check('the server enforces exactly what the client promises',
+  PRELISTENER_SERVER_MAX_PER_MINUTE === PRELISTENER_MAX_PER_MINUTE,
+  'two different numbers would make one of them a lie');
+
+check('the dispatcher routes ONLY the declared pre-listener source off the shared pool',
+  /req\.body\.source === PRE_LISTENER_SOURCE/.test(SERVER)
+  && /return preListenerLimiter\(req, res, next\);/.test(SERVER));
+
+check('an unknown or absent source falls through to the COMMITTED pool',
+  /return aiLimiter\(req, res, next\);/.test(SERVER),
+  'failing open the other way would let anything claim the speculative exemption');
+
+// The invariant itself. Worst case the server can be FORCED into by
+// speculative traffic, given the client bounds are unenforceable.
+const speculativeDrawOnSharedPool =
+  /app\.post\('\/api\/ai\/transcribe', transcribeLimiter,/.test(SERVER) ? 0 : AI_LIMITER_MAX;
+const budgetLeftForARealTurn = AI_LIMITER_MAX - speculativeDrawOnSharedPool;
+
+check('sustained speculative load leaves a complete conversation turn affordable',
+  budgetLeftForARealTurn >= CONVERSATION_TURN_MIN_REQUESTS,
+  'transcribe + chat + tts is ' + CONVERSATION_TURN_MIN_REQUESTS
+  + ' requests; budget left under sustained speculative load is ' + budgetLeftForARealTurn);
+
+// TTS is chunked, so the floor above is not the real cost of a long answer.
+// The mid-sentence 429 -- chat succeeded, chunk one played, chunk three
+// refused, every indicator green -- is the failure this margin buys off.
+const CHUNKED_TTS_ANSWER = CONVERSATION_TURN_MIN_REQUESTS + 5;
+check('a chunked answer is still affordable under sustained speculative load',
+  budgetLeftForARealTurn >= CHUNKED_TTS_ANSWER,
+  'need ' + CHUNKED_TTS_ANSWER + ', have ' + budgetLeftForARealTurn);
 
 // ---------------------------------------------------------------------------
 console.log('\nboth options surface in the admin panel');

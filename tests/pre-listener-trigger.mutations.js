@@ -33,6 +33,7 @@ const FILES = {
   frost: path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'),
   adminHtml: path.join(ROOT, 'public', 'admin', 'index.html'),
   adminJs: path.join(ROOT, 'public', 'js', 'admin.js'),
+  server: path.join(ROOT, 'server.js'),
 };
 
 const ORIGINALS = {};
@@ -204,6 +205,42 @@ const mutants = [
     'vc',
     "import { VOICE_CONFIG } from './config.js?v=7';",
     "import { VOICE_CONFIG } from './config.js?v=6';"],
+
+  // --- the budget invariant ----------------------------------------------
+  ['put the speculative consumer back on the committed pool',
+    'server',
+    "app.post('/api/ai/transcribe', transcribeLimiter, requireAuth",
+    "app.post('/api/ai/transcribe', aiLimiter, requireAuth"],
+
+  ['let the dispatcher fail OPEN, so anything can claim the exemption',
+    'server',
+    '  if (req.body && req.body.source === PRE_LISTENER_SOURCE) {\n    return preListenerLimiter(req, res, next);\n  }\n  return aiLimiter(req, res, next);',
+    '  return preListenerLimiter(req, res, next);'],
+
+  ['give the dedicated limiter an unbounded budget',
+    'server',
+    '  max: PRELISTENER_SERVER_MAX_PER_MINUTE,',
+    '  max: 1000,'],
+
+  ['let the server promise a different number than the client',
+    'lib',
+    'const PRELISTENER_SERVER_MAX_PER_MINUTE = PRELISTENER_MAX_PER_MINUTE;',
+    'const PRELISTENER_SERVER_MAX_PER_MINUTE = 25;'],
+
+  ['understate what a conversation turn costs',
+    'lib',
+    'const CONVERSATION_TURN_MIN_REQUESTS = 3;',
+    'const CONVERSATION_TURN_MIN_REQUESTS = 1;'],
+
+  ['silently raise the shared ceiling instead of isolating the consumer',
+    'server',
+    'const aiLimiter = rateLimit({\n  windowMs: 1 * 60 * 1000,\n  max: 30,',
+    'const aiLimiter = rateLimit({\n  windowMs: 1 * 60 * 1000,\n  max: 60,'],
+
+  ['collapse the client interval so a burst is unbounded',
+    'lib',
+    'const PRELISTENER_MIN_INTERVAL_MS = 2000;',
+    'const PRELISTENER_MIN_INTERVAL_MS = 0;'],
 ];
 
 console.log('baseline ...');
