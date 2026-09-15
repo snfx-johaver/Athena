@@ -2932,6 +2932,9 @@
       document.getElementById('int-ai-provider-name').value = data.aiProviderName || '';
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
+      // `=== true` so an absent key loads as unchecked, matching the server's
+      // migration default (see sttStreaming in /api/ai/config).
+      document.getElementById('int-stt-streaming').checked = data.sttStreaming === true;
       document.getElementById('int-localai-url').value = data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
       document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
@@ -3102,6 +3105,7 @@
       aiProviderName: document.getElementById('int-ai-provider-name').value.trim(),
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
+      sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
       localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,

@@ -280,6 +280,10 @@ function defaultIntegrations(settings = {}) {
     // existing deployment's Coqui voice survives switching cloudProvider.
     ttsProvider: '', // '' (self-hosted default) | 'coqui' | 'openai' | 'auto'
     sttProvider: '', // '' (self-hosted default) | 'local' | 'openai' | 'auto'
+    // Streaming transcription, opt-in. `false` rather than absent so the admin
+    // form round-trips it; see the note in /api/ai/config for why OFF is the
+    // correct migration default.
+    sttStreaming: false,
     openaiApiKey: '',
     anthropicApiKey: '',
     openaiModel: 'gpt-4o',
@@ -2555,6 +2559,10 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const p = String(body.sttProvider || '').trim().toLowerCase();
     updated.sttProvider = STT_PROVIDER_VALUES.includes(p) ? p : '';
   }
+  // Coerced with === true rather than Boolean() so a stray truthy string from
+  // a hand-made request cannot switch streaming on; only a real JSON `true`
+  // does. Same reasoning as the openclawEnabled handling below.
+  if ('sttStreaming' in body) updated.sttStreaming = body.sttStreaming === true;
   // OpenAI
   if ('openaiApiKey' in body) {
     const key = String(body.openaiApiKey || '').slice(0, 500).trim();
@@ -2850,6 +2858,18 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // through /api/ai/transcribe, so the address stays server-side in
     // getSttBase(). Do not reintroduce it here.
     cloudProvider: int.cloudProvider || 'local',
+    // Streaming transcription. `=== true` so an ABSENT key resolves to OFF,
+    // which keeps every existing deployment behaving exactly as it does today
+    // -- batch record-then-POST -- until an operator opts in. This is the same
+    // migration-default idiom as openclawEnabled/hermesEnabled above.
+    //
+    // Off by default is the right default here specifically because streaming
+    // is not free: measured on the production GPU, one active stream pins an
+    // RTX PRO 4500 at 95-100% and ~118W (against 0% and 4.67W idle) and adds
+    // ~200ms p50 to concurrent XTTS synthesis, because Ollama, XTTS and
+    // faster-whisper share the one device. Worth it for the latency it buys,
+    // but not something to switch on underneath an operator who did not ask.
+    sttStreaming: int.sttStreaming === true,
     providerName: resolveAiProviderName(int),
     openclawEnabled: int.openclawEnabled === true,
     hermesEnabled: int.hermesEnabled === true,
@@ -3873,11 +3893,52 @@ initData().then(async () => {
     return entry.count <= WS_MAX_MESSAGES;
   }
 
+  // Streaming transcription has a fundamentally different traffic shape from
+  // the realtime route, and reusing WS_MAX_MESSAGES would have broken it on
+  // day one.
+  //
+  // DERIVATION, because an undocumented limit is how the next person ships a
+  // silent regression:
+  //
+  //   The client sends one audio frame every 250 ms (see DEFAULT_FRAME_MS in
+  //   public/js/frost/sttStream.js for why that value)      -> 4 msg/s
+  //   Sustained for a full 60-second window                 -> 240 msg/min
+  //   Allow a second concurrent stream (a second tab, or an
+  //   overlapping reconnect during a handover)              -> 480 msg/min
+  //   Round up for jitter without becoming unbounded        -> 600 msg/min
+  //
+  // For contrast, the shipped realtime budget of 120/min is exceeded by a
+  // SINGLE ten-second turn at the capture worklet's native 80 ms framing
+  // (125 frames). That is the regression this constant exists to prevent, and
+  // it is why the client frames at 250 ms rather than sending what the worklet
+  // happens to emit.
+  //
+  // This stays a per-IP cap rather than being removed: the connection cap
+  // (WS_MAX_CONNECTIONS) bounds how many streams an IP can open, and this
+  // bounds how fast each may speak. Removing it would let one client stream
+  // unbounded audio at our upstream's expense.
+  const WS_STT_MAX_MESSAGES = 600;
+  const wsSttRateLimits = new Map();
+
+  function wsSttRateCheck(ip) {
+    const now = Date.now();
+    let entry = wsSttRateLimits.get(ip);
+    if (!entry || now > entry.resetAt) {
+      entry = { count: 0, resetAt: now + WS_WINDOW_MS };
+      wsSttRateLimits.set(ip, entry);
+    }
+    entry.count++;
+    return entry.count <= WS_STT_MAX_MESSAGES;
+  }
+
   // Cleanup stale rate limit entries every 5 minutes
   setInterval(() => {
     const now = Date.now();
     for (const [ip, entry] of wsRateLimits) {
       if (now > entry.resetAt) wsRateLimits.delete(ip);
+    }
+    for (const [ip, entry] of wsSttRateLimits) {
+      if (now > entry.resetAt) wsSttRateLimits.delete(ip);
     }
   }, 300000).unref();
 
@@ -3887,7 +3948,11 @@ initData().then(async () => {
     // Social WS is handled by social/ws.js via its own listener — skip here
     if (url.pathname === '/social/ws') return;
 
-    if (url.pathname !== '/api/ai/realtime') {
+    // Two WebSocket routes now. Both go through the identical hardening below
+    // (origin allowlist, signed-session check, per-IP connection cap); only the
+    // upstream differs, which is decided after the checks pass.
+    const WS_ROUTES = ['/api/ai/realtime', '/api/ai/transcribe/stream'];
+    if (!WS_ROUTES.includes(url.pathname)) {
       socket.destroy();
       return;
     }
@@ -3937,7 +4002,11 @@ initData().then(async () => {
       }
       wsConnectionCounts.set(clientIp, currentConns + 1);
 
-      openRealtimeProxy(req, socket, head, url, clientIp);
+      if (url.pathname === '/api/ai/transcribe/stream') {
+        openTranscribeStreamProxy(req, socket, head, url, clientIp);
+      } else {
+        openRealtimeProxy(req, socket, head, url, clientIp);
+      }
     });
   });
 
@@ -3981,6 +4050,96 @@ initData().then(async () => {
       upstream.on('close', () => { if (clientWs.readyState === WebSocket.OPEN) clientWs.close(); });
       upstream.on('error', (err) => {
         console.error('[WS] Upstream error:', err.message);
+        if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, 'Upstream error');
+      });
+    });
+  }
+
+  // Streaming transcription proxy: browser <-> us <-> faster-whisper.
+  //
+  // WHY PROXY RATHER THAN LET THE BROWSER CONNECT DIRECTLY
+  //
+  // The same reason /api/ai/config deliberately stopped serving `sttUrl` (see
+  // the comment there): the transcription service lives on a private LAN
+  // address, and handing that address to a browser both leaks internal
+  // topology and makes the route unusable from anywhere but the LAN. Routing
+  // through here keeps getSttBase() server-side, which is where it has always
+  // belonged, and means the STT route stays server-authoritative -- the
+  // browser asks to transcribe, it does not get to choose what transcribes.
+  //
+  // The batch route POST /api/ai/transcribe is untouched and remains the
+  // fallback: if this socket fails to open, is rate-limited, or dies
+  // mid-utterance, the client still records and posts as before. Streaming is
+  // additive, never load-bearing.
+  function openTranscribeStreamProxy(req, socket, head, url, clientIp) {
+    wss.handleUpgrade(req, socket, head, (clientWs) => {
+      // The client may ask for language and response format; it may NOT ask
+      // for a different host. Parameters are re-read from our own settings and
+      // allow-listed rather than forwarded, so a crafted query string cannot
+      // redirect our upstream request or smuggle arbitrary options into it.
+      const settings = readJSON('settings.json');
+      const int = settings.integrations || {};
+      const model = int.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
+      const language = String(url.searchParams.get('language') || 'en').slice(0, 8);
+
+      const wsBase = getSttBase().replace(/^http/, 'ws').replace(/\/+$/, '');
+      const targetUrl = `${wsBase}/v1/audio/transcriptions`
+        + `?model=${encodeURIComponent(model)}`
+        + `&language=${encodeURIComponent(language)}`
+        + '&response_format=json';
+
+      const upstream = new WebSocket(targetUrl);
+      // Frames that arrive before the upstream socket finishes opening would
+      // otherwise be dropped on the floor, and dropping the FIRST frames is
+      // the worst possible choice: they are the start of the utterance, so the
+      // transcript would open mid-word. Buffer briefly instead, bounded so a
+      // never-opening upstream cannot grow this without limit.
+      const preOpen = [];
+      const MAX_PREOPEN_FRAMES = 20;
+
+      clientWs.on('message', (data, isBinary) => {
+        if (!wsSttRateCheck(clientIp)) {
+          clientWs.close(1008, 'Rate limit exceeded');
+          return;
+        }
+        if (upstream.readyState === WebSocket.OPEN) {
+          upstream.send(data, { binary: isBinary });
+        } else if (upstream.readyState === WebSocket.CONNECTING && preOpen.length < MAX_PREOPEN_FRAMES) {
+          preOpen.push({ data, isBinary });
+        }
+      });
+
+      upstream.on('open', () => {
+        for (const frame of preOpen) {
+          if (upstream.readyState === WebSocket.OPEN) upstream.send(frame.data, { binary: frame.isBinary });
+        }
+        preOpen.length = 0;
+      });
+
+      upstream.on('message', (data, isBinary) => {
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(data, { binary: isBinary });
+        }
+      });
+
+      const releaseConnection = () => {
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+      };
+
+      clientWs.on('close', () => {
+        releaseConnection();
+        // Closing the upstream is what prompts the service to emit its final
+        // transcript, so this is part of the happy path, not only teardown.
+        try { upstream.close(); } catch (_) { /* already gone */ }
+      });
+      clientWs.on('error', () => { try { upstream.close(); } catch (_) {} });
+      upstream.on('close', () => {
+        if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
+      });
+      upstream.on('error', (err) => {
+        // Logged at warn, not error: the batch path is still there, so this
+        // degrades the experience rather than breaking the turn.
+        console.warn('[WS] Transcribe stream upstream error:', err.message);
         if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, 'Upstream error');
       });
     });

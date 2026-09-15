@@ -1,5 +1,5 @@
-import { VoiceController } from './VoiceController.js?v=35';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=4';
+import { VoiceController } from './VoiceController.js?v=36';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=5';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
 // ---- FROST VOICE INTEGRATION ----
