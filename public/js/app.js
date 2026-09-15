@@ -4460,14 +4460,24 @@
         if (!frost || !frost.voiceController) return;
         var vc = frost.voiceController;
         if (muteBtn.classList.contains('muted')) {
-          // Unmute — the pipeline may never have been initialised, so start it.
+          // Unmute — the pipeline may never have been initialised, and it may
+          // instead be SUSPENDED by a previous mute. Both cases go through
+          // frost.armVoice(), which tries resumeFromSuspend() first and falls
+          // back to a full initialize().
+          //
+          // This used to call frost.startVoice() directly, which reached
+          // resumeListening() -> resume(); resume() refuses on a suspended
+          // detector by design, so unmuting after a mute would have silently
+          // done nothing while still reporting success. Mute now suspends, so
+          // that is the ordinary path rather than an edge case.
           muteBtn.classList.remove('muted');
           muteBtn.innerHTML = '🎙️';
           muteBtn.title = 'Mute Frost microphone';
           frostWriteMuted(false);
           vc.muted = false;
-          if (typeof frost.startVoice === 'function') {
-            frost.startVoice().then(function(ok) {
+          var arm = typeof frost.armVoice === 'function' ? frost.armVoice : frost.startVoice;
+          if (typeof arm === 'function') {
+            arm().then(function(ok) {
               if (ok) return;
               // Permission refused or init failed — fall back to the muted state
               // rather than showing a live mic that is not actually listening.
@@ -4481,14 +4491,21 @@
             vc.resumeListening();
           }
         } else {
-          // Mute
+          // Mute — and mute is now the only thing that closes the device, so
+          // this has to actually release it rather than silence the worklet.
+          // frost.muteVoice() suspends and clears the arming flag; see the
+          // policy comment in Frost.js.
           muteBtn.classList.add('muted');
           muteBtn.innerHTML = '🚫';
           muteBtn.title = 'Frost microphone is off — click to enable';
           frostWriteMuted(true);
-          vc.muted = true;
-          if (vc.wakeWordDetector) vc.wakeWordDetector.pause();
-          vc._setState('isListening', false);
+          if (typeof frost.muteVoice === 'function') {
+            frost.muteVoice();
+          } else {
+            vc.muted = true;
+            if (vc.wakeWordDetector) vc.wakeWordDetector.pause();
+            vc._setState('isListening', false);
+          }
         }
       });
 

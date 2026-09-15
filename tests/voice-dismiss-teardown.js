@@ -262,19 +262,53 @@ check('capture is stopped BEFORE the conversation is ended',
   stopAt !== -1 && endAt !== -1 && stopAt < endAt);
 
 // ---------------------------------------------------------------------------
-// Group 2 -- the microphone is actually released.
+// Group 2 -- the microphone is released BY MUTE, not by the panel.
 //
-// This group replaced a prohibition that said the opposite. See the header.
+// This group has now been inverted twice. It began as a prohibition, #75
+// replaced it with the opposite, and the owner reversed #75 on 2026-09-15.
+// The assertion below is deliberately not the one #75 shipped, and that is a
+// policy change rather than a test being bent to fit a diff -- see the PR
+// body and the reasoning kept in dismiss()'s own doc comment.
+//
+// Why it moved: #75 released the device on every close, so the wake word
+// could never hear a second "Hey Frost" without a reload. The owner reported
+// exactly that as "wake word doesnt work". A wake word and a closed
+// microphone cannot both exist, so the protection moved to the mute button,
+// which is now the ONLY path that closes the device.
 // ---------------------------------------------------------------------------
 
-console.log('\nrelease: the microphone ends with the panel');
+console.log('\nrelease: the microphone ends with MUTE, not with the panel');
 
 // The wake-word claim is the one that holds the device open between turns.
 // The hub only stops the stream when the LAST consumer releases, so releasing
 // the recorder claim alone leaves the track live -- which is precisely what
 // the peer measured three seconds after close.
-check('dismiss() releases the wake word claim',
-  /wakeWordDetector\s*\.\s*suspend\s*\(/.test(dismiss));
+//
+// Located by index rather than asserted by one regex, so that "the guard
+// mentions muted" cannot pass on a missing call. An absent match read as a
+// pass is the failure family this suite has hit four times.
+const suspendAt = dismiss.indexOf('wakeWordDetector.suspend()');
+check('CONTROL: the wake-word suspend call was found in dismiss()',
+  suspendAt !== -1);
+
+const guardAt = suspendAt === -1 ? -1 : dismiss.lastIndexOf('if (', suspendAt);
+check('CONTROL: an enclosing if was found before the suspend call',
+  suspendAt !== -1 && guardAt !== -1);
+
+const suspendGuard = (suspendAt === -1 || guardAt === -1)
+  ? ''
+  : dismiss.slice(guardAt, suspendAt);
+
+// Case 1 -- muted. Mute is the last teardown path in the controller, so this
+// is the branch that has to keep working or the device never closes at all.
+check('dismiss() releases the wake word claim WHEN MUTED',
+  /this\.muted/.test(suspendGuard));
+
+// Case 2 -- unmuted. The claim must survive the close, or the next "Hey
+// Frost" has no audio to be heard in. This is the assertion that replaces
+// #75's, stated as its own case rather than as the absence of case 1.
+check('dismiss() does NOT release it when unmuted -- the guard is conditional',
+  suspendGuard.length > 0 && /if\s*\(\s*this\.muted\s*&&/.test(suspendGuard));
 
 check('suspend() exists on WakeWordDetector and releases the hub claim',
   methodBody(wwd, '\n  suspend()').includes('release(AUDIO_CONSUMER_ID)'));
@@ -368,25 +402,40 @@ check('CONTROL: a close handler was found in Frost.js',
 
 // The finding underneath all of this: `gum_before_any_click: 1`. An unmuted
 // preference used to mean startVoice() ran at page load.
+//
+// It arms at page load again now, by the owner's reversal -- but through
+// armVoiceAtLoad(), which resolves the permission first and only proceeds on
+// an already-granted device. So the prohibition still holds in the form that
+// matters: startVoice() must never be reached unconditionally, because its
+// 'prompt' branch deliberately claims the device to raise the dialog.
 check('startVoice() is not called unconditionally at module init',
   !/\n\s*await startVoice\(\);/.test(frost));
 
 check('the panel open transition arms the microphone',
-  /armVoiceForPanel\(\)/.test(frost) &&
+  /armVoice\(\)/.test(frost) &&
   /MutationObserver/.test(frost));
 
-const armBody = methodBody(frost, 'async function armVoiceForPanel()');
-check('CONTROL: armVoiceForPanel() was found',
+const armBody = methodBody(frost, 'async function armVoice()');
+check('CONTROL: armVoice() was found',
   armBody.length > 60);
 
 check('arming respects mute',
   /voiceController\.muted/.test(armBody));
 
-// A re-open must actually re-acquire. Without dropping the armed flag, the
-// second open would skip acquisition and a closed panel's silence would look
-// exactly like an open one's.
-check('closing disarms so the next open re-acquires',
-  closeHandler.includes('disarmVoiceForPanel()'));
+// Closing no longer disarms, because closing no longer releases anything for
+// an unmuted user. What replaced it re-reads the detector instead of asserting
+// an intention: a muted dismiss really does suspend and must leave the flag
+// false, while an unmuted one must leave it true or the next open would
+// "re-arm" a detector that never stopped.
+check('closing re-reads the armed flag from the detector',
+  closeHandler.includes('syncVoiceArmed()'));
+
+const syncBody = methodBody(frost, 'function syncVoiceArmed()');
+check('CONTROL: syncVoiceArmed() was found',
+  syncBody.length > 40);
+
+check('the armed flag is derived from the detector, not assumed',
+  /\.suspended/.test(syncBody));
 
 // resumeFromSuspend() must report what happened. Returning `true` because the
 // call completed is the boolean-anyone-can-set failure: _attachWorklet returns
