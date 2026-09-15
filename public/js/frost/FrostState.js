@@ -116,21 +116,41 @@ const TRANSITIONS = {
 // that pause() stops inference but leaves the stream open.
 const CAPTURING_STATES = new Set([STATES.LISTENING]);
 
-// States in which the wake-word detector must NOT be running. Leaving it live
-// while Frost speaks means Frost can wake itself up, which is the loop the
-// current code has no guard against.
-const WAKE_WORD_MUST_BE_OFF = new Set([
-  STATES.ARMING,
-  STATES.LISTENING,
-  STATES.TRANSCRIBING,
-  STATES.THINKING,
-  STATES.STREAMING,
-  STATES.SYNTHESIZING,
-  STATES.EXECUTING,
-  STATES.CONFIRMING,
-  STATES.SPEAKING,
-  STATES.INTERRUPTED,
+// States in which the wake-word detector MAY run. Expressed as the permitted
+// set, not the forbidden one, and that direction is the whole point.
+//
+// This was WAKE_WORD_MUST_BE_OFF: a deny-list naming ten of the twelve states.
+// It was correct, and it was correct in the dangerous direction -- a state
+// added to STATES but forgotten here defaulted to "detector allowed", i.e. to
+// Frost being able to wake itself up on its own voice, which is the exact loop
+// this rule exists to prevent. A guard whose failure mode is `proceed` is not a
+// guard; it is a comment that happens to execute.
+//
+// Inverted, a forgotten state defaults to detector-OFF. The cost of that
+// mistake is a wake word that does not fire in some new state -- visible,
+// annoying, and reported within a turn. The cost of the old default was Frost
+// talking to itself, which presents as a haunting rather than a bug.
+//
+// Only two states qualify, and they are the two that are not a turn:
+//   IDLE     -- the resting state; listening for the wake word is its job.
+//   DEGRADED -- something is missing, but the user can still work, and the
+//               wake word may be the only input route left.
+// Mute is deliberately NOT modelled here. Mute is "the user does not want the
+// microphone"; this set is "a turn is in flight". They are different questions
+// with different owners, and collapsing them would make mute unable to hold the
+// detector off while idle.
+const WAKE_WORD_MAY_RUN = new Set([
+  STATES.IDLE,
+  STATES.DEGRADED,
 ]);
+
+// Derived, never hand-maintained. Exported because callers and tests have asked
+// for the forbidden set by name since 5.0, and because deriving it proves the
+// inversion is total: every state is in exactly one of the two sets, so there
+// is no third category that silently escapes both.
+const WAKE_WORD_MUST_BE_OFF = new Set(
+  ALL_STATES.filter((s) => !WAKE_WORD_MAY_RUN.has(s))
+);
 
 // States a user may interrupt. Interrupting THINKING is as legitimate as
 // interrupting SPEAKING -- if the answer is slow, the user gets to give up.
@@ -181,7 +201,13 @@ class FrostState {
   // True when the wake-word detector must be stopped. Callers ask the state
   // machine rather than maintaining a parallel boolean, which is what let the
   // detector stay live during playback.
-  shouldWakeWordBeStopped() { return WAKE_WORD_MUST_BE_OFF.has(this.state); }
+  //
+  // Asks the ALLOW set directly rather than the derived deny set, so an
+  // unrecognised state -- one added to STATES and forgotten, or a corrupted
+  // value -- answers "stop the detector". Reading the derived set would give
+  // the same answer today only because it is derived from ALL_STATES; asking
+  // the allow-list makes that safety independent of how the other set is built.
+  shouldWakeWordBeStopped() { return !WAKE_WORD_MAY_RUN.has(this.state); }
 
   canInterrupt() { return INTERRUPTIBLE_STATES.has(this.state); }
 
@@ -358,6 +384,7 @@ const api = {
   ALL_STATES,
   TRANSITIONS,
   CAPTURING_STATES,
+  WAKE_WORD_MAY_RUN,
   WAKE_WORD_MUST_BE_OFF,
   INTERRUPTIBLE_STATES,
   canTransition,

@@ -18,6 +18,8 @@ const {
   canTransition,
   FrostState,
   stateFromFlags,
+  WAKE_WORD_MAY_RUN,
+  WAKE_WORD_MUST_BE_OFF,
 } = require('../public/js/frost/FrostState');
 
 function test(name, fn) {
@@ -142,6 +144,60 @@ test('the wake word is off for the whole turn', () => {
   }
   s.transition(STATES.IDLE);
   assert.strictEqual(s.shouldWakeWordBeStopped(), false, 'and running again at rest');
+});
+
+test('the wake-word rule is an ALLOW list, and it is exactly the two non-turn states', () => {
+  // Expressed as the permitted set rather than the forbidden one. The old
+  // WAKE_WORD_MUST_BE_OFF named ten of twelve states, which is correct until
+  // someone adds the thirteenth -- see the fail-safe test below for why that
+  // direction is the entire point.
+  assert.deepStrictEqual(
+    [...WAKE_WORD_MAY_RUN].sort(),
+    [STATES.DEGRADED, STATES.IDLE].sort(),
+    'only IDLE and DEGRADED are not a turn in flight'
+  );
+});
+
+test('a state nobody remembered to classify defaults to detector-OFF', () => {
+  // THE REASON THIS INVERSION EXISTS.
+  //
+  // Under the deny-list, a state added to STATES and forgotten in the set
+  // answered "the wake word may run" -- so Frost could hear itself speak and
+  // wake itself up, which is the loop the rule was written to prevent. A guard
+  // whose failure mode is `proceed` is not a guard.
+  //
+  // Simulated by assigning a state the rule has never heard of, which is
+  // exactly what a future STATES entry looks like to this code today.
+  const s = new FrostState();
+  s.state = 'some-state-added-in-2027';
+  assert.strictEqual(s.shouldWakeWordBeStopped(), true,
+    'an unclassified state must stop the detector, not permit it');
+});
+
+test('the two wake-word sets partition every state, with no overlap and no gap', () => {
+  // Derived rather than hand-maintained, so this asserts the derivation is
+  // total. A state in neither set would be a third category that silently
+  // escapes both rules; a state in both would mean the sets disagree.
+  for (const state of ALL_STATES) {
+    const mayRun = WAKE_WORD_MAY_RUN.has(state);
+    const mustBeOff = WAKE_WORD_MUST_BE_OFF.has(state);
+    assert.ok(mayRun !== mustBeOff,
+      `${state} is in ${mayRun && mustBeOff ? 'BOTH sets' : 'NEITHER set'}`);
+  }
+  assert.strictEqual(
+    WAKE_WORD_MAY_RUN.size + WAKE_WORD_MUST_BE_OFF.size, ALL_STATES.length,
+    'the two sets together must account for every state exactly once');
+});
+
+test('mute is not modelled by the wake-word rule', () => {
+  // A peer proposed that one unified mute state might make this rule simpler
+  // or remove it. It does not, and the distinction is worth an assertion so it
+  // is not re-proposed later: mute is "the user does not want the microphone",
+  // this set is "a turn is in flight". A muted Frost sitting IDLE is still
+  // IDLE -- the rule permits the detector, and mute has to hold it off itself.
+  const s = new FrostState();
+  assert.strictEqual(s.shouldWakeWordBeStopped(), false,
+    'IDLE permits the detector regardless of mute, which this machine cannot see');
 });
 
 test('capture is confined to listening', () => {
