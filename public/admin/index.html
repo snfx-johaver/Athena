@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=18" />
+  <link rel="stylesheet" href="/css/admin.css?v=19" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -84,6 +84,9 @@
         </a>
         <a href="#" class="sidebar-link" data-panel="command">
           <span class="icon">❄️</span> Command
+        </a>
+        <a href="#" class="sidebar-link" data-panel="shortlinks">
+          <span class="icon">🔗</span> Short Links
         </a>
         <a href="#" class="sidebar-link" data-panel="integrations">
           <span class="icon">🔌</span> Integrations
@@ -1261,6 +1264,48 @@
       </div>
 
       <!-- Users Panel -->
+      <!-- SHORT LINKS: admin-only management for snfx.nl/<slug> redirects.
+           There is deliberately no public listing anywhere on the site; this
+           panel is the whole inventory surface. -->
+      <div class="panel" id="panel-shortlinks">
+        <h2>Short Links</h2>
+        <p class="panel-desc">Create and manage <code>snfx.nl/&lt;slug&gt;</code> redirects.</p>
+
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>➕ New Short Link</h3>
+            <p class="block-desc">The slug is the part after the slash. Reserved site paths cannot be used.</p>
+            <div class="form-group">
+              <label for="sl-slug">Slug</label>
+              <div class="form-group--row">
+                <input type="text" id="sl-slug" class="input" placeholder="my-link" autocomplete="off" spellcheck="false" />
+                <button type="button" class="btn" id="sl-generate-btn" title="Fill a random slug you can still edit">🎲 Generate</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="sl-target">Destination URL</label>
+              <input type="url" id="sl-target" class="input" placeholder="https://example.com/some/long/path" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label for="sl-note">Note (optional)</label>
+              <input type="text" id="sl-note" class="input" placeholder="What this link is for" autocomplete="off" />
+            </div>
+            <button class="btn btn-primary" id="sl-create-btn">Create Short Link</button>
+            <div id="sl-create-status" class="status-msg"></div>
+          </div>
+
+          <div class="content-block">
+            <h3>🔗 Existing Links</h3>
+            <p class="block-desc">Hit counts are real and incremented on every redirect that actually happened.</p>
+            <div class="shortlinks-list" id="sl-list">
+              <!-- Populated dynamically. Never pre-filled with a zero state:
+                   see the empty/unreachable handling in admin.js. -->
+            </div>
+            <div id="sl-list-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="panel" id="panel-users">
         <h2>User Management</h2>
         <p class="panel-desc">Manage admin access and security credentials.</p>

@@ -75,6 +75,7 @@ const {
 } = require('./lib/preListener');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
+const shortLinks = require('./lib/shortLinks');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
   isCommandCenterEnabled,
@@ -1308,6 +1309,136 @@ app.get('/api/admin/frost/stats', requireAuth, async (req, res) => {
     res.json({ ...(await dal.frost.stats()), ingestConfigured: !!frostIngestToken() });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load stats' });
+  }
+});
+
+// ---- SHORT LINKS API ----
+// Admin-only management for the snfx.nl/<slug> shortener. There is deliberately
+// NO public listing route: a short link is often sent to a single person, and an
+// endpoint that enumerated every slug ever created would publish all of them.
+// The redirect itself is public; the inventory is not.
+//
+// Slug and URL validation live in lib/shortLinks.js. Both are applied here on
+// every write, including to a slug the Generate button produced -- see the note
+// on generateSlug() for why a generator that skipped the reserved check would be
+// the easiest way to reintroduce the route-shadowing bug.
+
+// --- SECURITY: read is requireAuth; every write is requireAuth + verifyCsrf. ---
+app.get('/api/admin/shortlinks', requireAuth, async (req, res) => {
+  // pgAvailable is reported rather than papered over. The panel renders "store
+  // unreachable" on it -- an empty list would read as "you have no links", which
+  // is a different and false statement.
+  if (!dal.pgAvailable) {
+    return res.status(503).json({ error: 'Link store unreachable', storeAvailable: false });
+  }
+  try {
+    res.json({ links: await dal.shortLinks.list(), storeAvailable: true });
+  } catch (err) {
+    logger.error('app', 'Short link list failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load short links' });
+  }
+});
+
+// A slug suggestion for the admin form. This does NOT create anything -- it
+// hands back a candidate the admin can accept or overwrite, and the create route
+// validates whatever comes back exactly as if it had been typed.
+app.get('/api/admin/shortlinks/suggest', requireAuth, async (req, res) => {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = shortLinks.generateSlug();
+    if (shortLinks.validateSlug(candidate).error) continue;
+    try {
+      if (dal.pgAvailable && (await dal.shortLinks.getBySlug(candidate))) continue;
+    } catch (err) {
+      // A lookup failure must not hand back a slug that was never checked for
+      // collision; fail the suggestion instead and let the admin type one.
+      logger.warn('app', 'Short link suggest collision check failed', { message: err.message }, req.ip);
+      return res.status(503).json({ error: 'Could not generate a slug right now' });
+    }
+    return res.json({ slug: candidate });
+  }
+  res.status(503).json({ error: 'Could not generate a free slug; please type one' });
+});
+
+app.post('/api/admin/shortlinks', requireAuth, verifyCsrf, async (req, res) => {
+  const body = req.body || {};
+  const slugCheck = shortLinks.validateSlug(body.slug);
+  if (slugCheck.error) return res.status(400).json({ error: slugCheck.error, field: 'slug' });
+  const urlCheck = shortLinks.validateTargetUrl(body.targetUrl || body.target_url);
+  if (urlCheck.error) return res.status(400).json({ error: urlCheck.error, field: 'targetUrl' });
+
+  try {
+    const link = await dal.shortLinks.create({
+      slug: slugCheck.slug,
+      targetUrl: urlCheck.url,
+      note: typeof body.note === 'string' ? body.note.trim().slice(0, 500) : null,
+      createdBy: req.session.username,
+    });
+    dal.audit.log(req.session.username, 'shortlink.create',
+      { slug: link.slug, targetUrl: link.target_url }, req.ip);
+    res.status(201).json(link);
+  } catch (err) {
+    // 23505 is unique_violation. The database is the authority on slug
+    // uniqueness, not the check above: two concurrent creates both pass
+    // validation, and only this catches the loser.
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'That slug is already in use.', field: 'slug' });
+    }
+    logger.error('app', 'Short link create failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to create short link' });
+  }
+});
+
+app.put('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const id = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid id' });
+  const body = req.body || {};
+
+  // A partial update. Each field is validated only when it is actually present,
+  // and an omitted field is passed as undefined so the DAL's COALESCE leaves the
+  // column alone rather than nulling it.
+  const patch = {};
+  if (body.slug !== undefined) {
+    const slugCheck = shortLinks.validateSlug(body.slug);
+    if (slugCheck.error) return res.status(400).json({ error: slugCheck.error, field: 'slug' });
+    patch.slug = slugCheck.slug;
+  }
+  if (body.targetUrl !== undefined || body.target_url !== undefined) {
+    const urlCheck = shortLinks.validateTargetUrl(body.targetUrl || body.target_url);
+    if (urlCheck.error) return res.status(400).json({ error: urlCheck.error, field: 'targetUrl' });
+    patch.targetUrl = urlCheck.url;
+  }
+  if (body.note !== undefined) {
+    patch.note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : null;
+  }
+  if (body.enabled !== undefined) patch.enabled = !!body.enabled;
+
+  try {
+    const updated = await dal.shortLinks.update(id, patch);
+    if (!updated) return res.status(404).json({ error: 'Short link not found' });
+    dal.audit.log(req.session.username, 'shortlink.update',
+      { id, slug: updated.slug, fields: Object.keys(patch) }, req.ip);
+    res.json(updated);
+  } catch (err) {
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'That slug is already in use.', field: 'slug' });
+    }
+    logger.error('app', 'Short link update failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to update short link' });
+  }
+});
+
+app.delete('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const id = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    const existing = await dal.shortLinks.getById(id);
+    if (!existing) return res.status(404).json({ error: 'Short link not found' });
+    await dal.shortLinks.remove(id);
+    dal.audit.log(req.session.username, 'shortlink.delete', { id, slug: existing.slug }, req.ip);
+    res.json({ success: true, id, slug: existing.slug });
+  } catch (err) {
+    logger.error('app', 'Short link delete failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to delete short link' });
   }
 });
 
@@ -4153,6 +4284,32 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
+// ---- SHORT LINK REDIRECT ----
+//
+// --- SECURITY: THE POSITION OF THIS ROUTE IS LOAD-BEARING. Do not move it. ---
+//
+// This is a root-level catch-all. It sits in front of the 404 handler directly
+// below, and that handler has already carried a soft-404 bug in this repo's
+// history (its comment describes the whole incident). A `/:slug` route mounted
+// any earlier would shadow real routes site-wide.
+//
+// Three things make it safe, and all three are required:
+//
+//   1. IT IS MOUNTED LAST. express.static and every real route are registered
+//      far above, so a slug can only ever claim a path nothing else wanted.
+//      Static wins outright -- the static mount answers before any route runs.
+//   2. THE RESERVED LIST IS DERIVED, not guessed. lib/shortLinks.js builds it
+//      from readdirSync('public') unioned with the root route table, and throws
+//      at startup if that derivation comes back empty or loses a sentinel. An
+//      empty reserved list would let this route claim /admin.
+//   3. THE CHARSET IS STRICT AND REJECTS RATHER THAN COERCES. No dots, so a
+//      slug can never be spelled like a file and path.extname() behaviour in
+//      the 404 handler below is untouched.
+//
+// Every miss calls next(), which lands on that 404 handler. This route never
+// sends a 200 and never sends the homepage.
+app.get('/:slug', shortLinks.createRedirectHandler({ dal, logger }));
+
 // Anything that reaches here matched no route and no static file. It is a 404,
 // and it must say so.
 //
@@ -4237,6 +4394,25 @@ initData().then(async () => {
     }
   } catch (err) {
     console.warn('[DAL] Frost schema note:', err.message);
+  }
+  // Apply the short-links table, for exactly the same reason as the Frost block
+  // directly above: schema.sql as a whole is only run by migrate/run.js, so
+  // without this extraction a plain `docker compose up -d --build` would ship a
+  // shortener whose table does not exist and every redirect would fail against a
+  // missing relation. Every statement in the block is idempotent.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const linkBlock = schemaSrc.split('-- >>> SHORT LINKS BEGIN')[1];
+    const linkSql = linkBlock && linkBlock.split('-- <<< SHORT LINKS END')[0];
+    if (linkSql && linkSql.trim()) {
+      await dal.getPool().query(linkSql);
+      console.log('[DAL] Short links schema applied');
+    } else {
+      console.warn('[DAL] Short links schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Short links schema note:', err.message);
   }
   // Initialize logger with PG pool
   await logger.init(dal.getPool());

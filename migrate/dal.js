@@ -515,6 +515,89 @@ const frost = {
   },
 };
 
+// ---- SHORT LINKS ----
+// Admin-managed URL shortener backing GET /:slug. Slug and target-URL validation
+// live in lib/shortLinks.js; this module only talks to the database.
+const shortLinks = {
+  async list() {
+    const { rows } = await getPool().query(
+      `SELECT id, slug, target_url, note, enabled, hit_count, last_used_at,
+              created_at, updated_at, created_by
+       FROM short_links ORDER BY created_at DESC`
+    );
+    return rows;
+  },
+
+  // The redirect path's only read. Case-sensitive on purpose: the slug stored is
+  // the slug the admin typed, and two spellings must not resolve to one link.
+  async getBySlug(slug) {
+    const { rows } = await getPool().query(
+      'SELECT id, slug, target_url, enabled FROM short_links WHERE slug = $1',
+      [slug]
+    );
+    return rows[0] || null;
+  },
+
+  async getById(id) {
+    const { rows } = await getPool().query('SELECT * FROM short_links WHERE id = $1', [id]);
+    return rows[0] || null;
+  },
+
+  async create({ slug, targetUrl, note, createdBy }) {
+    const { rows } = await getPool().query(
+      `INSERT INTO short_links (slug, target_url, note, created_by)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, slug, target_url, note, enabled, hit_count, last_used_at,
+                 created_at, updated_at, created_by`,
+      [slug, targetUrl, note || null, createdBy || null]
+    );
+    return rows[0];
+  },
+
+  // Partial update. Every field is COALESCEd against its own column, so omitting
+  // one leaves it alone rather than nulling it -- a partial submit from the admin
+  // panel must never wipe a field it did not carry.
+  async update(id, { slug, targetUrl, note, enabled }) {
+    const { rows } = await getPool().query(
+      `UPDATE short_links SET
+         slug       = COALESCE($2, slug),
+         target_url = COALESCE($3, target_url),
+         note       = COALESCE($4, note),
+         enabled    = COALESCE($5, enabled),
+         updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, slug, target_url, note, enabled, hit_count, last_used_at,
+                 created_at, updated_at, created_by`,
+      [
+        id,
+        slug === undefined ? null : slug,
+        targetUrl === undefined ? null : targetUrl,
+        note === undefined ? null : note,
+        enabled === undefined ? null : enabled,
+      ]
+    );
+    return rows[0] || null;
+  },
+
+  async remove(id) {
+    const { rowCount } = await getPool().query('DELETE FROM short_links WHERE id = $1', [id]);
+    return rowCount > 0;
+  },
+
+  // Incremented IN SQL, never read-modify-written in JS: two concurrent hits
+  // would otherwise both read N and both write N+1, losing a count.
+  //
+  // The caller does NOT await this -- see the redirect route. A shortener that
+  // stopped redirecting because its analytics write failed would be a
+  // self-inflicted outage.
+  async recordHit(id) {
+    await getPool().query(
+      'UPDATE short_links SET hit_count = hit_count + 1, last_used_at = NOW() WHERE id = $1',
+      [id]
+    );
+  },
+};
+
 // ---- HELPERS ----
 function slugify(text) {
   return String(text)
@@ -542,6 +625,7 @@ module.exports = {
   posts,
   audit,
   frost,
+  shortLinks,
   // Exported for tests only: lets a test call the real row->API-object mapper
   // with a synthetic Postgres row, so a test can catch a field silently
   // dropped by this function without needing a live database connection.

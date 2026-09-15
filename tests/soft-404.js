@@ -299,18 +299,38 @@ function checkSource() {
 // The page routes are read out of server.js rather than hardcoded. The claim
 // this fix rests on is "no real page is reached through the catch-all", and
 // that claim is only durable if a page route added next month shows up here.
+//
+// A ROOT-LEVEL PARAMETERISED ROUTE IS NOT A PAGE, AND MUST NOT BE STUBBED AS
+// ONE. The short-link redirect (app.get('/:slug')) matches every single-segment
+// path. Registering it here as a concrete page stub -- which is what this
+// function used to do, because it only filtered /api -- made the replica answer
+// 200 for /wp-admin, /.env and every other unmatched single-segment path, and
+// turned this suite red against a server.js that was behaving correctly. The
+// replica was reproducing a soft-404 that production does not have.
+//
+// The real route calls next() for anything that is not a live short link, so
+// the faithful model is a pass-through mounted LAST, below. That is stricter
+// than omitting it: the must-fail paths below now have to survive the catch-all
+// actually being in the request path, rather than being tested on a replica
+// that pretends it does not exist.
+const ROOT_PARAM_ROUTE = /^\/:[A-Za-z_$][\w$]*$/;
+
 function pageRoutesFrom(src) {
   const routes = [];
   for (const m of src.matchAll(/app\.get\(\s*['"]([^'"]+)['"]/g)) {
     if (!m[1].startsWith('/api')) routes.push(m[1]);
   }
-  return [...new Set(routes)];
+  const unique = [...new Set(routes)];
+  return {
+    pages: unique.filter((r) => !ROOT_PARAM_ROUTE.test(r)),
+    catchAlls: unique.filter((r) => ROOT_PARAM_ROUTE.test(r)),
+  };
 }
 
 async function checkLive(src) {
   console.log('\n3. live: must-pass paths still answer, must-fail paths 404');
 
-  const routes = pageRoutesFrom(src);
+  const { pages: routes, catchAlls } = pageRoutesFrom(src);
 
   // ANTI-VACUOUS. If the extraction returns nothing, every must-pass assertion
   // below would be testing routes that were never registered.
@@ -321,6 +341,14 @@ async function checkLive(src) {
       'a page route disappeared, or the extraction has gone stale');
   }
 
+  // The split must not have swallowed a real page. /myspace/:path is
+  // parameterised but NOT root-level, and it is in the must-pass list above --
+  // if the filter were loose enough to catch it, it would be missing from
+  // `routes` and the loop above would already have failed.
+  ok(!catchAlls.includes('/myspace/:path'),
+    'the catch-all filter did not swallow the parameterised page route /myspace/:path');
+  console.log(`  note: ${catchAlls.length} root-level catch-all route(s) modelled as pass-through: ${JSON.stringify(catchAlls)}`);
+
   const app = express();
   // Same options as server.js, because dotfiles:'deny' is exactly the setting
   // one would assume already handles /.env. It does not -- asserted below.
@@ -328,6 +356,13 @@ async function checkLive(src) {
   for (const route of routes) app.get(route, (req, res) => res.type('html').send('<!DOCTYPE html>page'));
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+  // The root-level catch-all, in its real position: after every page route and
+  // immediately above the terminal 404 handler. It passes through, exactly as
+  // the real short-link redirect does for a path that is not a live link, so
+  // every must-fail assertion below is made WITH it in the request path.
+  for (const route of catchAlls) app.get(route, (req, res, next) => next());
+
   app.use((req, res) => {
     if (path.extname(req.path)) return res.status(404).end();
     res.status(404).sendFile(PAGE_PATH);
