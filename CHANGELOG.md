@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.16.3](https://github.com/snfx-johaver/snfx-online/compare/v5.16.2...v5.16.3) (2026-09-15)
+
+
+### Fixed
+
+* **voice:** never dispatch a voice turn twice on timeout ([#173](https://github.com/snfx-johaver/snfx-online/issues/173)) ([bca8bba](https://github.com/snfx-johaver/snfx-online/commit/bca8bba30594c037aeab172b45276c5fe581a229))
+
 ## [5.16.2](https://github.com/snfx-johaver/snfx-online/compare/v5.16.1...v5.16.2) (2026-09-14)
 
 
