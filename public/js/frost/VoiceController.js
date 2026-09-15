@@ -2066,6 +2066,38 @@ export class VoiceController {
     // restoration there.
     this._revealedChunk = false;
     const pipeline = pipelineApi.createSpeechPipeline({
+      // SINGLE-FLIGHT. Deliberately 1, not the DEFAULT_LOOKAHEAD of 2.
+      //
+      // xtts-api-server has a concurrency defect: two syntheses overlapping on
+      // the wire both come back HTTP 200, well-formed, of plausible length,
+      // and BYTE-IDENTICAL -- one request is served the other's audio. That is
+      // what "some text is not spoken, other parts repeat" actually was. It is
+      // upstream, we cannot patch it, and nothing downstream can detect it
+      // because it is a success response. Reproduced three times, from two
+      // machines, with our adapter removed from the path, against a sequential
+      // control that is always correct and distinct.
+      //
+      // This costs NO prefetch. `lookahead` counts syntheses IN FLIGHT, not
+      // unplayed chunks (see speechPipeline.js: inFlight is incremented in
+      // startSynthesis and decremented when the synthesis promise settles).
+      // As soon as chunk N's synthesis settles, its slot frees and chunk N+1's
+      // synthesis is started while chunk N is playing. Traced, not assumed:
+      //
+      //   play(A) START
+      //   synth(B) start   <-- nowPlaying=A
+      //   play(A) END
+      //   play(B) START
+      //   synth(C) start   <-- nowPlaying=B
+      //
+      // Measured over four chunks: lookahead 1 produces THREE synthesis/
+      // playback overlaps, lookahead 2 produces two -- because at lookahead 2
+      // the first two syntheses both finish before any playback starts, so
+      // that prefetch is spent on nothing. Serialised, not sequential.
+      //
+      // Do not raise this to "restore prefetch" -- there is none to restore,
+      // and raising it reinstates the corruption. tests/tts-single-flight.js
+      // fails in both directions.
+      lookahead: 1,
       synthesize: (text) => this._synthesizeSpeech(text),
       play: (handle, text) => this._playSynthesized(handle, syncText ? text : null),
       onError: (err) => console.error('[Frost] speech chunk failed:', err && err.message),
