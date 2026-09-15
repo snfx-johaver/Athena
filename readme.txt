@@ -1083,6 +1083,10 @@ snfx-online/
                              derived range, and is proven HONOURED by executing
                              VoiceController's real decision logic under two different
                              configured windows; also records why each turn ended
+    wake-word-energy-corpus.js  Pairs RMS with the score for the same chunks, so "the model
+                             cannot hear it" separates from "no signal reached it"; proves by
+                             EXECUTION against a frozen copy of the pre-change decision logic
+                             that the instrumentation changed no detection outcome
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
                              underruns instead of swallowing them; _stopAudioPlayback

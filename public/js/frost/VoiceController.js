@@ -1,5 +1,5 @@
 import { VOICE_CONFIG } from './config.js?v=6';
-import { WakeWordDetector } from './WakeWordDetector.js?v=11';
+import { WakeWordDetector } from './WakeWordDetector.js?v=12';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the

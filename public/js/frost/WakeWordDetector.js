@@ -478,6 +478,37 @@ export class WakeWordDetector {
         this._window.consecutiveMax = this.consecutiveHits;
       }
 
+      // --- Energy, accumulated at the SAME site as the score ---
+      //
+      // WHY HERE AND NOT WHERE `rms` IS COMPUTED. `rms` is available at the top
+      // of this method, for every chunk that arrives. Accumulating it there
+      // would give `meanRms` a LARGER population than `meanScore`, because the
+      // scoring block above only runs once the embedding buffer has filled.
+      // Two means over two different populations cannot be read against each
+      // other, and reading them against each other is the entire point:
+      //
+      //   high rms + low score   the model is deaf to him at a level it should hear
+      //   low rms  + low score   the signal never arrived; gain, distance or mute
+      //
+      // That pairing is only valid if both series describe the same chunks, so
+      // the denominator is shared by construction rather than by assumption.
+      //
+      // WHY A SEPARATE COUNTER ANYWAY. A broken buffer yields a non-finite rms,
+      // and one NaN added to `sumRms` destroys the mean for the whole window --
+      // a single bad chunk would erase several seconds of good energy data. So
+      // non-finite readings are skipped, which makes the rms population
+      // possibly smaller than `chunks`, which is why `rmsChunks` exists and is
+      // reported. A mean whose denominator is assumed is a mean that lies.
+      //
+      // This is a skip for BROKENNESS, not a floor on quietness. rms 0 is a
+      // reading and is accumulated -- same rule as score 0.05 above, for the
+      // same reason.
+      if (Number.isFinite(rms)) {
+        this._window.rmsChunks += 1;
+        this._window.sumRms += rms;
+        if (rms > this._window.maxRms) this._window.maxRms = rms;
+      }
+
       const now = Date.now();
 
       // The classifier scores a sliding window of the last 16 embeddings. Without a
@@ -491,6 +522,16 @@ export class WakeWordDetector {
       if (this.consecutiveHits >= this.consecutiveRequired && (now - this.lastDetection) >= this.cooldownMs) {
         this.lastDetection = now;
         this._window.detections += 1;
+        // The energy the detector actually fired at. Null until something
+        // fires: a detection at rms 0 is an alarming measurement (it fired on
+        // silence), while no detection at all is an absence, and those two must
+        // not share a value -- the same rule `maxScore` follows below.
+        //
+        // When a window holds more than one detection this keeps the most
+        // recent. Detections are cooldown-limited, so a window normally holds
+        // at most one; the alternative of a full list is a denial of service on
+        // the log for a case that does not arise.
+        if (Number.isFinite(rms)) this._window.rmsAtDetection = rms;
         console.log(`[WakeWord] "Frost" detected! score=${score.toFixed(3)}`);
 
         // --- Clear the context window, not just the hit counter. The 16 embeddings
@@ -539,6 +580,12 @@ export class WakeWordDetector {
       maxScore: 0,
       consecutiveMax: 0,
       detections: 0,
+      // Energy. `rmsChunks` is its own denominator because non-finite readings
+      // are skipped; see the accumulation site for why that is not a floor.
+      rmsChunks: 0,
+      sumRms: 0,
+      maxRms: 0,
+      rmsAtDetection: null,
       since: Date.now(),
     };
   }
@@ -564,10 +611,37 @@ export class WakeWordDetector {
       consecutiveMax: w.consecutiveMax,
       detections: w.detections,
       windowMs: elapsed,
+      // --- Energy ---
+      //
+      // Null when nothing contributed, never 0. A mean of 0 says the microphone
+      // delivered silence, which is a measurement and the single most useful
+      // row in a "he spoke and nothing happened" report; null says nothing was
+      // measured at all. Those are the two readings this corpus exists to
+      // separate, so they must not share a value -- identical argument to
+      // `maxScore` above.
+      maxRms: w.rmsChunks > 0 ? Number(w.maxRms.toFixed(6)) : null,
+      meanRms: w.rmsChunks > 0 ? Number((w.sumRms / w.rmsChunks).toFixed(6)) : null,
+      // Carried because it can differ from `chunks` when a buffer produces
+      // non-finite samples. A mean whose denominator is assumed is a mean that
+      // lies, and `rmsChunks < chunks` is itself the finding that the audio
+      // path is broken rather than quiet.
+      rmsChunks: w.rmsChunks,
+      // Null until something fires. See the detection branch.
+      rmsAtDetection: w.rmsAtDetection === null
+        ? null
+        : Number(w.rmsAtDetection.toFixed(6)),
       // The gate this window was measured against, so the numbers above stay
       // readable after anyone tunes it.
       threshold: this.threshold,
       consecutiveRequired: this.consecutiveRequired,
+      // The remaining two terms of the same gate. The comment above has always
+      // argued for all four -- "three of the four constants are configurable by
+      // signature and fixed by omission" -- but only two were ever carried, so
+      // a corpus row could not distinguish a detection suppressed by cooldown
+      // from one suppressed by warm-up. Both change what an identical set of
+      // scores means.
+      cooldownMs: this.cooldownMs,
+      warmupMs: this.warmupMs,
     };
   }
 
