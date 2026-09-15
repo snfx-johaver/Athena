@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
 const compression = require('compression');
@@ -1186,6 +1187,83 @@ app.get('/api/frost/gateway/status', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({ openclaw, hermes });
+});
+
+// Stack Pulse: the live vitals surface in the command centre's left rail.
+//
+// SESSION-AUTHENTICATED, and for a DIFFERENT reason than the honesty rule that
+// governs /api/telemetry. Those are two separate constraints on the same class
+// of route and it is worth keeping them apart:
+//
+//   the HONESTY contract  -- do not report a metric you did not measure.
+//   the DISCLOSURE posture -- do not publish facts about the host.
+//
+// This route is governed by the SECOND. `os.loadavg()` is genuinely measured,
+// so the honesty contract has nothing to say about it -- but /proc/loadavg is
+// NOT namespaced by Docker, so the figure describes the whole UNRAID host:
+// every other container and VM on that box, not this process and not this
+// container. That is infrastructure information about the NAS, and
+// /api/telemetry is public (tests/frost-telemetry-honesty.js asserts it is
+// unauthenticated, and forbids `hostname` there for the same reason). So host
+// load lives HERE, behind requireAuth, alongside the gateway-status precedent,
+// and /api/telemetry is left exactly as it was.
+//
+// NO GPU FIELD, deliberately and permanently. A GPU reading is not obtainable
+// from inside this container: nvidia-smi is not installed, docker-compose.yml
+// declares no `devices:`, no `runtime: nvidia` and no device reservation, and
+// the service runs with `no-new-privileges:true` and no Docker socket. Getting
+// one would mean adding device passthrough to an internet-facing container to
+// power a decorative readout. There is therefore no `gpu` key -- not null, not
+// false, ABSENT -- because a permanently-empty slot trains the eye to ignore
+// absence, which is precisely the signal the rest of this panel depends on.
+//
+// NO DENOMINATOR, and this one was decided by a failed verification rather
+// than by taste. A load average is an unbounded run-queue length, so it only
+// becomes a ratio against the host's core count. `os.cpus().length` probably
+// reports host cores (/proc/cpuinfo is not namespaced either), but "probably"
+// is not a measurement: confirming it needs a process running INSIDE the
+// container, and from the build host SSH is closed and there is no Docker CLI,
+// so it could not be established. An assumed denominator would fabricate a
+// SCALE on top of a real number -- the same failure as inventing the number,
+// wearing better clothes. The raw figures ship with no ratio and no percentage.
+app.get('/api/frost/pulse', requireAuth, async (req, res) => {
+  const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+  const env = gatewayRuntimeEnv(integrations);
+  const agents = await getOpenclawStatus({ env });
+
+  // os.loadavg() is documented to return [0, 0, 0] on Windows, where the
+  // metric does not exist. That zero is indistinguishable from a genuinely
+  // idle Linux host, so on any non-Linux platform this reports NULL instead --
+  // "not measured here", not "nothing is happening". Production is Alpine, so
+  // this branch only ever fires on a developer machine, which is exactly where
+  // a fake-looking zero would otherwise be learned as normal.
+  const loadSupported = process.platform === 'linux';
+  const raw = loadSupported ? os.loadavg() : null;
+  const load = raw && raw.every((n) => Number.isFinite(n))
+    ? { avg1: raw[0], avg5: raw[1], avg15: raw[2] }
+    : null;
+
+  // Read straight off the one process-wide queue every XTTS synthesis passes
+  // through (see createSingleFlightQueue in lib/ttsProvider.js). These counters
+  // already existed and are already maintained; nothing new is sampled here.
+  //
+  // maxDepth is NOT reset on read. A read-that-mutates would let two clients
+  // steal each other's high-water mark, and this route has no idea how many
+  // clients it has. It is therefore a peak since process start.
+  //
+  // maxDepth is the field that carries information a 30s poll otherwise throws
+  // away: `depth` is a snapshot at request time and will read 0 on almost every
+  // sample, which says nothing about the 30 seconds in between.
+  const queue = {
+    xtts: {
+      depth: xttsSynthesisQueue.depth(),
+      maxDepth: xttsSynthesisQueue.maxDepth(),
+    },
+  };
+
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({ load, queue, agents });
 });
 
 // Admin — flip visibility / remove a board.

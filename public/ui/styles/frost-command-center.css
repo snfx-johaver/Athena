@@ -693,6 +693,76 @@
 }
 
 /* --------------------------------------------------------------------------
+   Stack Pulse.
+
+   The aesthetic brief was "neon and glitchy". The constraint that shapes every
+   rule below is that this panel is always on screen while the command centre
+   is open, and it exists to report load. A continuous filter animation that
+   costs measurable CPU in order to display CPU would be self-defeating, so:
+
+     - motion animates `transform` and `opacity` only, which the compositor can
+       run without re-rasterising;
+     - the glitch is a ONE-SHOT triggered by a sample arriving, not a loop. It
+       lasts 420ms and stops. Nothing moves between samples, because the poll
+       is every 30s and motion tracing a path between two points half a minute
+       apart would be drawing data that was never measured;
+     - `filter` appears once, as a static drop-shadow for the neon glow. It is
+       not animated, so it rasterises with the paint rather than per frame.
+
+   `feTurbulence`/`feDisplacementMap`/`feColorMatrix` are deliberately absent.
+   -------------------------------------------------------------------------- */
+
+.frost-cc-pulse {
+  --frost-cc-pulse-neon: var(--accent, #6cf1ff);
+}
+
+.frost-cc-pulse-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 0 10px;
+}
+
+.frost-cc-pulse-frame {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 0.5;
+  opacity: 0.35;
+}
+
+.frost-cc-pulse-mark {
+  fill: var(--frost-cc-pulse-neon);
+  filter: drop-shadow(0 0 1.5px var(--frost-cc-pulse-neon));
+}
+
+/* Absence, drawn rather than merely worded. A measured zero renders an empty
+   band; an unmeasured vital renders this dashed strike, so "idle" and "dead"
+   are never the same picture. It carries the muted/danger colour AND a
+   distinct shape, so it does not rely on colour alone. */
+.frost-cc-pulse-absent {
+  stroke: var(--danger);
+  stroke-width: 0.8;
+  stroke-dasharray: 3 3;
+  opacity: 0.75;
+}
+
+.frost-cc-pulse-marks[data-reading='absent'] {
+  opacity: 0.6;
+}
+
+.frost-cc-pulse.is-glitching .frost-cc-pulse-marks[data-reading='measured'] {
+  animation: frost-cc-pulse-glitch 420ms steps(4, end) 1;
+}
+
+@keyframes frost-cc-pulse-glitch {
+  0%   { transform: translate3d(0, 0, 0);      opacity: 1; }
+  18%  { transform: translate3d(-2.5%, 0, 0);  opacity: 0.5; }
+  42%  { transform: translate3d(3%, 0, 0);     opacity: 0.95; }
+  66%  { transform: translate3d(-1.5%, 0, 0);  opacity: 0.7; }
+  100% { transform: translate3d(0, 0, 0);      opacity: 1; }
+}
+
+/* --------------------------------------------------------------------------
    Reduced motion.
 
    Everything above transitions or pulses. scene.js already honours this
@@ -710,6 +780,16 @@
   .frost-cc-active .frost-cc-scrim,
   .frost-cc-active .frost-cc-state::before {
     transition-duration: 1ms;
+    animation: none;
+  }
+
+  /* The Stack Pulse glitch is pure decoration -- it carries no information
+     that the marks and the text rows do not already carry -- so it is removed
+     outright rather than shortened. Nothing is lost: the mark count, the
+     dashed absence strike and the values themselves are all static, so a
+     reduced-motion reader sees exactly the same data, just without the jolt
+     when it arrives. */
+  .frost-cc-pulse.is-glitching .frost-cc-pulse-marks[data-reading='measured'] {
     animation: none;
   }
 

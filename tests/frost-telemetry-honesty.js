@@ -257,6 +257,32 @@ async function run() {
       'the two public status routes should have the same auth posture');
   });
 
+  // Added with the Stack Pulse panel, which introduced the first route in this
+  // app that reports host-level facts (os.loadavg()). That route is behind
+  // requireAuth deliberately, for a reason distinct from the honesty rule this
+  // file otherwise enforces:
+  //
+  //   honesty   -- do not report what you did not measure.
+  //   disclosure -- do not publish facts about the HOST to anonymous callers.
+  //
+  // os.loadavg() satisfies honesty (it is a real kernel reading) and fails
+  // disclosure (it describes the whole UNRAID box, every container and VM on
+  // it, not this app). /api/telemetry is asserted public a few lines above, so
+  // it is precisely the wrong place for such a value, and the pressure to
+  // "just add it here, the panel already fetches this" is exactly how it would
+  // arrive. This check is additive and weakens nothing above it.
+  check('MUST-FAIL CONTROL: no host-level metric leaked onto the public telemetry route', function () {
+    assert.ok(
+      telemetryRoute.length > 100,
+      `telemetry route slice is ${telemetryRoute.length} bytes -- too small to be asserting on anything`
+    );
+    assert.ok(
+      !/loadavg|os\.cpus|totalmem|freemem|networkInterfaces/.test(telemetryRoute),
+      'a host-level metric appeared on the public, unauthenticated telemetry route. ' +
+      'Host load belongs on /api/frost/pulse, which requires auth for this reason'
+    );
+  });
+
   console.log('  --- the voice pipeline reports real tool activity honestly, same as app.js ---');
 
   check('CONTROL: stripping comments left VoiceController.js intact', function () {

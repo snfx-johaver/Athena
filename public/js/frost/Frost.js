@@ -563,6 +563,163 @@ async function setupVoice() {
     railLeft.appendChild(sitePanel);
     railLeft.appendChild(svcPanel);
 
+    // ---- Stack Pulse: live vitals -----------------------------------------
+    //
+    // Fed by /api/frost/pulse. Three things about this panel are load-bearing
+    // and none of them are aesthetic choices.
+    //
+    // 1. NOTHING HERE IS PROPORTIONAL. A load average is an unbounded
+    //    run-queue length and the host core count could not be established
+    //    from inside the container (see the route comment in server.js), so
+    //    there is no maximum to draw against. A bar, a dial, a gauge or a
+    //    percentage would all invent a SCALE on top of a real number, which is
+    //    the same failure as inventing the number. Magnitudes are therefore
+    //    rendered as TEXT, and the only geometry in the SVG is one mark per
+    //    one real thing -- a node per agent, a tick per queued item -- which
+    //    needs no denominator to be true.
+    //
+    // 2. A MEASURED ZERO IS NOT AN ABSENCE. `queue.depth === 0` is a real
+    //    reading: the queue genuinely reports nothing in flight. That renders
+    //    as zero. An unmeasured value renders as "no data" and is visibly
+    //    dead. The two must never look alike, which is why absence is styled
+    //    (desaturated, motionless) and not merely worded.
+    //
+    // 3. NO GPU ROW. Not obtainable from this container at all, so it is
+    //    absent rather than permanently blank -- a slot that is never once
+    //    populated stops reading as information and teaches the eye to skip
+    //    the blanks that do mean something.
+    //
+    // Built detached and attached on the first real reading, exactly like
+    // actPanel below. An empty panel with a title reads as broken.
+    const pulsePanel = document.createElement('section');
+    pulsePanel.className = 'frost-cc-panel frost-cc-pulse';
+
+    const pulseTitle = document.createElement('h2');
+    pulseTitle.className = 'frost-cc-title';
+    pulseTitle.textContent = 'Stack Pulse';
+    pulsePanel.appendChild(pulseTitle);
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const pulseSvg = document.createElementNS(SVG_NS, 'svg');
+    pulseSvg.setAttribute('viewBox', '0 0 120 54');
+    pulseSvg.setAttribute('class', 'frost-cc-pulse-svg');
+    pulseSvg.setAttribute('aria-hidden', 'true');
+    pulseSvg.setAttribute('focusable', 'false');
+
+    // Static neon chrome. Drawn once; it encodes no data, so it cannot
+    // misrepresent any.
+    const pulseFrame = document.createElementNS(SVG_NS, 'path');
+    pulseFrame.setAttribute('class', 'frost-cc-pulse-frame');
+    pulseFrame.setAttribute('d', 'M1 1 H119 V53 H1 Z M1 19 H119 M1 37 H119');
+    pulseSvg.appendChild(pulseFrame);
+
+    // One group per vital. Contents are rebuilt per sample.
+    const agentMarks = document.createElementNS(SVG_NS, 'g');
+    agentMarks.setAttribute('class', 'frost-cc-pulse-marks');
+    agentMarks.setAttribute('data-vital', 'agents');
+    const queueMarks = document.createElementNS(SVG_NS, 'g');
+    queueMarks.setAttribute('class', 'frost-cc-pulse-marks');
+    queueMarks.setAttribute('data-vital', 'queue');
+    pulseSvg.appendChild(agentMarks);
+    pulseSvg.appendChild(queueMarks);
+    pulsePanel.appendChild(pulseSvg);
+
+    const pulseKv = document.createElement('dl');
+    pulseKv.className = 'frost-cc-kv';
+    pulsePanel.appendChild(pulseKv);
+
+    function pulseRow(label) {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = '';
+      pulseKv.appendChild(dt);
+      pulseKv.appendChild(dd);
+      return {
+        set(text, bad) {
+          dd.textContent = text === null || text === undefined ? '' : String(text);
+          if (bad) dd.setAttribute('data-bad', 'true');
+          else dd.removeAttribute('data-bad');
+        },
+      };
+    }
+
+    // Labels say exactly what the number is. "Host load avg" rather than
+    // "CPU", because it is the UNRAID host's run queue and not this app's CPU;
+    // "Voice synthesis queue" rather than "Queue", because naming it generically
+    // is what would let it be read as something it is not.
+    const pulseRows = {
+      load: pulseRow('Host load avg'),
+      queue: pulseRow('Voice synthesis queue'),
+      agents: pulseRow('Agents'),
+      gateway: pulseRow('Gateway'),
+    };
+
+    // Replace a group's marks with exactly `count` of them, capped so a
+    // runaway upstream cannot append thousands of nodes to the document. The
+    // cap is reported in the text row rather than silently swallowed.
+    //
+    // `measured` is the load-bearing argument. A measured zero and an absent
+    // reading would BOTH draw zero marks, which would make a dead feed and an
+    // idle one pixel-identical -- the exact failure this panel exists to avoid.
+    // So absence draws a dashed strike instead of an empty band, and the state
+    // is published as a data attribute for the stylesheet to key off.
+    //
+    // The attribute is `data-reading`, deliberately NOT `data-state`: that name
+    // belongs to Frost's own state machine, whose writers are enumerated and
+    // capped by tests/state-tiers-agree.js. Borrowing it here would have added
+    // a third writer to a set asserted to hold exactly two, and the honest fix
+    // is a different attribute rather than a widened control.
+    const PULSE_MARK_MAX = 12;
+    function renderMarks(group, count, y, measured) {
+      while (group.firstChild) group.removeChild(group.firstChild);
+      group.setAttribute('data-reading', measured ? 'measured' : 'absent');
+      if (!measured) {
+        const strike = document.createElementNS(SVG_NS, 'line');
+        strike.setAttribute('x1', '6');
+        strike.setAttribute('x2', '114');
+        strike.setAttribute('y1', String(y + 4));
+        strike.setAttribute('y2', String(y + 4));
+        strike.setAttribute('class', 'frost-cc-pulse-absent');
+        group.appendChild(strike);
+        return;
+      }
+      const n = Math.min(Math.max(0, count), PULSE_MARK_MAX);
+      for (let i = 0; i < n; i++) {
+        const mark = document.createElementNS(SVG_NS, 'rect');
+        mark.setAttribute('x', String(6 + i * 9));
+        mark.setAttribute('y', String(y));
+        mark.setAttribute('width', '5');
+        mark.setAttribute('height', '8');
+        mark.setAttribute('class', 'frost-cc-pulse-mark');
+        group.appendChild(mark);
+      }
+    }
+
+    // The glitch. It fires ON ARRIVAL of a sample and then stops -- it is a
+    // transition, not a loop. Nothing animates between samples, because a poll
+    // every 30s gives two points a minute and motion tracing a path between
+    // them would be drawing data that was never measured. The class is removed
+    // on the next frame so a subsequent sample can retrigger it.
+    let pulseGlitchTimer = null;
+    function pulseGlitch() {
+      pulsePanel.classList.remove('is-glitching');
+      if (pulseGlitchTimer !== null) clearTimeout(pulseGlitchTimer);
+      // Force a reflow so removing and re-adding the class restarts the
+      // animation rather than being coalesced into no change at all.
+      void pulsePanel.offsetWidth;
+      pulsePanel.classList.add('is-glitching');
+      pulseGlitchTimer = setTimeout(function () {
+        pulsePanel.classList.remove('is-glitching');
+        pulseGlitchTimer = null;
+      }, 420);
+    }
+
+    function attachPulse() {
+      if (pulsePanel.isConnected) return;
+      railLeft.appendChild(pulsePanel);
+    }
+
     fetch('/api/ai/config')
       .then((res) => res.ok ? res.json() : null)
       .then((config) => {
@@ -720,6 +877,7 @@ async function setupVoice() {
       surface, scrim, state,
       micMeter, wakeMeter, linkMeter, replyMeter, thinkMeter,
       rows, siteRows, renderClock,
+      pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
     };
   }
 
@@ -1040,6 +1198,102 @@ async function setupVoice() {
     }
   }
 
+  // Stack Pulse: same honesty rule, same polling discipline, same failure
+  // shape as refreshSiteTelemetry above.
+  //
+  // Two differences from that function, both deliberate. First, this route is
+  // behind requireAuth (host load is not public information), so a 401 is an
+  // expected answer rather than a fault -- it renders "no data" like any other
+  // absence, because being logged out is not a stack failure. Second, the
+  // panel is not attached until a sample actually carries a real reading: a
+  // 200 whose every field is missing leaves it out of the document entirely,
+  // the same rule the activity rail follows.
+  async function refreshStackPulse() {
+    if (!surfaceEls) return;
+    const rows = surfaceEls.pulseRows;
+    // Set by each branch that renders a genuinely measured value. It gates
+    // both attaching the panel and firing the glitch, so an all-absent sample
+    // produces no panel and no motion rather than an animated empty frame.
+    let measured = false;
+    try {
+      const res = await fetchWithDeadline('/api/frost/pulse', 5000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const info = await res.json();
+
+      // Rendered as three raw figures with no ratio, no percentage and no bar.
+      // The host core count could not be established from inside the container,
+      // so there is no denominator to divide by -- see the route comment in
+      // server.js. All three are checked: a partially-numeric triple is not a
+      // reading.
+      const load = info && info.load;
+      const loadOk = load
+        && typeof load.avg1 === 'number' && isFinite(load.avg1)
+        && typeof load.avg5 === 'number' && isFinite(load.avg5)
+        && typeof load.avg15 === 'number' && isFinite(load.avg15);
+      if (loadOk) {
+        rows.load.set(`${load.avg1.toFixed(2)} · ${load.avg5.toFixed(2)} · ${load.avg15.toFixed(2)}`);
+        measured = true;
+      } else {
+        rows.load.set('no data', true);
+      }
+
+      // depth === 0 is a REAL reading and renders as 0. Only an absent or
+      // non-numeric payload renders as "no data". `maxDepth` is labelled "peak
+      // since restart" rather than bare "peak": it is a high-water mark that
+      // never decays, so "peak" alone would imply a recency it does not have.
+      // Stated plainly, it is what carries the contention a 30s poll would
+      // otherwise miss entirely.
+      const q = info && info.queue && info.queue.xtts;
+      const qOk = q
+        && typeof q.depth === 'number' && isFinite(q.depth)
+        && typeof q.maxDepth === 'number' && isFinite(q.maxDepth);
+      if (qOk) {
+        rows.queue.set(`${q.depth} now · ${q.maxDepth} peak since restart`);
+        surfaceEls.renderMarks(surfaceEls.queueMarks, q.depth, 39, true);
+        measured = true;
+      } else {
+        rows.queue.set('no data', true);
+        surfaceEls.renderMarks(surfaceEls.queueMarks, 0, 39, false);
+      }
+
+      // One node per agent the gateway actually reported. An unreachable
+      // gateway carries a reason code and nothing else, and that reason is a
+      // fact worth showing -- but it is flagged, because it is a statement
+      // about a broken upstream rather than a healthy reading.
+      const a = info && info.agents;
+      if (a && a.reachable) {
+        const list = Array.isArray(a.agents) ? a.agents : [];
+        const withSessions = list.filter(function (x) {
+          return x && typeof x.sessionCount === 'number' && x.sessionCount > 0;
+        }).length;
+        rows.agents.set(list.length
+          ? `${list.length} known · ${withSessions} with sessions`
+          : 'none reported');
+        surfaceEls.renderMarks(surfaceEls.agentMarks, list.length, 21, true);
+        rows.gateway.set(typeof a.latencyMs === 'number' && isFinite(a.latencyMs)
+          ? `reachable · ${a.latencyMs} ms`
+          : 'reachable');
+        measured = true;
+      } else {
+        rows.agents.set('no data', true);
+        surfaceEls.renderMarks(surfaceEls.agentMarks, 0, 21, false);
+        rows.gateway.set(a && a.reason ? String(a.reason) : 'no data', true);
+      }
+
+      if (measured) {
+        surfaceEls.attachPulse();
+        surfaceEls.pulseGlitch();
+      }
+    } catch (err) {
+      rows.load.set('no data', true);
+      rows.queue.set('no data', true);
+      rows.agents.set('no data', true);
+      rows.gateway.set('no data', true);
+      surfaceEls.renderMarks(surfaceEls.agentMarks, 0, 21, false);
+      surfaceEls.renderMarks(surfaceEls.queueMarks, 0, 39, false);
+    }
+  }
+
   if (surfaceEls) {
     // Polling runs only while the command centre is actually on screen.
     //
@@ -1057,9 +1311,11 @@ async function setupVoice() {
       if (statusTimer !== null) return;
       refreshServiceStatus();
       refreshSiteTelemetry();
+      refreshStackPulse();
       statusTimer = setInterval(() => {
         refreshServiceStatus();
         refreshSiteTelemetry();
+        refreshStackPulse();
       }, 30000);
     };
     const stopStatus = () => {
