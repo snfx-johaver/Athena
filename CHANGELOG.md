@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.0](https://github.com/snfx-johaver/snfx-online/compare/v5.23.0...v5.24.0) (2026-09-15)
+
+
+### Added
+
+* **shortlinks:** admin-managed URL shortener with a root-level /:slug redirect ([556c1ae](https://github.com/snfx-johaver/snfx-online/commit/556c1ae21a720fca5b51cf29b28ad1772081a757))
+
+
+### Documentation
+
+* **shortlinks:** record that the reserved list is derived at module load ([b207e29](https://github.com/snfx-johaver/snfx-online/commit/b207e296fc05b2b272729a7d7638a49cf67d2130))
+
+
+### Maintenance
+
+* **shortlinks:** take admin.js v52 after rebasing onto 5.22.0 ([158035a](https://github.com/snfx-johaver/snfx-online/commit/158035ae23c21178989d55c1e4acd494fcb8cb6d)), closes [#184](https://github.com/snfx-johaver/snfx-online/issues/184) [#184](https://github.com/snfx-johaver/snfx-online/issues/184)
+
 ## [5.23.0](https://github.com/snfx-johaver/snfx-online/compare/v5.22.0...v5.23.0) (2026-09-15)
 
 
