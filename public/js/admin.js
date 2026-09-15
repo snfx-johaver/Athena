@@ -4443,6 +4443,258 @@
   document.getElementById('command-filter-visibility').addEventListener('change', renderCommandTable);
   document.querySelector('.sidebar-link[data-panel="command"]').addEventListener('click', loadCommand);
 
+  // ---- SHORT LINKS ----
+  // Admin-only management for snfx.nl/<slug>.
+  //
+  // HONESTY RULE, and it is the reason several branches below look verbose:
+  // this panel must never render an absent value as a zero or an empty success
+  // state. A link that has never been followed, a link whose count could not be
+  // read, and a store that is unreachable are three different facts, and the
+  // panel says which one it is looking at. tests/frost-telemetry-honesty.js is
+  // the precedent and it fails the build over exactly this.
+
+  const slList = document.getElementById('sl-list');
+  const slListStatus = document.getElementById('sl-list-status');
+  const slCreateStatus = document.getElementById('sl-create-status');
+
+  function slSetStatus(el, message, kind) {
+    if (!el) return;
+    el.textContent = message || '';
+    el.className = 'status-msg' + (kind ? ' ' + kind : '');
+  }
+
+  // NULL last_used_at means the link has never been followed. It renders as
+  // words, not as a dash and not as a date: a dash reads as "no data available"
+  // and a creation date would be an outright fabrication.
+  function slFormatLastUsed(value) {
+    if (!value) return '<span class="sl-never">never used</span>';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '<span class="sl-never">unreadable timestamp</span>';
+    return escapeHtml(d.toLocaleString());
+  }
+
+  // hit_count is a real column with NOT NULL DEFAULT 0, so a 0 here genuinely
+  // means "followed zero times" rather than "not measured". If the field is
+  // missing entirely the row came back in a shape this code does not understand,
+  // and that is said rather than smoothed into a 0.
+  function slFormatHits(value) {
+    if (value === null || value === undefined) return '<span class="sl-never">not recorded</span>';
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '<span class="sl-never">not recorded</span>';
+    return String(n);
+  }
+
+  function slRenderLinks(links) {
+    if (!links.length) {
+      // An explicit empty state. This is only ever reached after a successful
+      // read, so it is a true statement -- the unreachable-store case returns
+      // earlier and says something different.
+      slList.innerHTML = '<p class="sl-empty">No short links yet.</p>';
+      return;
+    }
+    slList.innerHTML = links.map((link) => {
+      const slug = escapeHtml(link.slug);
+      // Built from the current origin rather than a hardcoded www.snfx.nl.
+      // Hardcoding it would hand an admin working against localhost or a
+      // staging host a production URL that does not resolve to the link they
+      // are looking at -- and it would put an external origin into the CSP
+      // guard's scan of this file (tests/csp-external-origins.js), which is
+      // how the hardcoded version was caught.
+      const shortUrl = window.location.origin + '/' + slug;
+      return `
+        <div class="sl-row${link.enabled ? '' : ' sl-row--disabled'}" data-id="${escapeHtml(String(link.id))}">
+          <div class="sl-row-main">
+            <a class="sl-short" href="/${slug}" target="_blank" rel="noopener noreferrer">${escapeHtml(shortUrl)}</a>
+            <span class="sl-arrow">→</span>
+            <span class="sl-target" title="${escapeHtml(link.target_url)}">${escapeHtml(link.target_url)}</span>
+          </div>
+          ${link.note ? `<div class="sl-note">${escapeHtml(link.note)}</div>` : ''}
+          <div class="sl-meta">
+            <span>Hits: <strong>${slFormatHits(link.hit_count)}</strong></span>
+            <span>Last used: ${slFormatLastUsed(link.last_used_at)}</span>
+            ${link.enabled ? '' : '<span class="sl-disabled-tag">disabled</span>'}
+          </div>
+          <div class="sl-actions">
+            <button type="button" class="btn btn-sm" data-sl-action="copy" data-sl-url="${escapeHtml(shortUrl)}">Copy</button>
+            <button type="button" class="btn btn-sm" data-sl-action="toggle">${link.enabled ? 'Disable' : 'Enable'}</button>
+            <button type="button" class="btn btn-sm" data-sl-action="edit">Edit</button>
+            <button type="button" class="btn btn-sm btn-danger" data-sl-action="delete">Delete</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  async function loadShortLinks() {
+    if (!slList) return;
+    slSetStatus(slListStatus, '');
+    try {
+      const res = await fetch('/api/admin/shortlinks', { cache: 'no-store', credentials: 'same-origin' });
+      if (!res.ok) {
+        // --- The unreachable-store branch. It renders NO list at all. ---
+        // An empty list here would read as "you have no short links", which is a
+        // different claim from "I could not find out", and the wrong one.
+        slList.innerHTML = '';
+        const detail = res.status === 503
+          ? 'The link store is unreachable, so your links could not be read. They have not been lost.'
+          : `Could not load short links (HTTP ${res.status}).`;
+        slSetStatus(slListStatus, detail, 'error');
+        return;
+      }
+      const data = await res.json();
+      slRenderLinks(Array.isArray(data.links) ? data.links : []);
+    } catch (err) {
+      slList.innerHTML = '';
+      slSetStatus(slListStatus, 'Could not reach the server to load short links.', 'error');
+    }
+  }
+
+  async function createShortLink() {
+    const slugEl = document.getElementById('sl-slug');
+    const targetEl = document.getElementById('sl-target');
+    const noteEl = document.getElementById('sl-note');
+    const btn = document.getElementById('sl-create-btn');
+    if (!slugEl || !targetEl || !btn) return;
+
+    btn.disabled = true;
+    slSetStatus(slCreateStatus, 'Creating…');
+    try {
+      const res = await fetch('/api/admin/shortlinks', {
+        method: 'POST',
+        headers: headers(),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          slug: slugEl.value,
+          targetUrl: targetEl.value,
+          note: noteEl ? noteEl.value : '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // Validation errors are surfaced inline with the server's own wording --
+        // the server is the authority on why something was rejected, and
+        // paraphrasing it here would let the two drift.
+        slSetStatus(slCreateStatus, data.error || `Create failed (HTTP ${res.status}).`, 'error');
+        return;
+      }
+      slugEl.value = '';
+      targetEl.value = '';
+      if (noteEl) noteEl.value = '';
+      slSetStatus(slCreateStatus, `Created ${window.location.host}/${data.slug}`, 'success');
+      loadShortLinks();
+    } catch (err) {
+      slSetStatus(slCreateStatus, 'Could not reach the server.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function suggestSlug() {
+    const slugEl = document.getElementById('sl-slug');
+    if (!slugEl) return;
+    try {
+      const res = await fetch('/api/admin/shortlinks/suggest', { cache: 'no-store', credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        slSetStatus(slCreateStatus, data.error || 'Could not generate a slug.', 'error');
+        return;
+      }
+      // Filled in, not submitted. The admin can still overwrite it, and whatever
+      // ends up in the field is validated server-side on create regardless.
+      slugEl.value = data.slug || '';
+      slugEl.focus();
+      slSetStatus(slCreateStatus, '');
+    } catch (err) {
+      slSetStatus(slCreateStatus, 'Could not reach the server.', 'error');
+    }
+  }
+
+  async function updateShortLink(id, patch) {
+    const res = await fetch(`/api/admin/shortlinks/${id}`, {
+      method: 'PUT',
+      headers: headers(),
+      credentials: 'same-origin',
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      slSetStatus(slListStatus, data.error || `Update failed (HTTP ${res.status}).`, 'error');
+      return false;
+    }
+    slSetStatus(slListStatus, '');
+    return true;
+  }
+
+  if (slList) {
+    slList.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-sl-action]');
+      if (!btn) return;
+      const row = btn.closest('.sl-row');
+      if (!row) return;
+      const id = row.getAttribute('data-id');
+      const action = btn.getAttribute('data-sl-action');
+
+      if (action === 'copy') {
+        const url = btn.getAttribute('data-sl-url') || '';
+        try {
+          await navigator.clipboard.writeText(url);
+          slSetStatus(slListStatus, `Copied ${url}`, 'success');
+        } catch {
+          // Clipboard access can be denied. Say so rather than showing a
+          // success message for something that did not happen.
+          slSetStatus(slListStatus, `Could not copy automatically. The link is ${url}`, 'error');
+        }
+        return;
+      }
+
+      if (action === 'toggle') {
+        const enabling = btn.textContent.trim() === 'Enable';
+        btn.disabled = true;
+        if (await updateShortLink(id, { enabled: enabling })) loadShortLinks();
+        else btn.disabled = false;
+        return;
+      }
+
+      if (action === 'edit') {
+        const targetEl = row.querySelector('.sl-target');
+        const current = targetEl ? targetEl.getAttribute('title') || '' : '';
+        const next = prompt('New destination URL:', current);
+        if (next === null || next.trim() === current) return;
+        btn.disabled = true;
+        if (await updateShortLink(id, { targetUrl: next })) loadShortLinks();
+        else btn.disabled = false;
+        return;
+      }
+
+      if (action === 'delete') {
+        const shortEl = row.querySelector('.sl-short');
+        const label = shortEl ? shortEl.textContent : 'this short link';
+        if (!confirm(`Delete ${label}? Anyone who already has it will get a 404.`)) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/admin/shortlinks/${id}`, {
+            method: 'DELETE',
+            headers: headers(),
+            credentials: 'same-origin',
+          });
+          if (res.ok) { loadShortLinks(); return; }
+          const data = await res.json().catch(() => ({}));
+          slSetStatus(slListStatus, data.error || `Delete failed (HTTP ${res.status}).`, 'error');
+          btn.disabled = false;
+        } catch {
+          slSetStatus(slListStatus, 'Could not reach the server.', 'error');
+          btn.disabled = false;
+        }
+      }
+    });
+  }
+
+  const slCreateBtn = document.getElementById('sl-create-btn');
+  if (slCreateBtn) slCreateBtn.addEventListener('click', createShortLink);
+  const slGenerateBtn = document.getElementById('sl-generate-btn');
+  if (slGenerateBtn) slGenerateBtn.addEventListener('click', suggestSlug);
+  const slNavLink = document.querySelector('.sidebar-link[data-panel="shortlinks"]');
+  if (slNavLink) slNavLink.addEventListener('click', loadShortLinks);
+
   // ---- INIT ----
   bootAuth();
 })();

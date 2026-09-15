@@ -808,6 +808,7 @@ snfx-online/
   lib/                        Shared modules (COPYed into the image)
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
+    shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     redisDefaults.js          Redis connection defaults
@@ -970,7 +971,11 @@ snfx-online/
     soft-404.js               Unmatched pages 404 with a small dedicated page, not
                              200 + the homepage; must-pass controls for the real
                              routes and static assets, must-find controls for the
-                             implicit-200 sendFile that caused it
+                             implicit-200 sendFile that caused it. Root-level
+                             parameterised routes are modelled as pass-throughs
+                             mounted last rather than stubbed as concrete pages,
+                             so the must-fail paths are exercised WITH the
+                             short-link catch-all in the request path
     blog-post-order.js        Blog ordering lives in metadata, not a migration
     blog-reader-typography.js Reader title/body sizes, desktop and mobile
     canonical-host.js         Apex redirects to the canonical www host
@@ -1078,6 +1083,49 @@ snfx-online/
                              test:unit rather than excluded: it points the suite at a
                              mutated copy in os.tmpdir() via SEARCH_DISPATCH_SRC and
                              never writes to tracked source
+    shortlink-slug-safety.js  The short-link slug and destination-URL validators: the
+                             reserved list is DERIVED from public/ plus the real root
+                             route table (asserted non-vacuous before any membership
+                             claim), the slug charset rejects rather than coerces so a
+                             requested slug is never silently rewritten, and every
+                             rejection section carries a must-accept control. Its
+                             destination-URL section exists because the mutation
+                             harness proved its absence: disabling the protocol check
+                             left the suite green, since javascript: and data: parse
+                             to an EMPTY hostname and were being caught by the
+                             hostname check instead. The payloads that isolate the
+                             protocol check all carry a real hostname
+    shortlink-redirect-safety.js
+                             Behavioural: stands up a real Express app, mounts the
+                             REAL redirect handler over a synthetic store and drives
+                             it over HTTP. A hit is 302 and never 301 (a 301 is cached
+                             out of reach, which would make edit and delete silently
+                             inert), every miss is a 404 and never a 200 -- the
+                             soft-404 regression net -- reserved slugs fall through
+                             without ever consulting the store, a store outage
+                             degrades to 404 rather than 500, and a FAILING hit-count
+                             write still redirects. Also asserts at source level that
+                             the catch-all is mounted last in server.js, which no
+                             amount of HTTP against a test app could reveal
+    shortlink-store-honesty.js
+                             Extracts the REAL admin.js formatters by brace-matching
+                             and runs them. NULL last_used_at says "never used" in
+                             words and emits no date-like text at all (new Date(null)
+                             is the epoch and looks entirely plausible); a missing
+                             hit_count says "not recorded" while a genuine 0 renders
+                             as 0, and the schema is asserted to justify that
+                             distinction. An unreachable store renders NO list, since
+                             an empty one would claim the links do not exist
+    shortlink-guard.mutations.js
+                             Mutation control for the two suites above: 7/7 killed.
+                             It found that the open-redirect guard had no coverage at
+                             all. Enrolled in test:unit rather than excluded: it
+                             mutates COPIES in os.tmpdir() via SHORTLINK_LIB_SRC and
+                             SHORTLINK_SERVER_SRC, mirrors public/'s entry names so
+                             the denylist derives for real, and verifies tracked
+                             source is untouched by SHA-256 rather than by exit code.
+                             An unapplied mutation is reported as a SURVIVOR, never a
+                             pass
     voice-chat-provider-route.js
                              The SPOKEN chat turn routes through voiceChatProvider
                              instead of cloudProvider: absent key defaults to the fast

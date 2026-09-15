@@ -1,0 +1,260 @@
+'use strict';
+
+/**
+ * SHORT LINK STORE HONESTY.
+ *
+ * The same commitment as tests/frost-telemetry-honesty.js and
+ * tests/frost-error-honesty.js, applied to the short-link admin panel, and
+ * written to the standard those files set rather than a new one:
+ *
+ *   - extract the REAL function from the shipped source by brace-matching and
+ *     run it, never re-type a copy of the logic, so a future edit to the real
+ *     function is what this test exercises;
+ *   - assert on the rendered output, not on "it returned something";
+ *   - include a MUST-FAIL CONTROL for every property, so a reader can see the
+ *     check is not vacuously green.
+ *
+ * The property under test, stated once: this panel must show a value it
+ * actually has, or say plainly that it does not have one. It must never show a
+ * zero, a dash, an empty list, or a plausible-looking date standing in for
+ * "unknown" -- each of those reads as a real measurement to the one person who
+ * will act on it.
+ *
+ * Two values here are genuinely different from each other and the difference is
+ * the entire point:
+ *
+ *   hit_count is NOT NULL DEFAULT 0, so 0 is a true measurement: "followed zero
+ *   times". Rendering it as 0 is honest.
+ *
+ *   last_used_at is nullable, and NULL means "never followed". There is no
+ *   number that means that. Rendering it as a date -- any date, including the
+ *   creation date -- would be a fabrication, and rendering it as a dash would
+ *   read as "no data available" rather than "this has never happened".
+ */
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const adminSrc = fs.readFileSync(path.join(ROOT, 'public/js/admin.js'), 'utf8');
+const schemaSrc = fs.readFileSync(path.join(ROOT, 'migrate/schema.sql'), 'utf8');
+const dalSrc = fs.readFileSync(path.join(ROOT, 'migrate/dal.js'), 'utf8');
+
+let checks = 0;
+function check(label, fn) {
+  fn();
+  checks++;
+  console.log('  ok  ' + label);
+}
+
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+// Brace-matching extractor. Mirrors tests/frost-telemetry-honesty.js `extract`:
+// if the function is renamed or removed this returns null and the suite fails
+// loudly instead of quietly testing an empty string.
+function extract(src, fnName) {
+  const start = src.indexOf(`function ${fnName}(`);
+  if (start === -1) return null;
+  let depth = 0;
+  let seenBrace = false;
+  for (let i = start; i < src.length; i++) {
+    if (src[i] === '{') { depth++; seenBrace = true; }
+    else if (src[i] === '}') {
+      depth--;
+      if (seenBrace && depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+const adminCode = stripComments(adminSrc);
+
+console.log('\nshortlink-store-honesty');
+console.log('  --- controls: the extractor finds real code, not nothing ---');
+
+check('CONTROL: stripping comments left admin.js intact', function () {
+  assert.ok(
+    adminCode.includes('slFormatLastUsed') && adminCode.length > 50000,
+    `stripped source is ${adminCode.length} bytes -- an over-eager strip would ` +
+    'make every extraction below run against nothing'
+  );
+});
+
+const lastUsedSrc = extract(adminCode, 'slFormatLastUsed');
+const hitsSrc = extract(adminCode, 'slFormatHits');
+const renderSrc = extract(adminCode, 'slRenderLinks');
+const loadSrc = extract(adminCode, 'loadShortLinks');
+
+check('CONTROL: all four real functions were extracted', function () {
+  assert.ok(lastUsedSrc, 'slFormatLastUsed not found in admin.js');
+  assert.ok(hitsSrc, 'slFormatHits not found in admin.js');
+  assert.ok(renderSrc, 'slRenderLinks not found in admin.js');
+  assert.ok(loadSrc, 'loadShortLinks not found in admin.js');
+  // Guard against a brace-match that terminated a character in.
+  assert.ok(lastUsedSrc.length > 80, `slFormatLastUsed extracted only ${lastUsedSrc.length} bytes`);
+  assert.ok(renderSrc.length > 400, `slRenderLinks extracted only ${renderSrc.length} bytes`);
+});
+
+// Build the real functions with the one collaborator they close over.
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
+
+const slFormatLastUsed = new Function('escapeHtml', `${lastUsedSrc}; return slFormatLastUsed;`)(escapeHtml);
+const slFormatHits = new Function(`${hitsSrc}; return slFormatHits;`)();
+
+console.log('\n  --- last_used_at: never-followed is stated, never fabricated ---');
+
+check('NULL last_used_at says "never used" in words', function () {
+  const out = slFormatLastUsed(null);
+  assert.match(out, /never used/i, `got ${JSON.stringify(out)}`);
+});
+
+check('undefined and empty-string last_used_at behave the same as NULL', function () {
+  assert.match(slFormatLastUsed(undefined), /never used/i);
+  assert.match(slFormatLastUsed(''), /never used/i);
+});
+
+check('NULL last_used_at is NOT rendered as a dash, a zero, or blank', function () {
+  const out = slFormatLastUsed(null);
+  assert.notStrictEqual(out.trim(), '', 'a blank cell reads as "loading" or "nothing to see"');
+  assert.notStrictEqual(out.trim(), '-', 'a dash reads as "no data available"');
+  assert.notStrictEqual(out.trim(), '\u2014');
+  assert.ok(!/^0$/.test(out.trim()), 'a zero reads as a real measurement');
+});
+
+check('NULL last_used_at produces NO date-like text whatsoever', function () {
+  const out = slFormatLastUsed(null);
+  // The fabrication this guards against is rendering the creation date, or
+  // new Date(null) -- which is the epoch, and looks entirely plausible.
+  assert.ok(!/\d{4}/.test(out), `a 4-digit year leaked into "${out}"`);
+  assert.ok(!/1970/.test(out), 'new Date(null) is the epoch and would look like a real visit');
+});
+
+check('an unreadable timestamp is stated, not silently dropped', function () {
+  const out = slFormatLastUsed('not-a-date');
+  assert.match(out, /unreadable/i, `got ${JSON.stringify(out)}`);
+  assert.ok(!/Invalid Date/.test(out), 'raw "Invalid Date" leaked to the UI');
+});
+
+check('CONTROL: a REAL timestamp does render as a date', function () {
+  // Without this, every assertion above would pass on a function that returned
+  // "never used" for absolutely everything.
+  const out = slFormatLastUsed('2024-03-05T10:00:00Z');
+  assert.ok(!/never used/i.test(out), `a real timestamp was reported as never used: ${out}`);
+  assert.match(out, /\d/, `a real timestamp rendered with no digits: ${out}`);
+});
+
+console.log('\n  --- hit_count: 0 is a measurement, missing is not ---');
+
+check('a missing hit_count says "not recorded", not 0', function () {
+  assert.match(slFormatHits(null), /not recorded/i);
+  assert.match(slFormatHits(undefined), /not recorded/i);
+  assert.ok(!/^0$/.test(slFormatHits(null).trim()),
+    'rendering an absent count as 0 is exactly the claim this repo forbids');
+});
+
+check('a non-numeric hit_count says "not recorded" rather than NaN', function () {
+  const out = slFormatHits('banana');
+  assert.match(out, /not recorded/i, `got ${JSON.stringify(out)}`);
+  assert.ok(!/NaN/.test(out), 'raw NaN leaked to the UI');
+});
+
+check('a genuine zero DOES render as 0', function () {
+  // The counterpart honesty: 0 hits is a real, measured fact. Softening it to
+  // "not recorded" would be dishonest in the other direction.
+  assert.strictEqual(slFormatHits(0).trim(), '0');
+  assert.strictEqual(slFormatHits('0').trim(), '0');
+});
+
+check('CONTROL: real counts render as themselves', function () {
+  assert.strictEqual(slFormatHits(42).trim(), '42');
+  assert.strictEqual(slFormatHits('7').trim(), '7');
+});
+
+console.log('\n  --- the schema is what makes the distinction above true ---');
+
+// The two rules above are only correct if the columns are actually declared
+// the way they claim. If hit_count ever became nullable, rendering 0 for a
+// NULL would start being a lie and slFormatHits would need to change.
+const block = schemaSrc.match(/-- >>> SHORT LINKS BEGIN([\s\S]*?)-- <<< SHORT LINKS END/);
+
+check('CONTROL: the SHORT LINKS schema block was located', function () {
+  assert.ok(block, 'delimited SHORT LINKS block not found in migrate/schema.sql');
+  assert.ok(block[1].includes('short_links'),
+    'the block was found but does not mention short_links -- wrong match');
+});
+
+check('hit_count is NOT NULL DEFAULT 0, so 0 is genuinely a measurement', function () {
+  assert.match(block[1], /hit_count[^,]*NOT NULL/i,
+    'hit_count is nullable -- slFormatHits rendering 0 would then be a fabrication');
+  assert.match(block[1], /hit_count[^,]*DEFAULT\s+0/i);
+});
+
+check('last_used_at is nullable, so NULL genuinely means never followed', function () {
+  assert.match(block[1], /last_used_at\s+TIMESTAMPTZ/i);
+  assert.ok(!/last_used_at[^,]*NOT NULL/i.test(block[1]),
+    'last_used_at is NOT NULL -- then it would need a fabricated initial value');
+  assert.ok(!/last_used_at[^,]*DEFAULT\s+(now|CURRENT)/i.test(block[1]),
+    'defaulting last_used_at to now() would claim every new link had just been visited');
+});
+
+check('recordHit sets last_used_at, so "never used" stops being true once it is', function () {
+  const rec = extract(stripComments(dalSrc), 'recordHit')
+    || dalSrc.match(/recordHit[\s\S]{0,400}/)?.[0];
+  assert.ok(rec, 'recordHit not found in migrate/dal.js');
+  assert.match(rec, /last_used_at/,
+    'recordHit does not touch last_used_at -- the field would read "never used" forever');
+  assert.match(rec, /hit_count\s*=\s*hit_count\s*\+\s*1/,
+    'the counter must increment in SQL, or concurrent hits silently lose counts');
+});
+
+console.log('\n  --- an unreachable store must not look like an empty one ---');
+
+check('CONTROL: the non-OK branch exists in loadShortLinks', function () {
+  assert.match(loadSrc, /res\.ok/,
+    'loadShortLinks does not check res.ok -- a 503 would be parsed as data');
+});
+
+check('a failed read renders NO list, rather than an empty one', function () {
+  // An empty list after a failed read is a claim: "you have no short links".
+  // That is a different statement from "I could not find out", and the wrong
+  // one -- an admin would reasonably conclude their links were gone.
+  const failBranch = loadSrc.slice(loadSrc.indexOf('res.ok'), loadSrc.indexOf('const data'));
+  assert.ok(failBranch.length > 40, 'failed to slice the non-OK branch -- assertions below would be vacuous');
+  assert.match(failBranch, /slList\.innerHTML\s*=\s*''/,
+    'the failure branch does not clear the list');
+  assert.ok(!/No short links yet/.test(failBranch),
+    'the failure branch renders the empty state, claiming the links do not exist');
+  assert.match(failBranch, /error/,
+    'the failure branch does not surface an error status');
+});
+
+check('the failure message does not claim the links were lost', function () {
+  assert.match(loadSrc, /unreachable/i,
+    'the 503 path should name the store as unreachable rather than blaming the data');
+  assert.match(loadSrc, /not been lost|have not been lost/i,
+    'an admin seeing an empty panel needs to be told their links still exist');
+});
+
+check('the network-throw path also clears the list rather than leaving stale rows', function () {
+  const catchBranch = loadSrc.slice(loadSrc.lastIndexOf('catch'));
+  assert.ok(catchBranch.length > 40, 'failed to slice the catch branch');
+  assert.match(catchBranch, /slList\.innerHTML\s*=\s*''/,
+    'a network failure leaves the previous list on screen, which then reads as current');
+  assert.ok(!/No short links yet/.test(catchBranch));
+});
+
+check('CONTROL: the genuine empty state DOES exist on the success path', function () {
+  // Otherwise "renders no empty state" above could pass simply because the
+  // panel has no empty state at all, which would be its own dishonesty.
+  assert.match(renderSrc, /No short links yet/,
+    'there is no true empty state -- a real zero-link account would show nothing at all');
+});
+
+console.log(`\n  ${checks} checks passed\n`);

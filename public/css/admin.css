@@ -3787,3 +3787,68 @@ input:checked + .toggle-slider--auth {
   z-index: 99;
   display: none;
 }
+
+/* ---- SHORT LINKS ---- */
+.sl-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.6rem;
+  background: var(--bg2);
+}
+
+/* A disabled link is dimmed, but its text stays legible: it is still a real
+   record the admin has to be able to read in order to re-enable or delete it. */
+.sl-row--disabled { opacity: 0.62; }
+
+.sl-row-main {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sl-short { font-weight: 600; color: var(--accent); text-decoration: none; }
+.sl-short:hover { text-decoration: underline; }
+.sl-arrow { color: var(--muted); }
+
+.sl-target {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  flex: 1 1 18rem;
+}
+
+.sl-note { color: var(--muted); font-size: 0.86rem; margin-top: 0.3rem; }
+
+.sl-meta {
+  display: flex;
+  gap: 1.1rem;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin-top: 0.45rem;
+}
+
+/* --- HONESTY: "never used" / "not recorded" must not look like a value. ---
+   Italic and muted so an absent measurement is visibly absent at a glance and
+   cannot be mistaken for a number that happens to be zero. The whole point is
+   that a link nobody has followed reads differently from one whose counter
+   failed to load, and both read differently from a real 0. */
+.sl-never { font-style: italic; color: var(--muted); opacity: 0.85; }
+
+.sl-disabled-tag {
+  color: var(--danger);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.74rem;
+}
+
+.sl-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.6rem; }
+.sl-empty { color: var(--muted); font-style: italic; }
+
+@media (max-width: 640px) {
+  .sl-target { flex-basis: 100%; }
+}

@@ -241,3 +241,43 @@ INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_orde
   ('hearth',   'HEARTH',   'Family and personal life',                '#fd79a8', '/images/frost/hearth-tab.png',  10)
 ON CONFLICT (key) DO NOTHING;
 -- <<< FROST COMMAND CENTER END
+
+-- ============================================================================
+-- >>> SHORT LINKS BEGIN
+-- Admin-managed URL shortener. snfx.nl/<slug> redirects to target_url.
+--
+-- This block is delimited by the BEGIN/END markers for the same reason the
+-- Frost block above is: schema.sql as a whole is only run by migrate/run.js, so
+-- server.js extracts and applies this on boot. Without that, a plain
+-- `docker compose up -d --build` would ship a shortener whose table does not
+-- exist, and every redirect and every admin call would fail against a missing
+-- relation. Every statement here must stay idempotent.
+--
+-- There is deliberately NO per-hit row: no IP, no user-agent, no referrer. A
+-- count and a last-used timestamp are what the feature needs, and anything more
+-- is visitor data this site has no reason to retain.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS short_links (
+  id           SERIAL PRIMARY KEY,
+  -- UNIQUE is the race guard, and it is the authority rather than the
+  -- application check. Two concurrent creates of the same slug must fail loudly
+  -- on the second, not produce two rows that redirect to different places.
+  slug         TEXT NOT NULL UNIQUE,
+  target_url   TEXT NOT NULL,
+  note         TEXT,
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  hit_count    BIGINT NOT NULL DEFAULT 0,
+  -- NULL means "never followed". It must stay nullable: rendering a creation
+  -- date or a zero here would make an unused link indistinguishable from one
+  -- whose counter failed to load.
+  last_used_at TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_by   TEXT
+);
+
+-- The redirect path looks a link up by slug on every request that reaches it.
+-- UNIQUE already creates an index, so this exists only to make the enabled
+-- filter part of the same scan.
+CREATE INDEX IF NOT EXISTS idx_short_links_enabled ON short_links(slug) WHERE enabled = TRUE;
+-- <<< SHORT LINKS END
