@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=42';
+import { VoiceController } from './VoiceController.js?v=43';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=6';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -1358,10 +1358,11 @@ async function setupVoice() {
       } catch (e) {
         console.warn('[Frost] Dismiss failed:', e && e.message);
       }
-      // Let the panel observer's next open re-arm from scratch. Without this
-      // a re-open would see `voiceArmed` still true and skip re-acquisition,
-      // leaving a closed panel's silence looking exactly like an open one's.
-      disarmVoiceForPanel();
+      // Re-read what the detector actually is now. A muted dismiss suspends
+      // and must leave the flag false so the next open re-acquires; an unmuted
+      // dismiss releases nothing, and clearing the flag there would make a
+      // re-open try to arm a detector that never stopped.
+      syncVoiceArmed();
       // The button's own appearance is part of the claim. Leaving `active` on
       // a mic button inside a closed panel is a control disagreeing with what
       // it measures, which is the defect this release keeps finding.
@@ -1410,6 +1411,23 @@ async function setupVoice() {
     // Already initialised: just un-pause the detector.
     if (voiceController.wakeWordDetector) {
       voiceController.muted = false;
+      // A SUSPENDED detector cannot come back this way, and saying otherwise
+      // is the defect this branch used to ship.
+      //
+      // resumeListening() -> resume() refuses on a suspended detector by
+      // design, and correctly leaves `isListening` false. But this function
+      // returned `true` regardless, and `app.js` treats that return as "the
+      // microphone is live" -- it keeps the unmuted button on a true and
+      // reverts to muted on a false. So the mute control would have claimed a
+      // live microphone over a released device.
+      //
+      // That was latent until now: nothing suspended outside dismiss(). Mute
+      // now calls suspend(), which makes mute -> unmute the ordinary path
+      // straight through here. resumeFromSuspend() is the only way back, and
+      // rearm() is the only caller that knows it.
+      if (voiceController.wakeWordDetector.suspended) {
+        return await voiceController.rearm();
+      }
       voiceController.resumeListening();
       return true;
     }
@@ -1494,7 +1512,11 @@ async function setupVoice() {
 
   voiceController.muted = startMuted;
 
-  // The microphone opens when the command centre opens -- NOT at page load.
+  // The microphone follows the MUTE PREFERENCE -- not the panel, not a click.
+  //
+  // This has now been decided twice, in opposite directions, and both
+  // decisions were correct on the evidence in front of them. The whole history
+  // is kept because the next reader will otherwise re-run the argument.
   //
   // Until 5.4.1 an unmuted preference meant `await startVoice()` ran here, on
   // every page load, with no user gesture. A peer instrumented getUserMedia
@@ -1507,14 +1529,44 @@ async function setupVoice() {
   // was looking at, were not captures during a voice turn. They were captures
   // by a microphone that had been open since the page loaded.
   //
-  // The owner's decision is that the microphone's life is the command centre's
-  // life. Opening the panel arms it; closing releases it. `frost:muted` still
-  // gates everything, so a muted user reaches none of this.
+  // 5.4.1 therefore tied the microphone's life to the command centre's life,
+  // and #75 completed it by making dismiss() release the device.
   //
-  // Deliberately NOT gated on a further user gesture. Opening the panel IS the
-  // gesture -- requiring a second click before the wake word can arm inside a
-  // panel the user just opened would be over-correcting a scope problem into a
-  // usability one, and the owner said so explicitly.
+  // THE OWNER REVERSED THAT ON 2026-09-15. The measurements above are exactly
+  // why the reversal had to be his and not ours -- they still stand, and this
+  // change brings back the tab-lifetime microphone they describe.
+  //
+  // What he weighed them against is that the wake word had never once worked.
+  // He reported "wake word doesnt work" and "the frontpage widget still
+  // requires me to press the microphone twice", which are one bug seen twice:
+  // with no arming at page load, nothing holds the microphone while the panel
+  // is closed, so "Hey Frost" has no audio to be heard in and the level meter
+  // has no level to draw. Blocking and unblocking the mic was not his
+  // preference, it was the only arming path that existed.
+  //
+  // There is no arrangement in which a wake word is available and the
+  // microphone is closed. He was told that plainly, told it means an open
+  // device for the life of the tab while unmuted, and chose it.
+  //
+  // What replaces the panel as the protection:
+  //
+  //   1. `frost:muted` is now a real master switch. Muting calls suspend(),
+  //      which releases the hub claim so the track can actually end -- see
+  //      app.js. It previously called pause(), which silenced the worklet and
+  //      kept the device: a control that claimed to turn the microphone off
+  //      and did not. That is the one teardown path left, so it is load
+  //      bearing rather than tidy.
+  //   2. The load-time arm below runs ONLY when permission is ALREADY
+  //      granted. A stored unmute is consent to use an already-granted
+  //      device; it is not consent to be asked. A first-time visitor, or
+  //      anyone who has revoked, gets no prompt out of a page load.
+  //   3. The default is still muted (`!== 'false'` above), so none of this is
+  //      reachable until the user deliberately turns it on once.
+  //
+  // `gum_before_any_click` will measure 1 again for an unmuted returning user.
+  // That is the intended state, not a regression. The measurement was never
+  // wrong, only the conclusion drawn from it, and what answers it now is
+  // consent rather than timing.
   if (startMuted) {
     console.log('[Frost] Muted by default — microphone idle until enabled');
     // Say so on the surface, not just in the console.
@@ -1541,18 +1593,109 @@ async function setupVoice() {
   }
 
   let voiceArmed = false;
-  async function armVoiceForPanel() {
-    if (voiceController.muted || voiceArmed) return;
+
+  /**
+   * The single arming path. Page load, panel open and unmute all come here.
+   *
+   * Converged deliberately. There used to be two routes with different
+   * behaviour: the panel observer went through rearm() first, while app.js's
+   * unmute called startVoice() directly and so never reached
+   * resumeFromSuspend(). Two routes that have to agree is the shape that let
+   * the suspended-detector bug in startVoice() stay invisible -- it was
+   * unreachable from the route anyone tested.
+   */
+  async function armVoice() {
+    if (voiceController.muted || voiceArmed) return voiceArmed;
     voiceArmed = true;
-    // Cheap path first: a detector that was suspended by dismiss() still has
-    // its three ONNX sessions loaded, so re-arming is a stream acquire and a
-    // worklet attach rather than a model compile.
-    if (await voiceController.rearm()) return;
-    if (!await startVoice()) voiceArmed = false;
+    // Cheap path first: a detector that was suspended by dismiss() or by mute
+    // still has its three ONNX sessions loaded, so re-arming is a stream
+    // acquire and a worklet attach rather than a model compile.
+    if (await voiceController.rearm()) return true;
+    if (!await startVoice()) {
+      voiceArmed = false;
+      return false;
+    }
+    return true;
   }
 
-  function disarmVoiceForPanel() {
-    voiceArmed = false;
+  /**
+   * Arm at page load -- but only when permission is ALREADY granted.
+   *
+   * This must never reach getUserMedia. `startVoice()` has a `'prompt'` branch
+   * that deliberately claims the device in order to raise the dialog, which is
+   * right when a user has just clicked something and wrong when nobody touched
+   * anything. Resolving the permission here keeps that branch unreachable from
+   * a page load.
+   *
+   * `'prompt'` and `'denied'` both stay unarmed, and so does a browser with no
+   * Permissions API: `permState` starts at `'prompt'` and only a successful
+   * query can move it, so an unavailable or unsupported API fails closed.
+   */
+  async function armVoiceAtLoad() {
+    if (voiceController.muted) return false;
+    let permState = 'prompt';
+    if (navigator.permissions) {
+      try {
+        const perm = await navigator.permissions.query({ name: 'microphone' });
+        permState = perm.state;
+      } catch {
+        // Permissions API missing, or the microphone descriptor unsupported.
+        // Stay at 'prompt' and do not arm.
+      }
+    }
+    if (permState !== 'granted') {
+      console.log(`[Frost] Not arming at load — microphone permission "${permState}"`);
+      // Deliberately paints NOTHING onto the meters. Blank means NOT MEASURED,
+      // and on this path nothing has touched the device or opened a socket.
+      // Painting `idle` here would manufacture a healthy-looking reading out
+      // of an absence, which is the defect `micMeterValue` exists to stop.
+      return false;
+    }
+    return await armVoice();
+  }
+
+  /**
+   * Re-read `voiceArmed` from the detector rather than assuming it.
+   *
+   * This was `disarmVoiceForPanel()`: an unconditional `voiceArmed = false`,
+   * which is an intention rather than an observation and is now wrong in both
+   * directions. Closing the panel no longer releases anything for an unmuted
+   * user, so clearing the flag would leave the next open "re-arming" a
+   * detector that never stopped; and a muted dismiss really does suspend, so
+   * never clearing it would be wrong too.
+   *
+   * `suspended` is the detector's own account of itself -- the same reason
+   * resumeListening() reads `running` instead of trusting the call it just
+   * made.
+   */
+  function syncVoiceArmed() {
+    const d = voiceController.wakeWordDetector;
+    voiceArmed = !!(d && !d.suspended);
+  }
+
+  /**
+   * Mute -- the ONLY path that closes the device, now that the panel does not.
+   *
+   * Lives here rather than in app.js's button handler for two reasons. It has
+   * to clear `voiceArmed`, which is scoped to this function and unreachable
+   * from there; without that, unmute would hit armVoice()'s
+   * already-armed guard, return true over a suspended detector, and light the
+   * mic button on a microphone that is off. And keeping arm and disarm in one
+   * place is what stops them drifting apart again.
+   *
+   * suspend(), not pause(). pause() sets `running = false` and stops the
+   * worklet but never disconnects it and never releases AUDIO_CONSUMER_ID, so
+   * the hub keeps its claim and the device stays open. As the last remaining
+   * teardown path in the whole controller, a mute that only silences the
+   * worklet would mean the microphone is open from page load until the tab
+   * closes, with a button claiming otherwise.
+   */
+  function muteVoice() {
+    voiceController.muted = true;
+    const d = voiceController.wakeWordDetector;
+    if (d && typeof d.suspend === 'function') d.suspend();
+    voiceController._setState('isListening', false);
+    syncVoiceArmed();
   }
 
   // Its own observer, deliberately not folded into the modes observer above.
@@ -1569,16 +1712,29 @@ async function setupVoice() {
       const open = panel.classList.contains('open');
       if (open === wasOpen) return;
       wasOpen = open;
-      if (open) armVoiceForPanel();
-      else disarmVoiceForPanel();
+      if (open) armVoice();
+      else syncVoiceArmed();
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
 
     // If the panel is somehow already open at wiring time, arm to match it
     // rather than waiting for a transition that has already happened.
-    if (wasOpen) armVoiceForPanel();
+    if (wasOpen) armVoice();
   }
 
-  window.Frost = { voiceController, config: VOICE_CONFIG, startVoice };
+  // Arm at page load when the stored preference allows it.
+  //
+  // Placed after the arming functions and the observer rather than beside the
+  // `startMuted` branch above, and that is not cosmetic: `voiceArmed` is a
+  // `let` in the same scope, so calling into armVoice() from higher up would
+  // be a temporal dead zone throw on every page load. The observer's own
+  // comment records the same hazard.
+  //
+  // This is the line that makes the wake word reachable without a click, and
+  // therefore the line that turns the energy corpus on: v5.20.0 ships the
+  // collection path but nothing has ever armed to feed it.
+  if (!startMuted) armVoiceAtLoad();
+
+  window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice };
   console.log('[Frost] Voice integration ready');
 }
 

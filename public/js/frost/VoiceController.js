@@ -1326,8 +1326,30 @@ export class VoiceController {
    * sentence spoken at a browser tab nobody was looking at, both ended up in
    * the pipeline. Availability of a convenience feature does not outrank that.
    *
-   * So the wake word now lives for exactly as long as the command centre is
-   * open. Closing it ends the turn AND the device.
+   * THE OWNER REVERSED THIS ON 2026-09-15, and the reversal is why the block
+   * below is conditional. The wake word now lives for exactly as long as
+   * `frost:muted` allows. Closing the command centre ends the TURN, not the
+   * listening.
+   *
+   * Nothing above is retracted. The Google Home at three metres and the
+   * sentence spoken at a tab nobody was looking at were real measurements, and
+   * the tab-lifetime microphone they describe is precisely what this change
+   * brings back. What moved is the trade, not the evidence.
+   *
+   * It moved because of the paragraph three above this one -- the argument
+   * #75 overruled turned out to be load-bearing. A wake word REQUIRES
+   * something always listening, so "Hey Frost" from across the room and a
+   * closed microphone cannot both exist. #75 settled that tension by keeping
+   * the microphone closed, and the cost was not theoretical: the owner
+   * reported the wake word simply not working, and this is the reason it did
+   * not. The feature the product is named for was paying for the protection.
+   *
+   * He chose the microphone, told in plain terms that it means an open device
+   * for the life of the tab whenever he is unmuted. The protection that
+   * replaces the panel is the mute button, which is now the ONLY thing that
+   * ever closes the device -- see `app.js`, where muting calls `suspend()`
+   * rather than `pause()` so that a control claiming to turn the microphone
+   * off actually does.
    *
    * WHY suspend() AND NOT stop()
    *
@@ -1371,10 +1393,19 @@ export class VoiceController {
     // Releases the RECORDER claim.
     this._cleanupRecording();
 
-    // ...and the WAKE WORD claim, which is the one that actually holds the
-    // device open between turns. Without this the track stays live and the
-    // close button is back to being cosmetic in the only way that matters.
-    if (this.wakeWordDetector && typeof this.wakeWordDetector.suspend === 'function') {
+    // ...and the WAKE WORD claim -- but ONLY when muted.
+    //
+    // This single condition is the whole of the #75 reversal. That fix
+    // suspended unconditionally, which is why the wake word could never hear a
+    // second "Hey Frost": the first close released the device and nothing
+    // re-acquired it until a reload.
+    //
+    // The muted branch is not symmetry for its own sake, it is now the safety
+    // property. With the panel no longer releasing anything, mute is the only
+    // remaining path by which this device is ever closed, so this line and the
+    // `suspend()` call in app.js are the entire teardown story.
+    if (this.muted && this.wakeWordDetector
+        && typeof this.wakeWordDetector.suspend === 'function') {
       this.wakeWordDetector.suspend();
     }
 

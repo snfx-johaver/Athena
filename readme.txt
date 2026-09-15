@@ -1087,7 +1087,13 @@ snfx-online/
                              cannot hear it" separates from "no signal reached it"; proves by
                              EXECUTION against a frozen copy of the pre-change decision logic
                              that the instrumentation changed no detection outcome
-    voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
+    voice-arm-at-load.js     The wake word could never hear anything because nothing armed
+                            at page load; asserts the DECISION by executing the real arming,
+                            mute and unmute regions against fakes -- acquired or not, panel
+                            opened or not, track stopped or not -- with four control arms that
+                            revert each part of the fix and require red
+   voice-dismiss-teardown.js  Closing Frost ends the turn; the wake word survives it while
+                            unmuted and is released only by mute (reverses #75, see the file)
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
                              underruns instead of swallowing them; _stopAudioPlayback
                              stops every already-scheduled BufferSource on barge-in,
