@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.23.0](https://github.com/snfx-johaver/snfx-online/compare/v5.22.0...v5.23.0) (2026-09-15)
+
+
+### Added
+
+* **kometa:** add the Media Galaxy, a navigable star map of collections ([23c6a18](https://github.com/snfx-johaver/snfx-online/commit/23c6a185848a034cfe7e80828abb39700dd5f327))
+
 ## [5.22.0](https://github.com/snfx-johaver/snfx-online/compare/v5.21.0...v5.22.0) (2026-09-15)
 
 
