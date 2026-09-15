@@ -1,4 +1,4 @@
-import { VOICE_CONFIG } from './config.js?v=5';
+import { VOICE_CONFIG } from './config.js?v=6';
 import { WakeWordDetector } from './WakeWordDetector.js?v=11';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
@@ -117,9 +117,26 @@ export function micPermissionFromDeviceError(err) {
  * 900ms mid-sentence and gets cut off. That is why this is a named constant
  * rather than a literal: it is the one number here likely to need tuning
  * against a real voice, and this cannot be verified without one.
+ *
+ * ---- UPDATE: the real voice arrived, and the prediction was correct. ----
+ *
+ * Owner report: "it cuts me off when I am still saying something ... take a
+ * tiny bit too long of a pauze". That is this paragraph's failure mode, not a
+ * new one, so the fix is the one the paragraph asked for: tune it.
+ *
+ * The default is now 1500ms -- 3x the clause gap rather than 1.8x -- and it is
+ * no longer fixed at build time. It is an admin setting, resolved server-side
+ * and delivered through /api/ai/config, so it can be tuned against a real
+ * voice without a deploy. The derivation of the default and of the bounds
+ * lives in lib/voiceTuning.js, next to the validation that enforces them.
+ *
+ * READ IT FROM VOICE_CONFIG AT THE POINT OF USE, never into a module-scope
+ * constant. loadVoiceConfig() mutates VOICE_CONFIG asynchronously, after this
+ * module has already been evaluated; a constant captured here would hold the
+ * default forever and the setting would appear to do nothing, which is a
+ * failure that looks exactly like "the number did not help".
  */
 const SILENCE_BEFORE_SPEECH_MS = 2500;
-const SILENCE_AFTER_SPEECH_MS = 900;
 
 /**
  * The amplitude above which a poll counts as sound rather than room.
@@ -1333,7 +1350,7 @@ export class VoiceController {
     // Order matters. Stop capturing before ending the conversation, or the
     // recorder's onstop fires into a conversation that has already been
     // reset and re-arms it.
-    this._stopRecorder();
+    this._stopRecorder('dismiss');
 
     // Abandon anything queued or mid-synthesis. Pausing the current clip is
     // not enough now that a whole answer can be in flight: the next chunk
@@ -1505,6 +1522,13 @@ export class VoiceController {
           // the client because only the client knows which value it used.
           threshold: SPEECH_LEVEL_THRESHOLD,
           durationMs: Date.now() - recordingStartTime,
+          // Why the turn ended, and how much trailing silence was actually
+          // observed when it did. Spread from the verdict recorded in
+          // _stopRecorder so the three fields cannot drift apart or be
+          // half-populated. Defaulted rather than left undefined: a row with
+          // no verdict at all would mean the recorder stopped by a path that
+          // does not go through _stopRecorder, which is itself worth seeing.
+          ...(this._turnEnd || { endReason: 'unrecorded', trailingSilenceMs: null, silenceWindowMs: null }),
         } : null;
 
         await this._transcribeAudio(wavBlob);
@@ -1522,6 +1546,15 @@ export class VoiceController {
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       const freqArray = new Uint8Array(analyser.frequencyBinCount);
       let lastSoundTime = Date.now();
+      // Mirrored onto the instance so the stop paths OUTSIDE this closure --
+      // manual stop, dismiss, teardown, the max timer -- can still report how
+      // much trailing silence they interrupted. Without it those rows would
+      // carry a null and the corpus would only ever see the case that already
+      // works.
+      this._lastSoundAt = lastSoundTime;
+      // Cleared per recording, so a stale verdict from the previous turn can
+      // never be attributed to this one.
+      this._turnEnd = null;
 
       // Client-side acoustics, measured and reported, deliberately NOT gated.
       //
@@ -1587,6 +1620,7 @@ export class VoiceController {
 
         if (maxAmplitude > SPEECH_LEVEL_THRESHOLD) {
           lastSoundTime = Date.now();
+          this._lastSoundAt = lastSoundTime;
           heardSound = true;
 
           // Measure only while there is sound. Averaging over the silence
@@ -1618,14 +1652,27 @@ export class VoiceController {
         }
         if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
-        const window = heardSound ? SILENCE_AFTER_SPEECH_MS : SILENCE_BEFORE_SPEECH_MS;
-        if (Date.now() - lastSoundTime > window) {
-          this._stopRecorder();
+        // Read per poll, not hoisted. See the SILENCE_BEFORE_SPEECH_MS comment:
+        // VOICE_CONFIG is populated asynchronously, so hoisting this would pin
+        // the default and make the setting inert.
+        const afterSpeechMs = VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS;
+        const window = heardSound ? afterSpeechMs : SILENCE_BEFORE_SPEECH_MS;
+        const silentFor = Date.now() - lastSoundTime;
+        if (silentFor > window) {
+          // Two reasons, not one. Both are "the silence window expired", but
+          // they are opposite events: `silence` means the user spoke and has
+          // finished, `noSpeech` means nothing above the gate was ever heard
+          // and the turn is empty. Reporting them under one label would put a
+          // truncation and a dead microphone in the same bucket -- and telling
+          // those apart is most of what this telemetry is for.
+          this._stopRecorder(heardSound ? 'silence' : 'noSpeech', {
+            trailingSilenceMs: silentFor,
+          });
         }
       };
       this.silenceTimer = setInterval(checkSilence, SILENCE_POLL_MS);
 
-      this.maxTimer = setTimeout(() => this._stopRecorder(), 10000);
+      this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 10000);
     } catch (err) {
       console.error('[Frost] Mic error:', err.name, err.message);
       // Record WHY, not just that we stopped.
@@ -1651,10 +1698,41 @@ export class VoiceController {
   }
 
   stopRecording() {
-    this._stopRecorder();
+    // The user pressed stop. Distinct from the aborts below: this turn is
+    // still meant to be transcribed and answered.
+    this._stopRecorder('manual');
   }
 
-  _stopRecorder() {
+  _stopRecorder(reason, detail) {
+    // WHY THE TURN ENDED, recorded at the one place every path funnels through.
+    //
+    // The turn corpus could say how loud a turn was and how long it ran, but
+    // not why it stopped -- so a sentence truncated by a short window and a
+    // sentence that genuinely finished produced identical rows. That is the
+    // measurement missing from the owner's "it cuts me off" report, and
+    // without it the next change to the window is another argument from feel.
+    //
+    // Default 'unknown', NOT the most common case. A future call site that
+    // forgets to say why then shows up as `unknown` in the corpus instead of
+    // silently inflating the `manual` count with aborts. Same rule as
+    // WAKE_WORD_MAY_RUN: the safe default is the one that is visible.
+    //
+    // First writer wins, because the first call is the one that decided; the
+    // teardown that follows it is bookkeeping, not a second verdict.
+    if (!this._turnEnd) {
+      const trailing = detail && Number.isFinite(detail.trailingSilenceMs)
+        ? detail.trailingSilenceMs
+        : (Number.isFinite(this._lastSoundAt) ? Date.now() - this._lastSoundAt : null);
+      this._turnEnd = {
+        endReason: reason || 'unknown',
+        trailingSilenceMs: trailing,
+        // The configured window in force for THIS turn. Travels with the row
+        // for the same reason `threshold` does: it is now per-deployment and
+        // per-cached-browser, so rows gathered under different windows are
+        // different statistics wearing one field name.
+        silenceWindowMs: VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS,
+      };
+    }
     if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }
     if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
     if (this.mediaRecorder && this.mediaRecorder.state === 'recording') this.mediaRecorder.stop();
@@ -2756,7 +2834,7 @@ export class VoiceController {
       this.wakeWordDetector = null;
     }
 
-    this._stopRecorder();
+    this._stopRecorder('teardown');
     this._cleanupRecording();
 
     // Abandon anything queued or mid-synthesis. Pausing the current clip alone

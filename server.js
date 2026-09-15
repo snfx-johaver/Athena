@@ -59,6 +59,10 @@ const { assessTranscription } = require('./lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
 const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
+const {
+  readSilenceAfterSpeechMs,
+  resolveSilenceAfterSpeechMs,
+} = require('./lib/voiceTuning');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
@@ -2534,6 +2538,30 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   }
   if ('localaiSpeechSpeed' in body) updated.localaiSpeechSpeed = String(body.localaiSpeechSpeed || '').slice(0, 10).trim();
   if ('localaiWakewordThreshold' in body) updated.localaiWakewordThreshold = String(body.localaiWakewordThreshold || '').slice(0, 10).trim();
+
+  // End-of-utterance window. REJECTED rather than clamped or truncated.
+  //
+  // Every neighbour above stores whatever it was given, because a wrong model
+  // name fails loudly at the point of use. This one does not: it is a timing
+  // value consumed by a browser loop, so a bad number does not error, it just
+  // makes the assistant truncate every sentence or appear to hang. Storing it
+  // and quietly resolving to the default at read time would leave the admin
+  // panel redisplaying a number that is not in force, which is the worst of
+  // both -- the operator would tune against a value the system is ignoring.
+  //
+  // So an out-of-band value fails the whole save with a message naming the
+  // range. Clearing the field is NOT an error: it means "use the default".
+  if ('voiceSilenceAfterSpeechMs' in body) {
+    const verdict = readSilenceAfterSpeechMs(body.voiceSilenceAfterSpeechMs);
+    if (verdict.state === 'invalid') {
+      return res.status(400).json({
+        error: `Silence after speech: ${verdict.reason}`,
+      });
+    }
+    // 'absent' stores '' so the key round-trips through the form as an empty
+    // field rather than vanishing; the resolver treats '' and missing alike.
+    updated.voiceSilenceAfterSpeechMs = verdict.state === 'valid' ? String(verdict.value) : '';
+  }
   if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
   if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
 
@@ -2881,6 +2909,17 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // threshold was far looser than the one the client was written for, which
     // shows up to a user as the wake word firing at random.
     wakeWordThreshold: parseFloat(int.localaiWakewordThreshold) || 0.85,
+
+    // How long the recorder waits after your last word before deciding you
+    // have finished. Resolved, not read raw: an absent or empty key becomes
+    // the default, so no deployment needs a migration and nothing is written
+    // back to settings.json by this read. See lib/voiceTuning.js for why the
+    // default and the bounds are the numbers they are.
+    //
+    // Sent to the client for the same reason `threshold` travels with every
+    // turn-corpus row: only the client knows which value it actually used, and
+    // a cached browser can still be running the previous one.
+    silenceAfterSpeechMs: resolveSilenceAfterSpeechMs(int),
     // `sttUrl` deliberately removed. It served an internal LAN address to the
     // browser, and no client code has ever read it. Transcription is proxied
     // through /api/ai/transcribe, so the address stays server-side in

@@ -42,10 +42,21 @@ const code = src
 // ---------------------------------------------------------------------------
 
 const before = src.match(/const SILENCE_BEFORE_SPEECH_MS\s*=\s*(\d+)/);
-const after = src.match(/const SILENCE_AFTER_SPEECH_MS\s*=\s*(\d+)/);
+
+// The post-speech window stopped being a module constant: it is an admin
+// setting now, resolved server-side, so the value lives in lib/voiceTuning.js
+// and the recorder reads it from VOICE_CONFIG at the point of use. The checks
+// below are unchanged in intent -- they still police the two-window design and
+// the size of the post-speech wait -- but they have to read it where it now is.
+// Asserting the OLD constant would have quietly become a test that the feature
+// had not been built.
+const { SILENCE_AFTER_SPEECH_DEFAULT_MS } = require('../lib/voiceTuning');
+const after = [null, String(SILENCE_AFTER_SPEECH_DEFAULT_MS)];
 
 check('there is a pre-speech silence window', Boolean(before));
-check('there is a post-speech silence window', Boolean(after));
+check('there is a post-speech silence window',
+  /VOICE_CONFIG\.SILENCE_AFTER_SPEECH_MS/.test(src),
+  'the recorder must read the configured window, not a frozen constant');
 
 if (before && after) {
   const b = Number(before[1]);
@@ -85,7 +96,7 @@ check('the flag is set when sound crosses the threshold',
   /maxAmplitude > SPEECH_LEVEL_THRESHOLD\)\s*\{[\s\S]{0,160}heardSound\s*=\s*true/.test(code),
   'set in the same branch that refreshes lastSoundTime, or the two disagree');
 check('the flag chooses which window applies',
-  /heardSound\s*\?\s*SILENCE_AFTER_SPEECH_MS\s*:\s*SILENCE_BEFORE_SPEECH_MS/.test(code));
+  /heardSound\s*\?\s*afterSpeechMs\s*:\s*SILENCE_BEFORE_SPEECH_MS/.test(code));
 check('the flag is not named as though it detects speech',
   !/heardSpeech/.test(code),
   'amplitude is not speech; a name that claims otherwise makes the endpointing '
@@ -185,9 +196,9 @@ check('every teardown path clears the interval', clears.length >= 2,
 // The hard cap is the last line of defence if the level threshold never
 // resolves -- e.g. a noisy room that never falls below the amplitude gate.
 check('the hard recording ceiling is still armed',
-  /this\.maxTimer\s*=\s*setTimeout\(\(\)\s*=>\s*this\._stopRecorder\(\),\s*\d+\)/.test(code));
+  /this\.maxTimer\s*=\s*setTimeout\(\(\)\s*=>\s*this\._stopRecorder\('maxTimer'\),\s*\d+\)/.test(code));
 
-const ceiling = code.match(/this\.maxTimer\s*=\s*setTimeout\(\(\)\s*=>\s*this\._stopRecorder\(\),\s*(\d+)\)/);
+const ceiling = code.match(/this\.maxTimer\s*=\s*setTimeout\(\(\)\s*=>\s*this\._stopRecorder\('maxTimer'\),\s*(\d+)\)/);
 if (ceiling && before) {
   check('the ceiling is longer than the pre-speech window',
     Number(ceiling[1]) > Number(before[1]),

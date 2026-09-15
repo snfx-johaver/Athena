@@ -839,6 +839,7 @@ snfx-online/
     turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
+    voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
     uploadFilename.js         Strict upload filename and extension validation
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
@@ -1078,6 +1079,10 @@ snfx-online/
                              shared renderer (public/js/chat-failure.js) serves both
                              surfaces so a 401 stops being spoken as "Chat failed"
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
+    voice-endpointing-window.js  The end-of-utterance wait is an admin setting with a
+                             derived range, and is proven HONOURED by executing
+                             VoiceController's real decision logic under two different
+                             configured windows; also records why each turn ended
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
                              underruns instead of swallowing them; _stopAudioPlayback
