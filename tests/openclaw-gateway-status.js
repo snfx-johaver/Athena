@@ -728,7 +728,16 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
 
   await check('the picker gives an honest, provider-specific message for a 424 not_configured response', () => {
     const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
-    assert.match(appJs, /status === 424 && reason === 'not_configured'/);
+    // The classification moved OUT of app.js into public/js/chat-failure.js so
+    // the SPOKEN surface renders the same sentences instead of "Chat failed".
+    // Asserted where it now lives -- checking app.js would only confirm the
+    // one-line delegate, which is true of a renderer that classifies nothing.
+    const sharedJs = fs.readFileSync(path.join(root, 'public/js/chat-failure.js'), 'utf8');
+    assert.match(sharedJs, /status === 424 && reason === 'not_configured'/);
+    // ...and that app.js actually routes through it. Without this pair, the
+    // classification could be present in a file nothing loads.
+    assert.match(appJs, /SNFXChatFailure\.chatFailureMessage/,
+      'app.js must delegate to the shared renderer, not own a second copy');
     assert.match(appJs, /httpErr\.reason = body && body\.reason/);
     assert.match(appJs, /httpErr\.provider = body && body\.provider/);
   });

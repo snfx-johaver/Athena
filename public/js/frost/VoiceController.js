@@ -313,6 +313,24 @@ const CHAT_TIMEOUT_MS = 150000;
  */
 const TTS_TIMEOUT_MS = 120000;
 
+// Renders a chat failure through the SHARED renderer in public/js/chat-failure.js
+// -- the same one the typed surface uses -- so a 401, a 424 with a reason, and
+// an unreachable server stay distinguishable when spoken. Before this, every
+// one of them said "Chat failed. See the console for details.", which made an
+// ordinary session expiry look like a voice fault.
+//
+// Falls back to a generic sentence if the shared script has not loaded. That is
+// a real possibility rather than defensive decoration: chat-failure.js is a
+// classic script and this is a module, so a cache-busted deploy can briefly
+// serve one without the other. A missing error renderer must not itself become
+// the error.
+function voiceChatFailureMessage(err) {
+  const shared = (typeof window !== 'undefined' && window.SNFXChatFailure) || null;
+  if (!shared) return 'Sorry, the chat request failed.';
+  return shared.chatFailureMessage(
+    err && err.status, err && err.reason, err && err.provider, true);
+}
+
 /**
  * How long conversation mode may keep the microphone open with nothing usable
  * coming back.
@@ -1980,11 +1998,28 @@ export class VoiceController {
         body: JSON.stringify({
           model: this.config.CHAT_MODEL,
           messages,
+          // Declares this as a SPOKEN turn so the server routes it by
+          // voiceChatProvider instead of cloudProvider. Declared rather than
+          // inferred from the absent `provider` key: see the reasoning at the
+          // `surface === 'voice'` branch in server.js.
+          surface: 'voice',
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 
       if (!res.ok) {
-        throw new Error('Chat returned ' + res.status);
+        // The server sends `provider` and `reason` on a 424 and a bare 401 on
+        // an expired session. This used to throw the status alone and render
+        // "Chat failed. See the console for details." for all of them, so a
+        // plain logout presented as a voice fault. Carry the facts out to the
+        // catch, which renders them through the SAME renderer text chat uses.
+        const err = new Error('Chat returned ' + res.status);
+        err.status = res.status;
+        const body = await res.json().catch(() => null);
+        if (body) {
+          err.reason = body.reason;
+          err.provider = body.provider;
+        }
+        throw err;
       }
 
       // Parse SSE streaming response
@@ -2053,7 +2088,7 @@ export class VoiceController {
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
         false,
       );
-      this.onError('Chat failed. See the console for details.');
+      this.onError(voiceChatFailureMessage(err));
       this._setState('isProcessing', false);
       this._setState('isStreaming', false);
       this._setState('isSynthesizing', false);

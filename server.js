@@ -44,8 +44,10 @@ const {
   createSingleFlightQueue,
   resolveEffectiveTtsRoute,
   resolveEffectiveSttRoute,
+  resolveEffectiveVoiceChatRoute,
   TTS_PROVIDER_VALUES,
   STT_PROVIDER_VALUES,
+  VOICE_CHAT_PROVIDER_VALUES,
 } = require('./lib/ttsProvider');
 const {
   REASONING_EFFORTS,
@@ -281,6 +283,8 @@ function defaultIntegrations(settings = {}) {
     // existing deployment's Coqui voice survives switching cloudProvider.
     ttsProvider: '', // '' (self-hosted default) | 'coqui' | 'openai' | 'auto'
     sttProvider: '', // '' (self-hosted default) | 'local' | 'openai' | 'auto'
+    // '' (local default) | any CHAT_PROVIDERS id | 'auto' (mirror cloudProvider)
+    voiceChatProvider: '',
     // Streaming transcription, opt-in. `false` rather than absent so the admin
     // form round-trips it; see the note in /api/ai/config for why OFF is the
     // correct migration default.
@@ -2560,6 +2564,14 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const p = String(body.sttProvider || '').trim().toLowerCase();
     updated.sttProvider = STT_PROVIDER_VALUES.includes(p) ? p : '';
   }
+  // Which chat provider answers a SPOKEN turn. Same storage discipline: an
+  // unrecognised or empty value is stored as '' so the resolver's 'local'
+  // default takes effect, exactly like an absent key. Never coerced to a
+  // guessed valid value -- a typo must not silently select a backend.
+  if ('voiceChatProvider' in body) {
+    const p = String(body.voiceChatProvider || '').trim().toLowerCase();
+    updated.voiceChatProvider = VOICE_CHAT_PROVIDER_VALUES.includes(p) ? p : '';
+  }
   // Coerced with === true rather than Boolean() so a stray truthy string from
   // a hand-made request cannot switch streaming on; only a real JSON `true`
   // does. Same reasoning as the openclawEnabled handling below.
@@ -2779,6 +2791,17 @@ function getSttRoute() {
   const configured = settings.integrations ? settings.integrations.sttProvider : undefined;
   return resolveEffectiveSttRoute(configured, getCloudProvider());
 }
+// The chat provider that should answer a SPOKEN turn. Same idiom as the two
+// above, one layer up. Absent setting -> 'local', never 'auto': see
+// lib/ttsProvider.js for why the default must not reproduce today's coupling.
+//
+// This is reached only when a request declares itself as voice; typed chat
+// sends an explicit provider and is unaffected.
+function getVoiceChatRoute() {
+  const settings = readJSON('settings.json');
+  const configured = settings.integrations ? settings.integrations.voiceChatProvider : undefined;
+  return resolveEffectiveVoiceChatRoute(configured, getCloudProvider());
+}
 function getAiProviderName() {
   const settings = readJSON('settings.json');
   return resolveAiProviderName(settings.integrations || {});
@@ -2959,6 +2982,47 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable(requested, int)) {
+      return res.status(424).json({
+        error: `${requested} is not configured`,
+        provider: requested,
+        reason: 'not_configured',
+      });
+    }
+    provider = requested;
+  } else if (String(req.body.surface || '').trim().toLowerCase() === 'voice') {
+    // A SPOKEN turn, routed by voiceChatProvider rather than cloudProvider.
+    //
+    // The caller DECLARES itself rather than the server inferring voice from
+    // an absent `provider` key. Those are the same set today -- VoiceController
+    // is the only caller that omits `provider` -- but they are the same set by
+    // coincidence, and inference would silently capture the next caller that
+    // omits it for an unrelated reason. `surface` says what the request is;
+    // a missing key says only what it is not.
+    //
+    // An explicit `provider` still wins (the branch above), so this cannot
+    // override a deliberate request-scoped choice.
+    //
+    // A client that predates this key -- an old cached VoiceController -- sends
+    // no surface and falls through to the admin default below, exactly as
+    // before. The change cannot arrive halfway.
+    const requested = getVoiceChatRoute();
+    if (!CHAT_PROVIDERS.includes(requested)) {
+      // Only reachable via voiceChatProvider:'auto' mirroring a cloudProvider
+      // this build does not know. Named as a configuration fault rather than
+      // quietly answering with something the operator did not choose.
+      return res.status(424).json({
+        error: `${requested} is not a known chat provider`,
+        provider: requested,
+        reason: 'not_configured',
+      });
+    }
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    if (!isChatProviderUsable(requested, int)) {
+      // BEHAVIOUR CHANGE, named deliberately. Before this, a misconfigured
+      // provider failed silently somewhere deep in the branch below and the
+      // voice client said "Chat failed". Now it is an honest 424 carrying the
+      // provider and reason, on the same contract the text path already uses.
       return res.status(424).json({
         error: `${requested} is not configured`,
         provider: requested,
