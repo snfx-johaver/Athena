@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.17.2](https://github.com/snfx-johaver/snfx-online/compare/v5.17.1...v5.17.2) (2026-09-15)
+
+
+### Fixed
+
+* serialise TTS synthesis to one request in flight ([#176](https://github.com/snfx-johaver/snfx-online/issues/176)) ([fd30aaa](https://github.com/snfx-johaver/snfx-online/commit/fd30aaada22423a8f806e111958c04a0bcb83c1f))
+
 ## [5.17.1](https://github.com/snfx-johaver/snfx-online/compare/v5.17.0...v5.17.1) (2026-09-15)
 
 
