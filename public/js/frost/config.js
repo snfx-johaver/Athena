@@ -31,6 +31,42 @@ export const VOICE_CONFIG = {
   WAKE_WORD_MODEL: 'frost',
   WAKE_WORD_THRESHOLD: 0.85,
 
+  // How Frost decides someone is talking to him.
+  //
+  // Defaults to the pre-listener, matching the server's resolveTriggerMode.
+  // The two defaults MUST agree: the server's value overwrites this one via
+  // loadVoiceConfig(), so a disagreement means the shipped behaviour is
+  // whichever side answered last. That is not hypothetical -- the comment on
+  // wakeWordThreshold in server.js records exactly this bug, where a server
+  // fallback of 0.5 silently replaced the client's 0.85 and the wake word
+  // fired at random for weeks. A test asserts the pair.
+  VOICE_TRIGGER_MODE: 'speech-then-confirm',
+
+  // The pre-listener's end-of-utterance window, in ms.
+  //
+  // A SEPARATE NUMBER FROM SILENCE_AFTER_SPEECH_MS ABOVE, AND THE TWO MUST NOT
+  // BE COLLAPSED. That one waits for the end of a SENTENCE and is 1500 because
+  // cutting the owner off mid-thought destroys words. This one waits for a
+  // NAME -- two words, often one -- and nothing it captures is ever shown as
+  // the owner's speech, so truncating it costs one missed trigger rather than
+  // lost words. The asymmetry that justifies 1500 there does not exist here,
+  // and the latency is paid on every trigger.
+  //
+  // MUST equal PRELISTENER_SILENCE_DEFAULT_MS in lib/preListener.js, for the
+  // same reason and with the same test as the pair above.
+  PRE_LISTENER_SILENCE_MS: 600,
+  PRE_LISTENER_SILENCE_MIN_MS: 200,
+  PRE_LISTENER_SILENCE_MAX_MS: 1500,
+
+  // Rate bounds on pre-listener transcription. Not operator-tunable: these
+  // protect a SHARED resource, and an operator lowering them would break a
+  // different feature than the one they were adjusting. aiLimiter is 30/minute
+  // across every /api/ai route, so an unbounded pre-listener in a noisy room
+  // would spend the owner's conversation budget on discarded clips and the
+  // symptom would be Frost returning 429 to a real question.
+  PRE_LISTENER_MIN_INTERVAL_MS: 2000,
+  PRE_LISTENER_MAX_PER_MINUTE: 10,
+
   // End-of-utterance window, in ms.
   //
   // MUST equal SILENCE_AFTER_SPEECH_DEFAULT_MS in lib/voiceTuning.js. The two
@@ -87,6 +123,26 @@ export async function loadVoiceConfig() {
       // is a boolean, so `false` is a meaningful answer that must be able to
       // turn streaming back OFF, not a missing value to be ignored.
       VOICE_CONFIG.STT_STREAMING = cfg.sttStreaming === true;
+
+      // Range-checked on arrival, same rule as the silence window above: out
+      // of range is IGNORED in favour of the default rather than clamped, so a
+      // stored value that lies about itself cannot drive a timing loop.
+      const preSilence = Number(cfg.preListenerSilenceMs);
+      if (Number.isFinite(preSilence)
+        && preSilence >= VOICE_CONFIG.PRE_LISTENER_SILENCE_MIN_MS
+        && preSilence <= VOICE_CONFIG.PRE_LISTENER_SILENCE_MAX_MS) {
+        VOICE_CONFIG.PRE_LISTENER_SILENCE_MS = preSilence;
+      }
+
+      // Membership-checked, not truthy-guarded. An unrecognised mode must fall
+      // back to the client default rather than being stored and compared
+      // against later -- a typo in settings.json would otherwise disable every
+      // trigger path at once while the admin panel showed a plausible value.
+      if (cfg.voiceTriggerMode === 'speech-then-confirm'
+        || cfg.voiceTriggerMode === 'wake-word-model'
+        || cfg.voiceTriggerMode === 'off') {
+        VOICE_CONFIG.VOICE_TRIGGER_MODE = cfg.voiceTriggerMode;
+      }
     }
   } catch (e) {
     // Use defaults if server unreachable

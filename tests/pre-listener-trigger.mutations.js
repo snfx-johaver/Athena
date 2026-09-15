@@ -1,0 +1,260 @@
+'use strict';
+
+/**
+ * Mutation cover for tests/pre-listener-trigger.js.
+ *
+ * A green suite proves nothing on its own. Every assertion in the parent file
+ * is a claim that some specific regression WOULD be caught, and the only way
+ * to know is to introduce that regression and watch it go red. This file does
+ * that for the assertions that actually carry weight -- the ones protecting
+ * the two windows, the feedback loop, the panel-open count, and the
+ * three-state reporting discipline.
+ *
+ * Mutants are applied to the SHIPPED sources and reverted afterwards, and the
+ * revert is asserted byte-for-byte rather than assumed. A mutation that does
+ * not apply is counted as a SURVIVOR, not quietly skipped: a pattern that
+ * matches nothing and a regression that goes undetected are indistinguishable
+ * from the exit code alone, and that exact confusion has cost this project a
+ * cycle before.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const TEST = path.join(__dirname, 'pre-listener-trigger.js');
+
+const FILES = {
+  lib: path.join(ROOT, 'lib', 'preListener.js'),
+  vc: path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js'),
+  pl: path.join(ROOT, 'public', 'js', 'frost', 'PreListener.js'),
+  match: path.join(ROOT, 'public', 'js', 'frost', 'frostNameMatch.js'),
+  frost: path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'),
+  adminHtml: path.join(ROOT, 'public', 'admin', 'index.html'),
+  adminJs: path.join(ROOT, 'public', 'js', 'admin.js'),
+};
+
+const ORIGINALS = {};
+Object.keys(FILES).forEach((k) => {
+  ORIGINALS[k] = fs.readFileSync(FILES[k], 'utf8');
+});
+
+function runSuite() {
+  try {
+    const out = execFileSync(process.execPath, [TEST], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { code: 0, out };
+  } catch (e) {
+    return {
+      code: e.status === undefined ? 'CRASH' : e.status,
+      out: (e.stdout || '') + (e.stderr || ''),
+    };
+  }
+}
+
+function restoreAll() {
+  Object.keys(FILES).forEach((k) => fs.writeFileSync(FILES[k], ORIGINALS[k]));
+}
+
+// Each mutant names the file it edits, so a find string that stops matching
+// because the file was refactored fails loudly against that file rather than
+// searching the whole tree and finding a lookalike somewhere else.
+const mutants = [
+  // --- the two windows must not collapse -------------------------------
+  ['collapse the pre-listener window onto the conversation window',
+    'lib',
+    'PRELISTENER_SILENCE_DEFAULT_MS = 600',
+    'PRELISTENER_SILENCE_DEFAULT_MS = 1500'],
+
+  ['source the pre-listener window from the conversation tuning module',
+    'lib',
+    'const PRELISTENER_SILENCE_DEFAULT_MS = 600;',
+    "const { SILENCE_AFTER_SPEECH_DEFAULT_MS } = require('./voiceTuning');\n"
+    + 'const PRELISTENER_SILENCE_DEFAULT_MS = 600;'],
+
+  ['drift the client default away from the server default',
+    'lib',
+    'PRELISTENER_SILENCE_DEFAULT_MS = 600',
+    'PRELISTENER_SILENCE_DEFAULT_MS = 650'],
+
+  // --- reject-never-clamp ------------------------------------------------
+  ['clamp an out-of-range window instead of refusing it',
+    'lib',
+    "    return {\n      state: 'invalid',\n      reason: `must be between ${PRELISTENER_SILENCE_MIN_MS} and ${PRELISTENER_SILENCE_MAX_MS} ms`,\n    };",
+    '    return {\n'
+    + "      state: 'valid',\n"
+    + '      value: Math.min(PRELISTENER_SILENCE_MAX_MS, Math.max(PRELISTENER_SILENCE_MIN_MS, value)),\n'
+    + '    };'],
+
+  // --- the trigger mode set ---------------------------------------------
+  ['delete the retired wake word model instead of retaining it',
+    'lib',
+    "'wake-word-model',",
+    ''],
+
+  ['default an absent key back to the broken wake word model',
+    'lib',
+    "const TRIGGER_MODE_DEFAULT = 'speech-then-confirm';",
+    "const TRIGGER_MODE_DEFAULT = 'wake-word-model';"],
+
+  // --- the feedback loop -------------------------------------------------
+  ['pause only the detector at the chunked speaking site',
+    'vc',
+    "    this._pauseTriggerSources();\n    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;",
+    "    if (this.wakeWordDetector) this.wakeWordDetector.pause();\n"
+    + "    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;"],
+
+  ['stop pausing the pre-listener in the shared pause helper',
+    'vc',
+    '    if (this.preListener) this.preListener.pause();\n  }',
+    '  }'],
+
+  ['stop suspending the pre-listener on mute',
+    'vc',
+    '    if (this.preListener && typeof this.preListener.suspend === \'function\') {\n      this.preListener.suspend();\n    }',
+    ''],
+
+  ['make the pre-listener pause() release the device (pause becomes suspend)',
+    'pl',
+    '    try { this.onAudioLevel(0); } catch { /* display only */ }\n    this._setState(PRE_LISTENER_STATES.PAUSED);',
+    '    try { this.onAudioLevel(0); } catch { /* display only */ }\n'
+    + '    if (this._hub) this._hub.release(AUDIO_CONSUMER_ID);\n'
+    + '    this._setState(PRE_LISTENER_STATES.PAUSED);'],
+
+  ['keep the in-flight capture across a pause, so Frost records himself',
+    'pl',
+    '    this._chunks = [];\n    this._acoustics = null;',
+    '    this._acoustics = null;'],
+
+  // --- the transcription request ----------------------------------------
+  ['let Whisper auto-detect the language on a two-word clip',
+    'pl',
+    "          language: 'en',",
+    ''],
+
+  ['stop naming the pre-listener as the transcription source',
+    'pl',
+    "          source: 'frost-pre-listener',",
+    ''],
+
+  ['treat a server-filtered hallucination as an ordinary transcript',
+    'pl',
+    '      if (data.filtered) {',
+    '      if (false) {'],
+
+  ['report a dead backend as an ordinary non-match',
+    'pl',
+    "        this._report({ ok: false, reason: 'transcribe-failed', status: res.status });",
+    "        this._report({ ok: true, filtered: null, text: '', verdict: { matched: false, reason: 'no-match' } });"],
+
+  ['remove the per-minute ceiling, letting a talkative room starve aiLimiter',
+    'lib',
+    'PRELISTENER_MAX_PER_MINUTE = 10',
+    'PRELISTENER_MAX_PER_MINUTE = 60'],
+
+  // --- name matching -----------------------------------------------------
+  ['fold "nothing transcribed" into "no match"',
+    'match',
+    "    return { matched: false, reason: 'not-measured', tokens: [] };",
+    "    return { matched: false, reason: 'no-match', tokens: [] };"],
+
+  ['loosen the accept set until `first` triggers the panel',
+    'match',
+    "const NAME_TOKENS = Object.freeze([",
+    "const NAME_TOKENS = Object.freeze([\n  'first',"],
+
+  ['drop the Dutch rendering, silently narrowing the accept set',
+    'match',
+    "  'vorst',",
+    ''],
+
+  // --- exactly two panel-open paths -------------------------------------
+  ['add a third path that opens the panel',
+    'frost',
+    "      voiceController.beginConversation();",
+    "      panel.classList.add('open');\n      voiceController.beginConversation();"],
+
+  // --- the surface -------------------------------------------------------
+  ['paint a blank transcript over a pending measurement',
+    'frost',
+    '    if (result.pending) {',
+    '    if (false) {'],
+
+  // --- the admin panel ---------------------------------------------------
+  ['remove the trigger mode control from the admin panel',
+    'adminHtml',
+    'id="int-voice-trigger-mode"',
+    'id="int-voice-trigger-mode-DISABLED"'],
+
+  ['let the admin control advertise bounds the server would refuse',
+    'adminHtml',
+    'id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500"',
+    'id="int-prelistener-silence" class="input" placeholder="600" min="0" max="9000"'],
+
+  ['save the pre-listener window under a key nothing reads',
+    'adminJs',
+    "      voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence')",
+    "      preListenerSilence: document.getElementById('int-prelistener-silence')"],
+
+  // --- the module graph --------------------------------------------------
+  ['let two importers disagree about the config version',
+    'vc',
+    "import { VOICE_CONFIG } from './config.js?v=7';",
+    "import { VOICE_CONFIG } from './config.js?v=6';"],
+];
+
+console.log('baseline ...');
+const base = runSuite();
+const bm = base.out.match(/(\d+) checks, (\d+) failed/);
+console.log('  exit', base.code, '-', bm ? bm[0] : '(no summary)');
+if (base.code !== 0) {
+  console.log('BASELINE RED -- fix the suite before reading any mutant result');
+  process.exit(1);
+}
+
+let survivors = 0;
+for (const [name, fileKey, findRaw, replaceRaw] of mutants) {
+  const orig = ORIGINALS[fileKey];
+  // The working tree is CRLF (core.autocrlf expands on checkout) while these
+  // patterns are written with \n. A multi-line find would silently match
+  // nothing and be reported as a SURVIVOR -- which is exactly how the
+  // wake-word mutation suite was caught lying. Normalise to the file's own
+  // line ending before searching.
+  const eol = orig.includes('\r\n') ? '\r\n' : '\n';
+  const find = findRaw.replace(/\n/g, eol);
+  const replace = replaceRaw.replace(/\n/g, eol);
+
+  if (!orig.includes(find)) {
+    console.log('  NO-OP (counts as SURVIVOR -- the pattern did not match): ' + name);
+    survivors += 1;
+    continue;
+  }
+  // Replace the FIRST occurrence only. A blanket replace would apply a
+  // "change one site" mutation to every site and could accidentally produce a
+  // consistent, passing state -- killing the mutant for the wrong reason.
+  const idx = orig.indexOf(find);
+  const mutated = orig.slice(0, idx) + replace + orig.slice(idx + find.length);
+
+  fs.writeFileSync(FILES[fileKey], mutated);
+  const r = runSuite();
+  restoreAll();
+
+  const m = r.out.match(/(\d+) checks, (\d+) failed/);
+  const killed = r.code !== 0;
+  const how = r.code === 'CRASH'
+    ? 'CRASHED (weak kill)'
+    : m ? m[2] + ' failed' : 'exit ' + r.code + ', NO SUMMARY';
+  console.log('  ' + (killed ? 'KILLED ' : 'SURVIVED') + '  ' + name + '  [' + how + ']');
+  if (!killed) survivors += 1;
+}
+
+const restored = Object.keys(FILES)
+  .every((k) => fs.readFileSync(FILES[k], 'utf8') === ORIGINALS[k]);
+console.log('\nall sources restored byte-for-byte:', restored);
+console.log(survivors === 0
+  ? 'all ' + mutants.length + ' mutants killed'
+  : survivors + ' of ' + mutants.length + ' SURVIVED');
+process.exit(survivors === 0 && restored ? 0 : 1);

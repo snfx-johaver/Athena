@@ -840,6 +840,7 @@ snfx-online/
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
+    preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
     uploadFilename.js         Strict upload filename and extension validation
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
@@ -876,6 +877,8 @@ snfx-online/
         speechChunker.js      Splits a streaming answer into speakable sentences
         speechPipeline.js     Overlaps TTS synthesis with playback, in order
         sttStream.js          Streams mic audio to Whisper for live partials
+        frostNameMatch.js     Tolerant, bounded match for Frost's name in a transcript
+        PreListener.js        Pre-conversation listener: speech energy, then confirm by transcript
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
@@ -1096,6 +1099,23 @@ snfx-online/
                             revert each part of the fix and require red
    voice-dismiss-teardown.js  Closing Frost ends the turn; the wake word survives it while
                             unmuted and is released only by mute (reverses #75, see the file)
+   pre-listener-trigger.js  Guards the speech-then-confirm trigger that replaced the wake
+                            word model: the ~600 ms pre-listener endpoint window is its OWN
+                            constant and cannot collapse onto the 1500 ms conversation
+                            window, out-of-range values are refused rather than clamped, the
+                            pre-listener is suspended across BOTH speaking sites so Frost
+                            never transcribes his own voice saying "Frost", Whisper is
+                            forced to language 'en', name matching is asserted two-sided
+                            with the known false-accept (vorst) and false-reject (frosty)
+                            written down rather than hidden, exactly two paths still add the
+                            panel's open class, and "nothing transcribed" never collapses
+                            into "no match"
+   pre-listener-trigger.mutations.js  Proves the above suite is not vacuous by applying 25
+                            real regressions to the shipped sources -- collapsing the two
+                            windows, dropping a pause site, removing language 'en', adding a
+                            third panel-open path, saving under a key nothing reads -- and
+                            requiring every one to go red; a pattern that fails to match
+                            counts as a SURVIVOR, and the restore is asserted byte-for-byte
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
                              underruns instead of swallowing them; _stopAudioPlayback
                              stops every already-scheduled BufferSource on barge-in,

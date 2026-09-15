@@ -64,6 +64,13 @@ const {
   readSilenceAfterSpeechMs,
   resolveSilenceAfterSpeechMs,
 } = require('./lib/voiceTuning');
+const {
+  TRIGGER_MODES,
+  readTriggerMode,
+  resolveTriggerMode,
+  readPreListenerSilenceMs,
+  resolvePreListenerSilenceMs,
+} = require('./lib/preListener');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
@@ -2640,6 +2647,33 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     // field rather than vanishing; the resolver treats '' and missing alike.
     updated.voiceSilenceAfterSpeechMs = verdict.state === 'valid' ? String(verdict.value) : '';
   }
+
+  // How Frost decides someone is talking to him. Same reject-never-clamp rule
+  // as the window above: an unrecognised mode fails the save with a message
+  // naming the legal values rather than being stored and quietly resolved to
+  // the default at read time, which would leave the panel redisplaying a mode
+  // that is not in force.
+  if ('voiceTriggerMode' in body) {
+    const verdict = readTriggerMode(body.voiceTriggerMode);
+    if (verdict.state === 'invalid') {
+      return res.status(400).json({
+        error: `Voice trigger mode: ${verdict.reason}`,
+      });
+    }
+    updated.voiceTriggerMode = verdict.state === 'valid' ? verdict.value : '';
+  }
+
+  // The pre-listener's end-of-utterance window. Separate from the conversation
+  // window above by design -- see lib/preListener.js.
+  if ('voicePreListenerSilenceMs' in body) {
+    const verdict = readPreListenerSilenceMs(body.voicePreListenerSilenceMs);
+    if (verdict.state === 'invalid') {
+      return res.status(400).json({
+        error: `Pre-listener silence window: ${verdict.reason}`,
+      });
+    }
+    updated.voicePreListenerSilenceMs = verdict.state === 'valid' ? String(verdict.value) : '';
+  }
   if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
   if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
 
@@ -2998,6 +3032,27 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // turn-corpus row: only the client knows which value it actually used, and
     // a cached browser can still be running the previous one.
     silenceAfterSpeechMs: resolveSilenceAfterSpeechMs(int),
+
+    // How Frost decides someone is talking to him.
+    //
+    // Resolved rather than read raw, so an absent key becomes the default and
+    // nothing is written back to settings.json by this read.
+    //
+    // NOTE THE DEFAULT IS NOT THE PRE-UPGRADE BEHAVIOUR, and that is
+    // deliberate. Every other setting here resolves absent to what the
+    // deployment already did; this one resolves absent to
+    // 'speech-then-confirm', so upgrading switches the wake-word model off.
+    // The usual rule protects a working feature, and there is none here to
+    // protect -- the model was measured scoring a silent room at 0.9694 and
+    // the owner's loudest speech at 0.6065. The old path stays selectable so
+    // the change is reversible from the admin panel without a deploy. See
+    // lib/preListener.js for the full argument and the measurements.
+    voiceTriggerMode: resolveTriggerMode(int),
+
+    // The pre-listener's own end-of-utterance window. A SEPARATE number from
+    // silenceAfterSpeechMs above: that one waits for the end of a sentence,
+    // this one waits for a name.
+    preListenerSilenceMs: resolvePreListenerSilenceMs(int),
     // `sttUrl` deliberately removed. It served an internal LAN address to the
     // browser, and no client code has ever read it. Transcription is proxied
     // through /api/ai/transcribe, so the address stays server-side in

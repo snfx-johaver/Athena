@@ -1,5 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=6';
+import { VOICE_CONFIG } from './config.js?v=7';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=1';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -421,6 +422,11 @@ export class VoiceController {
     this.onError = callbacks.onError || (() => {});
     this.onWakeWord = callbacks.onWakeWord || (() => {});
     this.onAudioLevel = callbacks.onAudioLevel || null;
+    // Every completed pre-listener transcription attempt, matched or not.
+    // Separate from onPartialTranscript, which belongs to a conversation turn
+    // already in progress -- these fire while the panel is CLOSED and nothing
+    // has been engaged yet.
+    this.onHeard = callbacks.onHeard || (() => {});
 
     // Wake word telemetry timer. See _startWakeWordReporting().
     this._wakeWordReportTimer = null;
@@ -459,6 +465,26 @@ export class VoiceController {
 
     this.chatHistory = [];
     this.wakeWordDetector = null;
+    // The speech-then-confirm trigger. Exactly one of this and
+    // wakeWordDetector is ever non-null -- see initialize(), which branches on
+    // the configured trigger mode. Both being live would mean two consumers
+    // racing for the same utterance and two independent paths into
+    // onWakeWord().
+    this.preListener = null;
+    // The pre-listener's own account of itself, broadcast to the UI.
+    //
+    // DELIBERATELY NOT NAMED `preListener`: _setState() assigns `this[key]`,
+    // so a state key colliding with the instance field would replace the
+    // listener object with a string and silently disarm the microphone while
+    // every indicator still read healthy.
+    //
+    // `null` means NOT MEASURED -- no pre-listener has ever reported. That is
+    // not the same fact as `idle`.
+    this.preListenerState = null;
+    // The last thing the pre-listener heard, kept so a surface can re-render
+    // without re-transcribing. `null` means NOT MEASURED, which is not the
+    // same fact as a transcript that came back empty.
+    this.lastHeard = null;
     // Sticky across the detector's own lifetime: initialize()'s catch tears the
     // detector down, so by the time anything asks "why is the wake word dead"
     // the object that knew is gone. Cleared at the top of initialize() so a
@@ -514,6 +540,10 @@ export class VoiceController {
       // "can we record at all", which micPermission answers. See
       // _wakeWordStatus() for why the two cannot share a meter.
       wakeWord: this._wakeWordStatus(),
+      // The speech-then-confirm trigger's own state. `null` means NOT
+      // MEASURED, which the surface must render as blank rather than as a
+      // healthy-looking idle.
+      preListenerState: this.preListenerState,
     });
   }
 
@@ -611,6 +641,21 @@ export class VoiceController {
     // guard, 'muted' would be unreachable on exactly the page where it is the
     // whole explanation for the silence.
     if (this.muted) return 'muted';
+
+    // Speech-then-confirm mode: there is no detector, but there IS a live
+    // trigger. Returning null here would blank the meter over a microphone
+    // that is open and listening -- "not measured" asserted about something
+    // that is being measured, which is the opposite of the discipline this
+    // function exists to keep.
+    if (!this.wakeWordDetector && this.preListener) {
+      const s = this.preListenerState;
+      if (s === null) return null; // genuinely not measured yet
+      if (s === PRE_LISTENER_STATES.IDLE
+          || s === PRE_LISTENER_STATES.CAPTURING
+          || s === PRE_LISTENER_STATES.TRANSCRIBING) return 'listening';
+      return 'paused';
+    }
+
     const d = this.wakeWordDetector;
     // Never attempted, and not muted. Say nothing rather than guess -- an empty
     // meter is honest about a measurement that was not taken.
@@ -734,6 +779,30 @@ export class VoiceController {
     // it must not also outlive the attempt that produced it.
     this.wakeWordUnsupported = null;
     this.wakeWordSetupFailed = false;
+
+    // Which trigger is armed is CONFIGURATION, not a code path chosen here.
+    //
+    // Read per call rather than captured once: VOICE_CONFIG is populated
+    // asynchronously by loadVoiceConfig(), and initialize() can be reached
+    // before or after that resolves. Hoisting it would pin the client default
+    // and make the admin setting inert -- the same defect documented on
+    // SILENCE_AFTER_SPEECH_MS further down this file.
+    const triggerMode = this.config.VOICE_TRIGGER_MODE;
+
+    if (triggerMode === 'off') {
+      // Neither trigger. The panel still opens from the orb; nothing arms the
+      // microphone at load. Reported as not listening because that is the
+      // truth, rather than left at whatever the previous attempt set.
+      this._setState('isListening', false);
+      console.log('[Frost] Voice trigger disabled by configuration');
+      return;
+    }
+
+    if (triggerMode === 'speech-then-confirm') {
+      await this._initializePreListener();
+      return;
+    }
+
     try {
       this.wakeWordDetector = new WakeWordDetector({
         threshold: this.config.WAKE_WORD_THRESHOLD,
@@ -818,9 +887,131 @@ export class VoiceController {
     }
   }
 
+  /**
+   * Arm the speech-then-confirm trigger.
+   *
+   * Separate from initialize()'s wake-word branch rather than folded into it,
+   * because the two have genuinely different failure surfaces: the detector
+   * downloads three ONNX graphs and builds a worklet, and its catch block has
+   * to reason carefully about WHICH of those failed before it dares label the
+   * microphone unavailable. This path has none of that -- it acquires the
+   * device and starts a timer -- so borrowing that catch would let it report
+   * causes it cannot possibly have observed.
+   */
+  async _initializePreListener() {
+    try {
+      this.preListener = new PreListener({
+        getAudioHub: () => getAudioHub(),
+        onAudioLevel: (level) => { if (this.onAudioLevel) this.onAudioLevel(level); },
+        onState: (state) => {
+          // The listening indicator tracks the pre-listener's own account of
+          // itself, not the fact that we asked it to start. start() returns
+          // false in a non-secure context and on a denied device, and
+          // asserting `true` because the call was made is the defect fixed in
+          // 5.4.11 on the detector path.
+          this._setState('isListening',
+            state === PRE_LISTENER_STATES.IDLE
+            || state === PRE_LISTENER_STATES.CAPTURING
+            || state === PRE_LISTENER_STATES.TRANSCRIBING);
+          this._setState('preListenerState', state);
+        },
+        onHeard: (result) => {
+          // Every completed attempt, match or not. This is the surface the
+          // owner asked for -- "display what it hears" -- and it is also the
+          // only instrument that can tell him a panel opening was his voice
+          // rather than static.
+          this.lastHeard = result;
+          try { this.onHeard(result); } catch { /* a display must not break the mic */ }
+        },
+        onTrigger: (verdict) => {
+          console.log('[Frost] Name heard in transcript:', verdict.token);
+          // The SAME entry the wake word used. There are exactly two paths
+          // that add the panel's `open` class -- app.js's orb click and
+          // Frost.js's onWakeWord -- and this deliberately does not add a
+          // third.
+          this.onWakeWord(verdict);
+        },
+      });
+
+      const started = await this.preListener.start();
+      this._setState('isListening', started === true);
+      if (started) {
+        console.log('[Frost] Voice ready — listening for speech, confirming by transcript');
+      } else {
+        console.warn('[Frost] Pre-listener did not arm');
+      }
+    } catch (err) {
+      console.warn('[Frost] Pre-listener unavailable:', err && err.message);
+      // Only a getUserMedia-family error says anything about the device. This
+      // path can also fail on the hub or on a missing MediaRecorder, and
+      // labelling those as a permission problem would send the owner to a
+      // settings page that is already correct.
+      const permission = micPermissionFromDeviceError(err);
+      if (permission) this._setState('micPermission', permission);
+      this._setState('isListening', false);
+    }
+  }
+
+  /**
+   * Stop whichever trigger is armed, WITHOUT releasing the microphone.
+   *
+   * ONE FUNCTION, CALLED FROM EVERY SITE THAT USED TO PAUSE THE DETECTOR.
+   *
+   * This exists because the two speaking sites in this file are a known drift
+   * hazard: both must pause the trigger immediately before `isSpeaking` goes
+   * true, and a change applied to one and not the other produces a feedback
+   * loop that is invisible until Frost is answering himself. Routing both
+   * through here means a new trigger source is wired up once, and a test can
+   * assert that no bare `wakeWordDetector.pause()` survives next to an
+   * `isSpeaking` transition.
+   */
+  _pauseTriggerSources() {
+    if (this.wakeWordDetector) this.wakeWordDetector.pause();
+    if (this.preListener) this.preListener.pause();
+  }
+
+  /**
+   * Release the device for whichever trigger is armed.
+   *
+   * Mute's teardown, and only mute's. See the #75 reversal note in dismiss():
+   * with the panel no longer releasing anything, mute is the one remaining
+   * path by which this microphone is ever closed.
+   */
+  _suspendTriggerSources() {
+    if (this.wakeWordDetector && typeof this.wakeWordDetector.suspend === 'function') {
+      this.wakeWordDetector.suspend();
+    }
+    if (this.preListener && typeof this.preListener.suspend === 'function') {
+      this.preListener.suspend();
+    }
+  }
+
   async resumeListening() {
     if (this.muted) return; // Respect mute state
     try {
+      // The pre-listener first, because when it is armed the detector is null
+      // and falling through to initialize() would build a SECOND trigger
+      // against the same microphone.
+      if (this.preListener) {
+        // A PRE-conversation listener, and only that.
+        //
+        // While the panel is engaged the conversation recorder owns the turn.
+        // Resuming here would put two consumers on the same utterance and buy
+        // a second, redundant transcription for every turn -- paid for on the
+        // NAS, against an aiLimiter budget shared with the turn that actually
+        // matters. _endConversation() clears this flag and calls back in, so
+        // the listener comes back the moment the conversation is over.
+        if (this.conversationActive) {
+          this._setState('isListening', false);
+          return;
+        }
+        const ok = this.preListener.resume();
+        // The listener's own account of itself, not the call we just made.
+        // resume() refuses on a suspended listener, and asserting `true` here
+        // would light a listening indicator over a released device.
+        this._setState('isListening', ok === true && this.preListener.running === true);
+        return;
+      }
       if (this.wakeWordDetector && this.wakeWordDetector.modelsLoaded) {
         this.wakeWordDetector.resume();
         // Read what the detector IS, not what we just asked it to be.
@@ -884,7 +1075,7 @@ export class VoiceController {
     if (this.realtimeWs) return;
 
     try {
-      if (this.wakeWordDetector) this.wakeWordDetector.pause();
+      this._pauseTriggerSources();
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${proto}//${window.location.host}${this.config.REALTIME_ENDPOINT}?model=${encodeURIComponent(this.config.REALTIME_MODEL)}`;
@@ -1404,9 +1595,8 @@ export class VoiceController {
     // property. With the panel no longer releasing anything, mute is the only
     // remaining path by which this device is ever closed, so this line and the
     // `suspend()` call in app.js are the entire teardown story.
-    if (this.muted && this.wakeWordDetector
-        && typeof this.wakeWordDetector.suspend === 'function') {
-      this.wakeWordDetector.suspend();
+    if (this.muted) {
+      this._suspendTriggerSources();
     }
 
     this._turnAcoustics = null;
@@ -1422,11 +1612,25 @@ export class VoiceController {
    * word that silently fails to come back is indistinguishable from the
    * unreliability this release was asked to fix.
    */
+  /**
+   * Whichever trigger is currently armed, or null when none is.
+   *
+   * Exists so callers outside this class stop reaching for
+   * `.wakeWordDetector` directly. That field is null in speech-then-confirm
+   * mode, and every `if (voiceController.wakeWordDetector)` guard written
+   * before this change would silently take the "not initialised yet" branch
+   * and rebuild a second trigger over a live microphone.
+   */
+  activeTrigger() {
+    return this.wakeWordDetector || this.preListener || null;
+  }
+
   async rearm() {
-    if (!this.wakeWordDetector) return false;
-    if (typeof this.wakeWordDetector.resumeFromSuspend !== 'function') return false;
+    const trigger = this.activeTrigger();
+    if (!trigger) return false;
+    if (typeof trigger.resumeFromSuspend !== 'function') return false;
     try {
-      const ok = await this.wakeWordDetector.resumeFromSuspend();
+      const ok = await trigger.resumeFromSuspend();
       if (ok) this._setState('isListening', true);
       return ok;
     } catch (e) {
@@ -1441,7 +1645,7 @@ export class VoiceController {
     if (this.isRecording) return;
 
     try {
-      if (this.wakeWordDetector) this.wakeWordDetector.pause();
+      this._pauseTriggerSources();
 
       this._setState('isListening', false);
       this._setState('isRecording', true);
@@ -2278,7 +2482,11 @@ export class VoiceController {
       onError: (err) => console.error('[Frost] speech chunk failed:', err && err.message),
     });
 
-    if (this.wakeWordDetector) this.wakeWordDetector.pause();
+    // Pause BOTH trigger sources, never just the detector. See
+    // _pauseTriggerSources() -- this site and the one in speak() are the known
+    // drift hazard, and tests/pre-listener-trigger.js asserts neither of them
+    // pauses a single source directly.
+    this._pauseTriggerSources();
     this._setState('isSpeaking', true);
     this._activeSpeech = pipeline;
 
@@ -2618,7 +2826,10 @@ export class VoiceController {
     }
 
     try {
-      if (this.wakeWordDetector) this.wakeWordDetector.pause();
+      // Pause BOTH trigger sources. Paired with the site in
+      // _speakChunked(); see _pauseTriggerSources() for why they must not
+      // drift apart.
+      this._pauseTriggerSources();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
       console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
@@ -2863,6 +3074,11 @@ export class VoiceController {
     if (this.wakeWordDetector) {
       this.wakeWordDetector.stop();
       this.wakeWordDetector = null;
+    }
+
+    if (this.preListener) {
+      this.preListener.stop();
+      this.preListener = null;
     }
 
     this._stopRecorder('teardown');
