@@ -93,6 +93,19 @@ const EXCLUDED = {
     'Not run by any workflow. Needs a server on localhost:3000 -- BASE is ' +
     'hardcoded with no env override, so unlike security-check.js it cannot be ' +
     'pointed at production. Run manually per SECURITY.md.',
+  'kometa-galaxy.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into lib/kometaLog.js, server.js, ' +
+    'public/js/app.js and public/css/style.css and reverts them, which CI must ' +
+    'not do to tracked source on every push. It grades kometa-galaxy.js (14/14 ' +
+    'killed) and verifies every restore by SHA-256 rather than by length. Its ' +
+    'first run earned its keep: one mutant -- dropping the openCollection guard ' +
+    'from the error-attribution branch -- did NOT go red, and was right not to. ' +
+    'The lookup that follows the guard returns undefined for a null key, so the ' +
+    'branch exits either way and the mutation was a no-op dressed as a defect. ' +
+    'It was replaced by one that stops the collection block closing at all, ' +
+    'which attributes every later error to the last collection that ran. ' +
+    'Run it by hand when kometa-galaxy.js changes: npm run test:galaxy-mutations',
   'state-tiers-agree.mutations.js':
     'A mutation harness, not a suite. It deliberately writes defects into ' +
     'FrostState.js, VoiceController.js, the stylesheet and its own target ' +

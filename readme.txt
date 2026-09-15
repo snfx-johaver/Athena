@@ -956,6 +956,15 @@ snfx-online/
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
+    kometa-galaxy.js          Media Galaxy: per-collection names and events are
+                              surfaced without changing the old count contract,
+                              the layout is deterministic, the sky carries no
+                              invented stars, sizes or demo data, and the
+                              measured animation budget drops decoration only
+    kometa-galaxy.mutations.js  Grades kometa-galaxy.js by writing 14 defects
+                              into the parser, route, renderer and stylesheet
+                              and restoring each by SHA-256 (npm run
+                              test:galaxy-mutations; not in CI)
     suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
     api-404.js                Unknown /api/* paths 404 as JSON, never the SPA
     soft-404.js               Unmatched pages 404 with a small dedicated page, not

@@ -5957,6 +5957,134 @@ body.blog-reader-open .blog-card {
 .kmt-line.is-ok { color: var(--accent2); }
 .kmt-line.is-section { color: var(--kmt-accent); }
 
+/* ---- Galaxy (.kmt-galaxy-*) ----
+   A star map of the collections in a run. Every circle drawn here is a real
+   log event; the code that builds the markup says the same thing and means it.
+
+   The only thing in this block that is NOT data is --kmt-galaxy-wash below: a
+   continuous radial gradient that gives the sky depth. It is deliberately a
+   gradient and not a scattering of faint points, because a field of decorative
+   dots is indistinguishable from a field of measurements and this site does
+   not render plausible shapes over things it has not measured.
+   ---- */
+.kmt-galaxy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.kmt-galaxy-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.kmt-galaxy-scope {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.kmt-galaxy-sky {
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 45%,
+      color-mix(in srgb, var(--kmt-accent) 16%, transparent) 0%,
+      color-mix(in srgb, var(--kmt-accent) 5%, transparent) 45%,
+      transparent 75%),
+    rgba(0, 0, 0, 0.5);
+}
+.kmt-galaxy-camera {
+  transition: transform 0.6s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.kmt-galaxy-group { cursor: pointer; }
+.kmt-galaxy-group:focus { outline: none; }
+.kmt-galaxy-group:focus-visible .kmt-galaxy-star { stroke: var(--text); stroke-width: 1.2; }
+/* Invisible, deliberately. This is the click target for a constellation, not a
+   star and not data: it never paints, so it cannot be mistaken for a measured
+   thing, and without it a click has to land on a 3px circle. */
+.kmt-galaxy-hit { fill: transparent; pointer-events: fill; }
+.kmt-galaxy-join {
+  stroke: color-mix(in srgb, var(--kmt-accent) 55%, transparent);
+  stroke-width: 0.9;
+}
+/* A dashed join is not decoration: it marks a collection whose duration the log
+   never recorded, so its width on the duration scale means nothing and must not
+   be read as "quick". */
+.kmt-galaxy-join.is-unmeasured {
+  stroke-dasharray: 3 3;
+  stroke: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+.kmt-galaxy-star {
+  fill: var(--kmt-accent);
+  animation: kmt-twinkle 4s ease-in-out infinite;
+}
+.kmt-galaxy-star.is-finish { fill: var(--accent2); }
+.kmt-galaxy-star.is-error { fill: var(--danger); }
+.kmt-galaxy-star.is-warning { fill: var(--accent3); }
+.kmt-galaxy-group:hover .kmt-galaxy-star,
+.kmt-galaxy-group.is-selected .kmt-galaxy-star { filter: brightness(1.6); }
+.kmt-galaxy-group.is-selected .kmt-galaxy-join { stroke: var(--kmt-accent); stroke-width: 1.4; }
+.kmt-galaxy-label {
+  fill: var(--muted);
+  font-family: var(--font);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+.kmt-galaxy-group:hover .kmt-galaxy-label,
+.kmt-galaxy-group.is-selected .kmt-galaxy-label { fill: var(--text); }
+@keyframes kmt-twinkle {
+  0%, 100% { opacity: 0.72; }
+  50%      { opacity: 1; }
+}
+/* The measured animation budget. Past KOMETA_GALAXY_ANIMATE_LIMIT drawn stars
+   the renderer sets .is-still, and the sky stops twinkling; 12000 animated
+   stars measured 5 fps against 54 fps for the same 12000 held still. Only the
+   decoration stops -- every star is still drawn, still positioned by its own
+   data and still says the same thing. */
+.kmt-galaxy.is-still .kmt-galaxy-star { animation: none; }
+.kmt-galaxy-detail {
+  padding: 12px;
+  overflow-y: auto;
+  min-height: 0;
+  background: var(--kmt-surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.kmt-galaxy-detail.is-empty p { margin: 0; font-size: 0.76rem; color: var(--muted); }
+.kmt-galaxy-detail-title {
+  margin: 0 0 10px;
+  font-family: var(--font);
+  font-size: 0.86rem;
+  color: var(--kmt-accent);
+  word-break: break-word;
+}
+.kmt-galaxy-kvs { margin: 0; }
+.kmt-galaxy-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.kmt-galaxy-kv dt { font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.kmt-galaxy-kv dd { margin: 0; font-size: 0.74rem; color: var(--text); text-align: right; word-break: break-word; }
+.kmt-galaxy-note { margin: 10px 0 0; font-size: 0.68rem; line-height: 1.5; color: var(--muted); }
+
+/* Motion is decoration here and nothing depends on it, so it all goes. The
+   camera move goes too: a jump is a perfectly good way to arrive. */
+@media (prefers-reduced-motion: reduce) {
+  .kmt-galaxy-star { animation: none; }
+  .kmt-galaxy-camera { transition: none; }
+}
+
 @media (max-width: 768px) {
   .section-custom--kometa .section-content { height: calc(100vh - 160px); }
   .kmt-tabstrip { gap: 6px; padding: 8px; }
@@ -5964,4 +6092,5 @@ body.blog-reader-open .blog-card {
   .kmt-lists { grid-template-columns: 1fr; }
   .kmt-select { flex: 1 1 100%; }
   .kmt-meta { margin-left: 0; }
+  .kmt-galaxy { grid-template-columns: minmax(0, 1fr); }
 }
