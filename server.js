@@ -3100,12 +3100,25 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
+      // Every other provider branch registers `req.on('close')` to cancel its
+      // upstream reader. This one had no reader to cancel and therefore had no
+      // close handler at all -- so a client that went away left the agent run
+      // executing on the gateway, tools and all. An AbortController is the
+      // equivalent handle for a request/response upstream; see the
+      // `sessions.abort` note in lib/openclawAgent.js for why an abandoned run
+      // has to actually stop rather than merely stop being awaited.
+      const openclawAbort = new AbortController();
+      req.on('close', () => openclawAbort.abort());
       const result = await runOpenclawAgentTurn({
         env: getGatewayEnv(),
         messages: clean,
         sessionId: req.sessionID,
         clientVersion: pkg.version,
+        signal: openclawAbort.signal,
       });
+      // The caller is gone. Writing a response to a closed socket would throw,
+      // and there is nobody to tell about it either way.
+      if (result.reason === 'client_gone' || res.writableEnded) return;
       if (!result.ok) {
         const pairing = result.pairingRequestId
           ? { pairingRequestId: result.pairingRequestId }
