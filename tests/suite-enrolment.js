@@ -73,6 +73,17 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
+  'xtts-concurrency-regression.js':
+    'Not a unit test: it fires two real syntheses at a NAS host and needs ' +
+    'XTTS_REGRESSION_URL to be set, skipping (exit 0) otherwise. A unit suite ' +
+    'that depends on a host being reachable is not a unit suite, and each run ' +
+    'costs several seconds of actual TTS. It ALSO fails on purpose against ' +
+    'production today: it guards the upstream xtts-api-server concurrency ' +
+    'defect (two overlapping syntheses return byte-identical audio, or one ' +
+    'returns 500) and will only pass once a serialising mutex ships in the ' +
+    'adapter. Wiring a deliberately-red test into CI would train everyone to ' +
+    'ignore CI. Run it by hand: ' +
+    'XTTS_REGRESSION_URL=http://192.168.1.5:10022 node tests/xtts-concurrency-regression.js',
   'security-check.js':
     'Not run by any workflow. Needs a running server (local, or remote via ' +
     'SNFX_BASE); its authenticated and ingest checks skip silently unless ' +

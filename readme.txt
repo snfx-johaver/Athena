@@ -1023,6 +1023,17 @@ snfx-online/
                              the admin Clear All button; must-fail controls both ways
     log-preview.js            Log previews keep both chunk boundaries, escape control chars
     tts-reveal-timer.js       Runs the real reveal against a fake clip: no text is ever lost
+    tts-single-flight.js      Only ONE TTS synthesis may be on the wire at a time (xtts-api-server
+                             serves one caller another caller's audio when two overlap), AND
+                             prefetch must survive: asserts maxInFlight===1 and overlaps>=1
+                             together, so a "fix" that goes strictly sequential and reintroduces
+                             dead air fails too
+    xtts-concurrency-regression.js
+                             NOT in test:unit -- needs a reachable NAS, and FAILS ON PURPOSE
+                             against production until a serialising mutex ships in the adapter.
+                             Fires two different texts concurrently and asserts both return 200
+                             AND differ. Run: XTTS_REGRESSION_URL=http://192.168.1.5:10022
+                             node tests/xtts-concurrency-regression.js
     voice-turn-state-and-chunk-spacing.js
                              `transcribing` must not span the chat dispatch (it once
                              showed for 53.3 s against 779 ms of real STT), and the
