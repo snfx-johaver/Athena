@@ -1023,6 +1023,17 @@ snfx-online/
                              the admin Clear All button; must-fail controls both ways
     log-preview.js            Log previews keep both chunk boundaries, escape control chars
     tts-reveal-timer.js       Runs the real reveal against a fake clip: no text is ever lost
+    voice-turn-state-and-chunk-spacing.js
+                             `transcribing` must not span the chat dispatch (it once
+                             showed for 53.3 s against 779 ms of real STT), and the
+                             separator between two spoken chunks must survive
+                             reassembly ("sadness.It's also" was the owner's report)
+    voice-turn-state-and-chunk-spacing.mutations.js
+                             Mutation control for the suite above: 6/6 killed, covering
+                             the shipped bug AND the over-correction. Enrolled in
+                             test:unit rather than excluded, because unlike the other
+                             mutation harnesses it writes only to a temp directory and
+                             never mutates tracked source
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-dismiss-teardown.js  Closing Frost ends the turn and keeps the wake word alive
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
