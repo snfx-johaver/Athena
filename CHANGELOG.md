@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.7](https://github.com/snfx-johaver/snfx-online/compare/v5.24.6...v5.24.7) (2026-09-16)
+
+
+### Fixed
+
+* **deploy:** assert the wake-word floor against the disk, not the payload ([#194](https://github.com/snfx-johaver/snfx-online/issues/194)) ([72caf9b](https://github.com/snfx-johaver/snfx-online/commit/72caf9b2432b7ad0d6810d11ea11e92d55c8a708))
+
 ## [5.24.6](https://github.com/snfx-johaver/snfx-online/compare/v5.24.5...v5.24.6) (2026-09-16)
 
 
