@@ -89,35 +89,192 @@ console.log('\n?v= collision against the published tip -- rule engine\n' + '\u25
 }
 
 // ---------------------------------------------------------------------------
-// FLOOR 2 -- the counts must match between the two sides.
+// FLOOR 2 -- the two sides must be COMPARABLE.
+//
+// This used to be "the ref counts must MATCH", justified by the claim that
+// floors 3 and 4 are arithmetic over a pairing and a pairing between sides of
+// different sizes is undefined. That claim was never true of this engine --
+// floor 3 skips any key missing from the other side, so it is scoped to the
+// INTERSECTION, and floor 5 never consults the pairing at all. What parity
+// actually bought is the other half of its comment: it caught a PARTIAL PARSE,
+// which floor 1 cannot see because floor 1 only asks for "more than zero".
+//
+// It bought that by accident, and charged for it by refusing every branch that
+// added a new versioned asset -- an ordinary thing to do, and permanently red
+// through no fault of the branch. A guard that is unavoidably red for a routine
+// action gets ignored, and an ignored guard protects nothing.
+//
+// So parity is replaced by three checks that buy the same guarantee on purpose:
+// 2A key density (throws), 2B authorship evidence (refuses), 2C removals stay
+// refused. countsMatch is still REPORTED -- the runner prints both totals -- it
+// is simply no longer a term in the verdict.
 // ---------------------------------------------------------------------------
 {
-  const v = collisionVerdict({
-    published: [ref(IDX, APP, 50), ref(IDX, CSS, 25)],
+  // A reference site whose key wrongly carries the version, which is the exact
+  // shape that collapses `differing` to empty while the counts still match.
+  function versionedKey(from, spec, version) {
+    const target = resolveRef(from, spec);
+    return { key: `${from}|${spec}#0#${version}`, from, spec, version, target };
+  }
+
+  // -- 2A: KEY DENSITY ------------------------------------------------------
+
+  const n1 = threw(() => collisionVerdict({
+    published: [versionedKey(IDX, APP, 50)],
+    claimed: [versionedKey(IDX, APP, 51)],
+    changed: ['public/js/app.js'],
+    addedEvidence: [`${IDX}|${APP}`],
+  }));
+  ok(n1 instanceof VacuousGuard,
+    'N1 FLOOR 2A: a key carrying the version THROWS -- the remove-one-add-one collapse ' +
+    'cannot be reached',
+    n1 ? `threw ${n1.constructor.name}: ${n1.message}` : 'did not throw');
+  ok(n1 && /file\|spec#occurrence/.test(n1.message),
+    'N1 FLOOR 2A: the throw names the identity the key was supposed to have', n1 && n1.message);
+
+  const n2 = threw(() => collisionVerdict({
+    published: [ref(IDX, APP, 50, 0), ref(IDX, APP, 50, 2)],
+    claimed: [ref(IDX, APP, 51, 0), ref(IDX, APP, 51, 2)],
+    changed: ['public/js/app.js'],
+  }));
+  ok(n2 instanceof VacuousGuard,
+    'N2 FLOOR 2A: occurrence indices with a gap (0, 2) throw rather than being paired on',
+    n2 ? n2.message : 'did not throw');
+
+  // CONTROL. A floor that throws on everything satisfies N1 and N2 while making
+  // the guard a wall, which looks identical to a working guard from a distance.
+  // Unequal counts with DENSE keys is precisely the shape this whole change
+  // exists to admit, so it must not throw.
+  const n3 = threw(() => collisionVerdict({
+    published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    claimed: [ref(IDX, APP, 52), ref(IDX, CSS, 25), ref('public/js/app.js', '/js/galaxy3d.js', 1)],
+    changed: ['public/js/app.js', 'public/js/galaxy3d.js'],
+    addedEvidence: ['public/js/app.js|/js/galaxy3d.js'],
+  }));
+  ok(n3 === null,
+    'N3 CONTROL: dense keys with UNEQUAL counts do NOT throw -- 2A is a floor, not a wall',
+    n3 && n3.message);
+
+  // -- 2B: AUTHORSHIP EVIDENCE ----------------------------------------------
+
+  const n4 = collisionVerdict({
+    published: [ref(IDX, APP, 51)],
+    claimed: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    changed: [],
+    addedEvidence: [],
+  });
+  ok(n4.ok === false && n4.unexplainedAdded.length === 1,
+    'N4 FLOOR 2B: an added reference with NO line adding it in the diff is refused',
+    JSON.stringify(n4.unexplainedAdded));
+  ok(/style\.css/.test(n4.unexplainedAdded[0] || ''),
+    'N4 FLOOR 2B: the unexplained site is named, not just counted',
+    JSON.stringify(n4.unexplainedAdded));
+
+  const n5 = collisionVerdict({
+    published: [ref(IDX, APP, 51)],
+    claimed: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    changed: [],
+    addedEvidence: ['public/js/app.js|/js/galaxy3d.js'],
+  });
+  ok(n5.ok === false && n5.addedAdmissible === false,
+    'N5 FLOOR 2B: evidence for a DIFFERENT reference site does not admit this one -- ' +
+    'the evidence is matched per site, not merely counted as non-empty',
+    JSON.stringify(n5.unexplainedAdded));
+
+  // -- 2C: REMOVALS ---------------------------------------------------------
+
+  const n6 = collisionVerdict({
+    published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
     claimed: [ref(IDX, APP, 51)],
     changed: [],
   });
-  ok(v.countsMatch === false && v.ok === false,
-    'FLOOR 2: a claimed side with fewer refs than published is refused, not measured');
-  ok(v.removed.length === 1 && /style\.css/.test(v.removed[0]),
-    'FLOOR 2: the missing reference site is named, not just counted', JSON.stringify(v.removed));
+  ok(n6.ok === false && n6.removed.length === 1 && /style\.css/.test(n6.removed[0]),
+    'N6 FLOOR 2C: a removed reference is refused, and the site is named',
+    JSON.stringify(n6.removed));
+  ok(n6.addedAdmissible === true && n6.backward.length === 0 && n6.collisions.length === 0,
+    'N6 FLOOR 2C: ...and the refusal comes from the removal ALONE, with every other ' +
+    'clause clean -- so this check cannot be passing for the wrong reason');
 
-  const w = collisionVerdict({
-    published: [ref(IDX, APP, 50)],
-    claimed: [ref(IDX, APP, 51), ref(IDX, CSS, 1)],
-    changed: [],
+  // -- the legitimate addition, which is the whole point ---------------------
+
+  const n7 = collisionVerdict({
+    published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    claimed: [ref(IDX, APP, 52), ref(IDX, CSS, 25), ref('public/js/app.js', '/js/galaxy3d.js', 1)],
+    changed: ['public/js/app.js', 'public/js/galaxy3d.js'],
+    addedEvidence: ['public/js/app.js|/js/galaxy3d.js'],
   });
-  ok(w.countsMatch === false && w.added.length === 1,
-    'FLOOR 2: an added reference site is named too', JSON.stringify(w.added));
+  ok(n7.ok === true,
+    'N7: a genuinely new asset with a new reference and a diff line introducing it PASSES',
+    JSON.stringify({ added: n7.added, unexplained: n7.unexplainedAdded, coll: n7.collisions }));
+  ok(n7.countsMatch === false && n7.added.length === 1,
+    'N7: ...with the counts still UNEQUAL and still reported -- parity is measured, not obeyed');
+  ok(n7.differing.length === 1 && n7.forward.length === 1 && n7.differing[0].target === 'public/js/app.js',
+    'N7: ...and floors 3 and 4 were EVALUATED rather than skipped -- the app.js bump is ' +
+    'still measured, which is what the old refusal never got to do',
+    JSON.stringify(n7.differing));
 
-  // CONTROL. Equal counts must not be reported as a mismatch, or floor 2 would
-  // fail every branch and the rest of the engine would never be reached.
-  const x = collisionVerdict({
+  // -- an addition is exempt from NOTHING ------------------------------------
+
+  const n8 = collisionVerdict({
+    published: [ref(IDX, APP, 51)],
+    claimed: [ref(IDX, APP, 51), ref('public/apps/tubeqr/index.html', APP, 51)],
+    changed: ['public/js/app.js'],
+    addedEvidence: ['public/apps/tubeqr/index.html|/js/app.js'],
+  });
+  ok(n8.ok === false,
+    'N8 MUST-FAIL: an ADDED reference claiming a version the tip already publishes for a ' +
+    'changed asset is refused');
+  ok(n8.addedAdmissible === true,
+    'N8 MUST-FAIL: ...and it was ADMITTED by 2B first, so the refusal is floor 5 convicting ' +
+    'an added reference -- exactly what the old floor-2 message promised and never delivered');
+  ok(n8.collisions.some(c => c.from === 'public/apps/tubeqr/index.html'),
+    'N8 MUST-FAIL: ...and the added reference itself is named in the collision',
+    JSON.stringify(n8.collisions));
+
+  // -- the trap: remove one site, add a different one -------------------------
+  //
+  // Counts match, so parity never saw this either. `differing` collapses to
+  // empty, so floors 3 and 4 measure nothing. The only thing standing between
+  // this and a green verdict is 2C.
+
+  const n9 = collisionVerdict({
+    published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    claimed: [ref(IDX, APP, 51), ref('public/apps/tubeqr/index.html', CSS, 25)],
+    changed: [],
+    addedEvidence: ['public/apps/tubeqr/index.html|/css/style.css'],
+  });
+  ok(n9.countsMatch === true && n9.differing.length === 0,
+    'N9: the remove-one-add-one shape does collapse -- counts match and NOTHING differs, ' +
+    'so floors 3 and 4 measure nothing here',
+    JSON.stringify({ counts: n9.countsMatch, differing: n9.differing }));
+  ok(n9.ok === false && n9.removed.length === 1 && n9.addedAdmissible === true,
+    'N9 MUST-FAIL: ...and it is STILL refused, by 2C, with the addition admitted and the ' +
+    'removal carrying the verdict',
+    JSON.stringify({ removed: n9.removed, added: n9.added }));
+
+  // -- the original defect, unchanged ----------------------------------------
+
+  const n10 = collisionVerdict({
+    published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    claimed: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    changed: ['public/js/app.js'],
+  });
+  ok(n10.ok === false && n10.collisions.length === 1 && n10.differing.length === 0,
+    'N10 CONTROL: the evaporated bump is refused exactly as before -- nothing in floor 2 ' +
+    'moved the catching clause',
+    JSON.stringify(n10.collisions));
+
+  // CONTROL. Equal counts must still be REPORTED as matching. The field is no
+  // longer a verdict term, and a field nobody checks rots.
+  const parity = collisionVerdict({
     published: [ref(IDX, APP, 50), ref(IDX, CSS, 25)],
     claimed: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
     changed: ['public/js/app.js'],
   });
-  ok(x.countsMatch === true, 'CONTROL: equal counts are reported as matching');
+  ok(parity.countsMatch === true, 'CONTROL: equal counts are still reported as matching');
+  ok(parity.ok === true,
+    'CONTROL: the ordinary bump -- equal counts, one forward difference, no collision -- ' +
+    'is still approved');
 }
 
 // ---------------------------------------------------------------------------

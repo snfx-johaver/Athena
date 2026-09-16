@@ -35,6 +35,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -42,6 +43,16 @@ const ENGINE = path.join(ROOT, 'scripts', 'asset-version-collision-guard.js');
 const GUARD = path.join(__dirname, 'asset-version-collision.js');
 
 const original = fs.readFileSync(ENGINE, 'utf8');
+// Restoration is verified by DIGEST, not by string equality alone. The two
+// agree today, but "the file I wrote back" and "the file on disk now" are
+// different claims -- a partial write, a crash between write and read, or an
+// editor holding the file would separate them, and leaving a mutated safety
+// instrument behind is the worst outcome this file can produce.
+const ORIGINAL_SHA = crypto.createHash('sha256').update(original).digest('hex');
+
+function engineSha() {
+  return crypto.createHash('sha256').update(fs.readFileSync(ENGINE, 'utf8')).digest('hex');
+}
 
 function runGuard() {
   try {
@@ -68,14 +79,52 @@ const MUTATIONS = [
     /if \(published\.length === 0\) \{/,
     'if (published.length >= 0) {'],
 
-  // ---- floor 2: count parity ----------------------------------------------
-  ['floor 2 always reports the counts as matching',
+  // ---- floor 2A: key density ----------------------------------------------
+  //
+  // This floor replaces what count parity used to protect by accident: the
+  // shape in which the version leaks into the reference key, every bump
+  // presents as one site removed and another added, and `differing` collapses
+  // to empty while floors 3 and 4 report a clean partition.
+  ['floor 2A stops rejecting a key that is not `file|spec#occurrence`',
+    /if \(suffix === null \|\| !\/\^\\d\+\$\/\.test\(suffix\)\) \{/,
+    'if (false) {'],
+
+  ['floor 2A stops rejecting a gap in the occurrence indices',
+    /if \(indices\.some\(\(n, i\) => n !== i\)\) \{/,
+    'if (false) {'],
+
+  ['floor 2A becomes a wall and throws on every comparison',
+    /function assertKeyDensity\(refs, side\) \{/,
+    "function assertKeyDensity(refs, side) { throw new VacuousGuard('wall');"],
+
+  // ---- floor 2B: authorship evidence --------------------------------------
+  ['floor 2B admits every added reference regardless of the diff',
+    /const addedAdmissible = unexplainedAdded\.length === 0;/,
+    'const addedAdmissible = true;'],
+
+  // The subtler half. Treating the evidence as a mere non-empty set rather than
+  // matching it PER SITE would admit an added reference on the strength of a
+  // diff line that introduced a completely different one.
+  ['floor 2B checks only that some evidence exists, not that it names this site',
+    /\.filter\(r => !evidence\.has\(`\$\{r\.from\}\|\$\{r\.spec\}`\)\)/,
+    '.filter(() => evidence.size === 0)'],
+
+  ['floor 2B stops identifying which sites were added at all',
+    /const addedRefs = claimed\.filter\(r => !pubByKey\.has\(r\.key\)\);/,
+    'const addedRefs = [];'],
+
+  // ---- floor 2C: removals --------------------------------------------------
+  ['floor 2C stops identifying which sites were removed',
+    /const removedRefs = published\.filter\(r => !clmByKey\.has\(r\.key\)\);/,
+    'const removedRefs = [];'],
+
+  // ---- count parity is still REPORTED, just not obeyed ---------------------
+  //
+  // It left the verdict; it must not leave the output. A field nobody checks
+  // rots, and the runner prints both totals so a human can see 54 vs 55.
+  ['countsMatch is hard-wired true, so the reported parity stops describing anything',
     /const countsMatch = published\.length === claimed\.length;/,
     'const countsMatch = true;'],
-
-  ['floor 2 stops naming which sites were added or removed',
-    /const added = claimed\.filter\(r => !pubByKey\.has\(r\.key\)\)\.map\(r => r\.key\);/,
-    'const added = [];'],
 
   // ---- floor 3: the difference set ----------------------------------------
   ['floor 3 only counts differences that go UP, hiding backward ones entirely',
@@ -86,9 +135,9 @@ const MUTATIONS = [
     /published: p\.version, claimed: c\.version \}\);/,
     'published: c.version, claimed: c.version });'],
 
-  // Identity. If the version becomes part of a reference site's key, every bump
-  // presents as one site removed and another added: `differing` collapses to
-  // empty and floors 3 and 4 measure nothing at all.
+  // Identity, at the parser rather than the engine. Floor 2A now rejects this
+  // shape from inside collisionVerdict too, so this mutant is caught twice --
+  // deliberately, because the parser and the rule are separately replaceable.
   ['the reference key includes the version, so a bump looks like a different site',
     /key: `\$\{base\}#\$\{n\}`,/,
     'key: `${base}#${n}#${hit[2]}`,'],
@@ -122,22 +171,34 @@ const MUTATIONS = [
     /if \(!changed\.has\(c\.target\)\) continue;/,
     ''],
 
+  // An ADDED reference must be exempt from nothing. Skipping added refs here is
+  // the natural mistake to make once additions are admissible at all, and it
+  // re-opens the guard's own promise -- "the added reference must still claim a
+  // version the tip does not already publish for that asset".
+  ['floor 5 skips references the published tip does not already carry',
+    /if \(!changed\.has\(c\.target\)\) continue;/,
+    'if (!changed.has(c.target) || !pubByKey.has(c.key)) continue;'],
+
   ['floor 5 only looks at versions published for the FIRST asset it sees',
     /const already = pubVersions\.get\(c\.target\);/,
     'const already = pubVersions.get(claimed[0].target);'],
 
   // ---- the verdict --------------------------------------------------------
   ['the verdict ignores collisions, so a caught collision still reports ok',
-    /const ok = countsMatch && backward\.length === 0 && collisions\.length === 0;/,
-    'const ok = countsMatch && backward.length === 0;'],
+    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = addedAdmissible && removed.length === 0 && backward.length === 0;'],
 
-  ['the verdict ignores the count mismatch',
-    /const ok = countsMatch && backward\.length === 0 && collisions\.length === 0;/,
-    'const ok = backward.length === 0 && collisions.length === 0;'],
+  ['the verdict ignores unexplained additions',
+    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = removed.length === 0 && backward.length === 0 && collisions.length === 0;'],
+
+  ['the verdict ignores removals',
+    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = addedAdmissible && backward.length === 0 && collisions.length === 0;'],
 
   ['the verdict ignores backward bumps',
-    /const ok = countsMatch && backward\.length === 0 && collisions\.length === 0;/,
-    'const ok = countsMatch && collisions.length === 0;'],
+    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = addedAdmissible && removed.length === 0 && collisions.length === 0;'],
 
   // ---- supporting machinery ----------------------------------------------
   ['versionsByTarget keeps only the last version seen, losing what else is in service',
@@ -192,7 +253,7 @@ try {
   fs.writeFileSync(ENGINE, original, 'utf8');
 }
 
-const clean = fs.readFileSync(ENGINE, 'utf8') === original;
-console.log(`\n  restored cleanly : ${clean}`);
+const clean = engineSha() === ORIGINAL_SHA;
+console.log(`\n  restored cleanly : ${clean} (sha256 ${ORIGINAL_SHA.slice(0, 16)}...)`);
 console.log(`  ${caught}/${applied} applied mutations caught (${MUTATIONS.length} defined)\n`);
 process.exit(clean && bad === 0 && caught === applied && applied === MUTATIONS.length ? 0 : 1);
