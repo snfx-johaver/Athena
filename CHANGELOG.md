@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.9](https://github.com/snfx-johaver/snfx-online/compare/v5.24.8...v5.24.9) (2026-09-16)
+
+
+### Fixed
+
+* **voice:** drop Whisper decoder-loop hallucinations by segment repetition ([#196](https://github.com/snfx-johaver/snfx-online/issues/196)) ([1546640](https://github.com/snfx-johaver/snfx-online/commit/1546640fc459aabd21c3cc5350afbecd1a662dbf))
+
 ## [5.24.8](https://github.com/snfx-johaver/snfx-online/compare/v5.24.7...v5.24.8) (2026-09-16)
 
 
