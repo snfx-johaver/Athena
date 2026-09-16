@@ -695,9 +695,22 @@ SHIPPING A RELEASE TO THE NAS
 
   Measured on HEAD: the whole-tree exclusion yields 28 MB / 357 entries and
   carries no public/models/wakeword/ files at all; the '*.glb' form yields
-  31 MB / 363 entries and carries all four. The deploy script now refuses a
-  payload of the first shape, so this is enforced rather than merely written
-  down -- but build the archive correctly and you will never meet that error.
+  31 MB / 363 entries and carries all four.
+
+  What the deploy script enforces is the state of the BOX, not the shape of the
+  archive -- those are different questions and conflating them produced a false
+  abort in 5.24.6. After extraction it counts the files in
+  public/models/wakeword/ ON DISK; zero is fatal and stops the deploy, and a
+  listing it cannot read is reported as an instrument failure rather than as a
+  clean zero. For every wake-word file the payload did carry it also compares
+  sha256 against the extracted copy, so a truncated weight sidecar is refused
+  even though all four names are present.
+
+  A payload carrying none of them while the box already has them is a WARNING,
+  not a stop. `tar -x` does not delete what it was not given, so that deploy
+  leaves a working site; what it means is that the archive was built with the
+  superseded pathspec and could not have restored the models had they been
+  missing. Build the archive correctly and you will never see either message.
 
   The model/audio exclusions are size, not safety: without them the archive is
   611 MB against 31 MB.
@@ -1389,8 +1402,9 @@ snfx-online/
                              run against stubbed npm output: an exit code of 0 with
                              no report behind it is an instrument failure, not a
                              clean audit
-    deploy-script.mutations.js  Mutation harness for the deploy script's front-door
-                             and backup-retention checks; 23 defects, all caught.
+    deploy-script.mutations.js  Mutation harness for the deploy script's front-door,
+                             backup-retention and wake-word checks; 33 defects,
+                             all caught.
                              Separate from the one
                              above because that mutates pure functions, where a
                              dead function and a dead call site look identical;
