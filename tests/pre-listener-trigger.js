@@ -223,7 +223,17 @@ check('a stored mode is honoured',
   resolveTriggerMode({ voiceTriggerMode: 'wake-word-model' }) === 'wake-word-model'
   && resolveTriggerMode({ voiceTriggerMode: 'off' }) === 'off');
 
-check('an unrecognised mode is REFUSED, not silently defaulted at save time',
+// Two properties, deliberately named in one check because one assertion
+// covers both: an unrecognised mode is refused outright, and a legal mode in
+// the wrong case is accepted and folded rather than refused.
+//
+// The case half used to be invisible. This check was named only for the
+// refusal, so an audit searching for a case-folding guard found none and
+// classified the property as undocumented-and-unguarded -- when in fact
+// removing `.toLowerCase()` from readTriggerMode turns this very line red.
+// A check that enforces more than its name says is not a safe kind of
+// surplus: it hides coverage from exactly the review that goes looking for it.
+check('an unrecognised mode is REFUSED, and a legal mode in any case is folded',
   readTriggerMode('always').state === 'invalid'
   && readTriggerMode('SPEECH-THEN-CONFIRM').state === 'valid');
 
@@ -529,7 +539,13 @@ check('CONTROL: the `open` writers were actually found',
 check('there are still exactly two paths that add the `open` class',
   openWriters === 2,
   'found ' + openWriters);
-check('PreListener.js does not open the panel itself',
+// Stricter than the panel property it was written for: this forbids every
+// use of classList in PreListener.js, not merely the `open` class. That is
+// the intended rule -- the pre-listener is a headless capture path and owns
+// no DOM state -- but the old name claimed only the narrower property, so a
+// legitimate future classList use would have failed a check whose message
+// pointed at panel-opening and misdirected whoever had to read it.
+check('PreListener.js touches no DOM classes at all, not just the `open` class',
   !/classList/.test(PL));
 check('the pre-listener trigger routes into the existing onWakeWord entry',
   /this\.onWakeWord\(verdict\)/.test(VC));
