@@ -1625,6 +1625,20 @@ run_scenario stubdisk  "$T/nomodels.tar" "$PRELOAD"' && for f in "$D"/public/mod
 # restores the same stub.
 run_scenario partialstub "$T/nomodels.tar" "$PRELOAD"' && : > "$D/public/models/wakeword/frost.onnx.data"'
 
+# THE OTHER DIRECTION. This scenario does NOT probe a byte-vs-block boundary:
+# find -size counts 512-byte blocks and a 1-byte file rounds up to 1, so
+# -size +0 and -size +0c both match it and both exclude a zero-byte file.
+# They are behaviourally identical here, and a test claiming to tell them apart
+# would be asserting a difference that does not exist.
+#
+# What this guards is OVER-TIGHTENING. -size +1c reads like a harmless
+# tightening of the floor and is not: it reclassifies a 1-byte file as absent,
+# so a deploy whose models are merely SMALL is refused as one whose models are
+# MISSING. That is the false-abort class #194 removed, reintroduced from the
+# opposite side -- and no scenario above can see it, because every file they
+# put on disk is comfortably larger than the bound.
+run_scenario onebyte   "$T/nomodels.tar" "$PRELOAD"' && for f in "$D"/public/models/wakeword/*; do head -c 1 "$f" > "$T/ob" && mv "$T/ob" "$f"; done'
+
 # The instrument-failure branch: find cannot look. Overriding it as a shell
 # function is portable, unlike chmod, which is unreliable on Windows bash and a
 # no-op under root.
@@ -1642,6 +1656,13 @@ printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>
 printf 'STUBDISK_FILES %s\\n' "$(ls -1 "$T/d_stubdisk/public/models/wakeword" | wc -l | tr -d ' ')"
 printf 'STUBDISK_NONEMPTY %s\\n' "$(find "$T/d_stubdisk/public/models/wakeword" -maxdepth 1 -type f -size +0c | wc -l | tr -d ' ')"
 printf 'PARTIALSTUB_NONEMPTY %s\\n' "$(find "$T/d_partialstub/public/models/wakeword" -maxdepth 1 -type f -size +0c | wc -l | tr -d ' ')"
+# Four names, four of them non-empty, none of them larger than a byte. If the
+# truncation silently left the originals in place these files would be hundreds
+# of bytes and the over-tightening assertion would pass without ever having
+# been near the bound it is about.
+printf 'ONEBYTE_FILES %s\\n' "$(ls -1 "$T/d_onebyte/public/models/wakeword" | wc -l | tr -d ' ')"
+printf 'ONEBYTE_NONEMPTY %s\\n' "$(find "$T/d_onebyte/public/models/wakeword" -maxdepth 1 -type f -size +0c | wc -l | tr -d ' ')"
+printf 'ONEBYTE_OVER1 %s\\n' "$(find "$T/d_onebyte/public/models/wakeword" -maxdepth 1 -type f -size +1c | wc -l | tr -d ' ')"
 `;
 
   const res = spawnSync('bash', ['-c', program], {
@@ -1663,11 +1684,11 @@ printf 'PARTIALSTUB_NONEMPTY %s\\n' "$(find "$T/d_partialstub/public/models/wake
   };
 
   const SCENARIOS = ['intact', 'truncated', 'dropped', 'emptied', 'diskwiped',
-    'nomodels', 'staledisk', 'stubdisk', 'partialstub', 'blindfind'];
+    'nomodels', 'staledisk', 'stubdisk', 'partialstub', 'onebyte', 'blindfind'];
 
   // CONTROL FIRST. If the harness itself did not run, every "the guard caught
   // it" below would be an assertion about nothing.
-  check('CONTROL: the wake-word harness ran all ten scenarios',
+  check('CONTROL: the wake-word harness ran all eleven scenarios',
     SCENARIOS.every((n) => exitOf(n) !== null),
     `harness output was:\n${out.slice(0, 1600)}`);
 
@@ -1796,6 +1817,42 @@ printf 'PARTIALSTUB_NONEMPTY %s\\n' "$(find "$T/d_partialstub/public/models/wake
     + 'the identity loop is vacuous and this is the last chance to say so');
 
   // -------------------------------------------------------------------------
+  // The floor must not drift the OTHER way either.
+  // -------------------------------------------------------------------------
+  // To be explicit about what this is NOT: it does not discriminate `-size +0`
+  // from `-size +0c`. `find -size` counts 512-byte blocks, a 1-byte file rounds
+  // up to one block, so both forms match it and both exclude a zero-byte file.
+  // They are identical at this boundary; `+0c` is in the script for legibility,
+  // not because it behaves differently. A check claiming otherwise would be
+  // asserting a difference that does not exist.
+  //
+  // What it guards is OVER-TIGHTENING. `-size +1c` is a plausible edit that
+  // reads as harmless and is not: a 1-byte file stops counting, so a box whose
+  // models are merely SMALL is refused as one whose models are MISSING -- the
+  // false abort #194 removed, arriving from the opposite direction. Every other
+  // scenario puts hundreds of bytes on disk and is blind to it by construction.
+
+  check('CONTROL: onebyte really is four files of exactly one byte',
+    /ONEBYTE_FILES 4/.test(out) && /ONEBYTE_NONEMPTY 4/.test(out)
+    && /ONEBYTE_OVER1 0/.test(out),
+    'NONEMPTY 4 with OVER1 0 is the whole point: these files are on the far '
+    + 'side of the floor and the near side of any tightening of it. If the '
+    + 'truncation had not happened they would be hundreds of bytes and the '
+    + 'assertion below would pass without going near the bound');
+
+  check('a ONE-BYTE graph counts as present, not as absent',
+    exitOf('onebyte') === 0,
+    'the floor separates missing from present; tightening it past zero makes '
+    + 'a small model indistinguishable from no model, and refusing a deploy '
+    + 'for that is the false abort this floor was rewritten to stop causing');
+
+  check('...and it takes the presence path, not either stub path',
+    /ok wake-word graphs present on disk \(4 non-empty files\)/.test(outOf('onebyte'))
+    && !/ZERO BYTES/.test(outOf('onebyte')),
+    'exiting 0 is not enough: a run that reported stubs and carried on anyway '
+    + 'would satisfy the status check while saying something false');
+
+  // -------------------------------------------------------------------------
   // The instrument-failure branch.
   // -------------------------------------------------------------------------
   check('a listing that cannot be read is an instrument failure, not a pass',
@@ -1853,8 +1910,8 @@ printf 'PARTIALSTUB_NONEMPTY %s\\n' "$(find "$T/d_partialstub/public/models/wake
     /payload\s+[0-9a-f]{64}/.test(out) && /on disk\s+[0-9a-f]{64}/.test(out),
     'size is not identity; the evidence printed has to be the digest');
 } else if (wwStart >= 0 && wwEnd > wwStart) {
-  console.log('  (bash unavailable -- 31 wake-word behavioural checks SKIPPED, not passed)');
-  skipped += 31;
+  console.log('  (bash unavailable -- 34 wake-word behavioural checks SKIPPED, not passed)');
+  skipped += 34;
 }
 
 // ---------------------------------------------------------------------------

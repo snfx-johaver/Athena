@@ -327,6 +327,23 @@ const MUTATIONS = [
   ['M-al the presence line reports the name count it no longer floors on',
     'ok "wake-word graphs present on disk (${WW_REAL_COUNT} non-empty files)"',
     'ok "wake-word graphs present on disk (${WW_DISK_COUNT} files)"'],
+
+  // M-ah removes the bound. This one TIGHTENS it, which is the direction that
+  // looks like an improvement in review: `+1c` reads as "and not trivially
+  // small". It reclassifies a 1-byte file as absent, so a box whose models are
+  // merely small is refused as one whose models are missing -- the false abort
+  // #194 removed, arriving from the other side.
+  //
+  // Only `onebyte` can catch it. Every other scenario puts hundreds of bytes on
+  // disk and passes this mutant happily, which is exactly why the scenario had
+  // to be added rather than the coverage assumed from M-ah.
+  //
+  // Note this is NOT a byte-vs-block assertion: `-size +0` and `-size +0c` both
+  // match a 1-byte file, because find rounds a partial block up. The bound
+  // being moved here is 0 to 1, not `c` to blocks.
+  ['M-am the floor is tightened to +1c, so a small graph reads as a missing one',
+    'if ! WW_REAL="$(find "$WW_DIR" -maxdepth 1 -type f -size +0c -print 2>/dev/null)"; then',
+    'if ! WW_REAL="$(find "$WW_DIR" -maxdepth 1 -type f -size +1c -print 2>/dev/null)"; then'],
 ];
 
 function run() {
