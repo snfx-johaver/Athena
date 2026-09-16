@@ -332,6 +332,17 @@ const mutants = [
     'lib',
     'const PRELISTENER_MAX_PER_MINUTE = 10;',
     'const PRELISTENER_MAX_PER_MINUTE = 30;'],
+
+  // Added with the rename of the refusal check. The case-folding half of that
+  // assertion had no mutant, so renaming the check to advertise the property
+  // would have advertised an unverified one -- a name with a test's authority
+  // and nothing measured behind it. Verified by hand first: with this
+  // substitution applied to shipped source the suite reports 1 failed, and the
+  // failing line is the renamed check.
+  ['drop the case-folding in readTriggerMode',
+    'lib',
+    'const normalized = text.toLowerCase();',
+    'const normalized = text;'],
 ];
 
 console.log('baseline ...');
