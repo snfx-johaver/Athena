@@ -1288,6 +1288,9 @@ snfx-online/
     frost-staleness-and-boundaries.js  A board whose producer died must not look
                              identical to one with nothing to report; plus the
                              two boundaries the site owns, with must-fail controls
+    frost-board-contract.js   What Scout may publish to POST /api/frost/boards and
+                             what we promise to do with it; runs the real
+                             normaliser and ingest loop lifted from server.js
     public-surface-guard.js   Every anonymous /api response is scrubbed of private
                              addresses, over real HTTP; asserts no unauthenticated
                              route exits by a path the guard cannot see
