@@ -29,8 +29,11 @@ const path = require('path');
 const {
   NO_SPEECH_THRESHOLD,
   LOGPROB_THRESHOLD,
+  REPETITION_SEGMENT_FLOOR,
   summariseSegments,
+  maxSegmentRepetition,
   isProbablySilence,
+  isWeakSpeechEvidence,
   isLexicalFiller,
   assessTranscription,
 } = require('../lib/speechEvidence');
@@ -468,4 +471,311 @@ check('weak acoustics alone do not drop a real sentence', function () {
   });
   assert.strictEqual(r.keep, true, 'reason was ' + r.reason);
 });
+// ---------------------------------------------------------------------------
+// THE DECODER LOOP — production 5.24.7, 2026-09-16 19:32
+//
+// A silent room. Whisper did not return a polite two-word artefact this time;
+// it returned thirteen segments of the same sentence, CONFIDENTLY, and the gate
+// above accepted every one of them. The owner watched a dessert tutorial appear
+// in his chat panel having said nothing at all, and the model answered it.
+//
+// The console evidence, as captured:
+//
+//   server  {"segments":13,"noSpeechProb":0.78125,"avgLogprob":-0.2716463484415194}
+//   text    "Hello everyone, welcome to my channel. Today I will show you how
+//            to make a very simple and easy dessert. I will show you how to
+//            make a very simple and easy dessert. ..."  (x13)
+//
+// Both existing rules were correct to miss it, which is why this needed a THIRD
+// shape rather than a widened threshold:
+//   * isProbablySilence needs avg_logprob < -1.0; the model was at -0.27.
+//   * isLexicalFiller matches short pleasantries; this is thirteen sentences.
+//
+// The checks below assert the REASON CODE everywhere, never merely `keep`. A
+// test that only asserts keep === false cannot tell the new rule from an old
+// one firing, and would stay green with the old path broken.
+// ---------------------------------------------------------------------------
+console.log('  --- the decoder loop (5.24.7) ---');
+
+const LOOP_SENTENCE = 'I will show you how to make a very simple and easy dessert.';
+const LOOP_INTRO =
+  'Hello everyone, welcome to my channel. Today I will show you how to make a '
+  + 'very simple and easy dessert.';
+
+// 13 segments: the intro, then the sentence repeated. Per-segment numbers are
+// the ones from the capture, applied to every segment -- the log reports one
+// aggregate pair, so this is the most faithful reconstruction available and is
+// labelled as a reconstruction rather than passed off as a raw dump.
+const OBSERVED_LOOP = {
+  text: [LOOP_INTRO].concat(new Array(12).fill(LOOP_SENTENCE)).join(' '),
+  segments: [{ id: 0, text: ' ' + LOOP_INTRO, no_speech_prob: 0.78125, avg_logprob: -0.2716463484415194 }]
+    .concat(new Array(12).fill(null).map(function (_, i) {
+      return {
+        id: i + 1,
+        text: ' ' + LOOP_SENTENCE,
+        no_speech_prob: 0.78125,
+        avg_logprob: -0.2716463484415194,
+      };
+    })),
+};
+
+check('the observed loop produces no turn', function () {
+  const v = assessTranscription(OBSERVED_LOOP);
+  assert.strictEqual(v.keep, false, 'the fabricated monologue was kept');
+  assert.strictEqual(v.text, '', 'the fabricated text reached the caller');
+  assert.strictEqual(v.reason, 'repetition-loop',
+    'dropped, but under the wrong name. A dropped hallucination, a quiet room '
+    + 'and a dead backend must stay distinguishable on the owner\'s screen');
+});
+
+check('the loop verdict carries the numbers that produced it', function () {
+  const v = assessTranscription(OBSERVED_LOOP);
+  assert.ok(v.evidence, '"dropped" without "why" is the error branch that erases what happened');
+  assert.strictEqual(v.evidence.segments, 13);
+  assert.strictEqual(v.evidence.noSpeechProb, 0.78125);
+  assert.strictEqual(v.evidence.avgLogprob, -0.2716463484415194);
+});
+
+check('neither existing rule would have caught it (control)', function () {
+  // The control that proves the check above is testing the NEW rule rather
+  // than restating behaviour that already worked. Same shape as the
+  // old-blocklist control at the top of this file.
+  const ev = summariseSegments(OBSERVED_LOOP.segments);
+  assert.strictEqual(isProbablySilence(ev), false,
+    'the acoustic gate now catches this. That would be good news, but it '
+    + 'contradicts the capture (avg_logprob -0.27), so check the fixture');
+  assert.strictEqual(isLexicalFiller(OBSERVED_LOOP.text), false,
+    'the filler rule now matches a thirteen-sentence monologue, which means it '
+    + 'has stopped being anchored and is eating real speech somewhere else');
+});
+
+check('the loop is NOT acoustically confident, contrary to the report (control)', function () {
+  // Worth pinning because the brief that commissioned this fix argued the
+  // opposite: that the capture "looked like real sound" and so an AND with
+  // weak acoustics would have missed it. Those were CLIENT numbers (peak 60,
+  // loudFrames 29) which never reach this module. On the evidence this module
+  // actually sees, the clip IS weak -- 0.78125 > 0.6.
+  //
+  // So the AND was rejected on its merits, not because it would have missed
+  // this row. Recorded here so nobody re-derives the wrong justification.
+  const ev = summariseSegments(OBSERVED_LOOP.segments);
+  assert.strictEqual(isWeakSpeechEvidence(ev), true,
+    'if this is ever false, the argument written above the rule in '
+    + 'speechEvidence.js is wrong and needs rewriting, not deleting');
+});
+
+// ---------------------------------------------------------------------------
+console.log('  --- repetition is the signal, length is not ---');
+
+check('a long genuine sentence with no repetition is kept', function () {
+  // THE OVER-BLOCKING GUARD, and it matters as much as the fix. If the rule
+  // ever degenerates into "long text is suspicious", this is what dies.
+  const parts = [
+    'So the thing I wanted to ask about is the blog migration,',
+    'because the old posts still point at the previous image host,',
+    'and I think we agreed to rewrite those links during the deploy,',
+    'but I cannot remember whether that happened before or after the backup,',
+    'and if it was after then the restore path is wrong,',
+    'which would explain why the gallery on the infrastructure post is empty,',
+    'though it might also just be the cache,',
+    'so could you check the deploy log from Tuesday evening,',
+    'specifically the step that rewrites the markdown,',
+    'and tell me whether it ran against the archived posts as well,',
+    'because if it did not then there is a second pass to do,',
+    'and I would rather find that out now than next week,',
+    'when I am away and cannot fix it myself.',
+  ];
+  const v = assessTranscription({
+    text: parts.join(' '),
+    segments: parts.map(function (t, i) {
+      return { id: i, text: ' ' + t, no_speech_prob: 0.11, avg_logprob: -0.34 };
+    }),
+  });
+  assert.strictEqual(v.reason, 'speech',
+    'a long real sentence was discarded. The rule is reading length, not '
+    + 'repetition -- which is the failure mode that loses the owner\'s speech '
+    + 'silently, with no error he can see');
+  assert.strictEqual(v.keep, true);
+});
+
+check('emphatic repetition inside one segment is kept', function () {
+  // "very very very" is ordinary human emphasis. The rule looks at repeated
+  // SEGMENTS, so this must not even be a near miss.
+  const text = 'That was very, very, very good, and I mean very good.';
+  const v = assessTranscription({
+    text,
+    segments: [{ id: 0, text: ' ' + text, no_speech_prob: 0.09, avg_logprob: -0.29 }],
+  });
+  assert.strictEqual(v.reason, 'speech');
+  assert.strictEqual(v.text, text);
+});
+
+check('a restated clause across several segments is kept', function () {
+  const parts = [
+    'I think we should ship it today.',
+    'We should ship it today, yes.',
+    'Ship it today if the tests are green.',
+  ];
+  const v = assessTranscription({
+    text: parts.join(' '),
+    segments: parts.map(function (t, i) {
+      return { id: i, text: ' ' + t, no_speech_prob: 0.12, avg_logprob: -0.41 };
+    }),
+  });
+  assert.strictEqual(v.reason, 'speech',
+    'near-identical is not identical; a person restating a clause must survive');
+});
+
+check('a short word repeated a few times is kept', function () {
+  const v = assessTranscription({
+    text: 'Yes. Yes. Yes.',
+    segments: [
+      { id: 0, text: ' Yes.', no_speech_prob: 0.1, avg_logprob: -0.3 },
+      { id: 1, text: ' Yes.', no_speech_prob: 0.1, avg_logprob: -0.3 },
+      { id: 2, text: ' Yes.', no_speech_prob: 0.1, avg_logprob: -0.3 },
+    ],
+  });
+  assert.strictEqual(v.reason, 'speech',
+    'three identical segments is emphasis, not a decoder loop. The floor '
+    + 'exists precisely so this survives');
+});
+
+// ---------------------------------------------------------------------------
+console.log('  --- the floor, pinned from both sides ---');
+
+function repeatedSegments(n, text) {
+  return {
+    text: new Array(n).fill(text).join(' '),
+    segments: new Array(n).fill(null).map(function (_, i) {
+      return { id: i, text: ' ' + text, no_speech_prob: 0.05, avg_logprob: -0.3 };
+    }),
+  };
+}
+
+check('one under the floor is kept', function () {
+  const v = assessTranscription(
+    repeatedSegments(REPETITION_SEGMENT_FLOOR - 1, 'Put the kettle on please.'));
+  assert.strictEqual(v.reason, 'speech',
+    REPETITION_SEGMENT_FLOOR - 1 + ' identical segments must not be enough; '
+    + 'the bound has drifted down and real speech is now reachable by it');
+});
+
+check('the floor itself drops', function () {
+  const v = assessTranscription(
+    repeatedSegments(REPETITION_SEGMENT_FLOOR, 'Put the kettle on please.'));
+  assert.strictEqual(v.reason, 'repetition-loop',
+    'the comparison is > rather than >=, so the documented floor is off by one '
+    + 'from the one the code enforces');
+  assert.strictEqual(v.keep, false);
+});
+
+check('the floor is declared as a floor, not a tuning', function () {
+  assert.strictEqual(REPETITION_SEGMENT_FLOOR, 6,
+    'the floor moved. It rests on ONE observation (13 repeats) and no corpus '
+    + 'of genuine repetitive speech, so moving it needs a measurement, not a '
+    + 'new fixture -- see the docstring on the constant');
+  assert.ok(REPETITION_SEGMENT_FLOOR * 2 <= 13,
+    'the floor is no longer comfortably under the single loop that was '
+    + 'observed, which is the only margin this number has');
+});
+
+// ---------------------------------------------------------------------------
+console.log('  --- counting is asserted where it happens ---');
+
+check('maxSegmentRepetition counts the most repeated normalised segment', function () {
+  // Asserted directly rather than inferred from a verdict, for the same reason
+  // summariseSegments is: a verdict combines several conditions and can mask a
+  // single-property regression.
+  assert.strictEqual(maxSegmentRepetition(undefined), 0);
+  assert.strictEqual(maxSegmentRepetition([]), 0);
+  assert.strictEqual(maxSegmentRepetition([{ no_speech_prob: 0.5 }]), 0,
+    'segments with no text must count as no evidence of repetition, not as a '
+    + 'repeated empty string -- that would drop every evidence-bearing clip');
+  assert.strictEqual(maxSegmentRepetition([
+    { text: 'one' }, { text: 'two' }, { text: 'one' }, { text: 'one' },
+  ]), 3);
+  assert.strictEqual(maxSegmentRepetition(OBSERVED_LOOP.segments), 12,
+    'the observed capture repeats its sentence twelve times after the intro');
+});
+
+check('normalisation erases the variation Whisper actually produces', function () {
+  // The loop output differs only in leading space, casing and trailing
+  // punctuation. If this ever fails, the comparison went byte-exact and the
+  // real artefact slips through while the fixture above still passes.
+  const v = assessTranscription({
+    text: 'Subscribe to the channel. subscribe to the channel! SUBSCRIBE TO THE CHANNEL',
+    segments: [
+      { id: 0, text: ' Subscribe to the channel.', no_speech_prob: 0.7, avg_logprob: -0.5 },
+      { id: 1, text: 'subscribe to the channel!', no_speech_prob: 0.7, avg_logprob: -0.5 },
+      { id: 2, text: '  SUBSCRIBE   TO THE CHANNEL', no_speech_prob: 0.7, avg_logprob: -0.5 },
+      { id: 3, text: ' Subscribe to the channel,', no_speech_prob: 0.7, avg_logprob: -0.5 },
+      { id: 4, text: ' subscribe to the channel', no_speech_prob: 0.7, avg_logprob: -0.5 },
+      { id: 5, text: ' Subscribe to the channel.', no_speech_prob: 0.7, avg_logprob: -0.5 },
+    ],
+  });
+  assert.strictEqual(v.reason, 'repetition-loop',
+    'case, punctuation and whitespace now defeat the rule');
+});
+
+// ---------------------------------------------------------------------------
+console.log('  --- the older shapes keep their own names ---');
+
+// The four drops that were CORRECT in the same 5.24.7 session went out as
+// `filler-weak-speech`. Measured negatives from the corpus above stand in for
+// them here (same rule, same reason code, numbers read off the production
+// model). The point of this block is the REASON, not the verdict: if the new
+// rule ever swallows these, the surface stops distinguishing a loop from a
+// quiet room and the owner loses the only diagnostic he has.
+const STILL_FILLER = [
+  ['pink noise a=0.0015', 0.8169, -0.9863, 'Thank you.'],
+  ['pink noise a=0.02', 0.8052, -0.8945, 'You'],
+  ['white noise a=0.002', 0.8276, -0.9067, 'You'],
+  ['brown noise a=0.003', 0.7915, -0.9009, 'You'],
+];
+
+STILL_FILLER.forEach(function (row) {
+  const [label, ns, al, text] = row;
+  check('still filler-weak-speech, unchanged: ' + label, function () {
+    const v = assessTranscription({
+      text,
+      segments: [{ text, no_speech_prob: ns, avg_logprob: al }],
+    });
+    assert.strictEqual(v.reason, 'filler-weak-speech',
+      'the existing path changed name or was taken over by the new rule; got "'
+      + v.reason + '"');
+    assert.strictEqual(v.keep, false);
+  });
+});
+
+check('every reason code is a distinct fact', function () {
+  // Different facts get different names. A dropped hallucination, a quiet
+  // room, a polite artefact and a dead backend are four different things and
+  // the client renders the string straight onto the owner's screen.
+  const seen = {
+    empty: assessTranscription({ text: '   ' }).reason,
+    noSpeech: assessTranscription({
+      text: 'Thank you very much.',
+      segments: [{ no_speech_prob: 0.91, avg_logprob: -1.34 }],
+    }).reason,
+    filler: assessTranscription({
+      text: 'Thank you.',
+      segments: [{ no_speech_prob: 0.8169, avg_logprob: -0.9863 }],
+    }).reason,
+    loop: assessTranscription(OBSERVED_LOOP).reason,
+    unverified: assessTranscription({ text: 'Open the blog editor.' }).reason,
+    fillerUnverified: assessTranscription({ text: 'Thank you very much.' }).reason,
+    speech: assessTranscription({
+      text: 'What is on the blog this week?',
+      segments: [{ no_speech_prob: 0.01, avg_logprob: -0.18 }],
+    }).reason,
+  };
+  const values = Object.values(seen);
+  assert.strictEqual(new Set(values).size, values.length,
+    'two verdicts now report the same reason: ' + JSON.stringify(seen));
+  assert.strictEqual(seen.loop, 'repetition-loop');
+  assert.notStrictEqual(seen.loop, seen.filler);
+  assert.notStrictEqual(seen.loop, seen.noSpeech);
+  assert.notStrictEqual(seen.loop, seen.empty);
+});
+
 console.log('\n  ' + checks + ' checks passed\n');
