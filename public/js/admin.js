@@ -3096,14 +3096,19 @@
     const statusEl = document.getElementById('int-redis-status');
     const configEl = document.getElementById('int-redis-config');
     if (!statusEl) return;
-    const host = redis?.host || '127.0.0.1';
+    // This line READS OUT a host, so a fallback here is not a default -- it is
+    // a claim. The old loopback fallback rendered a host:port pair whenever the
+    // server had told us nothing, which states a fact we do not have. Say "not
+    // configured" instead, which is the thing we actually know. (The address is
+    // not quoted here on purpose: this file is served anonymously.)
+    const host = redis?.host || '';
     const port = redis?.port || 6379;
     if (redis?.connected) {
       statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected</span>';
     } else {
       statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(redis?.error || 'Not connected')}</span>`;
     }
-    if (configEl) configEl.textContent = `${host}:${port}`;
+    if (configEl) configEl.textContent = host ? `${host}:${port}` : 'not configured';
   }
 
   // Save integrations
@@ -3327,13 +3332,37 @@
       if (!res.ok) return;
       const settings = await res.json();
 
-      document.getElementById('db-pg-host').value = settings.postgres?.host || '192.168.1.5';
+      // NO CLIENT-SIDE FALLBACK ADDRESS. These two fields used to fall back to
+      // hardcoded LAN addresses, which was a leak with teeth rather than a
+      // display hint: the value is written INTO the form field, so an author
+      // who saved without noticing stored the LAN host as real configuration.
+      //
+      // Empty is correct, and it is not a new default -- the server already
+      // owns one. social/db.js resolves the postgres host from opts, then
+      // PG_HOST, then its own constant; redis goes through lib/redisDefaults.
+      // An empty string is falsy, so it falls through to exactly the same
+      // answer the fallback was hardcoding. The effective behaviour is
+      // unchanged; what changes is that the address is no longer disclosed to
+      // anyone who can fetch this file, and no longer silently persisted.
+      //
+      // Substituting a non-routable example instead would be worse than either:
+      // it looks like a hint but is a real value, so saving it would break the
+      // database connection for real.
+      //
+      // The addresses are deliberately not quoted in this comment. This file is
+      // served to anonymous clients, so a comment naming them would reintroduce
+      // the exact disclosure the change removes -- which the static-surface
+      // sweep caught when this comment was first written with them in.
+      //
+      // `|| ''` is already the established pattern in this function -- the
+      // password field two lines down has always used it.
+      document.getElementById('db-pg-host').value = settings.postgres?.host || '';
       document.getElementById('db-pg-port').value = settings.postgres?.port || 5432;
       document.getElementById('db-pg-database').value = settings.postgres?.database || 'snfx_social';
       document.getElementById('db-pg-user').value = settings.postgres?.user || 'snfx';
       document.getElementById('db-pg-password').value = settings.postgres?.password || '';
 
-      document.getElementById('db-redis-host').value = settings.redis?.host || '127.0.0.1';
+      document.getElementById('db-redis-host').value = settings.redis?.host || '';
       document.getElementById('db-redis-port').value = settings.redis?.port || 6379;
 
       document.getElementById('db-emb-enabled').checked = !!settings.embeddings?.enabled;
