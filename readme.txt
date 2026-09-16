@@ -903,6 +903,18 @@ snfx-online/
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
     uploads-audit.js          Dangling image refs (fatal), unreferenced files and md5 duplicates
+    asset-version-collision-guard.js  PRE-MERGE (CI, pull_request only), not a unit
+                              test: reads the CURRENT tip of origin/main and
+                              refuses any ?v= number this branch claims for a
+                              CHANGED asset that the tip already serves. It is
+                              outside test:unit on purpose -- it needs a remote
+                              ref, and the merge base is not the publish point,
+                              which is exactly why tests/static-asset-versioning.js
+                              cannot see the defect. Fails loudly, never
+                              vacuously: if either side parses zero references it
+                              THROWS, because a wrong pattern and a real absence
+                              are indistinguishable. Unit-tested by the
+                              asset-version-collision suite listed under tests/
     deploy-snfx-5.0.sh        Deploys to the NAS, refusing payloads that would eat live data
     rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
@@ -950,7 +962,11 @@ snfx-online/
     proxy-identity-probe.js   Hairpin vs broken forwarding; the health warning
     client-js-parse.js        Browser JS under public/ actually parses
     static-asset-versioning.js  Changed assets bump their ?v= cache key
-                              (committed diff AND uncommitted working tree)
+                              (committed diff AND uncommitted working tree).
+                              Judged against the MERGE BASE, which is its correct
+                              scope and also its blind spot: see
+                              asset-version-collision.js below for the defect that
+                              is byte-identical to a correct cascade at this scope
     homepage-font-payload.js  Google Fonts families requested by index.html are
                               a subset of what the page's CSS references, and
                               no font stack is left without a requested family
@@ -1218,12 +1234,74 @@ snfx-online/
                              Also pins the coupling that makes ref-keying
                              adequate -- a ref-keyed group only serialises while
                              the trigger names exactly one branch
-    release-workflow-guard.mutations.js  Mutation harness for the above; 7 defects,
+    release-workflow-guard.mutations.js  Mutation harness for the above; 13 defects,
                              all caught. Every anchor asserts it matches exactly
                              once first -- the draft that did not silently
                              mutated the workflow's own comment, which quotes
                              the push command verbatim, and then accused a
                              working guard
+    release-tag-ancestry.js   The invariant the 2026-09-14 outage violated: the
+                             newest v* tag is an ANCESTOR of main, and main's
+                             version in package.json EQUALS it. Distinct from
+                             release-version-monotonic.js, which compares two
+                             numbers and never asks where the tag points -- on
+                             2026-09-14 the numbers were 5.13.2 and 5.13.1 and
+                             the real damage was that v5.13.2 sat on b5351c66,
+                             a commit that never reached main, because a
+                             non-atomic `git push --follow-tags` landed the tag
+                             after the branch update was rejected. Equality
+                             rather than ">=" is load-bearing: a main that has
+                             run AHEAD of every tag is the same incident with
+                             the two ref updates failing the other way round.
+                             Pins the correct sibling behaviour too -- a
+                             test-only change legitimately cuts NO release, and
+                             that must stay a pass
+    release-tag-ancestry.mutations.js  Mutation harness for the above; 11 defects,
+                             all caught. The states this guard rejects are
+                             corrupt REPOSITORY states -- an orphaned tag, an
+                             empty tag list -- which cannot be manufactured for
+                             real without pushing and deleting tags on a live
+                             remote, so the rule is a pure function over explicit
+                             facts and the mutations are applied to it. Two
+                             mutants initially SURVIVED because the fixtures
+                             asserted only ok===false while a later floor also
+                             returned false: the guard reported the wrong CAUSE
+                             and looked correct. Fixed by asserting the reason,
+                             because "ancestry was never determined" must never
+                             be reported as "the tag is not an ancestor"
+    asset-version-collision.js  The ?v= collision engine. When two branches
+                             independently pick the SAME number for the same
+                             asset, git merges the reference line with NO
+                             conflict -- the incoming hunk is already satisfied
+                             -- the bump evaporates, and changed JS ships behind
+                             a cache key that already exists. Observed three
+                             times. In one rebase style.css survived at 25 while
+                             app.js?v=49 evaporated: one commit, two outcomes,
+                             one invisible. static-asset-versioning.js cannot see
+                             this and that is NOT a flaw in it -- a reference
+                             NEVER bumped and a reference whose bump EVAPORATED
+                             are byte-identical against the merge base. The
+                             distinguishing information lives at the tip. So the
+                             catching clause is "no claimed value equals a
+                             PUBLISHED value", never "my reference changed" --
+                             the second is TRUE of a dropped bump, exactly when
+                             it must be false. Five floors, all mandatory: the
+                             guard THROWS if either side parses zero refs;
+                             counts must match; exactly N differ; every
+                             difference is forward; no claimed value is already
+                             published
+    asset-version-collision.mutations.js  Mutation harness for the above; 19
+                             defects, all caught, including the headline mutant
+                             that rewrites floor 5 into "my reference changed".
+                             Two initially SURVIVED and both were real gaps: the
+                             fixtures never exercised the PARSER, so a version
+                             leaking into the reference key went unnoticed (a
+                             bump would then look like one site removed and
+                             another added, collapsing floors 3 and 4 to
+                             measuring nothing while staying green); and every
+                             collision fixture put the colliding asset FIRST, so
+                             an engine looking up claimed[0] instead of the
+                             actual target passed them all
     release-version-monotonic.js  package.json must never fall behind the newest
                              tag. release.yml reads the version from package.json,
                              bumps it and tags the result -- package.json IS the

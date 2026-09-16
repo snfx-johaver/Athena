@@ -136,6 +136,129 @@ ok(Boolean(pushStep) && /--follow-tags/.test(pushStep.run),
   'the push still uses --follow-tags -- the non-atomic ref update this guard protects',
   pushStep && pushStep.run.trim());
 
+// ---------------------------------------------------------------------------
+// WHAT `concurrency:` STRUCTURALLY CANNOT DO (2026-09-14 outage).
+//
+// Everything above this line is about serialising release runs against each
+// other. That is a real property and it holds. It is also not the property the
+// 2026-09-14 outage violated, and the gap is worth stating precisely because
+// the obvious reading of that incident -- "the concurrency guard failed" -- is
+// wrong and sends the next reader to edit the wrong two lines.
+//
+// `concurrency` governs WORKFLOW RUNS. The other writer to `main` is a MERGE,
+// which is an event and not a run, so it is not a member of any concurrency
+// group and no value of `group:` or `cancel-in-progress:` can serialise against
+// it. Run A checks out main at X, spends the measured 66-347 seconds bumping
+// and tagging, and during that window a maintainer merges another PR so main
+// becomes Y. Run A is correctly serialised and completely stale.
+//
+// Staleness alone would be survivable -- git would reject the branch update.
+// It became CORRUPTION because `git push --follow-tags` updates refs
+// INDEPENDENTLY: the branch update was rejected non-fast-forward and the tag
+// update had already succeeded. v5.13.2 ended up on b5351c66, a commit that
+// never reached main, while main's package.json stayed 5.13.1 -- the exact
+// "package.json behind newest tag" state that fails every later release with
+// `fatal: tag already exists` and reds every PR via
+// tests/release-version-monotonic.js.
+//
+// So there are two properties here that the serialisation assertions above are
+// completely blind to, and both were verified blind: with the freshness step
+// deleted and with `--atomic` removed, every assertion above still passed.
+//
+//   FRESHNESS -- the ref about to be overwritten is re-read immediately before
+//   the push, and a move is fatal BY NAME rather than as a bare
+//   non-fast-forward that a dozen unrelated mistakes also produce.
+//
+//   ATOMICITY -- tag and branch land together or not at all, so the freshness
+//   check failing open cannot still leave an orphaned tag.
+//
+// Freshness without atomicity is a smaller window, not a closed one; atomicity
+// without freshness is a correct refusal with an unreadable reason. Both, or
+// the incident is only less likely.
+// ---------------------------------------------------------------------------
+
+// The rule, as a pure function over a step list, so it can be exercised on
+// shapes this workflow does not have -- including the ones it must reject.
+function publishSafetyVerdict(jobSteps) {
+  if (!Array.isArray(jobSteps) || jobSteps.length === 0) return { ok: false, why: 'no steps' };
+  const runs = jobSteps.map(s => (s && typeof s.run === 'string' ? s.run : ''));
+
+  const pushIdx = runs.findIndex(r => /git push/.test(r));
+  if (pushIdx === -1) return { ok: false, why: 'no push step' };
+
+  // A freshness check is a re-read of origin/main that is FATAL on mismatch.
+  // All three clauses matter: a fetch that is never compared proves nothing, a
+  // comparison that is never acted on proves less, and an arm that exits 0
+  // turns the whole step into a comment.
+  const freshIdx = runs.findIndex(r =>
+    /git fetch[^\n]*origin[\s\S]*?main/.test(r) &&
+    /rev-parse/.test(r) &&
+    /REMOTE"?\s*!=\s*"?\$EXPECTED[\s\S]*?exit 1/.test(r));
+  if (freshIdx === -1) return { ok: false, why: 'no fatal re-read of origin/main before the push' };
+  if (freshIdx > pushIdx) return { ok: false, why: 'the freshness check runs AFTER the push it is supposed to gate' };
+
+  // The comparison needs something to compare TO. If the recorded base SHA is
+  // not carried into the step, $EXPECTED expands to empty and the check becomes
+  // "" != <sha>, which is always true -- fatal on every run rather than never,
+  // but either way not a measurement of freshness.
+  if (!/steps\.base\.outputs\.sha/.test(runs[freshIdx])) {
+    return { ok: false, why: 'the freshness check does not read the recorded base SHA' };
+  }
+  const recorder = jobSteps.find(s => s && s.id === 'base' && typeof s.run === 'string' && /GITHUB_OUTPUT/.test(s.run));
+  if (!recorder) return { ok: false, why: 'nothing records the base SHA the freshness check reads' };
+
+  if (!/--atomic/.test(runs[pushIdx])) return { ok: false, why: 'the push is not atomic' };
+  return { ok: true, pushIdx, freshIdx };
+}
+
+// --- the rule engine, on synthetic input -----------------------------------
+const RECORDER = { id: 'base', run: 'echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' };
+const FRESH = {
+  run: 'git fetch --no-tags origin main\nEXPECTED=\'${{ steps.base.outputs.sha }}\'\n' +
+       'REMOTE=$(git rev-parse FETCH_HEAD)\nif [ "$REMOTE" != "$EXPECTED" ]; then\n  exit 1\nfi',
+};
+const PUSH_ATOMIC = { run: 'git push --atomic --follow-tags origin main' };
+const PUSH_PLAIN = { run: 'git push --follow-tags origin main' };
+
+ok(publishSafetyVerdict([RECORDER, FRESH, PUSH_ATOMIC]).ok === true,
+  'CONTROL: record base, re-read origin/main fatally, push atomically IS safe -- the rule can return true');
+ok(publishSafetyVerdict([RECORDER, FRESH, PUSH_PLAIN]).ok === false,
+  'MUST-FAIL: a non-atomic push can strand the tag when the branch update is rejected');
+ok(publishSafetyVerdict([RECORDER, PUSH_ATOMIC]).ok === false,
+  'MUST-FAIL: atomicity without a freshness check refuses correctly but never says why');
+ok(publishSafetyVerdict([RECORDER, PUSH_ATOMIC, FRESH]).ok === false,
+  'MUST-FAIL: a freshness check placed after the push gates nothing');
+ok(publishSafetyVerdict([RECORDER,
+  { run: 'git fetch --no-tags origin main\nREMOTE=$(git rev-parse FETCH_HEAD)\n' +
+         'EXPECTED=\'${{ steps.base.outputs.sha }}\'\nif [ "$REMOTE" != "$EXPECTED" ]; then\n  echo moved\nfi' },
+  PUSH_ATOMIC]).ok === false,
+  'MUST-FAIL: a freshness check that notices the move and exits 0 is a comment');
+ok(publishSafetyVerdict([RECORDER,
+  { run: 'git fetch --no-tags origin main\nREMOTE=$(git rev-parse FETCH_HEAD)' }, PUSH_ATOMIC]).ok === false,
+  'MUST-FAIL: fetching the ref without comparing it proves nothing');
+ok(publishSafetyVerdict([FRESH, PUSH_ATOMIC]).ok === false,
+  'MUST-FAIL: comparing against a base SHA that nothing recorded compares against empty');
+ok(publishSafetyVerdict([]).ok === false, 'MUST-FAIL: an empty step list is not safe');
+ok(publishSafetyVerdict(null).ok === false, 'MUST-FAIL: an unparsed job is not safe');
+
+// --- the claim, against the real workflow -----------------------------------
+const ps = publishSafetyVerdict(steps);
+ok(ps.ok, 'the release job re-reads main before pushing and pushes atomically', ps.why);
+ok(Boolean(pushStep) && /--atomic/.test(pushStep.run),
+  'the push is --atomic -- tag and branch land together or not at all',
+  pushStep && pushStep.run.trim());
+ok(ps.ok && ps.freshIdx < ps.pushIdx,
+  'the freshness re-check is ordered BEFORE the push it gates',
+  `fresh=${ps.freshIdx} push=${ps.pushIdx}`);
+
+// CONTROL for the ordering assertion above, which is a comparison between two
+// indices and would read as a pass if either were -1 or if the two resolved to
+// the same step. Prove both were really found, and separately.
+ok(ps.ok && ps.freshIdx >= 0 && ps.pushIdx >= 0 && ps.freshIdx !== ps.pushIdx,
+  'CONTROL: the freshness step and the push step are two distinct, located steps',
+  `fresh=${ps.freshIdx} push=${ps.pushIdx}`);
+
+
 // A LATENT COUPLING BETWEEN TWO LINES THAT DO NOT REFERENCE EACH OTHER.
 //
 // `group: release-${{ github.ref }}` serialises this workflow only because the
