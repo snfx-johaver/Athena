@@ -235,6 +235,16 @@ const MUTATIONS = [
     from: '    collections: acc.collections.size,',
     to: '    collections: [...acc.collections],',
   },
+  {
+    // This mutant SURVIVED review: the guard had zero coverage and could be
+    // deleted with every suite still green. Measured effect on the fixture --
+    // "Tiny Shorts" 2 items -> 77, taking a playlist's numbers, and
+    // summaryOnlyCollections 0 -> 1, blunting the gap diagnostic.
+    name: 'the playlist guard is dropped, so a playlist row overwrites a collection of the same name',
+    file: 'lib/kometaLog.js',
+    from: '  if (summary && !acc.inPlaylistSummary) {',
+    to: '  if (summary) {',
+  },
 ];
 
 for (const m of MUTATIONS) {
