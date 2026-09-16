@@ -107,7 +107,6 @@ ok(fullRuns.length > 0,
 
 ok(fullAcc.collections instanceof Set, 'acc.collections is still a Set');
 same([...fullAcc.collections], [
-  'MovieCustom-Separators',
   'Audio Language Collections',
   'Resolution Collections',
   'Special Collections',
@@ -117,7 +116,7 @@ same([...fullAcc.collections], [
 
 eq(typeof log.finalizeStats(fullAcc).collections, 'number',
   'stats.collections is still a NUMBER, not the list -- the stat card renders it directly');
-eq(log.finalizeStats(fullAcc).collections, 6, 'stats.collections is still exactly six');
+eq(log.finalizeStats(fullAcc).collections, 5, 'stats.collections is still exactly five');
 eq(log.finalizeStats(overlaysAcc).collections, 0,
   'an overlays-only run still counts zero collections');
 
@@ -129,7 +128,7 @@ same(fullRuns.map(c => c.name), [...fullAcc.collections],
   'finalizeCollections returns exactly the names the Set holds, in the same order');
 
 same(fullRuns.map(c => c.status), [
-  'unfinished', 'finished', 'finished', 'finished', 'finished', 'unfinished',
+  'finished', 'finished', 'finished', 'finished', 'unfinished',
 ], 'status distinguishes a collection that finished from one that only started');
 
 const audio = fullRuns.find(c => c.name === 'Audio Language Collections');
@@ -137,7 +136,12 @@ eq(audio.startedAt, '2026-08-31 05:00:42', 'a start timestamp is read from the R
 eq(audio.finishedAt, '2026-08-31 05:00:42', 'a finish timestamp is read from the Finished line');
 eq(audio.durationSeconds, 0, 'a duration is computed when both stamps are present');
 
-const separators = fullRuns.find(c => c.name === 'MovieCustom-Separators');
+// The unfinished case. This used to be read off "MovieCustom-Separators", which
+// was never a collection at all -- it is a collection FILE, and it looked
+// unfinished only because Kometa never emits a "Finished" line for a file. The
+// property under test is real, so it is now read off a real collection that the
+// run genuinely did not finish.
+const separators = fullRuns.find(c => c.name === 'Favourite Actor Collections');
 eq(separators.finishedAt, null,
   'a collection Kometa never finished has NO finish time -- not an empty string, not the start time');
 eq(separators.durationSeconds, null,
@@ -241,7 +245,8 @@ function sliceFunction(src, name) {
 }
 
 const GEOMETRY = ['kometaGalaxyHash', 'kometaGalaxyPoint', 'kometaGalaxyStar',
-  'kometaGalaxySpread', 'kometaGalaxyRoom', 'kometaGalaxyLongest'];
+  'kometaGalaxySpread', 'kometaGalaxyRoom', 'kometaGalaxyLongest',
+  'kometaGalaxyMagnitude', 'kometaGalaxyLargest', 'kometaGalaxyLabelled'];
 const geometrySrc = GEOMETRY.map(n => sliceFunction(appSrc, n));
 ok(geometrySrc.every(Boolean),
   'every galaxy geometry function was located in app.js',
@@ -249,7 +254,8 @@ ok(geometrySrc.every(Boolean),
 
 const geom = new Function(
   `${geometrySrc.join('\n')}\nreturn { kometaGalaxyHash, kometaGalaxyPoint, kometaGalaxyStar, ` +
-  'kometaGalaxySpread, kometaGalaxyRoom, kometaGalaxyLongest };')();
+  'kometaGalaxySpread, kometaGalaxyRoom, kometaGalaxyLongest, ' +
+  'kometaGalaxyMagnitude, kometaGalaxyLargest, kometaGalaxyLabelled };')();
 
 eq(typeof geom.kometaGalaxyHash('Franchise Collections'), 'number', 'the hash returns a number');
 eq(geom.kometaGalaxyHash('Franchise Collections'), geom.kometaGalaxyHash('Franchise Collections'),
@@ -335,7 +341,7 @@ eq(geom.kometaGalaxyLongest([{ durationSeconds: 3 }, { durationSeconds: null }, 
 
 const RENDER_DEPS = [
   'KOMETA_GALAXY_W', 'KOMETA_GALAXY_H', 'KOMETA_GALAXY_LABEL_LIMIT',
-  'KOMETA_GALAXY_ANIMATE_LIMIT',
+  'KOMETA_GALAXY_ANIMATE_LIMIT', 'KOMETA_GALAXY_TOP_LABELS',
 ];
 const constSrc = RENDER_DEPS.map((n) => {
   const m = appSrc.match(new RegExp(`^  const ${n} = .*$`, 'm'));
@@ -374,7 +380,7 @@ const render = new Function('kometaState', 'escapeHtml', 'kometaUnconfigured',
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
   () => '<div class="kmt-empty"></div>');
 
-function skyWith(collections, eventsEach, durationOf) {
+function skyWith(collections, eventsEach, durationOf, itemsOf) {
   renderState.galaxyCollections = Array.from({ length: collections }, (unused, i) => ({
     name: 'Collection ' + i,
     order: i,
@@ -382,6 +388,13 @@ function skyWith(collections, eventsEach, durationOf) {
     errors: 0,
     warnings: 0,
     durationSeconds: durationOf ? durationOf(i) : 10,
+    // Absent rather than zero when no generator is given, because that is what
+    // the parser produces for a collection the summary never listed, and a sky
+    // built on zeros would not exercise the unsized path at all.
+    itemCount: itemsOf ? itemsOf(i) : null,
+    itemsAdded: null,
+    itemsUnchanged: null,
+    itemsRemoved: null,
     events: Array.from({ length: eventsEach }, (unused2, e) => ({
       kind: e === 0 ? 'start' : (e === eventsEach - 1 ? 'finish' : 'warning'),
       at: null,
@@ -465,9 +478,10 @@ renderState.galaxySelected = null;
 const measuredSky = skyWith(4, 2, i => (i + 1) * 30);
 eq((measuredSky.match(/is-unmeasured/g) || []).length, 0,
   'a run where every collection was measured draws no dashed joins');
-ok(/longest collection in this run \(2m 0s\)/.test(measuredSky),
-  'the sky states the duration the spread is relative to, so the scale is not a mystery',
-  measuredSky.slice(measuredSky.indexOf('relative to'), measuredSky.indexOf('relative to') + 120));
+ok(/the longest in this run took 2m 0s/.test(measuredSky),
+  'the sky still states the longest duration, so that scale is not a mystery either',
+  measuredSky.slice(measuredSky.indexOf('longest in this run'),
+    measuredSky.indexOf('longest in this run') + 120));
 
 const mixedSky = skyWith(4, 2, i => (i === 1 ? null : 30));
 eq((mixedSky.match(/is-unmeasured/g) || []).length, 1,
@@ -482,6 +496,144 @@ ok(unmeasuredSky.includes('No collection in this run recorded both a start and a
   'and says so, instead of presenting a flat sky as if every collection took the same time');
 ok(!/relative to the\s+longest collection in this run \(/.test(unmeasuredSky),
   'and does not quote a longest duration it does not have');
+
+// ---------------------------------------------------------------------------
+// Layer 6b -- SIZE. The dimension the galaxy was missing.
+//
+// The reported complaint was that a very large collection did not stand out.
+// It could not: nothing in the old encoding represented how much a collection
+// holds. Duration was the only magnitude, so a 47-film collection that
+// processed quickly drew smaller than a 2-film one that took a while. These
+// checks pin the new magnitude to item count and, just as importantly, pin the
+// floor so that "size unknown" can never be mistaken for "size small".
+// ---------------------------------------------------------------------------
+
+const mag = geom.kometaGalaxyMagnitude;
+
+// ---- the parsed item counts, against the summary fixture ----
+// This fixture is SYNTHETIC and says so on its first line. It was written from
+// Kometa 2.4.8's own print_status()/logger.separator() source rather than
+// captured from a run, because neither real fixture in this repo runs far
+// enough to include the end-of-run summary table -- which is precisely why the
+// first investigation of this bug wrongly concluded the log carried no counts
+// at all. It is evidence about the FORMAT, not about any particular run.
+const SUMMARY = readFixture('kometa-summary-synthetic.log');
+ok(SUMMARY.length > 10, 'the summary fixture has lines to parse', `got ${SUMMARY.length}`);
+const summaryRuns = log.finalizeCollections(parse(SUMMARY));
+const byName = (n) => summaryRuns.find(c => c.name === n);
+
+ok(summaryRuns.length > 0, 'the summary fixture yields collections at all');
+eq(byName('Marvel Cinematic Universe').itemCount, 47,
+  'the summary row is read as a real item count -- kept plus added, not the number of log lines');
+eq(byName('Marvel Cinematic Universe').itemsUnchanged, 44, 'the "kept" column is read');
+eq(byName('Marvel Cinematic Universe').itemsAdded, 3, 'the "added" column is read');
+eq(byName('Marvel Cinematic Universe').itemsRemoved, 1, 'and the "removed" column is read');
+eq(byName('Star Wars Saga').itemCount, 11, 'a second collection gets its own count, not the first one\u2019s');
+eq(byName('Tiny Shorts').itemCount, 2, 'and a genuinely small collection is genuinely small');
+
+// The honesty case, and the whole reason the parser uses null. A collection the
+// summary never listed must come back absent -- not 0, which would render
+// identically to the empty collection above and to a real count of zero.
+const oddity = byName('Unsummarised Oddity');
+ok(oddity, 'the fixture contains a collection that the summary table never lists');
+eq(oddity.itemCount, null,
+  'a collection absent from the summary has NO item count -- null, not a plausible zero');
+eq(oddity.itemsAdded, null, 'and no added count');
+eq(oddity.itemsUnchanged, null, 'and no kept count');
+
+// Negatives, each with the line proved present so the assertion is not passing
+// on an input that simply is not there.
+ok(!summaryRuns.some(c => c.name === 'MovieCustom-Separators'),
+  'a "Collection File" line in the summary fixture is not counted as a collection');
+ok(SUMMARY.some(l => /MovieCustom-Separators Collection File/.test(l)),
+  'POSITIVE CONTROL: that Collection File line really is in the fixture');
+ok(!summaryRuns.some(c => c.name === 'Weekend Watchlist'),
+  'a row from the PLAYLISTS summary table is not counted as a collection');
+ok(SUMMARY.some(l => /\| Weekend Watchlist\s+\|/.test(l)),
+  'POSITIVE CONTROL: that playlist row really is in the fixture');
+
+eq(mag(null, 47), 1, 'an unknown item count draws at exactly the base magnitude');
+eq(mag(undefined, 47), 1, 'and so does an undefined one');
+eq(mag(0, 47), 1, 'a collection the summary says is EMPTY also draws at the base magnitude');
+ok(mag(47, 47) > mag(2, 47),
+  'a 47-item collection draws larger than a 2-item one',
+  `${mag(47, 47)} vs ${mag(2, 47)}`);
+// A bare `>` is not enough and a weaker version of this check let a flattened
+// coefficient through: 1.0200 > 1.0041 is perfectly true and completely
+// invisible on screen. The reported complaint was that a big collection did not
+// STAND OUT, so the guard has to pin a difference large enough to see.
+ok(mag(47, 47) >= 2 * mag(null, 47),
+  'and at least twice the base magnitude, so the difference is visible and not merely arithmetic',
+  `${mag(47, 47)} vs base ${mag(null, 47)}`);
+ok(mag(47, 47) / mag(2, 47) > 1.5,
+  'the largest collection is more than half again the size of a small one',
+  `ratio ${(mag(47, 47) / mag(2, 47)).toFixed(3)}`);
+ok(mag(47, 47) > mag(0, 47),
+  'and larger than an empty one -- the whole point of the change');
+// The floor is load-bearing. If an unknown count were mapped anywhere above the
+// floor it would render as a positive claim about a quantity nobody measured.
+ok(mag(null, 47) <= mag(1, 47),
+  'an unknown count never draws larger than the smallest KNOWN collection, so it ' +
+  'cannot masquerade as a measurement');
+eq(mag(47, 0), 1,
+  'when NO collection in the run has a count, every magnitude collapses to the base ' +
+  'rather than dividing by a largest that does not exist');
+
+eq(geom.kometaGalaxyLargest([]), 0, 'an empty sky has no largest collection');
+eq(geom.kometaGalaxyLargest([{ itemCount: null }, { itemCount: null }]), 0,
+  'a sky where nothing was counted reports 0 largest, which is the "absent" signal');
+eq(geom.kometaGalaxyLargest([{ itemCount: 2 }, { itemCount: 47 }, { itemCount: null }]), 47,
+  'and otherwise reports the real maximum, ignoring the uncounted');
+
+// Through the real renderer, end to end.
+const sizedSky = skyWith(4, 2, () => 30, i => [2, 47, 9, null][i]);
+eq((sizedSky.match(/kmt-galaxy-unsized/g) || []).length, 1,
+  'exactly the one collection with no item count gets the dashed unsized ring');
+ok(sizedSky.includes('1 of these 4 collections has no item count'),
+  'and the sky says so out loud rather than letting it pass as a small collection');
+ok(/how many items the collection\s+holds/.test(sizedSky),
+  'the sky states that size means items held, so the reader is not left to guess');
+ok(sizedSky.includes('(47 items)'),
+  'and names the largest collection the scale is relative to');
+
+const unsizedSky = skyWith(3, 2, () => 30, () => null);
+eq((unsizedSky.match(/kmt-galaxy-unsized/g) || []).length, 3,
+  'a run with no item counts at all draws every constellation with the unsized ring');
+ok(unsizedSky.includes('No collection in this run has an item count'),
+  'and says the whole dimension is missing rather than drawing a flat sky as if ' +
+  'every collection were the same size');
+ok(!/\(\d+ items\)/.test(unsizedSky),
+  'and does not quote a largest item count it does not have');
+
+// ---- the label rule: the biggest stay named above the limit ----
+// This is the second half of "I cannot find Marvel". Even once it is drawn
+// large, the old rule hid EVERY name above 40 collections, so the biggest thing
+// on screen was still anonymous.
+const LABEL_LIMIT = Number((constSrc[2].match(/=\s*(\d+)/) || [])[1]);
+const TOP = Number((constSrc[4].match(/=\s*(\d+)/) || [])[1]);
+ok(Number.isInteger(LABEL_LIMIT) && LABEL_LIMIT > 0,
+  'the label limit parsed as a positive integer', String(LABEL_LIMIT));
+ok(Number.isInteger(TOP) && TOP > 0 && TOP < LABEL_LIMIT,
+  'the top-label budget parsed as a positive integer below the limit', String(TOP));
+
+const crowded = skyWith(LABEL_LIMIT + 5, 1, () => 30, i => i + 1);
+const crowdedLabels = (crowded.match(/class="kmt-galaxy-label"/g) || []).length;
+eq(crowdedLabels, TOP,
+  'above the label limit exactly the top-N largest keep their names',
+  `${crowdedLabels} labels vs budget ${TOP}`);
+// Which N matters, not just how many. The largest counts are the highest
+// indices, so the highest-numbered collections must be the named ones.
+const biggest = 'Collection ' + (LABEL_LIMIT + 4);
+ok(crowded.includes('>' + biggest + '</text>'),
+  'and the single largest collection is one of them -- the exact failure reported');
+ok(!crowded.includes('>Collection 0</text>'),
+  'while the smallest is not, so the budget is spent on size and not on order');
+ok(crowded.includes('largest, which stay named'),
+  'and the sky explains the rule rather than leaving the hidden names unexplained');
+
+const roomy = skyWith(4, 1, () => 30, i => i + 1);
+eq((roomy.match(/class="kmt-galaxy-label"/g) || []).length, 4,
+  'below the limit every collection is still named, top-N budget or not');
 
 renderState.galaxyCollections = [];
 renderState.galaxySelected = null;
