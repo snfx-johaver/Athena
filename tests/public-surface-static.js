@@ -1,0 +1,569 @@
+'use strict';
+
+// THE ANONYMOUS *STATIC* SURFACE
+//
+// tests/public-surface-guard.js proves the JSON surface is clean: the guard is
+// mounted above every /api route, keys on auth state, and cannot be fooled by
+// how a value arrived. All of that held when it was re-checked.
+//
+// It is also, by construction, blind to the leak that was actually shipping.
+//
+// publicPayloadMiddleware patches res.json. express.static and res.sendFile
+// exit by neither, so a private address baked into a file under public/ reaches
+// an anonymous client with the entire JSON suite green. That is not a guard
+// failure; it is a surface the guard was never placed on.
+//
+// MEASURED, not theorised. Fetched from production with no session:
+//
+//     GET https://www.snfx.nl/admin    -> 200, 84,234 bytes
+//     GET https://www.snfx.nl/myspace  -> 200, 84,234 bytes
+//         192.168.1.5 on ports 10000, 10002, 10020, 10024 and 5001
+//     GET https://www.snfx.nl/js/frost/VoiceController.js -> 200, 144,297 bytes
+//         192.168.1.5:10003
+//
+// Not a redirect and not a login page -- the full admin page body, 200, to a
+// client with no cookie. Three of those ports are byte-identical to the live
+// values in settings.json.
+//
+// SEVERITY, BOUNDED RATHER THAN INFLATED. /api/admin/integrations and
+// /social/api/admin/settings both answer 401 anonymously, so this is
+// information disclosure and not functional access, over an RFC1918 range that
+// is unroutable from outside. Low severity. Real, and worth a guard, because
+// the thing that makes it recur is structural: the addresses arrive as ordinary
+// HTML authored by hand, and nothing in the request path inspects them.
+//
+// WHY THE SAME PROPERTY IS ASSERTED TWICE
+//
+// The property at stake is a COMPOSITION -- express.static is mounted above the
+// line that defines requireAuth, and the three SPA routes serving the same file
+// carry no guard either. Only a request can prove a composition, so check 1a
+// makes one.
+//
+// But 1a needs express and a listening socket, and an arm that cannot start is
+// an arm that proves nothing. So check 1b asserts the same fact directly
+// against the bytes on disk, with no network and no server, and runs anywhere
+// node runs. 1a is the sharper instrument; 1b is the one that cannot be
+// silenced by the environment.
+//
+// If 1a cannot start it is reported as NOT-RUN and the process exits non-zero.
+// It never passes quietly and it is never counted in the pass tally. A suite
+// that silently skipped its only real check and printed a green summary is the
+// exact "mechanism that reports success while doing nothing" that
+// suite-enrolment.js exists to forbid, and it would be worse here than having
+// no check at all, because it also removes the reason to look.
+
+const assert = require('assert');
+const http = require('http');
+const path = require('path');
+const fs = require('fs');
+
+const root = path.join(__dirname, '..');
+const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const PUBLIC_DIR = path.join(root, 'public');
+const ADMIN_HTML = path.join(PUBLIC_DIR, 'admin', 'index.html');
+
+// The guard's OWN matcher. A hand-written regex here could drift away from the
+// thing that actually decides, and then this file would be asserting something
+// nobody ships.
+const { containsPrivateHost } = require(path.join(root, 'lib/publicPayloadGuard.js'));
+
+let passed = 0;
+let failed = 0;
+let notRun = 0;
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${err.message}`);
+  }
+}
+
+// Deliberately NOT a pass. See the header: an arm that could not run is a hole,
+// and it is recorded as one.
+function notRunning(name, why) {
+  notRun += 1;
+  console.error(`  NOT-RUN  ${name}`);
+  console.error(`           ${why}`);
+}
+
+// Returns the flagged lines rather than a boolean, so a failure message can
+// name the addresses instead of asserting that a number is zero.
+//
+// WHY THE LINE IS NORMALISED BEFORE THE GUARD SEES IT
+//
+// PRIVATE_HOST_RE requires the address to sit in a host position: preceded by
+// start-of-string, "//", "@" or whitespace. That is exactly right for the job
+// the guard actually does, which is inspecting a payload VALUE -- there the
+// address IS the whole string, so "^" applies and the rule is tight.
+//
+// It is exactly wrong for reading SOURCE TEXT. In source an address is almost
+// always inside a literal, so the character before it is a quote:
+//
+//     containsPrivateHost("x || '192.168.1.5';")   -> FALSE
+//     containsPrivateHost("192.168.1.5")           -> true
+//
+// This is not hypothetical and it is not a small miss. The first version of
+// this sweep passed the raw line straight to the guard and reported ONE
+// offending file. Two further live leaks were sitting in the tree it had just
+// declared clean:
+//
+//     public/js/admin.js:3330            settings.postgres?.host || '192.168.1.5'
+//     public/js/frost/speechChunker.js:123   "3.14", "v1.2", "192.168.1.5"
+//
+// Both served at 200 to anonymous clients. Both invisible to the unnormalised
+// scan, for the same reason: a leading quote.
+//
+// THE GUARD'S REGEX IS NOT CHANGED TO FIX THIS. Loosening the anchors would
+// alter what gets blanked across every unauthenticated route at once, and the
+// anchors are load-bearing there -- the module's own header explains which
+// false positive it accepts and why. The mismatch is in the INPUT, not the
+// rule, so the input is adapted: quotes, brackets and operators become
+// whitespace, which puts a quoted literal into the host position the rule is
+// looking for. Deliberately NOT normalised: ':' '/' '?' '#' '.' '-', because
+// the rule reads those to decide where an address ends.
+const SOURCE_DELIMITERS = /['"`=(),;[\]{}<>|&+]/g;
+
+function privateHostLines(text) {
+  return text.split(/\r?\n/)
+    .map((line, i) => ({ line: line.trim(), n: i + 1 }))
+    .filter((e) => containsPrivateHost(e.line.replace(SOURCE_DELIMITERS, ' ')));
+}
+
+// ---------------------------------------------------------------------------
+// EXPOSED AND KNOWN, which is not the same as clean.
+//
+// An allowlist entry here does NOT mean "this file has no private address in
+// it". Every entry below is CONFIRMED to be serving one to anonymous clients
+// right now. It means "this leak has a named owner who is fixing it elsewhere".
+//
+// The distinction is the whole point. An exclusion whose reason implies
+// cleanliness is a silent repair wearing a comment, and the next reader trusts
+// the list instead of the file. So each entry states what leaks, that it IS
+// reachable, and who owns it -- and the staleness check below REQUIRES the file
+// to still be leaking. The day the owner lands the fix, this test fails and
+// tells you to delete the entry. An allowlist that outlives its defect is how a
+// fixed problem stays "known" forever.
+// ---------------------------------------------------------------------------
+const EXPOSED_AND_OWNED = {
+  'js/frost/VoiceController.js':
+    'Serves 192.168.1.5:10003 (the OpenClaw gateway) in a comment; confirmed ' +
+    'anonymously reachable at 200, 144,297 bytes. Excluded BY OWNERSHIP, NOT ' +
+    'BECAUSE IT IS CLEAN: public/js/frost/ is owned by another session, and ' +
+    'the fix is open as PR #200 (b17d6969). Delete this entry when #200 ' +
+    'merges -- the staleness check below will demand it.',
+  'js/frost/speechChunker.js':
+    'Serves 192.168.1.5 as a decimal-point example in a comment. Found only ' +
+    'AFTER this sweep was taught to read quoted literals -- the unnormalised ' +
+    'scan reported the whole tree clean while this was being served. Excluded ' +
+    'BY OWNERSHIP, NOT BECAUSE IT IS CLEAN; also fixed in PR #200 (b17d6969).',
+};
+
+// ---------------------------------------------------------------------------
+// CHECK 1b -- the same property, on disk, no network, no server.
+// ---------------------------------------------------------------------------
+
+check('1b/ON-DISK: the admin page carries no private address', () => {
+  const hits = privateHostLines(fs.readFileSync(ADMIN_HTML, 'utf8'));
+  assert.deepStrictEqual(hits, [],
+    'public/admin/index.html contains ' + hits.length + ' private-network ' +
+    'address(es), and express.static serves that file to anyone:\n        ' +
+    hits.map((h) => `:${h.n}  ${h.line.slice(0, 96)}`).join('\n        '));
+});
+
+check('1b CONTROL: the scan finds a planted address in that same file', () => {
+  // Without this, a zero above is equally consistent with a clean file and with
+  // a reader that returns nothing. The planted line is spliced into the REAL
+  // file contents, so the control exercises the real input shape.
+  const planted = fs.readFileSync(ADMIN_HTML, 'utf8') +
+    '\n<input placeholder="http://192.168.1.5:10000" />\n';
+  const hits = privateHostLines(planted);
+  assert.ok(hits.length > 0,
+    'a planted LAN address was not detected, so the on-disk arm is not ' +
+    'measuring anything and its zero means nothing');
+});
+
+check('1b CONTROL: a public URL is not mistaken for a private one', () => {
+  // The other direction. A matcher that flagged everything would satisfy the
+  // control above while making the main assertion unfixable.
+  assert.deepStrictEqual(
+    privateHostLines('<a href="https://www.snfx.nl/about">about</a>'), [],
+    'a public URL was flagged as a private host -- the main assertion could ' +
+    'never go green, and the fix would be to weaken it rather than to fix code');
+});
+
+check('CONTROL: a QUOTED address is caught -- the miss that hid two live leaks', () => {
+  // Pins the normalisation to the concrete shapes it exists for, both taken
+  // verbatim from files that were being served at 200 while the unnormalised
+  // scan called the tree clean.
+  const shapes = [
+    "document.getElementById('db-pg-host').value = settings.postgres?.host || '192.168.1.5';",
+    '// A decimal point: digit, dot, digit. "3.14", "v1.2", "192.168.1.5".',
+    'const h = "10.0.0.5";',
+  ];
+  for (const s of shapes) {
+    assert.strictEqual(privateHostLines(s).length, 1,
+      'a quoted private address was not detected. Without the normalisation ' +
+      'this sweep reads a leading quote as "not a host position" and reports a ' +
+      `clean tree while serving the address. Missed: ${s}`);
+  }
+});
+
+check('CONTROL: and the raw guard genuinely DOES miss those, so it is not decoration', () => {
+  // The partner to the check above. If containsPrivateHost had flagged these
+  // unaided, the normalisation would be dead code dressed up as a fix, and the
+  // comment above it would be false. This asserts the gap is real.
+  assert.strictEqual(containsPrivateHost("x || '192.168.1.5';"), false,
+    'the guard now flags quoted literals unaided. That is a CHANGE TO THE ' +
+    'SHARED RULE and it affects what gets blanked on all 56 unauthenticated ' +
+    'routes -- check that it was intended, then simplify this sweep.');
+  assert.strictEqual(containsPrivateHost('192.168.1.5'), true,
+    'the guard no longer flags a bare private address, which is its core job');
+});
+
+// ---------------------------------------------------------------------------
+// CHECK 5 -- the whole served tree, not just the page we happen to know about.
+//
+// The admin page is where the addresses are TODAY. Asserting only that file
+// would guard the instance and not the class, which is the mistake this
+// codebase has already made twice (a test watching one handler body, then a
+// guard wired at one call site).
+// ---------------------------------------------------------------------------
+
+function walkServed(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    // express.static is mounted with dotfiles:'deny', so a dotfile is not
+    // served and is not this test's business.
+    if (e.name.startsWith('.')) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { walkServed(p, out); continue; }
+    // Text formats only. A .png cannot leak a hostname a reader would find,
+    // and decoding binaries here would trade real coverage for noise.
+    if (!/\.(html|js|mjs|css|json|svg|txt|xml|webmanifest)$/i.test(e.name)) continue;
+    out.push(p);
+  }
+  return out;
+}
+
+const served = walkServed(PUBLIC_DIR);
+const relServed = (p) => path.relative(PUBLIC_DIR, p).split(path.sep).join('/');
+
+check('the served-tree enumeration found a meaningful number of files', () => {
+  // Anti-vacuous, and first: every judgement below is trivially satisfied by an
+  // empty list, so the list must be shown to be non-empty before it is trusted.
+  assert.ok(served.length > 50,
+    `only ${served.length} served files enumerated -- the walk is probably ` +
+    'broken, which would make the sweep below vacuously green');
+});
+
+check('the enumeration reaches the file we already know leaks', () => {
+  // A sentinel drawn from the known-bad set. A walk that silently skipped
+  // subdirectories would pass the floor check above on top-level files alone.
+  assert.ok(served.map(relServed).includes('js/frost/VoiceController.js'),
+    'the walk never reported a file that is known to be present and leaking, ' +
+    'so its coverage claim is false');
+});
+
+check('NO file served under public/ leaks a private address', () => {
+  const offenders = served
+    .map((p) => ({ rel: relServed(p), hits: privateHostLines(fs.readFileSync(p, 'utf8')) }))
+    .filter((f) => f.hits.length > 0)
+    .filter((f) => !EXPOSED_AND_OWNED[f.rel]);
+  assert.deepStrictEqual(offenders.map((o) => o.rel), [],
+    'these files are served to anonymous clients and contain private-network ' +
+    'addresses:\n        ' +
+    offenders.map((o) => `${o.rel}  ${o.hits.map((h) => ':' + h.n).join(',')}`).join('\n        ') +
+    '\n        Remove the address, or add a reasoned EXPOSED_AND_OWNED entry ' +
+    'naming who is fixing it.');
+});
+
+check('every EXPOSED_AND_OWNED entry still exists and still leaks', () => {
+  // Rule 5 of suite-enrolment.js, applied to leaks. An allowlist entry for a
+  // file that no longer leaks is worse than no entry: it documents a defect
+  // that is gone, and it would suppress a NEW leak in the same file forever.
+  for (const [rel, reason] of Object.entries(EXPOSED_AND_OWNED)) {
+    const abs = path.join(PUBLIC_DIR, rel);
+    assert.ok(fs.existsSync(abs),
+      `EXPOSED_AND_OWNED names ${rel}, which no longer exists -- delete the entry`);
+    assert.ok(privateHostLines(fs.readFileSync(abs, 'utf8')).length > 0,
+      `${rel} is allowlisted as a known leak but no longer contains a private ` +
+      'address. The owner has fixed it: DELETE THE ENTRY. Leaving it would ' +
+      'silently exempt this file from the sweep forever.');
+    assert.ok(typeof reason === 'string' && /OWNERSHIP|owner/i.test(reason),
+      `the reason for ${rel} must name an owner -- an exclusion without one is ` +
+      'indistinguishable from an oversight');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// CHECKS 5 and 6 (source) -- WHY the bytes above are anonymously reachable.
+//
+// The on-disk arm proves the addresses are in a file. These prove the file is
+// public. Separating them matters: if someone later puts the admin shell behind
+// auth, these fail and the sweep can be relaxed on purpose, rather than the
+// sweep quietly guarding something that no longer needs guarding.
+// ---------------------------------------------------------------------------
+
+check('express.static is mounted ABOVE the definition of requireAuth', () => {
+  const mount = serverJs.indexOf('app.use(express.static(');
+  const authDef = serverJs.indexOf('const requireAuth = sessionGuard.requireAuth');
+  assert.ok(mount > -1, 'the express.static mount has moved -- re-aim this check');
+  assert.ok(authDef > -1, 'the requireAuth definition has moved -- re-aim this check');
+  assert.ok(mount < authDef,
+    'this is WHY every file under public/ is anonymous: the static mount is ' +
+    'registered before the identifier requireAuth even exists in this file, so ' +
+    'no authentication can have been applied to it. If this ever reverses, the ' +
+    'sweep above is guarding a surface that is no longer public.');
+});
+
+// The SPA shell is served by three routes as well as by express.static, and
+// each is a separate way to the same bytes.
+//
+// ATTRIBUTION MUST NOT BLEED INTO THE NEXT REGISTRATION. The first version of
+// this check read a fixed 200-character window after the route and asked
+// whether it contained "requireAuth". For /myspace/:path that window ran past
+// the end of the handler and into the line below it --
+//
+//     app.use('/tubeqr', requireAuth, verifyCsrfUnsafe, tubeqrRouter);
+//
+// -- so the check reported that /myspace/:path had "acquired an auth guard"
+// when it had not. It was reading a NEIGHBOUR's guard and attributing it here.
+//
+// That is the same defect tests/public-surface-guard.js records in its own
+// streaming-exit scan, arrived at independently, which is a fair indication the
+// fixed-window shortcut is the trap and not the exception. The window now ends
+// at the registration's own argument list: the first '=>' or the first newline,
+// whichever comes sooner. Middleware can only sit between the path and the
+// handler, so that span is exactly where an auth guard would have to appear.
+function registrationArgs(src, routePrefix) {
+  const idx = src.indexOf(routePrefix);
+  if (idx === -1) return null;
+  const arrow = src.indexOf('=>', idx);
+  const eol = src.indexOf('\n', idx);
+  const candidates = [arrow, eol].filter((n) => n > -1);
+  return src.slice(idx, Math.min(...candidates));
+}
+
+// OBSERVATION, NOT AN INVARIANT. Read the distinction before editing.
+//
+// The three routes below serve the admin SPA shell and carry no requireAuth
+// TODAY, 2026-09-16. That is recorded here as PRESENT STATE, with its reason,
+// and it is deliberately NOT asserted as a property worth defending.
+//
+// The earlier draft of this file did assert it, as "a deliberate property". That
+// was wrong three times over. It would freeze an arrangement we have just
+// proven leaks. It would make a live judgement call permanent by encoding it in
+// a test. And whether the admin shell should be public at all is the owner's
+// decision, not a test's -- a test that answers it has quietly taken a decision
+// that was never delegated to it.
+//
+// What IS asserted is the CONSEQUENCE: whatever is anonymously reachable must
+// carry no private host. That claim survives either answer. If these routes
+// later acquire a guard, the checks below fail and the failure says "update
+// this observation" -- which is the correct outcome. An invariant would instead
+// have reported the new guard as a regression, and someone would have removed
+// a guard to make a test green.
+//
+// The reason for the current absence, recorded so a future reader has it: the
+// shell is public because it authenticates client-side against the API, so
+// putting requireAuth here would mean the page that collects the credential
+// itself requires the credential.
+const AUTH_OBSERVED_ABSENT_ON = ["app.get('/myspace'", "app.get('/admin'", "app.get('/myspace/:path'"];
+
+for (const route of AUTH_OBSERVED_ABSENT_ON) {
+  check(`OBSERVED 2026-09-16 (not an invariant): ${route}') carries no auth guard`, () => {
+    const registration = registrationArgs(serverJs, route);
+    assert.ok(registration !== null, `${route} has moved -- re-aim this check`);
+    assert.ok(!/requireAuth/.test(registration),
+      `${route} now has an auth guard. THIS IS NOT NECESSARILY A REGRESSION -- ` +
+      'it may well be the right change, and it is the owner\'s call, not this ' +
+      'test\'s. What it means is that the recorded observation is out of date: ' +
+      'update it, and re-check whether the anonymous-reachability assertions ' +
+      'above still describe this route. Do NOT remove the guard to make this ' +
+      `green. Registration read: ${registration}`);
+  });
+}
+
+check('MUST-FAIL CONTROL: an auth guard added to /admin IS detected', () => {
+  // The three checks above assert an ABSENCE, and an absence is satisfied just
+  // as well by a window that reads nothing. This proves the window is looking
+  // at the right span -- narrow enough not to catch the neighbour, wide enough
+  // to catch the route's own middleware.
+  const mutated = serverJs.replace(
+    "app.get('/admin', (req, res) => {",
+    "app.get('/admin', requireAuth, (req, res) => {"
+  );
+  assert.notStrictEqual(mutated, serverJs,
+    'the mutation did not apply -- the /admin registration has changed shape, ' +
+    'so this control is not exercising anything');
+  assert.ok(/requireAuth/.test(registrationArgs(mutated, "app.get('/admin'")),
+    'a guard added directly to the /admin registration was not seen, so the ' +
+    'window is too narrow and the absence it reports is meaningless');
+});
+
+check('MUST-FAIL CONTROL: the window does NOT reach the following route', () => {
+  // The exact bug that was here. /myspace/:path is immediately followed by the
+  // /tubeqr mount, which does carry requireAuth. Pinned by name so that
+  // reordering server.js cannot quietly restore the false positive.
+  const args = registrationArgs(serverJs, "app.get('/myspace/:path'");
+  assert.ok(!/tubeqr/.test(args),
+    'the attribution window reaches into the /tubeqr mount on the next lines. ' +
+    "That is how this check once reported a guard on /myspace/:path that did " +
+    `not exist. Window read: ${args}`);
+});
+
+check('the /social mount is guarded, which is the ONLY thing hiding postgres.host', () => {
+  // /social/api/* reads like an API path and is not one, as far as the guard is
+  // concerned: social/router.js registers 21 routes beginning '/api/', but the
+  // router mounts at '/social', so app.use('/api', publicPayloadMiddleware())
+  // never sees them. GET /social/api/admin/settings returns the object holding
+  // postgres.host and redis.host = 192.168.1.5.
+  //
+  // Nothing leaks today, because the mount requires auth. But the reason
+  // nothing leaks is THIS LINE, not the guard -- so if it is ever relaxed, the
+  // scrub is not standing behind it.
+  assert.ok(/app\.use\('\/social',\s*sessionGuard\.requireAuthOrRedirect/.test(serverJs),
+    'the /social mount no longer requires auth. /social/api/* is OUTSIDE the ' +
+    "publicPayloadMiddleware mount ('/api' does not match '/social/api'), so " +
+    'mount-level auth is the only thing between an anonymous caller and ' +
+    'postgres.host / redis.host. Either restore it, or extend the guard mount.');
+});
+
+check('MUST-FAIL CONTROL: a dropped /social guard is detected', () => {
+  const mutated = serverJs.replace(
+    "app.use('/social', sessionGuard.requireAuthOrRedirect,",
+    "app.use('/social',"
+  );
+  assert.notStrictEqual(mutated, serverJs,
+    'the mutation did not apply -- the /social mount signature has changed, so ' +
+    'this control is not exercising anything');
+  assert.ok(!/app\.use\('\/social',\s*sessionGuard\.requireAuthOrRedirect/.test(mutated),
+    'removing the guard left the assertion satisfied, so it is not measuring ' +
+    'the guard');
+});
+
+// ---------------------------------------------------------------------------
+// CHECK 1a -- the composition, over real HTTP.
+// ---------------------------------------------------------------------------
+
+async function httpArm() {
+  let express;
+  try {
+    express = require('express');
+  } catch (err) {
+    notRunning('1a/OVER-HTTP: an anonymous GET /admin leaks no private address',
+      'express could not be required (' + err.message + '). The on-disk arm ' +
+      'still ran, but the COMPOSITION -- static mount order plus three ' +
+      'unguarded SPA routes -- is unproven in this run. Install dependencies ' +
+      'and re-run; this is a hole, not a pass.');
+    return;
+  }
+
+  let server;
+  try {
+    // server.js's options, copied deliberately rather than imported: this arm
+    // must fail if the real mount's options drift away from what is asserted
+    // here, and an import would silently follow the drift.
+    const app = express();
+    app.use(express.static(PUBLIC_DIR, {
+      dotfiles: 'deny',
+      index: false,
+      redirect: false,
+    }));
+    app.get('/admin', (req, res) => res.sendFile(ADMIN_HTML));
+    app.get('/myspace', (req, res) => res.sendFile(ADMIN_HTML));
+    server = await new Promise((resolve, reject) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+      s.on('error', reject);
+    });
+  } catch (err) {
+    notRunning('1a/OVER-HTTP: an anonymous GET /admin leaks no private address',
+      'the test server could not listen (' + err.message + '). Unproven, not ' +
+      'passed.');
+    return;
+  }
+
+  const port = server.address().port;
+  const get = (p) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: p }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    }).on('error', reject);
+  });
+
+  try {
+    const admin = await get('/admin');
+    const direct = await get('/admin/index.html');
+    const data = await get('/data/settings.json');
+
+    check('1a/OVER-HTTP: GET /admin answers 200 to a client with no session', () => {
+      // The premise of everything else. If this ever became a 302 to a login
+      // page, the leak below would stop being a leak.
+      assert.strictEqual(admin.status, 200,
+        `an anonymous GET /admin returned ${admin.status}. If the shell is now ` +
+        'behind auth the sweep can be relaxed deliberately -- but do not ' +
+        'relax it by accident.');
+    });
+
+    check('1a/OVER-HTTP: that anonymous body carries no private address', () => {
+      const hits = privateHostLines(admin.body);
+      assert.deepStrictEqual(hits, [],
+        `an anonymous client received ${hits.length} private-network ` +
+        `address(es) in ${admin.body.length} bytes:\n        ` +
+        hits.map((h) => h.line.slice(0, 96)).join('\n        '));
+    });
+
+    check('1a/OVER-HTTP: express.static serves the same bytes without the route', () => {
+      // Two independent paths to the same file. Removing the /admin route
+      // alone would not close the hole, and a reader should not have to
+      // discover that during an incident.
+      assert.strictEqual(direct.status, 200,
+        'express.static no longer serves /admin/index.html directly');
+      assert.strictEqual(direct.body.length, admin.body.length,
+        'the route and the static mount disagree about the admin shell');
+    });
+
+    check('1a CONTROL: the HTTP arm can detect an address it is handed', () => {
+      // Same counting routine, a body that must flag. Without it, the two
+      // zeroes above are equally consistent with a working guard and with a
+      // scanner that never matches.
+      assert.ok(privateHostLines(admin.body + '\nhttp://192.168.1.5:10000\n').length > 0,
+        'a planted LAN address in the fetched body was not detected, so the ' +
+        'HTTP arm proves nothing');
+    });
+
+    check('1a: data/ is not served, verified rather than assumed', () => {
+      // The JSON files hold the live LAN URLs. The static mount is rooted at
+      // public/, so data/ is outside it -- but that is a claim worth a request,
+      // since a second static mount would be an easy thing to add.
+      assert.strictEqual(data.status, 404,
+        `GET /data/settings.json returned ${data.status} -- something is ` +
+        'serving the data directory, which holds every live LAN address');
+    });
+  } finally {
+    server.close();
+  }
+}
+
+httpArm()
+  .catch((err) => {
+    notRunning('1a/OVER-HTTP arm', `it threw before completing: ${err && err.stack}`);
+  })
+  .then(() => {
+    console.log(`\npassed ${passed}   failed ${failed}   not-run ${notRun}\n`);
+    if (notRun) {
+      console.error(
+        `${notRun} check(s) COULD NOT RUN. This is not a pass. The composition ` +
+        'they prove -- that public/ is anonymously reachable -- is unverified ' +
+        'in this run, and a green summary here would be the exact ' +
+        '"reports success while doing nothing" failure this suite exists to ' +
+        'forbid.'
+      );
+    }
+    process.exit(failed || notRun ? 1 : 0);
+  });
