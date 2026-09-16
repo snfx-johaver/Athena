@@ -1261,11 +1261,33 @@ fi
 # Let's Encrypt renewal that issues the certificate this site serves on :443.
 # An overstated severity is not a safe error: it buys urgency with a worse fix.
 #
-# What survives the correction is still worth fixing. First contact lands on a
+# What survives the correction is still worth knowing. First contact lands on a
 # dead page, and the domain cannot be HSTS-preloaded: hstspreload.org rejects it
 # with `redirects.http.no_redirect` AND `max_age.below_1_year` (the proxy sends
-# 15768000, the list needs 31536000). Until preload lands, the upgrade only
-# protects repeat visitors, so first contact is the exposed case.
+# 15768000, the list needs 31536000). Both still true, re-measured 2026-09-16.
+#
+# CORRECTED 2026-09-16 -- THE SENTENCE THAT USED TO END THAT PARAGRAPH WAS WRONG.
+# It read: "Until preload lands, the upgrade only protects repeat visitors, so
+# first contact is the exposed case." Measured against a genuinely clean Chrome
+# profile -- fresh --user-data-dir, never having loaded the site, so holding no
+# HSTS entry at all -- first contact is ALSO upgraded: 307 to https, then the
+# 301 to www, then 200. The exposed case is not first contact; it is clients
+# with no upgrade behaviour of their own.
+#
+# The mechanism is the point, and it is NOT HSTS: a first-ever visit has no HSTS
+# entry to act on. The positive control isolates it -- rerunning that same clean
+# profile with --disable-features=HttpsUpgrades,HttpsFirstBalancedMode,... makes
+# the 307 vanish and lands on this very page, whose JS then dead-ends on
+# https://snfx.nl:5001 with ERR_CONNECTION_REFUSED. So the rescue is the
+# browser's own HTTPS-Upgrades default, which this domain does not own and
+# cannot rely on staying put.
+#
+# NONE OF WHICH CHANGES WHAT THIS CHECK SHOULD DO. It probes with raw curl, and
+# curl is exactly the population that still dead-ends. The DSM verdict below is
+# correct and stays. What changed is only the severity story told to the reader:
+# browsers are fine, non-browser clients are not.
+#
+# Full measurements, populations and controls: docs/snfx-front-door.md
 #
 # AND THE OBVIOUS REMEDIATION HAS A TRAP. The natural DSM action is a reverse
 # proxy rule for :80, and for the bare apex it happens to work: the app's own
