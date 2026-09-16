@@ -552,6 +552,38 @@ ok(!summaryRuns.some(c => c.name === 'Weekend Watchlist'),
 ok(SUMMARY.some(l => /\| Weekend Watchlist\s+\|/.test(l)),
   'POSITIVE CONTROL: that playlist row really is in the fixture');
 
+// --- the playlist guard itself ---------------------------------------------
+// The `!acc.inPlaylistSummary` guard in accumulateLine had ZERO coverage: it
+// could be deleted and every suite stayed green. Both of its jobs are pinned
+// here, because they fail in different ways.
+//
+// Job 1: a playlist row must not corrupt a COLLECTION that happens to share
+// its name. Kometa's print_status() runs for playlists too (kometa.py:996),
+// and a user may legitimately have a playlist and a collection called the same
+// thing. Measured with the guard deleted, "Tiny Shorts" went from 2 items to
+// 77 -- the playlist's numbers silently replacing the collection's, which is
+// exactly the wrong-magnitude fault this whole encoding exists to avoid.
+const tiny = byName('Tiny Shorts');
+ok(tiny, 'the fixture has a collection whose name a playlist also uses');
+eq(log.collectionItemCount(tiny), 2,
+  'a playlist row does NOT overwrite the item count of a collection sharing its name');
+eq(tiny.itemsAdded, 0, 'the collision leaves the collection\u2019s added count alone');
+eq(tiny.itemsUnchanged, 2, 'the collision leaves the collection\u2019s kept count alone');
+ok(SUMMARY.some(l => /\| Tiny Shorts\s+\|\s+7 \|\s+70 \|/.test(l)),
+  'POSITIVE CONTROL: the colliding playlist row really is in the fixture, with different numbers');
+
+// Job 2: summaryOnlyCollections is the diagnostic that reveals names this
+// parser did not understand. Every playlist row would inflate it, which would
+// defeat the diagnostic's whole purpose -- a permanently non-zero counter
+// reports nothing. It must be 0 on a fixture whose collections all matched.
+const summaryAcc = parse(SUMMARY);
+eq(summaryAcc.summaryOnlyCollections, 0,
+  'playlist rows do NOT inflate summaryOnlyCollections, which would blunt the gap diagnostic');
+ok(SUMMARY.some(l => /Playlists Summary/.test(l)),
+  'POSITIVE CONTROL: the Playlists Summary banner really is in the fixture');
+ok(SUMMARY.filter(l => /\[kometa\.py:975\]/.test(l)).length >= 5,
+  'POSITIVE CONTROL: there are enough summary rows for the counter to have been inflated');
+
 eq(mag(null, 47), 1, 'an unknown item count draws at exactly the base magnitude');
 eq(mag(undefined, 47), 1, 'and so does an undefined one');
 eq(mag(0, 47), 1, 'a collection the summary says is EMPTY also draws at the base magnitude');
