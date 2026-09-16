@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.13](https://github.com/snfx-johaver/snfx-online/compare/v5.24.12...v5.24.13) (2026-09-16)
+
+
+### Maintenance
+
+* **frost:** drop LAN addresses from publicly served comments ([#200](https://github.com/snfx-johaver/snfx-online/issues/200)) ([418b608](https://github.com/snfx-johaver/snfx-online/commit/418b60857ee550f66cf6247dd22cc7f00fa382a6))
+
 ## [5.24.12](https://github.com/snfx-johaver/snfx-online/compare/v5.24.11...v5.24.12) (2026-09-16)
 
 
