@@ -2077,7 +2077,14 @@
           try {
             const res = await kometaFetch('/api/kometa/plex/items?collection=' +
               encodeURIComponent(col.name));
-            if (!res.ok) continue;
+            if (!res.ok) {
+              // A collection we could not look up is NOT a collection with no
+              // art. It goes down the same "could not ask" path as an unreadable
+              // section, so the note reports a lookup failure rather than
+              // claiming Plex answered and had nothing.
+              col.plexSearchComplete = false;
+              continue;
+            }
             const data = await res.json();
             col.items = Array.isArray(data.items) ? data.items : [];
             col.plexMatched = data.matched === true;
@@ -2087,7 +2094,10 @@
             // report the second as the first.
             col.plexSearchComplete = data.searchComplete !== false;
             col.plexTruncated = data.truncated === true;
-          } catch (e) { /* a collection Plex could not answer stays artless */ }
+          } catch (e) {
+            // Same reasoning as the !res.ok branch: unanswered is not artless.
+            col.plexSearchComplete = false;
+          }
         }
       }
 

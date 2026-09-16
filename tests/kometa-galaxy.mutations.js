@@ -342,6 +342,18 @@ const MUTATIONS = [
     from: '    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {',
     to: '    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete < 0) {',
   },
+  {
+    name: 'collection rows are read from Metadata only, the key the real server does not use',
+    file: 'lib/plex.js',
+    from: '    : Array.isArray(container.Directory) ? container.Directory',
+    to: '    : Array.isArray(container.NotTheRealKey) ? container.NotTheRealKey',
+  },
+  {
+    name: 'a container that claims rows but yields none is reported as an empty library',
+    file: 'lib/plex.js',
+    from: '  if (!rows.length && Number.isFinite(size) && size > 0) {',
+    to: '  if (!rows.length && Number.isFinite(size) && size < 0) {',
+  },
 ];
 
 for (const m of MUTATIONS) {

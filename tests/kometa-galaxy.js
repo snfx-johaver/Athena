@@ -964,11 +964,21 @@ ok(!/plex/i.test(cspBlock),
 //
 // WHAT THESE CHECKS DO AND DO NOT PROVE. They drive the real functions through
 // a stubbed fetch, so they pin the AGGREGATION -- enumeration, per-section
-// requests, de-duplication, partial success and total failure. They do NOT
-// confirm the JSON body shape, because that was never read from a real server;
-// only the status codes and collection counts were. The response shapes here
-// are still assumed, and a fixture written from reported numbers would only
-// restate the assumption more confidently. See the unverified list in the PR.
+// requests, de-duplication, partial success and total failure.
+//
+// The BODY shape of the per-section collections response is no longer assumed:
+// a real /library/sections/1/collections response was read, and it corrected
+// this code. Its rows are `Directory`, not `Metadata`, so the original reader
+// found none and every section would have yielded zero collections while
+// looking perfectly healthy. tests/fixtures/plex-section-collections.json is
+// six rows lifted verbatim out of that response, Marvel among them.
+//
+// Two honest caveats on that fixture. The response was read as XML from a
+// browser, and the attribute-to-key mapping into JSON is INFERRED from how
+// /library/sections already behaves rather than observed; and the /children
+// response for a single collection has still never been seen, so the shape
+// plexCollectionItems expects remains assumed. See the unverified list in the
+// PR.
 // ---------------------------------------------------------------------------
 
 (async () => {
@@ -1084,6 +1094,120 @@ ok(!/plex/i.test(cspBlock),
         'the total-failure error is identifiable, not a generic one');
     }
 
+    // --- an unrecognised response shape is refused, not read as "empty" ---
+    // This is the most likely way this feature breaks: the endpoints were
+    // measured against a real server but the BODY shapes were not. Reading an
+    // unexpected body as zero collections would draw an empty sky that looks
+    // perfectly healthy, which is the failure mode worth the most noise.
+    {
+      stub({ '/library/sections': { body: { somethingElse: [] } } });
+      let threw = null;
+      try { await plexLib.plexCollections(PLEX_ENV); } catch (e) { threw = e; }
+      eq(threw && threw.code, 'PLEX_SHAPE',
+        'a response with no MediaContainer is refused, not silently read as an empty library');
+    }
+    {
+      stub({ '/library/sections': { body: { MediaContainer: { Directory: [] } } } });
+      let threw = null;
+      try { await plexLib.plexCollections(PLEX_ENV); } catch (e) { threw = e; }
+      eq(threw && threw.code, 'PLEX_NO_SECTIONS',
+        'a server that yields no usable section keys is refused rather than reported as an empty library');
+    }
+    {
+      // The control that keeps the check above honest: a section with genuinely
+      // nothing in it omits Metadata entirely, and that IS a real zero.
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/3/collections': meta([{ ratingKey: '30', title: 'Nederlands' }]),
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.collections.length, 1,
+        'positive control: an EMPTY section is a real answer of zero, not a shape failure');
+      eq(out.partial, false,
+        'an empty section is not counted as unreadable');
+    }
+    {
+      // And the same discipline one level down, on the children endpoint --
+      // the shape this PR has least evidence for.
+      stub({ '/library/collections/10/children': { body: { notWhatWeExpected: true } } });
+      let threw = null;
+      try { await plexLib.plexCollectionItems('10', PLEX_ENV); } catch (e) { threw = e; }
+      eq(threw && threw.code, 'PLEX_SHAPE',
+        'an unrecognised children response is refused rather than read as a collection with no titles');
+    }
+
+    // --- the real response shape, read off a real server ---
+    // Everything above this point drove the code through bodies this repository
+    // invented. This block drives it through six rows copied out of an actual
+    // /library/sections/1/collections response. It is the only Plex body in the
+    // suite that was not written here, and it is the one that found the bug.
+    {
+      const REAL = require('./fixtures/plex-section-collections.json');
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: REAL },
+        '/library/sections/3/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+
+      eq(out.collections.length, 6,
+        'a real Plex collections body is read -- its rows are Directory, not Metadata, and reading only Metadata found NONE of them');
+
+      const marvel = out.collections.find((c) => c.title === 'Marvel Cinematic Universe');
+      ok(marvel,
+        'the collection Joris could not find in the galaxy is present in the parse of the real response');
+      eq(marvel && marvel.ratingKey, '23316',
+        'the real rating key is carried through, so the children endpoint can be built from it');
+      eq(marvel && marvel.childCount, 39,
+        'childCount comes back as a NUMBER off the real row -- Plex reports item count itself, it does not have to be inferred from log events');
+      ok(marvel && marvel.thumb,
+        'the real collection thumb survives the safe-path filter rather than being discarded as unsafe');
+
+      const small = out.collections.find((c) => c.title === '28 Days/Weeks/Years Later');
+      eq(small && small.childCount, 2,
+        'a genuinely small real collection reports 2, so childCount is read per row and not carried over from a neighbour');
+    }
+
+    // --- the hole the shape guard used to have ---
+    // MediaContainer was present, so the guard passed; the rows were under a key
+    // this code did not read, so the answer was zero. That combination is what
+    // shipped, and it is indistinguishable from an empty library at the call
+    // site. The container's own `size` is the discriminator: it claimed 204.
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: { MediaContainer: { size: 204, SomeOtherKey: [{ ratingKey: '1', title: 'x' }] } } },
+        '/library/sections/3/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.partial, true,
+        'a container claiming 204 rows while yielding none is a SHAPE failure, not a library with nothing in it');
+      ok(out.unreadable.length === 1 && /size 204/.test(out.unreadable[0].reason),
+        'the refusal names the count the container claimed, so the mismatch is legible rather than a bare error');
+    }
+    {
+      // The control that stops the check above from simply refusing everything:
+      // a container that claims nothing and yields nothing is a real zero. Real
+      // data backs this -- section 4 and 5 hold 0 collections on the server.
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: { MediaContainer: { size: 0, SomeOtherKey: [] } } },
+        '/library/sections/3/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.partial, false,
+        'positive control: a container claiming ZERO and yielding zero is an empty library, not a shape failure');
+    }
+
     globalThis.fetch = realFetch;
 
     // --- the route does not claim a complete search it did not perform ---
@@ -1095,7 +1219,16 @@ ok(!/plex/i.test(cspBlock),
     ok(/unreadableSections/.test(itemsRoute),
       'a partial search names the sections it could not read');
 
-    // --- and the page does not report an unread section as missing artwork ---
+    // --- a failed lookup is recorded as unanswered, not as artless ---
+    const fetchLoop = appSrc.slice(
+      appSrc.indexOf("'/api/kometa/plex/items?collection='"),
+      appSrc.indexOf('kometaGalaxy3D = new mod.Galaxy3D'));
+    eq((fetchLoop.match(/col\.plexSearchComplete = false/g) || []).length, 2,
+      'both failure paths on the item lookup -- a bad response and a thrown error -- mark the search incomplete');
+    ok(!/continue;\s*\n\s*const data/.test(fetchLoop),
+      'a failed lookup no longer falls through silently, leaving the collection to be reported as artless');
+
+    // --- the page does not report an unread section as missing artwork ---
     const incomplete = posterNote({
       configured: true, rendered: 100, artless: 40, searchIncomplete: 2,
     });

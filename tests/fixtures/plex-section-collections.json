@@ -1,0 +1,94 @@
+{
+  "MediaContainer": {
+    "size": 6,
+    "librarySectionID": "1",
+    "librarySectionTitle": "HN-Movies",
+    "viewGroup": "movie",
+    "Directory": [
+      {
+        "ratingKey": "23319",
+        "key": "/library/collections/23319/children",
+        "type": "collection",
+        "title": "Audio Language Collections",
+        "titleSort": "!_010_Audio Language",
+        "subtype": "movie",
+        "thumb": "/library/metadata/23319/thumb/1785726025",
+        "childCount": "0",
+        "addedAt": "1781132612",
+        "updatedAt": "1785726025"
+      },
+      {
+        "ratingKey": "23314",
+        "key": "/library/collections/23314/children",
+        "type": "collection",
+        "title": "Alien / Predator",
+        "titleSort": "!_031_Alien / Predator",
+        "subtype": "movie",
+        "thumb": "/library/metadata/23314/thumb/1781132277",
+        "childCount": "9",
+        "contentRating": "R",
+        "minYear": "1979",
+        "maxYear": "2025",
+        "addedAt": "1781132275",
+        "updatedAt": "1781132277"
+      },
+      {
+        "ratingKey": "23316",
+        "key": "/library/collections/23316/children",
+        "type": "collection",
+        "title": "Marvel Cinematic Universe",
+        "titleSort": "!_031_Marvel Cinematic Universe",
+        "subtype": "movie",
+        "thumb": "/library/metadata/23316/thumb/1788746701",
+        "childCount": "39",
+        "contentRating": "PG-13",
+        "minYear": "2008",
+        "maxYear": "2025",
+        "addedAt": "1781132371",
+        "updatedAt": "1788746701"
+      },
+      {
+        "ratingKey": "23318",
+        "key": "/library/collections/23318/children",
+        "type": "collection",
+        "title": "Star Wars Universe",
+        "titleSort": "!_031_Star Wars Universe",
+        "subtype": "movie",
+        "thumb": "/library/metadata/23318/thumb/1784775693",
+        "childCount": "12",
+        "contentRating": "PG-13",
+        "minYear": "1977",
+        "maxYear": "2026",
+        "addedAt": "1781132609",
+        "updatedAt": "1784775693"
+      },
+      {
+        "ratingKey": "23322",
+        "key": "/library/collections/23322/children",
+        "type": "collection",
+        "title": "Franchise Collections",
+        "titleSort": "!_060_Franchise",
+        "subtype": "movie",
+        "thumb": "/library/metadata/23322/thumb/1785726026",
+        "childCount": "0",
+        "addedAt": "1781132613",
+        "updatedAt": "1785726026"
+      },
+      {
+        "ratingKey": "23407",
+        "key": "/library/collections/23407/children",
+        "type": "collection",
+        "title": "28 Days/Weeks/Years Later",
+        "titleSort": "!_061_28 Days/Weeks/Years Later",
+        "subtype": "movie",
+        "thumb": "/library/metadata/23407/thumb/1781665271",
+        "childCount": "2",
+        "contentRating": "R",
+        "minYear": "2025",
+        "maxYear": "2026",
+        "addedAt": "1781665269",
+        "updatedAt": "1781665271"
+      }
+    ]
+  }
+}
