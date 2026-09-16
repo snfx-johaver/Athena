@@ -1916,11 +1916,30 @@
   //
   // Nothing is repaired and nothing is re-saved. The author's copy is stored
   // intact; this only tells him the two copies differ.
-  function showPublicScrubWarning(paths) {
-    const el = document.getElementById('content-status');
+  //
+  // `targetId` exists because the blog editor cannot use the content panel's
+  // element. #post-status lives INSIDE #post-editor, which the save handler
+  // hides on success -- rendering this warning there would write it into a
+  // hidden container and reproduce exactly the silence it exists to break. The
+  // blog panel gets its own element, outside the editor, which survives.
+  //
+  // `clearWhenClean` is opt-in for a reason that is easy to get backwards. The
+  // blog element is DEDICATED to this warning, so a save with nothing to report
+  // must blank it -- otherwise a fixed post keeps showing the old warning and
+  // the tool starts lying in the safe-looking direction. #content-status is
+  // SHARED with the save status, and its call site writes '✓ Saved' into it
+  // BEFORE calling this, so blanking there would erase a message this function
+  // did not write. Same element, opposite correct behaviour.
+  function showPublicScrubWarning(paths, options) {
+    const opts = options || {};
+    const el = document.getElementById(opts.targetId || 'content-status');
     if (!el) return;
     if (!Array.isArray(paths) || paths.length === 0) {
       delete el.dataset.scrubWarning;
+      if (opts.clearWhenClean) {
+        el.textContent = '';
+        el.className = 'status-msg';
+      }
       return;
     }
     const many = paths.length !== 1;
@@ -2518,9 +2537,13 @@
       // to do, is why a cross-posted blog entry never linked to its LinkedIn
       // twin.
       let savedPostId = id;
+      // The save response carries the field paths the public copy will lose.
+      // It is read here, from the same body that yields the id, rather than in
+      // a second request -- there is no second request to make.
       try {
         const saved = await res.json();
         if (saved && saved.id) savedPostId = saved.id;
+        showPublicScrubWarning(saved && saved.publicScrubWarnings, { targetId: 'post-scrub-warning', clearWhenClean: true });
       } catch {}
 
       // Cross-post to social platforms
