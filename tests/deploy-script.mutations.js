@@ -213,6 +213,61 @@ const MUTATIONS = [
   ['M-t  the label prefix loses its trailing token boundary',
     'local prefix="${3-${LABEL}-}"',
     'local prefix="${3-${LABEL}}"'],
+
+  // --- the wake-word graphs: presence AND identity -------------------------
+  //
+  // These guard a deploy that is silent when it goes wrong. PR #184 retired the
+  // detector by SETTING rather than deleting, so `wake-word-model` is still a
+  // selectable voiceTriggerMode; a payload without the graphs leaves that option
+  // visible and broken, and it fails only for whoever chooses it. Nothing
+  // asserted this until 5.24.2 -- the models were mentioned in three comments
+  // and reached the host by a manual copy made in May.
+  //
+  // THE MUTANT THAT SURVIVED. Before this commit the deploy script had no
+  // wake-word assertion at all, and tests/deploy-rollback-scripts.js passed
+  // 177/0. "No guard" is therefore a mutant that provably survived the suite as
+  // it stood, which is the whole reason these arms exist.
+
+  // The floor. Without it the member list is empty, the `while` body never runs,
+  // nothing mismatches, and the deploy prints a confident ok having compared
+  // nothing -- on exactly the payload that ':(exclude)public/models' produces,
+  // which is what readme.txt documented until this commit.
+  ['M-x  the wake-word floor is removed, so an empty set passes vacuously',
+    'if [ "$WW_COUNT" -eq 0 ]; then',
+    'if false; then'],
+
+  // Identity reduced to presence. This is the arm that matters most: all four
+  // names survive a truncated frost.onnx.data, so the mutant is invisible to
+  // any check that asks whether the files are there.
+  ['M-y  the digest comparison is neutered, leaving a presence-only check',
+    'if [ "$want" != "$got" ]; then',
+    'if false; then'],
+
+  // A green line that does not say what it measured cannot be told apart from
+  // one that measured nothing. Same defect as the retention survivor recount.
+  ['M-z  the ok line stops reporting how many files were compared',
+    'ok "wake-word models byte-identical to the payload (${WW_VERIFIED} files, sha256)"',
+    'ok "wake-word models verified"'],
+
+  // --- the backup exclude audit --------------------------------------------
+
+  // The list is the single composition the tar flags and the audit both read.
+  // Dropping a member silently widens the archive AND blinds the audit to the
+  // same tree, which is why it is one list rather than two.
+  ['M-aa the excluded-tree list quietly loses public/audio',
+    'BACKUP_EXCLUDED_TREES=(.deploy-backup public/models public/audio public/models-alternative node_modules)',
+    'BACKUP_EXCLUDED_TREES=(.deploy-backup public/models public/models-alternative node_modules)'],
+
+  ['M-ab the tar excludes are hand-written again, free to drift from the audit',
+    'for t in "${BACKUP_EXCLUDED_TREES[@]}"; do TAR_EXCLUDES+=(--exclude="./$t"); done',
+    'TAR_EXCLUDES=(--exclude="./.deploy-backup" --exclude="./public/models")'],
+
+  // "No stowaways" must mean "looked and found none". A faked entry count makes
+  // an unreadable archive report clean, which is the vacuous pass that let
+  // `#excluded data 0` past the drift comparator.
+  ['M-ac the audit fakes its entry count, so an unread archive reads as clean',
+    "entries=\"$(printf '%s' \"$listing\" | grep -c . || true)\"",
+    'entries=1'],
 ];
 
 function run() {

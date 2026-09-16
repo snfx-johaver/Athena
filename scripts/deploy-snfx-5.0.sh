@@ -157,21 +157,81 @@ say "Backing up"
 mkdir -p "$BACKUP_DIR"
 BACKUP="${BACKUP_DIR}/${LABEL}-${STAMP}.tar.gz"
 
+# THE EXCLUDED TREES, NAMED ONCE. These were previously spelled out only as
+# `--exclude` flags on the tar below, which is fine while tar is the only
+# reader -- but the audit added underneath is a second reader, and a list
+# written twice is a list that drifts. An audit that checks for a tree the tar
+# no longer excludes reports a stowaway that is not one; an audit that misses a
+# tree the tar does exclude is the silent half, and silence is the failure mode
+# this whole section exists to remove. So the tar flags are GENERATED from this
+# array, and the audit reads the same array. They cannot disagree.
+BACKUP_EXCLUDED_TREES=(.deploy-backup public/models public/audio public/models-alternative node_modules)
+
+# Report which of the excluded trees an archive actually carries, and how many
+# entries were read to decide. The entry count is not decoration: `tar -tzf` on
+# an unreadable or truncated archive prints nothing and exits non-zero, and an
+# empty listing contains no stowaways -- which is indistinguishable from a
+# clean archive unless the caller can see that nothing was read. The count is
+# what lets "no stowaways" mean "looked and found none" rather than "did not
+# look", which is the exact vacuous pass that put `#excluded data 0` past the
+# drift comparator.
+#
+# Output: "<entries>|<space separated trees>". Dots in the tree names are
+# escaped before they reach grep -E, because `.deploy-backup` unescaped is a
+# pattern matching `Xdeploy-backup` too.
+archive_excluded_trees() {
+  local archive="$1" listing entries pattern t found
+  listing="$(tar -tzf "$archive" 2>/dev/null | sed 's#^\./##')"
+  entries="$(printf '%s' "$listing" | grep -c . || true)"
+  pattern=""
+  for t in "${BACKUP_EXCLUDED_TREES[@]}"; do
+    pattern="${pattern}${pattern:+|}$(printf '%s' "$t" | sed 's/[].[^$*\\]/\\&/g')"
+  done
+  found="$(printf '%s\n' "$listing" \
+    | grep -oE "^(${pattern})/" | sed 's#/$##' | sort -u | tr '\n' ' ')"
+  printf '%s|%s' "$entries" "${found% }"
+}
+
 # Back up the deploy dir WITHOUT the giant binary trees and without the backup
 # directory itself, which would otherwise grow geometrically.
 if [ "$DRY_RUN" = 1 ]; then
   ok "would create backup at $BACKUP"
 else
+  TAR_EXCLUDES=()
+  for t in "${BACKUP_EXCLUDED_TREES[@]}"; do TAR_EXCLUDES+=(--exclude="./$t"); done
   tar -czf "$BACKUP" \
-    --exclude='./.deploy-backup' \
-    --exclude='./public/models' \
-    --exclude='./public/audio' \
-    --exclude='./public/models-alternative' \
-    --exclude='./node_modules' \
+    "${TAR_EXCLUDES[@]}" \
     -C "$DEPLOY_DIR" . 2>/dev/null \
     || warn "backup reported errors -- check $BACKUP before continuing"
   [ -f "$BACKUP" ] || die "backup was not created; refusing to deploy without one"
   ok "backup $(du -h "$BACKUP" | cut -f1) at $BACKUP"
+
+  # THE STOWAWAY AUDIT. Measured in .deploy-backup: of 73 tarballs only 21 came
+  # from this script; the rest were hand-rolled `tar -czf` calls from coding
+  # sessions, and three of those were 437 MB against this script's ~54 MB. The
+  # cause is not carelessness about size, it is that a bespoke tar has none of
+  # the excludes above and silently swallows public/models, public/audio and
+  # public/models-alternative -- ~585 MB of binaries identical in every backup.
+  #
+  # This audits the archive THIS script just wrote, so it is a self-check on the
+  # generated flags rather than a lecture aimed at other people's scripts. It
+  # warns rather than dies: an oversized backup is still a backup, and refusing
+  # to deploy because a safety copy was too thorough would trade a real benefit
+  # for a hygiene complaint. Nothing here deletes anything.
+  AUDIT="$(archive_excluded_trees "$BACKUP")"
+  AUDIT_ENTRIES="${AUDIT%%|*}"
+  AUDIT_TREES="${AUDIT#*|}"
+  if [ "${AUDIT_ENTRIES:-0}" -eq 0 ] 2>/dev/null; then
+    warn "could not read $BACKUP back to audit it -- the exclude audit did NOT run.
+       This is an instrument failure, not a clean result."
+  elif [ -n "$AUDIT_TREES" ]; then
+    warn "this backup carries excluded tree(s): ${AUDIT_TREES}
+       That is the 437 MB shape. The archive is kept -- nothing is deleted --
+       but the excludes above did not take effect and it is 8x larger than it
+       needs to be."
+  else
+    ok "backup carries no excluded tree (${AUDIT_ENTRIES} entries audited)"
+  fi
 fi
 
 # The database. This is NOT in the tarball above, and its absence was a real
@@ -723,6 +783,117 @@ tar -xf "$PAYLOAD" -C "$DEPLOY_DIR" --no-overwrite-dir \
   --exclude='./public/uploads' --exclude='public/uploads' \
   || die "extraction failed; restore from $BACKUP"
 ok "extracted (data/ and public/uploads/ left untouched)"
+
+# ---------------------------------------------------------------------------
+# The wake-word ONNX graphs survived the deploy: PRESENCE *AND* IDENTITY.
+#
+# PR #184 retired this detector by SETTING rather than by deletion --
+# `voiceTriggerMode: 'wake-word-model'` is still selectable in the admin panel,
+# because the model is the evidence of how that approach failed. So a deploy
+# that drops these files does not remove a dead feature; it turns a retained
+# option into a lie on the box. The option still appears, and fails only when
+# chosen, and whoever chooses it is precisely the person trying to A/B the old
+# detector against the new trigger.
+#
+# Until now this whole section existed only as the commentary at the top of
+# this file. The models reached the host by an earlier manual copy and have
+# survived every deploy since purely because `tar -x` does not delete what it
+# was not given. That is works-by-accident, and the accident is one pathspec
+# away from ending -- README's archive line excluded `public/models` WHOLE
+# until this commit, and a payload built from it carries none of these files.
+#
+# WHY HASHES AND NOT NAMES OR SIZES. `frost.onnx` is a 15,926-byte graph whose
+# weights live in the sidecar `frost.onnx.data` at 610,176 bytes. A transfer
+# that lands every name but truncates or empties the sidecar leaves ALL FOUR
+# FILES PRESENT and the model unloadable, so a presence check passes on a stub.
+# Size is closer but still not identity: it cannot see a corrupted interior.
+#
+# WHY THE PAYLOAD IS THE EXPECTED VALUE, not a table of constants. Hard-coding
+# today's digests would assert "the model has not changed", which is a claim
+# about a model version and would fire -- correctly, but uselessly -- the first
+# time the detector is legitimately retrained. What is worth asserting is that
+# THE DEPLOY PRESERVED WHAT IT WAS GIVEN, so the payload is hashed as the
+# source of truth and compared against what landed on disk. The expected value
+# travels with the release.
+# ---------------------------------------------------------------------------
+WAKEWORD_RE='^(\./)?public/models/wakeword/[^/]+$'
+
+# Original member names, NOT normalised: `tar -xO` must be asked for the file
+# by the name the archive actually stores. Only the on-disk path is normalised.
+WW_MEMBERS="$(tar -tf "$PAYLOAD" | grep -E "$WAKEWORD_RE" || true)"
+WW_COUNT="$(printf '%s' "$WW_MEMBERS" | grep -c . || true)"
+
+# THE FLOOR, and the reason this is a check rather than a loop. An empty member
+# list makes every comparison below vacuously true: the `while` body never runs,
+# nothing mismatches, and the deploy prints a confident `ok` having verified
+# exactly nothing. That is not a hypothetical -- it is the precise shape a
+# payload built with ':(exclude)public/models' has, which is what the README
+# documented. The zero case is the defect, so it is spelled out first.
+if [ "$WW_COUNT" -eq 0 ]; then
+  die "this payload carries NO files under public/models/wakeword/.
+
+    The wake-word ONNX graphs are tracked in git and 'wake-word-model' is still
+    a selectable voiceTriggerMode, so shipping without them leaves an option in
+    the admin panel that fails only when somebody chooses it.
+
+    This is what ':(exclude)public/models' produces. The archive must exclude
+    ONLY the scene meshes:
+
+      git -c core.autocrlf=false -c core.eol=lf archive HEAD \\
+        ':(exclude)public/models/*.glb' ':(exclude)public/audio' \\
+        ':(exclude)public/models-alternative' ':(exclude)data' \\
+        ':(exclude)public/uploads' '.' -o snfx-payload.tar"
+fi
+
+# The instrument, checked before it is trusted. Without a hasher the honest
+# report is "identity NOT verified", never a green line -- a measurement that
+# did not happen must not wear the same colour as one that agreed.
+if ! command -v sha256sum >/dev/null 2>&1; then
+  warn "sha256sum is unavailable -- the ${WW_COUNT} wake-word file(s) were NOT
+       verified for identity. Presence alone passes on a truncated sidecar."
+else
+  WW_VERIFIED=0
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    rel="${m#./}"
+    landed="${DEPLOY_DIR}/${rel}"
+
+    [ -f "$landed" ] || die "the payload carries ${rel} but it is not on disk after
+    extraction. The wake-word model is incomplete and will fail to load."
+
+    want="$(tar -xOf "$PAYLOAD" "$m" 2>/dev/null | sha256sum | cut -d' ' -f1)"
+    got="$(sha256sum < "$landed" | cut -d' ' -f1)"
+
+    # An unreadable member yields the digest of an empty stream on both sides
+    # only if the landed file is also empty; otherwise it mismatches and dies
+    # below. But a payload member that cannot be read at all is an instrument
+    # failure, so say so rather than letting it score as agreement.
+    [ -n "$want" ] || die "could not read ${m} out of the payload to hash it"
+
+    if [ "$want" != "$got" ]; then
+      die "${rel} does not match the payload after extraction.
+
+    payload  ${want}
+    on disk  ${got}
+
+    The graph landed but its bytes differ -- a truncated or partially written
+    file. $(basename "$rel") is unloadable in this state. Restore from $BACKUP."
+    fi
+    WW_VERIFIED=$((WW_VERIFIED + 1))
+  done <<EOF
+$WW_MEMBERS
+EOF
+
+  # The post-condition is read back from the loop, not from the intent. If the
+  # `while` ran zero times despite a non-zero member count -- a subshell, a
+  # here-doc that did not expand -- the two numbers disagree and that is a
+  # measurement failure, not a pass.
+  [ "$WW_VERIFIED" -eq "$WW_COUNT" ] || die "the wake-word check compared ${WW_VERIFIED} file(s)
+    but the payload declared ${WW_COUNT}. The verification loop did not run over
+    the set it reported on; treat this as unverified."
+
+  ok "wake-word models byte-identical to the payload (${WW_VERIFIED} files, sha256)"
+fi
 
 # ---------------------------------------------------------------------------
 say "Reconciling the uploads bind mount"

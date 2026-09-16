@@ -1403,6 +1403,103 @@ function compareManifest(manifestPath, ref, targets = loadRuntimeTargetsForRef(r
   };
 }
 
+// --- corroborating declared exclusions against the box ----------------------
+//
+// WHAT `docker diff` CAN AND CANNOT SEE. This is written out because the
+// obvious reading of it is wrong in a way that manufactures a vacuous pass.
+//
+// `docker diff` reports the container's WRITABLE LAYER relative to the image.
+// Two consequences follow, and both cut against using it as a presence check:
+//
+//   1. A file present in the image and never modified DOES NOT APPEAR. Silence
+//      is the healthy state, not evidence of absence.
+//   2. Bind-mount contents DO NOT APPEAR AT ALL. docker-compose.yml binds
+//      ./data -> /app/data and ./public/uploads -> /app/public/uploads, so the
+//      two trees we care most about are structurally invisible here.
+//
+// So `docker diff` ALONE CANNOT ANSWER "is this tree present and non-empty".
+// Reading an empty diff as corroboration would be precisely the failure this
+// whole exercise is about: a green result that means "didn't look".
+//
+// Presence is therefore answered by `docker exec <c> find <tree> -type f`,
+// which runs inside the namespace and does see through bind mounts. `docker
+// diff` contributes the one signal it is actually authoritative for: that
+// something was WRITTEN into the tree after the image was built -- a hot patch.
+//
+// This is a REPORTING instrument, not a gate. CI has no docker daemon for the
+// app (.github/workflows/ci.yml), so anything that hard-failed here would fail
+// for "the instrument was absent", which must never wear the same colour as
+// "the box disagrees".
+
+// Rows are '<verb> <path>' with verb in A/C/D. Anything else is kept in
+// `unparsed` rather than dropped: a parser that silently discards what it does
+// not understand reports a clean diff for output it could not read.
+function parseDockerDiff(text) {
+  const entries = [];
+  const unparsed = [];
+  for (const raw of String(text == null ? '' : text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^([ACD])\s+(\/.*)$/.exec(line);
+    if (m) entries.push({ verb: m[1], path: m[2] });
+    else unparsed.push(line);
+  }
+  return { entries, unparsed };
+}
+
+// Scope the noise to one declared tree. The boundary is the point: `public/models`
+// must not swallow `public/models-alternative`, which is a different 128M tree
+// with its own exclusion row. Matching the tree itself or anything beneath it,
+// and nothing that merely shares its prefix.
+function diffEntriesUnder(entries, tree, prefix = '/app') {
+  const base = `${prefix.replace(/\/+$/, '')}/${String(tree).replace(/^\.?\/+/, '').replace(/\/+$/, '')}`;
+  return (entries || []).filter(e => e.path === base || e.path.startsWith(`${base}/`));
+}
+
+// `declared` : rows the manifest asserts are excluded -> { tree, entries }
+// `onBox`    : what `docker exec find` actually counted -> { tree, entries, checked }
+//
+// `checked:false` means the tree could not be inspected. That is reported as
+// `unverifiable`, never folded in with agreement. `corroborated` is true only
+// if at least one tree was genuinely compared -- otherwise a run where nothing
+// could be checked would return an all-clear.
+function corroborateExcluded(declared, onBox) {
+  const byTree = new Map();
+  for (const d of onBox || []) byTree.set(d.tree, d);
+
+  const agree = [];
+  const contradictions = [];
+  const unverifiable = [];
+
+  for (const d of declared || []) {
+    const seen = byTree.get(d.tree);
+    if (!seen || seen.checked === false) {
+      unverifiable.push({ tree: d.tree, why: seen ? 'inspection failed' : 'not inspected' });
+      continue;
+    }
+    const claimed = Number(d.entries) || 0;
+    const actual = Number(seen.entries) || 0;
+    // The `data/` hole in comparator form: a CONTENT tree declared empty while
+    // the box is carrying it. Declared-empty + populated is the contradiction
+    // that must not pass.
+    if (claimed === 0 && actual > 0) {
+      contradictions.push({ tree: d.tree, claimed, actual, why: 'declared empty, populated on the box' });
+    } else if (claimed > 0 && actual === 0) {
+      contradictions.push({ tree: d.tree, claimed, actual, why: 'declared populated, absent on the box' });
+    } else {
+      agree.push({ tree: d.tree, entries: actual });
+    }
+  }
+
+  return {
+    agree,
+    contradictions,
+    unverifiable,
+    checkedCount: agree.length + contradictions.length,
+    corroborated: contradictions.length === 0 && (agree.length + contradictions.length) > 0,
+  };
+}
+
 function main(argv) {
   const arg = k => {
     const i = argv.indexOf(k);
@@ -1591,6 +1688,9 @@ module.exports = {
   SOURCE_CONSTRUCTIONS,
   lockfileFloor,
   treeFloor,
+  parseDockerDiff,
+  diffEntriesUnder,
+  corroborateExcluded,
   isHotPatchSignature,
   runtimeInstallsNodeModules,
   EMPTY_SHA1,
