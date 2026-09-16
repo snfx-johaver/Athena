@@ -374,6 +374,148 @@ check('mute in Frost.js routes through the trigger-source helper',
   /_suspendTriggerSources\(\)/.test(FROST));
 
 // ---------------------------------------------------------------------------
+console.log('\nthe four silent-failure hazards');
+// ---------------------------------------------------------------------------
+
+/*
+ * These four properties were each described at length in a source comment and
+ * asserted by nothing, which was established by measurement rather than by
+ * reading: a mutant for each was run against this suite before these checks
+ * existed, and all four SURVIVED with `0 failed` -- applied, and green.
+ *
+ * They share a shape. Every one of them leaves the application running with
+ * every indicator reporting healthy, and delivers its failure later and
+ * somewhere else. That shape is also what made them awkward to mutate, which
+ * is why they were the ones left undefended: mutation cost and hazard severity
+ * point the same way, so guarding whatever is convenient to guard
+ * systematically misses whatever matters most.
+ */
+
+// --- 1. a state key must not alias a field that holds a live object --------
+//
+// _setState() does `this[key] = value`. A key that collides with an instance
+// field replaces the object with a string. `this.preListener` becomes 'idle',
+// the microphone is disarmed, and `isListening` goes on reporting true.
+
+const setStateAt = VC.indexOf('_setState(key, value) {');
+check('CONTROL: _setState() was found',
+  setStateAt !== -1);
+const setStateBody = setStateAt === -1 ? '' : VC.slice(setStateAt, setStateAt + 120);
+check('CONTROL: _setState() really does assign this[key] -- the hazard is real',
+  /this\[key\]\s*=\s*value/.test(setStateBody));
+
+// Every literal key broadcast through _setState().
+const stateKeys = [...VC.matchAll(/_setState\(\s*'([^']+)'/g)].map((x) => x[1]);
+check('CONTROL: _setState() call sites were found',
+  stateKeys.length > 10,
+  'found ' + stateKeys.length);
+check('CONTROL: the pre-listener does broadcast a state of its own',
+  stateKeys.includes('preListenerState'));
+
+// Every instance field that is handed a constructed object.
+const objectFields = [...VC.matchAll(/this\.(\w+)\s*=\s*new\s/g)].map((x) => x[1]);
+check('CONTROL: the object-holding fields were found',
+  objectFields.includes('preListener') && objectFields.includes('wakeWordDetector'),
+  'found ' + objectFields.join(', '));
+
+// Instrument sensitivity, not just instrument output. An empty intersection
+// means nothing unless the intersection can be shown to fire when a collision
+// is present -- a broken comparison and a clean codebase return the same
+// answer. This feeds the detector a name that IS an object field.
+check('CONTROL: the collision test fires when a collision exists',
+  ['preListener'].filter((k) => objectFields.includes(k)).length === 1);
+
+const aliasCollisions = stateKeys.filter((k) => objectFields.includes(k));
+check('no broadcast state key aliases a field holding a live object',
+  aliasCollisions.length === 0,
+  'collides: ' + aliasCollisions.join(', '));
+
+// --- 2. the pre-listener must not be resumed mid-conversation --------------
+//
+// While the panel is engaged the conversation recorder owns the turn. A
+// pre-listener resumed alongside it puts two consumers on one utterance and
+// buys a second transcription for every turn, charged to the NAS and to a
+// budget the real turn needs.
+
+const resumeAt = VC.indexOf('async resumeListening() {');
+check('CONTROL: resumeListening() was found',
+  resumeAt !== -1);
+// Bounded at the detector branch, so this reads only the pre-listener arm and
+// cannot accidentally satisfy itself from code further down the method.
+const detectorArmAt = VC.indexOf('if (this.wakeWordDetector && this.wakeWordDetector.modelsLoaded)', resumeAt);
+check('CONTROL: the pre-listener arm of resumeListening() was delimited',
+  resumeAt !== -1 && detectorArmAt > resumeAt);
+const resumeArm = detectorArmAt > resumeAt ? VC.slice(resumeAt, detectorArmAt) : '';
+const resumeCallAt = resumeArm.indexOf('this.preListener.resume()');
+check('CONTROL: the pre-listener resume call was located inside that arm',
+  resumeCallAt !== -1);
+const convGuardAt = resumeArm.indexOf('this.conversationActive');
+check('the pre-listener is not resumed while a conversation is active',
+  convGuardAt !== -1 && convGuardAt < resumeCallAt,
+  'guard at ' + convGuardAt + ', resume at ' + resumeCallAt);
+check('...and that guard returns rather than falling through to the resume',
+  /if \(this\.conversationActive\) \{[\s\S]{0,160}?return;/.test(resumeArm));
+
+// --- 3. the capture must carry pre-roll ------------------------------------
+//
+// If the recorder started when the energy gate tripped, the clip would begin
+// partway through the first syllable. A bare "Frost" arrives as "ost" and
+// never matches -- intermittently, and looking exactly like a deaf detector.
+
+const prerollMatch = PL.match(/const PREROLL_MS = (\d+);/);
+check('CONTROL: PREROLL_MS was located',
+  prerollMatch !== null);
+const PREROLL = prerollMatch ? Number(prerollMatch[1]) : NaN;
+const maxCaptureMatch = PL.match(/const MAX_CAPTURE_MS = (\d+);/);
+check('CONTROL: MAX_CAPTURE_MS was located',
+  maxCaptureMatch !== null);
+const MAX_CAPTURE = maxCaptureMatch ? Number(maxCaptureMatch[1]) : NaN;
+
+// Only a zero floor is asserted, deliberately. Nobody has measured how much
+// pre-roll this owner's onset actually needs, and a fabricated lower bound
+// would be the same mistake as the wake-word threshold: a number with the
+// authority of a test and no evidence underneath it. Zero is the claim the
+// comment actually makes, so zero is what is guarded.
+check('the capture carries pre-roll, so the onset is not clipped',
+  PREROLL > 0,
+  'PREROLL_MS = ' + PREROLL);
+check('the pre-roll is bounded by the hard capture ceiling',
+  PREROLL < MAX_CAPTURE,
+  PREROLL + ' vs ' + MAX_CAPTURE);
+check('the recycle timer is actually driven by PREROLL_MS',
+  /\},\s*PREROLL_MS\)/.test(PL));
+
+// --- 4. the hub claim must not evict another consumer ----------------------
+//
+// AudioHub keys claims by consumer id. Reusing another consumer's id does not
+// claim alongside it, it replaces it -- so the pre-listener would silently
+// take the conversation recorder's device out from under it.
+
+const plConsumerMatch = PL.match(/const AUDIO_CONSUMER_ID = '([^']+)';/);
+check('CONTROL: the pre-listener consumer id was located',
+  plConsumerMatch !== null);
+const PL_CONSUMER_ID = plConsumerMatch ? plConsumerMatch[1] : null;
+
+// Enumerated from the directory rather than from a remembered list, so a new
+// consumer added in a future file is compared against without anyone
+// remembering to add it here.
+const FROST_DIR = path.join(ROOT, 'public', 'js', 'frost');
+const otherConsumerIds = fs.readdirSync(FROST_DIR)
+  .filter((f) => f.endsWith('.js') && f !== 'PreListener.js')
+  .flatMap((f) => [...fs.readFileSync(path.join(FROST_DIR, f), 'utf8')
+    .matchAll(/[A-Z_]*CONSUMER_ID\s*=\s*'([^']+)'/g)].map((x) => x[1]));
+check('CONTROL: other consumer ids were found to compare against',
+  otherConsumerIds.length >= 3,
+  'found ' + otherConsumerIds.join(', '));
+// Sensitivity again: an id known to be taken must be reported as taken, or
+// "not in the list" is indistinguishable from "the list is wrong".
+check('CONTROL: the comparison detects an id that IS already taken',
+  otherConsumerIds.includes('recorder'));
+check('the pre-listener claims the hub under an id no other consumer uses',
+  PL_CONSUMER_ID !== null && !otherConsumerIds.includes(PL_CONSUMER_ID),
+  PL_CONSUMER_ID + ' vs ' + otherConsumerIds.join(', '));
+
+// ---------------------------------------------------------------------------
 console.log('\nno third path opens the panel');
 // ---------------------------------------------------------------------------
 
