@@ -1457,6 +1457,7 @@ app.delete('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res
 // reads as a design decision rather than a broken feature.
 const kometaPeople = require('./lib/kometaPeople');
 const kometaLog = require('./lib/kometaLog');
+const plex = require('./lib/plex');
 const readline = require('readline');
 
 // The Kometa files live on the NAS and exist nowhere else. A fresh clone, a
@@ -1727,6 +1728,114 @@ app.get('/api/kometa/collections', requireAuth, async (req, res) => {
     }
     logger.error('app', 'Kometa collection map failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to read the collections' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The galaxy's per-title layer: Plex.
+//
+// The Kometa log gives the galaxy its collections and, from the run summary,
+// how many items each one holds. It does not give the TITLES and it carries no
+// artwork, so drawing one cover per film needs the Plex server Kometa curates.
+//
+// All three routes are behind requireAuth, exactly as the collection map is.
+// The galaxy is a logged-in surface and the item list is a description of a
+// private library.
+// ---------------------------------------------------------------------------
+
+// Whether posters are available at all, and if not, precisely why.
+//
+// This route exists so the page can distinguish "posters are switched off
+// because no credentials are configured" from "posters are on and the images
+// failed to load". Both look like a galaxy with no art, and conflating them
+// sends an operator hunting for a network fault that is really an unset
+// variable. It reports missing variables BY NAME and never by value.
+app.get('/api/kometa/plex/status', requireAuth, (req, res) => {
+  const status = plex.plexStatus();
+  res.json({
+    configured: status.configured,
+    missing: status.missing,
+    maxItems: plex.MAX_ITEMS_PER_COLLECTION,
+  });
+});
+
+// The titles inside one collection, each with its own poster path.
+app.get('/api/kometa/plex/items', requireAuth, async (req, res) => {
+  const name = String(req.query.collection || '').trim();
+  if (!name) return res.status(400).json({ error: 'A collection name is required' });
+  try {
+    const collections = await plex.plexCollections();
+    // Exact match first. A case-insensitive match is the fallback because
+    // Kometa's log prints the configured name and Plex stores what it was
+    // given, and those differ in case more often than they differ in substance.
+    const match = collections.find(c => c.title === name)
+      || collections.find(c => c.title.toLowerCase() === name.toLowerCase());
+    if (!match) {
+      // Not an error, and not an empty list either. "Plex has no collection by
+      // this name" is a real answer and the page says so, rather than drawing
+      // an empty constellation that looks like a collection with no films.
+      return res.json({
+        configured: true, matched: false, collection: name,
+        items: [], truncated: false, total: 0,
+      });
+    }
+    const result = await plex.plexCollectionItems(match.ratingKey);
+    res.json({
+      configured: true,
+      matched: true,
+      collection: match.title,
+      ratingKey: match.ratingKey,
+      items: result.items,
+      truncated: result.truncated,
+      total: result.total,
+    });
+  } catch (err) {
+    if (err.code === 'PLEX_UNCONFIGURED') {
+      return res.status(503).json({
+        error: 'Plex is not configured', configured: false, missing: err.missing,
+      });
+    }
+    // err.message can contain an upstream URL but never the token, which this
+    // library only ever sends as a header.
+    logger.error('app', 'Plex collection items failed', { message: err.message }, req.ip);
+    res.status(502).json({ error: 'Failed to read the collection from Plex' });
+  }
+});
+
+// Poster bytes, proxied.
+//
+// The token stays on the server. Handing the browser a Plex URL with
+// ?X-Plex-Token=... would be far less code and would put a working credential
+// into every browser history, every Referer header and every screenshot of this
+// page. The `path` parameter is attacker-controlled by construction, so it is
+// checked against an allowlist in lib/plex.js before any request is made.
+app.get('/api/kometa/plex/poster', requireAuth, async (req, res) => {
+  const thumb = String(req.query.path || '');
+  if (!plex.isSafeThumbPath(thumb)) {
+    return res.status(400).json({ error: 'Refused poster path' });
+  }
+  try {
+    const upstream = await plex.plexPoster(thumb);
+    const type = upstream.headers.get('content-type') || 'image/jpeg';
+    if (!/^image\//i.test(type)) {
+      // Plex answered with something that is not an image. Serving it onward
+      // under this route would make the app an open proxy for whatever the
+      // upstream decided to return.
+      return res.status(502).json({ error: 'Upstream did not return an image' });
+    }
+    res.set('Content-Type', type);
+    // Poster art for a given thumb path is immutable -- Plex mints a new path
+    // when the art changes -- so this is safe to cache hard, and it is what
+    // keeps a 900-poster galaxy from re-fetching on every navigation.
+    res.set('Cache-Control', 'private, max-age=86400, immutable');
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.send(buf);
+  } catch (err) {
+    if (err.code === 'PLEX_UNCONFIGURED') {
+      return res.status(503).json({ error: 'Plex is not configured', missing: err.missing });
+    }
+    logger.error('app', 'Plex poster failed', { message: err.message }, req.ip);
+    res.status(502).json({ error: 'Failed to read the poster from Plex' });
   }
 });
 

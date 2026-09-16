@@ -353,7 +353,8 @@ ok(constSrc.every(Boolean),
 
 const RENDER_FNS = [
   'kometaGalaxyStatusLabel', 'kometaGalaxyDuration', 'kometaGalaxyConstellation',
-  'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaRenderGalaxy',
+  'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaGalaxySearchNotice',
+  'kometaGalaxyPosterNote', 'kometaRenderGalaxy',
 ];
 const renderFnSrc = RENDER_FNS.map(n => sliceFunction(appSrc, n));
 ok(renderFnSrc.every(Boolean),
@@ -371,6 +372,7 @@ const renderState = {
   galaxyConfigured: true, galaxyLoaded: true, galaxyLoading: false,
   galaxyLog: 'meta.log', galaxyCollections: [], galaxySelected: null,
   galaxyTruncated: false, galaxyMaxCollections: 0,
+  galaxy3D: false, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
 };
 const render = new Function('kometaState', 'escapeHtml', 'kometaUnconfigured',
   [constSrc.join('\n'), eventConstSrc, geometrySrc.join('\n'), renderFnSrc.join('\n')].join('\n') +
@@ -766,6 +768,188 @@ ok(/no-store/.test(routeBody), 'the response is not cached');
 ok(/MAX_COLLECTIONS_TRACKED/.test(libSrc), 'the collection cap is still applied');
 ok(/collections: acc\.collections\.size/.test(libSrc),
   'finalizeStats still returns the SIZE for the stat card, untouched by this feature');
+
+// ---------------------------------------------------------------------------
+// Layer 8 -- the search answer, the poster note, and the Plex boundary.
+//
+// These three are the honesty-critical surfaces of the poster/3D work. None of
+// them can be verified visually (the Galaxy is behind auth), so the contract is
+// pinned in text here instead: each distinguishable cause must produce a
+// distinguishable sentence, and none of them may invent reassurance.
+// ---------------------------------------------------------------------------
+
+const notice = new Function(renderFnSrc[5] + '\nreturn kometaGalaxySearchNotice;')();
+const posterNote = new Function(renderFnSrc[6] + '\nreturn kometaGalaxyPosterNote;')();
+
+eq(notice(null, 'marvel'), null, 'no search state produces no notice at all');
+eq(notice({ status: 'empty', matches: [] }, ''), null,
+  'an empty query is silent rather than announcing zero results');
+
+const foundNote = notice(
+  { status: 'found', matches: [{ title: 'Iron Man', collection: 'Marvel Cinematic Universe' }] },
+  'iron man');
+eq(foundNote.tone, 'ok', 'a single hit is an ok-toned answer');
+ok(foundNote.text.includes('Iron Man') && foundNote.text.includes('Marvel Cinematic Universe'),
+  'a single hit names both the title and the collection it flew to', foundNote.text);
+
+const manyNote = notice({
+  status: 'multiple',
+  matches: Array.from({ length: 7 }, (unused, i) => ({ title: 'Avengers ' + i, collection: 'MCU' })),
+}, 'avengers');
+ok(/^7 titles match/.test(manyNote.text),
+  'a multiple match leads with the COUNT, so flying to the first is not mistaken for the only',
+  manyNote.text);
+ok(manyNote.text.includes('and 2 more'),
+  'a multiple match past the listing cap says how many it did not name', manyNote.text);
+
+// The case the brief singled out: present in the data, absent from the sky.
+// A "no match" here would be a false statement, and silence would be worse.
+const unrenderedNote = notice(
+  { status: 'unrendered', matches: [{ title: 'Eternals', collection: 'Marvel Cinematic Universe' }] },
+  'eternals');
+eq(unrenderedNote.tone, 'warn', 'a known-but-undrawn title is a warning, not a success');
+ok(unrenderedNote.text.includes('Eternals'),
+  'a known-but-undrawn title is named rather than reported as absent', unrenderedNote.text);
+ok(/not drawn|not.*in the current sky/i.test(unrenderedNote.text),
+  'a known-but-undrawn title says explicitly that it is not on screen', unrenderedNote.text);
+ok(!/no match|nothing .* matches/i.test(unrenderedNote.text),
+  'a known-but-undrawn title is NOT reported as having no match', unrenderedNote.text);
+ok(/limit/i.test(unrenderedNote.text),
+  'a known-but-undrawn title points at the limit responsible, so the gap is actionable',
+  unrenderedNote.text);
+
+const noneNote = notice({ status: 'none', matches: [] }, 'zzzz');
+eq(noneNote.tone, 'warn', 'a genuine miss is a warning');
+ok(noneNote.text.includes('zzzz'), 'a genuine miss quotes what was searched for', noneNote.text);
+ok(noneNote.text !== unrenderedNote.text,
+  'a genuine miss and an undrawn title do NOT produce the same sentence');
+
+// --- the poster note: three causes, three sentences ---
+eq(posterNote(null), null, 'an unknown Plex state produces no claim about artwork');
+eq(posterNote({ configured: true, rendered: 40, artless: 0, budgetApplied: false }), null,
+  'a fully-covered sky says nothing, rather than congratulating itself');
+
+const unconf = posterNote({ configured: false, missing: ['PLEX_TOKEN'] });
+ok(unconf.includes('PLEX_TOKEN'),
+  'an unconfigured Plex NAMES the variable that is missing', unconf);
+ok(/not because the artwork is missing/i.test(unconf),
+  'an unconfigured Plex distinguishes "never asked" from "asked and got nothing"', unconf);
+
+const artless = posterNote({ configured: true, rendered: 120, artless: 17, budgetApplied: false });
+ok(artless.includes('17') && artless.includes('120'),
+  'missing artwork is counted out of the total rather than hand-waved', artless);
+ok(/hollow|empty frame/i.test(artless) && /stand-in|placeholder/i.test(artless),
+  'missing artwork is stated to be left hollow rather than given a stand-in', artless);
+
+const budgeted = posterNote({ configured: true, rendered: 2000, artless: 0, budgetApplied: true, posterBudget: 1200 });
+ok(budgeted.includes('1200'),
+  'a budgeted sky states the budget figure it actually applied', budgeted);
+ok(/still real titles|still searchable/i.test(budgeted),
+  'a budgeted sky says the art-less panels are still real titles, not padding', budgeted);
+ok(budgeted !== artless,
+  'a budget ceiling and genuinely absent artwork do NOT produce the same sentence');
+
+// --- the Plex boundary, asserted against lib/plex.js itself ---
+const plexSrc = fs.readFileSync(path.join(ROOT, 'lib/plex.js'), 'utf8');
+const plexLib = require(path.join(ROOT, 'lib/plex.js'));
+
+// The comment block in lib/plex.js legitimately quotes the query-parameter form
+// in order to explain why it is not used, so this scans executable lines only --
+// the same treatment tests/openclaw-gateway-status.js gives lib/openclawGateway.js.
+const plexCode = plexSrc
+  .split('\n')
+  .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+  .join('\n');
+ok(!/X-Plex-Token=/.test(plexCode),
+  'the Plex token is never placed in a query string, where it would land in access logs');
+ok(/headers/.test(plexSrc) && /'X-Plex-Token'/.test(plexSrc),
+  'the Plex token travels as a header');
+ok(/redirect:\s*'error'/.test(plexSrc),
+  'a redirect from the Plex host is refused rather than followed to an unknown origin');
+
+const statusOff = plexLib.plexStatus({});
+eq(statusOff.configured, false, 'no Plex environment reports unconfigured rather than throwing');
+same(statusOff.missing.slice().sort(), ['PLEX_TOKEN', 'PLEX_URL'],
+  'an unconfigured Plex names both missing variables');
+ok(!('token' in statusOff),
+  'the status payload has no token field at all, so it cannot leak one by accident');
+const statusOn = plexLib.plexStatus({ PLEX_URL: 'http://nas:32400', PLEX_TOKEN: 'sekrit' });
+eq(statusOn.configured, true, 'a fully configured Plex reports configured');
+ok(!JSON.stringify(statusOn).includes('sekrit'),
+  'a configured status payload does not contain the token value anywhere');
+
+// The poster proxy forwards a caller-supplied path to the Plex host, so the
+// allowlist is the whole of its SSRF defence. Both arms are asserted: it must
+// accept the real shape AND reject each escape.
+ok(plexLib.isSafeThumbPath('/library/metadata/12345/thumb/1699999999'),
+  'a real Plex thumb path is accepted');
+for (const bad of [
+  '', null, undefined, '../../etc/passwd', '/library/metadata/../../secret',
+  'http://evil.example/x', '//evil.example/x', '/library/metadata/1/thumb/1?a=b',
+  '\\library\\metadata\\1', '/library/metadata/%2e%2e/1', '/status/sessions',
+  '/library/metadata/1/thumb/1#frag',
+]) {
+  ok(!plexLib.isSafeThumbPath(bad),
+    'the thumb allowlist rejects ' + JSON.stringify(bad));
+}
+
+// ---- the three Plex routes ----
+for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kometa/plex/poster']) {
+  const at = serverSrc.indexOf("app.get('" + r + "'");
+  ok(at > 0, r + ' is registered');
+  ok(/requireAuth/.test(serverSrc.slice(at, at + 200)),
+    r + ' is behind requireAuth -- the galaxy is not public and neither is its art');
+}
+const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
+const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
+// Asserted structurally, not by mere presence: an earlier draft of this check
+// only looked for the string "isSafeThumbPath" in the route body, and a planted
+// `if (false && !plex.isSafeThumbPath(thumb))` sailed straight past it. The
+// guard must be the WHOLE condition, and it must return a 4xx.
+const guardMatch = posterBody.match(/if\s*\(\s*!plex\.isSafeThumbPath\(\s*thumb\s*\)\s*\)\s*\{\s*return\s+res\s*\.status\((4\d\d)\)/);
+ok(guardMatch,
+  'the poster proxy refuses a path the allowlist rejects, as the entire condition and with a 4xx',
+  posterBody.slice(0, 160));
+// Structural for the same reason as the allowlist guard above: a presence test
+// for "image/" stayed green when the check was replaced with `if (false)`,
+// because the `|| 'image/jpeg'` fallback still contained the string.
+const typeGuard = posterBody.match(/if\s*\(\s*!\/\^image\\\/\/i\.test\(\s*type\s*\)\s*\)\s*\{[\s\S]{0,400}?return\s+res\s*\.status\((5\d\d)\)/);
+ok(typeGuard,
+  'the poster proxy rejects a non-image upstream response, as a live condition with a 5xx',
+  posterBody.slice(0, 160));
+ok(/Cache-Control/.test(posterBody) && /private/.test(posterBody),
+  'poster responses are marked private, so a shared cache cannot serve one user\u2019s art to another');
+
+// ---- the 3D module's honesty contract, asserted as source ----
+const g3dSrc = fs.readFileSync(path.join(ROOT, 'public/js/galaxy3d.js'), 'utf8');
+ok(/unrendered/.test(g3dSrc),
+  'the 3D search can return the unrendered verdict the notice above depends on');
+// Executable lines only: the module also DISCUSSES reduced motion in a comment,
+// and an earlier draft of this check stayed green when the real matchMedia call
+// was mutated away, satisfied by the prose alone.
+const g3dCode = g3dSrc
+  .split('\n')
+  .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+  .join('\n');
+ok(/matchMedia\(\s*'\(prefers-reduced-motion: reduce\)'\s*\)/.test(g3dCode),
+  'the camera flight actually queries prefers-reduced-motion rather than only mentioning it');
+ok(/wireframe:\s*true/.test(g3dSrc),
+  'a missing poster becomes a hollow wireframe frame, not an opaque stand-in panel');
+
+// ---- the CSP the posters and the 3D module actually depend on ----
+// No CSP change was needed for this feature, which is worth pinning rather than
+// leaving as a happy accident: posters are same-origin because they go through
+// our own proxy, and Three.js comes from a CDN that was already allowed.
+const cspAt = serverSrc.indexOf('contentSecurityPolicy: {');
+const cspBlock = serverSrc.slice(cspAt, serverSrc.indexOf('crossOriginEmbedderPolicy', cspAt));
+ok(/imgSrc:\s*\[[^\]]*"'self'"/.test(cspBlock),
+  'img-src allows self, which is how the proxied posters load at all');
+ok(/connectSrc:\s*\[[^\]]*"'self'"/.test(cspBlock),
+  'connect-src allows self, which is how the Plex status and item calls are made');
+ok(/scriptSrc:\s*\[[^\]]*cdn\.jsdelivr\.net/.test(cspBlock),
+  'script-src still allows jsdelivr, which is where the already-loaded Three.js comes from');
+ok(!/plex/i.test(cspBlock),
+  'no Plex host appears in the CSP: the browser never talks to Plex directly, only to us');
 
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail ? 1 : 0);

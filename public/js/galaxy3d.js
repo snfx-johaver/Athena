@@ -1,0 +1,478 @@
+/**
+ * The Kometa Galaxy in three dimensions.
+ *
+ * WHY WebGL AND NOT CSS 3D OR CANVAS
+ *
+ * The flat galaxy was SVG, which was the right choice for a few hundred dots.
+ * This draws one textured quad per TITLE, and a library with a few thousand
+ * films means a few thousand textured quads that must rotate, zoom and be
+ * picked. CSS 3D transforms would make each one a composited DOM layer and the
+ * browser would run out of memory long before the library does. 2D canvas has
+ * no depth buffer, so every frame would need a manual painter's-algorithm sort
+ * of every quad. WebGL sorts in hardware and draws these in a handful of calls.
+ *
+ * The weight argument is the honest part: Three.js is roughly 600 KB of
+ * JavaScript and this page already ships a lot. It costs NOTHING NEW here,
+ * because index.html already loads three@0.170.0 through its importmap for
+ * public/js/scene.js and already preloads it. This module imports the same
+ * specifier and so shares that one copy. If the homepage scene were ever
+ * removed, this becomes a real 600 KB decision on a page behind auth, and that
+ * is the tradeoff to revisit -- not a reason to hand-roll a renderer now.
+ *
+ * WHAT IS MEASURED AND WHAT IS DECORATION
+ *
+ * Measured, and therefore load-bearing:
+ *   - how many objects a collection has: one per title Plex reports
+ *   - which poster is on which object
+ *
+ * Decoration, and deliberately arbitrary:
+ *   - where a cluster sits in space. Position is a deterministic hash of the
+ *     collection name so the sky is stable between reloads. It is NOT a
+ *     similarity map and no meaning should be read into two clusters being
+ *     near each other.
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// Posters are far heavier than dots. Above this many titles the renderer stops
+// requesting artwork and draws untextured panels instead. The number is
+// REPORTED on the page rather than applied silently -- a galaxy that quietly
+// dropped art would look identical to one whose art failed to load.
+const POSTER_BUDGET = 1200;
+
+// Concurrent poster requests. Without a cap, a 900-title collection opens 900
+// sockets at once and the browser queues them all anyway, but the page becomes
+// unresponsive while it happens.
+const POSTER_CONCURRENCY = 6;
+
+const CAMERA_TWEEN_MS = 1100;
+
+// One shared geometry and one shared "no artwork" material for every panel.
+// Per-object geometry is what turns a few thousand quads into a memory problem.
+const PANEL = new THREE.PlaneGeometry(1, 1.5);
+
+/**
+ * The "no artwork" material.
+ *
+ * This is the single most important visual decision in the file. A missing
+ * poster must look MISSING. The obvious implementation -- a grey film-reel
+ * placeholder -- is exactly wrong: at a glance, and certainly in a screenshot,
+ * it is indistinguishable from real cover art, and it converts "Plex has no
+ * image for this title" into "this is what this title looks like".
+ *
+ * So an artless title gets a hollow, unfilled frame: transparent centre,
+ * visible edge, obviously not a picture of anything. It reads as a gap in the
+ * shelf, which is what it is.
+ */
+function makeMissingMaterial() {
+  return new THREE.MeshBasicMaterial({
+    color: 0x6c63ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.35,
+  });
+}
+
+// Deterministic hash, matching the flat renderer's intent: the same name always
+// lands in the same place, so the sky does not reshuffle on every reload.
+function hash(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Cluster centres on a Fibonacci sphere.
+ *
+ * Even distribution with no clumping artefacts, and it is a function of index
+ * and total only -- no randomness, so the layout is reproducible.
+ */
+function clusterCentre(index, total, radius) {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const y = total === 1 ? 0 : 1 - (index / (total - 1)) * 2;
+  const r = Math.sqrt(Math.max(0, 1 - y * y));
+  const theta = golden * index;
+  return new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r)
+    .multiplyScalar(radius);
+}
+
+/**
+ * Where one title sits inside its cluster.
+ *
+ * The cluster's RADIUS grows with the cube root of how many titles it holds, so
+ * volume grows linearly with count and a big collection occupies proportionally
+ * more space rather than becoming an impenetrable ball. This is the three-
+ * dimensional form of the same rule the flat galaxy now uses for size.
+ */
+function titleOffset(seed, i, count) {
+  const h = hash(seed + '#' + i);
+  const radius = 1.4 * Math.cbrt(Math.max(1, count));
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const y = count === 1 ? 0 : 1 - (i / (count - 1)) * 2;
+  const r = Math.sqrt(Math.max(0, 1 - y * y));
+  const theta = golden * i;
+  // A small deterministic jitter so a cluster looks like a swarm rather than a
+  // lattice. It carries no meaning.
+  const jitter = ((h % 1000) / 1000 - 0.5) * 0.35;
+  return new THREE.Vector3(
+    Math.cos(theta) * r * (1 + jitter),
+    y * (1 + jitter),
+    Math.sin(theta) * r * (1 + jitter),
+  ).multiplyScalar(radius);
+}
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+class PosterLoader {
+  constructor(concurrency) {
+    this.queue = [];
+    this.active = 0;
+    this.concurrency = concurrency;
+    this.cache = new Map();
+    this.stopped = false;
+    this.loaded = 0;
+    this.failed = 0;
+  }
+
+  request(thumbPath, onTexture) {
+    if (this.stopped || !thumbPath) return;
+    if (this.cache.has(thumbPath)) {
+      onTexture(this.cache.get(thumbPath));
+      return;
+    }
+    this.queue.push({ thumbPath, onTexture });
+    this.pump();
+  }
+
+  pump() {
+    while (!this.stopped && this.active < this.concurrency && this.queue.length) {
+      const job = this.queue.shift();
+      this.active++;
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        '/api/kometa/plex/poster?path=' + encodeURIComponent(job.thumbPath),
+        (texture) => {
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.generateMipmaps = true;
+          texture.minFilter = THREE.LinearMipmapLinearFilter;
+          this.cache.set(job.thumbPath, texture);
+          this.loaded++;
+          this.active--;
+          if (!this.stopped) job.onTexture(texture);
+          this.pump();
+        },
+        undefined,
+        () => {
+          // A poster that fails to load keeps the hollow frame. It is not
+          // retried into a placeholder and it is not silently counted as
+          // present: `failed` is reported to the page.
+          this.failed++;
+          this.active--;
+          this.pump();
+        },
+      );
+    }
+  }
+
+  dispose() {
+    this.stopped = true;
+    this.queue.length = 0;
+    for (const texture of this.cache.values()) texture.dispose();
+    this.cache.clear();
+  }
+}
+
+export class Galaxy3D {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 4000);
+    this.camera.position.set(0, 0, 160);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 3;
+    this.controls.maxDistance = 900;
+
+    this.missingMaterial = makeMissingMaterial();
+    this.loader = new PosterLoader(POSTER_CONCURRENCY);
+
+    // Every rendered title, by lowercased name, for the search.
+    this.index = new Map();
+    // Titles present in the DATA but deliberately not rendered. The search must
+    // be able to tell a visitor "it is there, it is just not on screen" rather
+    // than reporting no match and being wrong.
+    this.unrendered = new Map();
+
+    this.tween = null;
+    this.running = false;
+    this.reducedMotion = window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    this._onResize = () => this.resize();
+    window.addEventListener('resize', this._onResize);
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Build the sky.
+   *
+   * `collections` is the log-derived list: name, itemCount, and (when Plex
+   * answered) an `items` array of titles. A collection whose titles could not
+   * be read still gets a cluster, sized by the log's item count, with every
+   * panel artless -- because "we know it holds 47 things but we could not read
+   * which" is a different and honest state.
+   */
+  build(collections, budget) {
+    this.clear();
+    const posterBudget = Number.isFinite(budget) ? budget : POSTER_BUDGET;
+    const total = collections.length;
+    let rendered = 0;
+    let artRequested = 0;
+    let artless = 0;
+
+    collections.forEach((col, ci) => {
+      const centre = clusterCentre(ci, total, 90 + Math.min(120, total * 1.2));
+      const items = Array.isArray(col.items) ? col.items : [];
+      // With no title list, fall back to the log's own count so the cluster is
+      // still the right SIZE. Those panels carry no title and are not indexed
+      // for search -- claiming a searchable title we never read would be
+      // inventing data.
+      const count = items.length || (Number.isFinite(col.itemCount) ? col.itemCount : 0);
+      const group = new THREE.Group();
+      group.position.copy(centre);
+      group.userData.collection = col.name;
+
+      for (let i = 0; i < count; i++) {
+        const item = items[i] || null;
+        const mesh = new THREE.Mesh(PANEL, this.missingMaterial);
+        mesh.position.copy(titleOffset(col.name, i, count));
+        mesh.userData.title = item ? item.title : null;
+        mesh.userData.collection = col.name;
+        group.add(mesh);
+        rendered++;
+
+        if (item && item.thumb && artRequested < posterBudget) {
+          artRequested++;
+          this.loader.request(item.thumb, (texture) => {
+            mesh.material = new THREE.MeshBasicMaterial({
+              map: texture, transparent: false,
+            });
+          });
+        } else {
+          artless++;
+        }
+
+        if (item && item.title) {
+          const key = item.title.toLowerCase();
+          if (!this.index.has(key)) this.index.set(key, []);
+          this.index.get(key).push({
+            title: item.title, collection: col.name, mesh,
+          });
+        }
+      }
+
+      // Titles Plex reported that this build chose not to draw. Recorded so the
+      // search can say so instead of reporting "no match" for something that
+      // demonstrably exists.
+      if (items.length > count) {
+        for (let i = count; i < items.length; i++) {
+          const it = items[i];
+          if (it && it.title) {
+            this.unrendered.set(it.title.toLowerCase(), {
+              title: it.title, collection: col.name,
+            });
+          }
+        }
+      }
+
+      this.scene.add(group);
+    });
+
+    this.resize();
+    return {
+      collections: total,
+      rendered,
+      artRequested,
+      artless,
+      posterBudget,
+      budgetApplied: artRequested >= posterBudget,
+    };
+  }
+
+  /**
+   * Record titles that exist in the data but were never handed to build() --
+   * for example because the collection list itself was truncated by the log
+   * parser's cap. The search reports these as present-but-not-rendered.
+   */
+  noteUnrendered(title, collection) {
+    if (!title) return;
+    this.unrendered.set(String(title).toLowerCase(), { title, collection: collection || null });
+  }
+
+  /**
+   * Find a title and fly to it.
+   *
+   * Returns a result the caller must present. The four outcomes are distinct
+   * on purpose and none of them is silence:
+   *   - found:    one match, camera is moving to it
+   *   - multiple: several titles share the name; they are all returned
+   *   - unrendered: the title IS in the data but is not on screen
+   *   - none:     no such title
+   */
+  search(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return { status: 'empty' };
+
+    const exact = this.index.get(q);
+    if (exact && exact.length === 1) {
+      this.flyTo(exact[0].mesh);
+      return { status: 'found', matches: exact.map(m => ({ title: m.title, collection: m.collection })) };
+    }
+    if (exact && exact.length > 1) {
+      // Several titles with the same name -- a remake, or the same film in two
+      // collections. The camera goes to the first and the caller is told there
+      // are others, rather than picking one and pretending it was unambiguous.
+      this.flyTo(exact[0].mesh);
+      return {
+        status: 'multiple',
+        matches: exact.map(m => ({ title: m.title, collection: m.collection })),
+      };
+    }
+
+    const partial = [];
+    for (const [key, entries] of this.index) {
+      if (key.includes(q)) partial.push(...entries);
+      if (partial.length > 24) break;
+    }
+    if (partial.length === 1) {
+      this.flyTo(partial[0].mesh);
+      return { status: 'found', matches: partial.map(m => ({ title: m.title, collection: m.collection })) };
+    }
+    if (partial.length > 1) {
+      this.flyTo(partial[0].mesh);
+      return {
+        status: 'multiple',
+        matches: partial.map(m => ({ title: m.title, collection: m.collection })),
+      };
+    }
+
+    // Nothing rendered matches. Before answering "no match", check whether the
+    // title exists in data that simply is not on screen. Answering "not found"
+    // for something the site knows about is the failure this branch prevents.
+    const hidden = this.unrendered.get(q)
+      || [...this.unrendered.values()].find(u => u.title.toLowerCase().includes(q));
+    if (hidden) {
+      return { status: 'unrendered', matches: [hidden] };
+    }
+
+    return { status: 'none', matches: [] };
+  }
+
+  /**
+   * Move the camera to an object over time rather than cutting to it.
+   *
+   * A jump cut loses the viewer completely: the sky is a spatial structure and
+   * teleporting discards every cue about where the target was relative to
+   * everything else. Under prefers-reduced-motion the move is immediate, which
+   * is the correct reading of that preference -- the user has asked not to be
+   * moved through space, and honouring it is not a degradation.
+   */
+  flyTo(mesh) {
+    const target = new THREE.Vector3();
+    mesh.getWorldPosition(target);
+    const offset = new THREE.Vector3(0, 0, 6);
+    const destination = target.clone().add(offset);
+
+    if (this.reducedMotion) {
+      this.camera.position.copy(destination);
+      this.controls.target.copy(target);
+      this.controls.update();
+      this.tween = null;
+      return;
+    }
+
+    this.tween = {
+      fromPos: this.camera.position.clone(),
+      toPos: destination,
+      fromTarget: this.controls.target.clone(),
+      toTarget: target,
+      start: performance.now(),
+      duration: CAMERA_TWEEN_MS,
+    };
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    const frame = () => {
+      if (!this.running) return;
+      if (this.tween) {
+        const t = Math.min(1, (performance.now() - this.tween.start) / this.tween.duration);
+        const e = easeInOutCubic(t);
+        this.camera.position.lerpVectors(this.tween.fromPos, this.tween.toPos, e);
+        this.controls.target.lerpVectors(this.tween.fromTarget, this.tween.toTarget, e);
+        if (t >= 1) this.tween = null;
+      }
+      // Panels face the camera. Without this a quad seen edge-on disappears,
+      // which reads as a missing film rather than as a flat object.
+      this.scene.traverse((obj) => {
+        if (obj.isMesh) obj.quaternion.copy(this.camera.quaternion);
+      });
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+      this.raf = requestAnimationFrame(frame);
+    };
+    this.raf = requestAnimationFrame(frame);
+  }
+
+  stop() {
+    this.running = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+  }
+
+  clear() {
+    for (let i = this.scene.children.length - 1; i >= 0; i--) {
+      const child = this.scene.children[i];
+      child.traverse((obj) => {
+        if (obj.isMesh && obj.material && obj.material !== this.missingMaterial) {
+          obj.material.dispose();
+        }
+      });
+      this.scene.remove(child);
+    }
+    this.index.clear();
+    this.unrendered.clear();
+  }
+
+  dispose() {
+    this.stop();
+    this.clear();
+    this.loader.dispose();
+    this.missingMaterial.dispose();
+    this.controls.dispose();
+    this.renderer.dispose();
+    window.removeEventListener('resize', this._onResize);
+  }
+}
+
+export const GALAXY3D_POSTER_BUDGET = POSTER_BUDGET;
+export const GALAXY3D_POSTER_CONCURRENCY = POSTER_CONCURRENCY;
+export { clusterCentre, titleOffset, easeInOutCubic, hash };
