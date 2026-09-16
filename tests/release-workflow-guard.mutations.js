@@ -66,8 +66,42 @@ const MUTATIONS = [
   // Anchored on the INDENTED step line, not the bare command, because the
   // comment above the workflow quotes the same command verbatim. See note 1.
   ['the push drops --follow-tags, so the guard\'s stated premise no longer holds',
-    /\r?\n(\s+)git push --follow-tags origin main/,
-    '\n$1git push origin main'],
+    /\r?\n(\s+)git push --atomic --follow-tags origin main/,
+    '\n$1git push --atomic origin main'],
+
+  // ---- the 2026-09-14 outage: freshness and atomicity --------------------
+  //
+  // These five are the ones that matter for the tag/main race. Every one of
+  // them was confirmed to SURVIVE the guard before the corresponding assertion
+  // was written -- the guard was checking serialisation only, and serialisation
+  // is not the property that broke. A mutation that was never seen to survive
+  // proves nothing about the assertion that catches it.
+
+  ['the push drops --atomic, so a rejected branch update can still strand the tag',
+    /\r?\n(\s+)git push --atomic --follow-tags origin main/,
+    '\n$1git push --follow-tags origin main'],
+
+  ['the freshness re-check is deleted, so the run publishes from a stale tree',
+    /\r?\n      - name: Refuse to publish if main moved under this run\r?\n        run: \|\r?\n(?:[^\r\n]*\r?\n)*?          echo "main is still at \$EXPECTED -- safe to publish"\r?\n/,
+    '\n'],
+
+  // The quiet one. The step is still there, still fetches, still compares, and
+  // still prints the diagnosis -- it just stops failing. Reading the workflow
+  // it looks completely correct; the release publishes anyway.
+  ['the freshness re-check notices main moved and exits 0 anyway',
+    /\r?\n(\s+)exit 1\r?\n(\s+)fi\r?\n(\s+)echo "main is still at/,
+    '\n$1exit 0\n$2fi\n$3echo "main is still at'],
+
+  ['the base SHA is never recorded, so the freshness check compares against empty',
+    /\r?\n      - name: Record the commit this release is computed from\r?\n        id: base\r?\n        run: [^\r\n]*\r?\n/,
+    '\n'],
+
+  // Ordering. The freshness check and the push are both present and both
+  // correct in isolation; only their sequence is wrong, and a check that runs
+  // after the push it is meant to gate gates nothing.
+  ['the freshness re-check is moved AFTER the push it is supposed to gate',
+    /(      - name: Refuse to publish if main moved under this run\r?\n        run: \|\r?\n(?:[^\r\n]*\r?\n)*?          echo "main is still at \$EXPECTED -- safe to publish"\r?\n)([\s\S]*?)(      - name: Push changes and tag\r?\n        run: \|\r?\n          git push[^\r\n]*\r?\n)/,
+    '$3$2$1'],
 
   ['the push trigger moves off main, so the guard is about a branch nobody releases',
     /branches: \[main\]/,

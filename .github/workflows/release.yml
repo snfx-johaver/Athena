@@ -27,6 +27,32 @@ on:
 # the one outcome worse than queueing behind it: it can interrupt the run
 # between the tag push and the branch push, which is precisely the corrupt
 # state this block exists to prevent. Queue, never cancel.
+#
+# WHAT THIS BLOCK CANNOT DO, AND WHY THE STEPS BELOW EXIST (2026-09-14 outage).
+#
+# `concurrency` serialises WORKFLOW RUNS AGAINST EACH OTHER. It has no opinion
+# about anything that is not a workflow run -- and the other writer to `main` is
+# a MERGE, which is an event, not a run, and therefore not a member of any
+# concurrency group. So the critical section here was never run-vs-run; it is
+# run-vs-main-ref, and no `concurrency:` value can close it.
+#
+# Concretely: run A checks out main at X and spends 66-347 seconds bumping,
+# writing the changelog and tagging. While it is in flight a maintainer merges
+# another pull request, so `main` becomes Y. Run A is perfectly serialised and
+# completely stale, and nothing re-read the ref it was about to overwrite.
+#
+# That staleness only became CORRUPTION because `git push --follow-tags` is not
+# atomic: git updates each ref independently, so when the `main` update was
+# rejected non-fast-forward the TAG UPDATE HAD ALREADY SUCCEEDED. The result was
+# tag v5.13.2 at b5351c66, a commit that never reached main, while main's
+# package.json stayed 5.13.1 -- the "package.json behind newest tag" state that
+# fails every later release with `fatal: tag already exists`.
+#
+# Both halves are repaired below, at the two places concurrency cannot reach:
+#   - "Refuse to publish if main moved" re-reads origin/main immediately before
+#     the push and names the race rather than letting git report a bare
+#     non-fast-forward;
+#   - the push is `--atomic`, so tag and branch land together or not at all.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -58,12 +84,47 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+      - name: Record the commit this release is computed from
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Bump version, update changelog, create tag
         run: npx commit-and-tag-version
 
+      # THE FRESHNESS RE-CHECK. Everything above was computed from the tree this
+      # run checked out. Between that checkout and this line, minutes have
+      # passed and `main` may have moved under a merge that no concurrency group
+      # covers. Re-read the ref we are about to overwrite, and refuse by name.
+      #
+      # This is deliberately a SEPARATE step from the push, and deliberately
+      # BEFORE it: git would eventually reject the branch update on its own, but
+      # it would report a bare non-fast-forward, which is the same message a
+      # dozen unrelated mistakes produce. The 2026-09-14 incident cost a manual
+      # tag deletion and an abandoned commit (b5351c66) largely because the
+      # failure did not say what had happened.
+      - name: Refuse to publish if main moved under this run
+        run: |
+          git fetch --no-tags origin main
+          EXPECTED='${{ steps.base.outputs.sha }}'
+          REMOTE=$(git rev-parse FETCH_HEAD)
+          if [ -z "$EXPECTED" ]; then
+            echo "::error::the base SHA was never recorded, so freshness cannot be judged. This is an INSTRUMENT failure and NOT a clean release; refusing to push."
+            exit 1
+          fi
+          if [ "$REMOTE" != "$EXPECTED" ]; then
+            echo "::error::main moved from $EXPECTED to $REMOTE while this release was being computed. This release was cut from a tree that is no longer main, so publishing it would tag a commit that never reaches main. Refusing to push. Re-run this workflow against the current tip."
+            exit 1
+          fi
+          echo "main is still at $EXPECTED -- safe to publish"
+
+      # --atomic is load-bearing, not tidiness. Without it git updates the tag
+      # ref and the branch ref independently, so a rejected branch push leaves
+      # the tag behind and publishes a version whose tree is not on main. With
+      # it, both refs land or neither does. The step above should mean this
+      # never fires; it is here because "should" is not an invariant.
       - name: Push changes and tag
         run: |
-          git push --follow-tags origin main
+          git push --atomic --follow-tags origin main
 
       - name: Extract release notes
         id: notes

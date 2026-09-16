@@ -44,6 +44,48 @@ jobs:
 
       - run: npm ci
 
+      # ---------------------------------------------------------------------
+      # PRE-MERGE: the ?v= cache-key collision guard.
+      #
+      # This is deliberately NOT a member of test:unit, and the reason is the
+      # whole point of the check. tests/static-asset-versioning.js judges the
+      # cascade WITHIN a commit against its MERGE BASE: if a versioned file
+      # changed, its reference must have changed too. That is correct and must
+      # not be weakened. But it cannot see this defect, and that is not a flaw
+      # in it -- it is a scoping fact:
+      #
+      #   When two branches independently pick the SAME ?v= number for the same
+      #   asset, git merges the reference line with NO CONFLICT, because the
+      #   incoming hunk is already satisfied. The bump evaporates. Against the
+      #   merge base -- which is BEFORE the other branch landed -- this branch
+      #   still looks like a complete, correct cascade. A reference that was
+      #   never bumped and a reference whose bump evaporated are byte-identical
+      #   at that scope.
+      #
+      # The information that convicts the branch lives OUTSIDE the commit, in
+      # what the tip currently publishes. So this reads the CURRENT tip of
+      # origin/main, which a unit test must not depend on, and it is shaped
+      # like scripts/release-workflow-guard.js rather than like a unit test.
+      #
+      # The catching clause is "no claimed value equals a published value", NOT
+      # "my reference changed" -- the second is TRUE of a dropped bump, which is
+      # precisely when it needs to be false.
+      #
+      # The fetch is explicit. `fetch-depth: 0` gives full history, but the
+      # remote-tracking ref this guard names must exist by name, and the guard
+      # THROWS rather than passing if either side parses zero references: a
+      # wrong pattern and a real absence are indistinguishable, and this check
+      # is worthless the moment it silently matches nothing.
+      #
+      # pull_request only. On a push to dev there is no merge being proposed to
+      # main, so comparing the two would report a difference that is not a
+      # defect.
+      - name: Cache-key collision guard (vs current origin/main)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
+          node scripts/asset-version-collision-guard.js
+
       # Runs the whole unit suite (npm test -> test:unit), not a hand-picked
       # subset. Listing individual scripts here meant tests added later were
       # never enforced: ws-origin, social-auth-boundary, social-reconcile,
