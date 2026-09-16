@@ -1610,6 +1610,21 @@ run_scenario diskwiped "$T/good.tar"     'rm -rf "$D/public/models/wakeword"'
 run_scenario nomodels  "$T/nomodels.tar" ':'
 run_scenario staledisk "$T/nomodels.tar" "$PRELOAD"
 
+# THE STUB ROW. Same payload as staledisk, same four NAMES on disk, and the
+# only difference is that every one of them is zero bytes. The identity loop is
+# vacuous here for exactly the same reason it is vacuous in staledisk -- the
+# payload carries nothing to compare -- so a floor that counts names cannot
+# separate this from a healthy box, and prints a green presence line over a
+# model that cannot load.
+run_scenario stubdisk  "$T/nomodels.tar" "$PRELOAD"' && for f in "$D"/public/models/wakeword/*; do : > "$f"; done'
+
+# One stub beside three real graphs. The floor is satisfied and the payload
+# still carries nothing, so nothing downstream will ever look at the dead
+# sidecar. It must be named in a warning -- and it must NOT stop the deploy,
+# because the deploy did not empty a file it was never given and a rollback
+# restores the same stub.
+run_scenario partialstub "$T/nomodels.tar" "$PRELOAD"' && : > "$D/public/models/wakeword/frost.onnx.data"'
+
 # The instrument-failure branch: find cannot look. Overriding it as a shell
 # function is portable, unlike chmod, which is unreliable on Windows bash and a
 # no-op under root.
@@ -1621,6 +1636,12 @@ printf 'NAMES_PRESENT %s\\n' "$(ls -1 "$T/d_truncated/public/models/wakeword" | 
 # And the control for the pair: the stale-disk box really does have the files.
 printf 'STALEDISK_FILES %s\\n' "$(ls -1 "$T/d_staledisk/public/models/wakeword" | wc -l | tr -d ' ')"
 printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>/dev/null | wc -l | tr -d ' ')"
+# The stub row's control. Four NAMES and zero non-empty files is the whole
+# point: if the setup left any bytes behind, the fatal assertion below would be
+# firing for some other reason.
+printf 'STUBDISK_FILES %s\\n' "$(ls -1 "$T/d_stubdisk/public/models/wakeword" | wc -l | tr -d ' ')"
+printf 'STUBDISK_NONEMPTY %s\\n' "$(find "$T/d_stubdisk/public/models/wakeword" -maxdepth 1 -type f -size +0c | wc -l | tr -d ' ')"
+printf 'PARTIALSTUB_NONEMPTY %s\\n' "$(find "$T/d_partialstub/public/models/wakeword" -maxdepth 1 -type f -size +0c | wc -l | tr -d ' ')"
 `;
 
   const res = spawnSync('bash', ['-c', program], {
@@ -1642,11 +1663,11 @@ printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>
   };
 
   const SCENARIOS = ['intact', 'truncated', 'dropped', 'emptied', 'diskwiped',
-    'nomodels', 'staledisk', 'blindfind'];
+    'nomodels', 'staledisk', 'stubdisk', 'partialstub', 'blindfind'];
 
   // CONTROL FIRST. If the harness itself did not run, every "the guard caught
   // it" below would be an assertion about nothing.
-  check('CONTROL: the wake-word harness ran all eight scenarios',
+  check('CONTROL: the wake-word harness ran all ten scenarios',
     SCENARIOS.every((n) => exitOf(n) !== null),
     `harness output was:\n${out.slice(0, 1600)}`);
 
@@ -1716,8 +1737,63 @@ printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>
     + 'one is exactly the failure mode this whole block exists to refuse');
 
   check('...but it does confirm what it actually did check -- disk presence',
-    /ok wake-word graphs present on disk \(4 files\)/.test(outOf('staledisk')),
+    /ok wake-word graphs present on disk \(4 non-empty files\)/.test(outOf('staledisk')),
     'the honest report is presence verified, identity not');
+
+  // -------------------------------------------------------------------------
+  // THE STUB ROW: same payload as staledisk, same four names, no bytes.
+  // -------------------------------------------------------------------------
+  // `-type f` counts names. A box carrying four zero-byte files has an
+  // unloadable model, and because the payload carries no members the identity
+  // loop is vacuous and cannot catch it -- so the floor is the only guard in
+  // the path. A name-counting floor printed a green presence line here.
+
+  check('CONTROL: stubdisk really is four names and zero graphs',
+    /STUBDISK_FILES 4/.test(out) && /STUBDISK_NONEMPTY 0/.test(out),
+    'if the setup left bytes behind, the fatal check below would be firing for '
+    + 'some reason other than the stubs');
+
+  check('a wakeword directory of ZERO-BYTE files is fatal',
+    exitOf('stubdisk') === 1,
+    'four names and no graphs is an unloadable model; a presence floor is '
+    + 'blindest to exactly this, which is why identity hashes rather than lists');
+
+  check('...and it is refused as stubs, not reported as an empty directory',
+    /every wake-word file on disk is ZERO BYTES/.test(outOf('stubdisk'))
+    && !/NO wake-word graphs on disk/.test(outOf('stubdisk')),
+    'an operator told "there are NO wake-word graphs" runs ls, sees four '
+    + 'files, and concludes the guard is broken');
+
+  check('...and the stub message names the files it found empty',
+    /frost\.onnx/.test(outOf('stubdisk')) && /backup\.tar\.gz/.test(outOf('stubdisk')),
+    'the paths and the backup are what the operator has to act on');
+
+  check('...and it never prints the green presence line',
+    !/ok wake-word graphs present on disk/.test(outOf('stubdisk')),
+    'THE VACUOUS PASS in its second form: a floor satisfied by names printing '
+    + 'the same ok as one satisfied by graphs');
+
+  // -------------------------------------------------------------------------
+  // One stub beside three real graphs: warn, do not stop.
+  // -------------------------------------------------------------------------
+  // The floor is a floor. It is met here, and the deploy did not empty a file
+  // it was never given, so dying would be the same false abort that made the
+  // payload-count version useless -- and a rollback restores the same stub.
+
+  check('CONTROL: partialstub really is three graphs and one stub',
+    /PARTIALSTUB_NONEMPTY 3/.test(out),
+    'a four or a zero here would be testing one of the other rows');
+
+  check('a single zero-byte sidecar does NOT stop the deploy',
+    exitOf('partialstub') === 0,
+    'the stub predates the payload and a rollback restores it; stopping here '
+    + 'is the false-abort shape the disk floor was introduced to remove');
+
+  check('...but it is named in a warning rather than passed over',
+    /warn .*ZERO BYTES/.test(outOf('partialstub'))
+    && /frost\.onnx\.data/.test(outOf('partialstub')),
+    'nothing downstream will look at it: the payload carries no members, so '
+    + 'the identity loop is vacuous and this is the last chance to say so');
 
   // -------------------------------------------------------------------------
   // The instrument-failure branch.
@@ -1749,6 +1825,17 @@ printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>
     exitOf('emptied') === 1,
     'the stub case a presence check is blindest to');
 
+  // The floor now also has an opinion about zero-byte files, so this scenario
+  // could start passing for a reason that proves nothing about identity. Pin
+  // which guard refuses it: the payload DOES carry frost.onnx here, so the
+  // digest comparison is the one with jurisdiction, and the floor is only
+  // entitled to warn.
+  check('...by the DIGEST comparison, not by the floor',
+    /does not match the payload after extraction/.test(outOf('emptied'))
+    && !/every wake-word file on disk is ZERO BYTES/.test(outOf('emptied')),
+    'if the floor started killing this one, the identity path would be '
+    + 'unexercised here and M-y could go uncaught');
+
   // The user-named mutant: payload intact, disk emptied. A payload-count floor
   // is blind to this by construction -- it would see four members and be
   // satisfied -- so the disk floor is the only thing that can refuse it early.
@@ -1766,8 +1853,8 @@ printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>
     /payload\s+[0-9a-f]{64}/.test(out) && /on disk\s+[0-9a-f]{64}/.test(out),
     'size is not identity; the evidence printed has to be the digest');
 } else if (wwStart >= 0 && wwEnd > wwStart) {
-  console.log('  (bash unavailable -- 22 wake-word behavioural checks SKIPPED, not passed)');
-  skipped += 22;
+  console.log('  (bash unavailable -- 31 wake-word behavioural checks SKIPPED, not passed)');
+  skipped += 31;
 }
 
 // ---------------------------------------------------------------------------

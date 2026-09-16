@@ -277,11 +277,11 @@ const MUTATIONS = [
   // which of the two counts is consulted.
 
   ['M-ad the disk floor is removed, so a box with no models deploys green',
-    'if [ "$WW_DISK_COUNT" -eq 0 ]; then',
+    'if [ "$WW_REAL_COUNT" -eq 0 ]; then',
     'if false; then'],
 
   ['M-ae the floor reads the payload instead of the disk (the original flaw)',
-    'if [ "$WW_DISK_COUNT" -eq 0 ]; then',
+    'if [ "$WW_REAL_COUNT" -eq 0 ]; then',
     'if [ "$WW_COUNT" -eq 0 ]; then'],
 
   ['M-af the floor is downgraded to a warning',
@@ -294,6 +294,39 @@ const MUTATIONS = [
   ['M-ag an unreadable listing is swallowed into a clean zero',
     'if ! WW_DISK="$(find "$WW_DIR" -maxdepth 1 -type f -print 2>/dev/null)"; then',
     'if ! WW_DISK="$(find "$WW_DIR" -maxdepth 1 -type f -print 2>/dev/null || true)"; then'],
+
+  // --- the floor counts GRAPHS, not names ----------------------------------
+  // `-type f` was the floor's measurement for two releases, and it is satisfied
+  // by four zero-byte files. In the row where the payload carries no wake-word
+  // members the identity loop is vacuous, so the floor is the only guard left
+  // standing and it printed a green presence line over an unloadable model.
+  // These arms separate the three things that have to hold: the measurement,
+  // the verdict, and the message that tells the two disk states apart.
+
+  ['M-ah the floor counts names again, so four zero-byte stubs satisfy it',
+    'if ! WW_REAL="$(find "$WW_DIR" -maxdepth 1 -type f -size +0c -print 2>/dev/null)"; then',
+    'if ! WW_REAL="$(find "$WW_DIR" -maxdepth 1 -type f -print 2>/dev/null)"; then'],
+
+  ['M-ai the all-stubs case is downgraded to a warning',
+    '  die "every wake-word file on disk is ZERO BYTES after extraction.',
+    '  warn "every wake-word file on disk is ZERO BYTES after extraction.'],
+
+  // Not a cosmetic arm. An operator told "there are NO wake-word graphs" who
+  // then runs `ls` and sees four files concludes the guard is broken, and a
+  // guard believed to be broken is a guard about to be commented out.
+  ['M-aj the stub message is replaced by the empty-directory message',
+    '  die "every wake-word file on disk is ZERO BYTES after extraction.',
+    '  die "there are NO wake-word graphs on disk after extraction.'],
+
+  ['M-ak the partial-stub warning is removed, so a dead sidecar ships silently',
+    'if [ "$WW_REAL_COUNT" -gt 0 ] && [ -n "$WW_STUBS" ]; then',
+    'if false; then'],
+
+  // The same defect as M-z and as the retention survivor recount: a green line
+  // that reports a different quantity from the one the guard measured.
+  ['M-al the presence line reports the name count it no longer floors on',
+    'ok "wake-word graphs present on disk (${WW_REAL_COUNT} non-empty files)"',
+    'ok "wake-word graphs present on disk (${WW_DISK_COUNT} files)"'],
 ];
 
 function run() {
