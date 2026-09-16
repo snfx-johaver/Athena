@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.4](https://github.com/snfx-johaver/snfx-online/compare/v5.24.3...v5.24.4) (2026-09-16)
+
+
+### Fixed
+
+* **ci:** close the tag/main race and catch ?v= cache-key collisions ([#190](https://github.com/snfx-johaver/snfx-online/issues/190)) ([53a0b4f](https://github.com/snfx-johaver/snfx-online/commit/53a0b4f09aed8c66ce846016896ee5c794db1383)), closes [#158](https://github.com/snfx-johaver/snfx-online/issues/158)
+
 ## [5.24.3](https://github.com/snfx-johaver/snfx-online/compare/v5.24.2...v5.24.3) (2026-09-16)
 
 ## [5.24.2](https://github.com/snfx-johaver/snfx-online/compare/v5.24.1...v5.24.2) (2026-09-16)
