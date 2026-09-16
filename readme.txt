@@ -1295,6 +1295,10 @@ snfx-online/
                              see: express.static and sendFile bypass the guard
                              entirely, so every served file is swept on disk and
                              the admin page re-checked over anonymous HTTP
+    author-sees-public-scrub.js  The author is the one person the guard skips, so
+                             he is the one person who never sees what it removed;
+                             the save response names the fields the public will
+                             get empty, without changing what the scrub does
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is

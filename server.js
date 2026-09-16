@@ -27,7 +27,7 @@ const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const contentSections = require('./lib/contentSections');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
-const { publicPayloadMiddleware } = require('./lib/publicPayloadGuard');
+const { publicPayloadMiddleware, previewPublicScrub } = require('./lib/publicPayloadGuard');
 const { canonicalHostRedirect } = require('./lib/canonicalHost');
 const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity');
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
@@ -2166,7 +2166,16 @@ app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
   dal.audit.log(req.session.username, 'content_updated', null, req.ip);
   console.log(`[ADMIN] Content updated by ${req.session.username}`);
   writeJSON('content.json', content);
-  res.json({ success: true, sectionVersions: contentSections.sectionVersions(content) });
+  // The save succeeded and the author's copy is stored intact. This says what
+  // the PUBLIC copy will be missing, which is the one thing the author can
+  // never see for himself: the guard skips authenticated requests, so his own
+  // preview shows the text the public loses. Reported on the saved document
+  // rather than the request body, so it describes what is actually on disk.
+  res.json({
+    success: true,
+    sectionVersions: contentSections.sectionVersions(content),
+    publicScrubWarnings: previewPublicScrub(content),
+  });
 });
 
 // Update exactly ONE section, leaving every other one on disk untouched.
@@ -2240,6 +2249,10 @@ app.put('/api/admin/content/section/:id', requireAuth, verifyCsrf, (req, res) =>
     success: true,
     section,
     version: contentSections.sectionVersion(section, index),
+    // Scoped to the section that was just saved, not the whole document. A
+    // per-section save must not report a sibling's problem as though this edit
+    // caused it -- the author would look for it in the text in front of him.
+    publicScrubWarnings: previewPublicScrub(section),
   });
 });
 
