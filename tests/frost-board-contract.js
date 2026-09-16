@@ -1,0 +1,635 @@
+'use strict';
+
+// The Frost board ingest contract -- what Scout is allowed to send to
+// POST /api/frost/boards, and what this site promises to do with it.
+//
+// Before this suite the contract had NO offline coverage at all. The only
+// things touching the route were tests/security-check.js and tests/site-test.js,
+// and both need a running server with a real Postgres behind it, so neither is
+// in `npm run test:unit`. The acceptance rules, the per-board `errors` array and
+// the private-by-default guarantee were therefore correct by inspection only.
+//
+// INSTRUMENT. This suite EXECUTES the real normaliseFrostBoard() and the real
+// ingest loop, extracted from server.js, rather than re-implementing them --
+// the same approach as tests/frost-empty-tabs.js and for the same reason: a
+// re-implementation keeps passing after the original drifts, which is the
+// failure mode that makes a green suite worse than no suite.
+//
+// The known-tab-key set is likewise READ FROM migrate/schema.sql, not typed in
+// here. Renaming a seeded agent key without telling Scout would otherwise be
+// silent, and the symptom -- boards stored with agent_key NULL, belonging to no
+// tab -- is invisible from the API response.
+//
+// Every section carries a MUST-FAIL CONTROL that plants the defect and proves
+// the check reports it. A search returning zero and a broken search look
+// identical.
+//
+// Run: node tests/frost-board-contract.js
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const root = path.join(__dirname, '..');
+const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const schemaSql = fs.readFileSync(path.join(root, 'migrate', 'schema.sql'), 'utf8');
+const synopsisSrc = fs.readFileSync(path.join(root, 'lib', 'frostSynopsis.js'), 'utf8');
+
+let passed = 0, failed = 0;
+
+// Checks are QUEUED, not run inline, because several of them are async. The
+// first version of this harness called `fn()` and incremented `passed` on the
+// next line, so an async check reported `ok` before its assertions had run and
+// a rejection became an unhandled rejection rather than a failure -- eight
+// checks that could not fail. That is precisely the defect this suite exists to
+// guard against, wearing the suite's own clothes, so the queue drains
+// sequentially and every check is awaited.
+const queue = [];
+function check(name, fn) {
+  queue.push(async () => {
+    try { await fn(); passed++; console.log(`  ok  ${name}`); }
+    catch (e) { failed++; console.log(`  FAIL  ${name}\n        ${e.message}`); }
+  });
+}
+
+console.log('\nfrost board ingest contract\n');
+
+// ---------------------------------------------------------------------------
+// Extraction -- the real code, lifted out of server.js
+// ---------------------------------------------------------------------------
+
+function extract(re, what) {
+  const m = serverJs.match(re);
+  assert.ok(m, `${what} not found in server.js -- this suite is inert`);
+  return m[0];
+}
+
+const frostSlugSrc = extract(/function frostSlug\(value\) \{[\s\S]*?\n\}/, 'frostSlug');
+const normaliseSrc = extract(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/,
+  'normaliseFrostBoard');
+
+// The ingest loop plus its audit logging and its response, verbatim. Ends just
+// before the catch so a thrown error surfaces here instead of being swallowed
+// into a 500 the way it would be in production.
+const ingestSrc = (() => {
+  const start = serverJs.indexOf('    const results = [];');
+  assert.ok(start > -1, 'the ingest loop is gone -- this suite is inert');
+  const end = serverJs.indexOf('  } catch (err) {', start);
+  assert.ok(end > start, 'the ingest loop end anchor is gone -- this suite is inert');
+  return serverJs.slice(start, end);
+})();
+
+// Builds normaliseFrostBoard from the extracted source, optionally mutated.
+// The lib dependencies are the real modules -- only server.js is extracted.
+function buildNormalise(mutate) {
+  let src = `${frostSlugSrc}\n${normaliseSrc}\nreturn normaliseFrostBoard;`;
+  if (mutate) {
+    const next = mutate(src);
+    assert.notStrictEqual(next, src, 'the mutation did not apply');
+    src = next;
+  }
+  // eslint-disable-next-line no-new-func
+  return new Function('frostSynopsis', 'frostMarkdown', src)(
+    require('../lib/frostSynopsis'),
+    require('../lib/frostMarkdown'),
+  );
+}
+
+const normaliseFrostBoard = buildNormalise();
+
+// Runs the extracted ingest loop against fakes, and hands back everything the
+// route would have emitted: the JSON body, the audit log call, and the security
+// log call. The last of those is the one that matters for the secrets check.
+function runIngest(incoming, knownTabKeys, opts = {}) {
+  const src = opts.mutate ? opts.mutate(ingestSrc) : ingestSrc;
+  if (opts.mutate) assert.notStrictEqual(src, ingestSrc, 'the mutation did not apply');
+
+  const securityCalls = [];
+  const auditCalls = [];
+  let body = null;
+
+  const logger = { security: (...a) => securityCalls.push(a) };
+  const dal = {
+    // Mirrors the real upsert's return shape (migrate/dal.js upsertBoard):
+    // the saved row plus an `inserted` flag.
+    frost: {
+      upsertBoard: async (b) => ({
+        slug: b.slug, agent_key: b.agentKey, visibility: b.visibility, inserted: true,
+      }),
+    },
+    audit: { log: (...a) => auditCalls.push(a) },
+  };
+  const res = { json: (payload) => { body = payload; } };
+  const req = { ip: '203.0.113.9' };
+
+  // eslint-disable-next-line no-new-func
+  const fn = new Function(
+    'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
+    `return (async () => {\n${src}\n})();`,
+  );
+  return fn(incoming, knownTabKeys, opts.normalise || normaliseFrostBoard, dal, logger, res, req)
+    .then(() => ({ body, securityCalls, auditCalls }));
+}
+
+// Loads lib/frostSynopsis.js from source so a mutant can be planted in it.
+function buildSynopsis(mutate) {
+  let src = synopsisSrc;
+  if (mutate) {
+    const next = mutate(src);
+    assert.notStrictEqual(next, src, 'the mutation did not apply');
+    src = next;
+  }
+  const mod = { exports: {} };
+  // eslint-disable-next-line no-new-func
+  new Function('module', 'exports', src)(mod, mod.exports);
+  return mod.exports;
+}
+
+check('MUST-FAIL CONTROL: the extraction really executes server.js', () => {
+  // Guards the failure that makes every check below meaningless. If the
+  // extracted slices stopped containing the logic, the fakes would happily
+  // agree with us about nothing.
+  assert.ok(/visibility: raw\.public === true/.test(normaliseSrc),
+    'the extracted normaliser no longer contains the visibility decision');
+  assert.ok(/errors\.push\(\{ slug: raw && raw\.slug, error \}\)/.test(ingestSrc),
+    'the extracted ingest loop no longer contains the per-board error push');
+  assert.throws(() => {
+    // eslint-disable-next-line no-new-func
+    new Function('return normaliseFrostBoard;')();
+  }, 'normaliseFrostBoard resolves without the extraction, so the extraction is ' +
+     'not what is under test');
+});
+
+// ---------------------------------------------------------------------------
+// The tab keys Scout is allowed to publish to -- read from the real sources
+// ---------------------------------------------------------------------------
+
+const STATIC_TAB_KEYS = (() => {
+  const src = extract(/const FROST_STATIC_TABS = \[[\s\S]*?\n\];/, 'FROST_STATIC_TABS');
+  // eslint-disable-next-line no-new-func
+  return new Function(`${src}\nreturn FROST_STATIC_TABS;`)().map(t => t.key);
+})();
+
+const SEEDED_AGENT_KEYS = (() => {
+  const block = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\) DO NOTHING;/);
+  assert.ok(block, 'the frost_agents seed is gone from schema.sql');
+  return [...block[0].matchAll(/^\s*\('([a-z0-9-]+)',/gm)].map(m => m[1]);
+})();
+
+// server.js builds this from dal.frost.agents() + FROST_STATIC_TABS. The seed is
+// the only thing that puts rows in frost_agents on a fresh deploy, so this is
+// the same set by construction.
+const knownTabKeys = new Set([...SEEDED_AGENT_KEYS, ...STATIC_TAB_KEYS]);
+
+// The contract as Scout publishes it. Typed out deliberately: this is the OTHER
+// side of the agreement, so it must NOT be derived from our own source, or the
+// two would drift together and agree all the way into production.
+const CONTRACT_AGENT_KEYS = [
+  'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
+  'hearth', 'mcp', 'governance', 'council-map', 'overview',
+];
+
+check('every agent_key in the contract resolves to a known tab', () => {
+  const orphans = CONTRACT_AGENT_KEYS.filter(k => !knownTabKeys.has(k));
+  assert.deepStrictEqual(orphans, [],
+    `Scout may publish to ${orphans.join(', ')} but this site does not know ` +
+    'those keys, so the boards would be stored with agent_key NULL and appear ' +
+    'under no tab -- accepted, invisible, and silent in the API response');
+});
+
+check('MUST-FAIL CONTROL: an orphan key is actually detected', () => {
+  const orphans = [...CONTRACT_AGENT_KEYS, 'zzz-not-a-tab'].filter(k => !knownTabKeys.has(k));
+  assert.deepStrictEqual(orphans, ['zzz-not-a-tab'],
+    'the orphan detector cannot see an unknown key, so the check above passes ' +
+    'for some other reason');
+});
+
+// ---------------------------------------------------------------------------
+// The current 15-board payload
+// ---------------------------------------------------------------------------
+
+const CURRENT_SLUGS = [
+  'nexus-daily-brief',
+  'nexus-commitments',
+  'nexus-operations-action-ledger',
+  'nexus-myexpense-operating-model',
+  'hub-team-pulse',
+  'hub-one-on-one-prep',
+  'hub-powerbi-dashboard-sources',
+  'atlas-cto-radar',
+  'atlas-linkedin-draft-queue',
+  'atlas-source-watchlist',
+  'sentinel-status',
+  'forge-opportunity-backlog',
+  'keeper-reflection-digest',
+  'mcp-status',
+  'governance-non-frost-utility-automations',
+];
+
+// Fixture at the CURRENT payload shape: every field the publisher sends.
+function fixtureBoard(slug) {
+  const agentKey = slug.startsWith('council-map') ? 'council-map' : slug.split('-')[0];
+  return {
+    slug,
+    agent_key: agentKey,
+    category: 'Operations',
+    title: slug.replace(/-/g, ' '),
+    summary: `Summary for ${slug}`,
+    body_md: `## ${slug}\n\n- first point\n- second point\n`,
+    source_path: `_meta/frost/dashboards/${slug}.md`,
+    checksum: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+    metadata: { generator: 'publish-frost-boards', schema: 2 },
+    synopsis: { status: 'green', headline: 'All clear', items: ['one', 'two'] },
+  };
+}
+
+const FIXTURE = CURRENT_SLUGS.map(fixtureBoard);
+
+check('all 15 current boards are accepted, and none is orphaned', async () => {
+  const { body } = await runIngest(FIXTURE, knownTabKeys);
+  assert.strictEqual(body.accepted, 15, `accepted ${body.accepted} of 15`);
+  assert.strictEqual(body.rejected, 0, `rejected: ${JSON.stringify(body.errors)}`);
+  const orphaned = body.results.filter(r => !r.agent_key).map(r => r.slug);
+  assert.deepStrictEqual(orphaned, [],
+    `stored with agent_key NULL and therefore under no tab: ${orphaned.join(', ')}`);
+  assert.deepStrictEqual(body.results.map(r => r.slug), CURRENT_SLUGS,
+    'a slug was rewritten in transit');
+});
+
+// ---------------------------------------------------------------------------
+// Field acceptance: STORED vs SILENTLY DROPPED vs REJECTED
+// ---------------------------------------------------------------------------
+
+function norm(raw) {
+  const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
+  assert.ok(!error, `expected acceptance, got rejection: ${error}`);
+  return board;
+}
+
+check('every contract field is STORED, not just tolerated', () => {
+  const b = norm(fixtureBoard('nexus-daily-brief'));
+  assert.strictEqual(b.slug, 'nexus-daily-brief');
+  assert.strictEqual(b.agentKey, 'nexus');
+  assert.strictEqual(b.category, 'Operations');
+  assert.strictEqual(b.title, 'nexus daily brief');
+  assert.strictEqual(b.summary, 'Summary for nexus-daily-brief');
+  assert.ok(b.bodyMd.includes('first point'), 'body_md was not stored');
+  assert.strictEqual(b.sourcePath, '_meta/frost/dashboards/nexus-daily-brief.md');
+  assert.strictEqual(b.checksum, 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678');
+  assert.strictEqual(b.synopsis.headline, 'All clear');
+});
+
+check('unknown metadata keys are STORED verbatim, not stripped', () => {
+  // This is the "unknown-safe metadata" promise. The column is JSONB, so a new
+  // publisher field must survive an old server without a deploy.
+  const b = norm({
+    slug: 'mcp-status', agent_key: 'mcp',
+    metadata: { generator: 'x', a_field_invented_tomorrow: { nested: [1, 2] } },
+  });
+  assert.deepStrictEqual(b.metadata.a_field_invented_tomorrow, { nested: [1, 2] },
+    'an unrecognised metadata key was dropped, so the publisher cannot add ' +
+    'fields without a server change');
+});
+
+check('unknown metadata does NOT fail the board', () => {
+  const { board, error } = normaliseFrostBoard(
+    { slug: 'mcp-status', agent_key: 'mcp', metadata: { who_knows: true } }, knownTabKeys);
+  assert.ok(!error, `an unknown metadata key rejected the board: ${error}`);
+  assert.ok(board, 'no board returned');
+});
+
+check('oversize metadata is SILENTLY DROPPED -- documented, not accidental', () => {
+  // Pinning the behaviour rather than endorsing it. The cap stops a producer
+  // using metadata as unbounded storage; the silence is the cost. If this ever
+  // becomes a rejection instead, this test should be the thing that says so.
+  const b = norm({
+    slug: 'mcp-status', agent_key: 'mcp',
+    metadata: { blob: 'x'.repeat(9000), keeper: 'kept?' },
+  });
+  assert.deepStrictEqual(b.metadata, {},
+    'oversize metadata is no longer emptied -- if it is now rejected or ' +
+    'truncated instead, that is a contract change Scout has to be told about');
+});
+
+check('an unknown agent_key is SILENTLY DROPPED to null, not rejected', () => {
+  const b = norm({ slug: 'x-board', agent_key: 'not-a-real-tab' });
+  assert.strictEqual(b.agentKey, null,
+    'an unknown tab key no longer becomes null -- if it now creates an orphan ' +
+    'tab or rejects the board, that is a contract change');
+});
+
+check('malformed boards are REJECTED, each naming itself', () => {
+  const cases = [
+    [null, 'Board must be an object'],
+    ['a string', 'Board must be an object'],
+    [{ title: '' }, 'Board requires a slug'],
+    [{ slug: '!!!' }, 'Board requires a slug'],
+  ];
+  cases.forEach(([raw, expected]) => {
+    const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
+    assert.ok(!board, `${JSON.stringify(raw)} produced a board`);
+    assert.strictEqual(error, expected);
+  });
+});
+
+check('an oversize body is REJECTED rather than truncated', () => {
+  // Truncating would store a board that silently is not what was published.
+  const { board, error } = normaliseFrostBoard(
+    { slug: 'big', body_md: 'x'.repeat(256 * 1024 + 1) }, knownTabKeys);
+  assert.ok(!board, 'an oversize body was accepted');
+  assert.ok(/exceeds/.test(error), `unexpected error: ${error}`);
+});
+
+check('MUST-FAIL CONTROL: acceptance is really being measured', () => {
+  // Plant a normaliser that rejects everything and confirm the acceptance
+  // checks would have noticed.
+  const rejectAll = buildNormalise(s =>
+    s.replace('if (!slug) return { error:', 'if (true) return { error:'));
+  const { board, error } = rejectAll(fixtureBoard('nexus-daily-brief'), knownTabKeys);
+  assert.ok(!board && error, 'the mutant normaliser still accepted a board, so ' +
+    'the acceptance checks above cannot distinguish accept from reject');
+});
+
+// ---------------------------------------------------------------------------
+// Private by default
+// ---------------------------------------------------------------------------
+
+check('a board with no visibility field is PRIVATE', () => {
+  assert.strictEqual(norm(fixtureBoard('nexus-daily-brief')).visibility, 'private');
+});
+
+check('only a literal boolean true makes a board public', () => {
+  // Default deny has to survive the near misses, which is where it usually
+  // fails: JSON from a shell pipeline arrives as strings remarkably often.
+  [['true', 'string'], [1, 'number'], ['yes', 'word'], [{}, 'object'], [[], 'array']]
+    .forEach(([value, what]) => {
+      const b = norm({ slug: 'p', public: value });
+      assert.strictEqual(b.visibility, 'private',
+        `public: ${what} leaked a board to the public surface`);
+    });
+  assert.strictEqual(norm({ slug: 'p', public: true }).visibility, 'public',
+    'an explicit opt-in no longer works, so the flag is dead rather than strict');
+});
+
+check('all 15 current boards land private', async () => {
+  const { body } = await runIngest(FIXTURE, knownTabKeys);
+  const leaked = body.results.filter(r => r.visibility !== 'private').map(r => r.slug);
+  assert.deepStrictEqual(leaked, [], `published publicly: ${leaked.join(', ')}`);
+});
+
+check('MUST-FAIL CONTROL: the default-deny check detects default-allow', () => {
+  const inverted = buildNormalise(s =>
+    s.replace('visibility: raw.public === true', 'visibility: raw.public !== false'));
+  const b = inverted({ slug: 'p' }, knownTabKeys).board;
+  assert.strictEqual(b.visibility, 'public',
+    'flipping the visibility default did not produce a public board, so the ' +
+    'private-by-default checks are passing for some other reason');
+});
+
+// ---------------------------------------------------------------------------
+// Partial failure -- the per-board errors array
+// ---------------------------------------------------------------------------
+
+check('a partial failure names the board that failed', async () => {
+  const mixed = [...FIXTURE, { slug: '', title: '', body_md: 'no slug here' }];
+  const { body } = await runIngest(mixed, knownTabKeys);
+  assert.strictEqual(body.accepted, 15, 'a good board was lost to a bad neighbour');
+  assert.strictEqual(body.rejected, 1, `rejected ${body.rejected}`);
+  assert.strictEqual(body.errors.length, 1);
+  assert.strictEqual(body.errors[0].error, 'Board requires a slug');
+  assert.strictEqual(body.success, true,
+    'one bad board turned the whole push into a failure');
+});
+
+check('a failure in the middle does not stop the boards after it', async () => {
+  const mixed = [FIXTURE[0], { nope: true }, FIXTURE[1]];
+  const { body } = await runIngest(mixed, knownTabKeys);
+  assert.deepStrictEqual(body.results.map(r => r.slug),
+    [FIXTURE[0].slug, FIXTURE[1].slug],
+    'the loop stopped at the first bad board instead of continuing');
+  assert.strictEqual(body.errors.length, 1);
+});
+
+check('the errors array carries the slug the producer sent, not ours', async () => {
+  // frostSlug() would have normalised this one away entirely; the error has to
+  // echo the input so Scout can find the offending source file.
+  const { body } = await runIngest([{ slug: '###', title: '' }], knownTabKeys);
+  assert.strictEqual(body.errors[0].slug, '###',
+    'the rejected slug was rewritten, so the producer cannot match the error ' +
+    'back to a board');
+});
+
+check('MUST-FAIL CONTROL: a swallowed error would be caught', async () => {
+  const { body } = await runIngest([FIXTURE[0], { nope: true }], knownTabKeys, {
+    mutate: s => s.replace('errors.push({ slug: raw && raw.slug, error }); continue;',
+      'continue;'),
+  });
+  assert.strictEqual(body.errors.length, 0,
+    'removing the error push still produced errors, so the partial-failure ' +
+    'checks are not reading the real array');
+  assert.strictEqual(body.rejected, 0, 'the rejected count is not derived from errors');
+});
+
+// ---------------------------------------------------------------------------
+// Synopsis at the boundaries
+// ---------------------------------------------------------------------------
+
+const { normaliseSynopsis, MAX_ITEMS } = require('../lib/frostSynopsis');
+
+check('synopsis absent: the board is still accepted', () => {
+  const b = norm({ slug: 'plain', agent_key: 'nexus', body_md: 'Just prose, no list.' });
+  assert.deepStrictEqual(b.synopsis, {},
+    'a board with nothing to summarise no longer yields an empty synopsis');
+});
+
+check('synopsis with 0 usable items renders nothing rather than an empty list', () => {
+  assert.deepStrictEqual(normaliseSynopsis({ items: [] }), null);
+  assert.deepStrictEqual(normaliseSynopsis({ items: ['', '  ', null] }), null);
+  assert.deepStrictEqual(normaliseSynopsis({ status: 'green', items: [] }).items, []);
+});
+
+check('synopsis with 1 item is not truncated', () => {
+  const s = normaliseSynopsis({ items: ['only one'] });
+  assert.deepStrictEqual(s.items, ['only one']);
+  assert.strictEqual(s.truncated, false, 'one item claimed to be truncated');
+});
+
+check('synopsis with exactly 5 items keeps all five and is not truncated', () => {
+  const s = normaliseSynopsis({ items: ['a', 'b', 'c', 'd', 'e'] });
+  assert.strictEqual(s.items.length, MAX_ITEMS);
+  assert.strictEqual(s.truncated, false,
+    'a full-but-not-over list claimed truncation, so the "...more" marker would ' +
+    'appear when nothing was discarded');
+});
+
+check('THE DEFECT: 6+ items are capped AND the loss is declared', () => {
+  // truncated was hardcoded false while items were already being sliced to 5.
+  // The index card hid it by recomputing the flag locally against the list it
+  // was handed; the detail view renders every item it receives, so it showed
+  // five of eight and said nothing.
+  const s = normaliseSynopsis({ items: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] });
+  assert.strictEqual(s.items.length, MAX_ITEMS, 'the cap stopped working');
+  assert.strictEqual(s.truncated, true,
+    'three items were discarded and the synopsis reports truncated: false, so ' +
+    'the detail view shows five of eight with no sign the rest existed');
+});
+
+check('empty items dropped on the way in are NOT counted as truncation', () => {
+  // The same fault pointed the other way: claiming "...more" when nothing was
+  // lost is as dishonest as hiding a real loss.
+  const s = normaliseSynopsis({ items: ['a', '', '  ', 'b', null] });
+  assert.deepStrictEqual(s.items, ['a', 'b']);
+  assert.strictEqual(s.truncated, false,
+    'blank items were counted as discarded content');
+});
+
+check('MUST-FAIL CONTROL: the truncation check detects the old hardcoded false', () => {
+  const regressed = buildSynopsis(s =>
+    s.replace('truncated: usable.length > items.length', 'truncated: false'));
+  const s = regressed.normaliseSynopsis({ items: ['a', 'b', 'c', 'd', 'e', 'f'] });
+  assert.strictEqual(s.truncated, false,
+    'restoring the hardcoded false still produced truncated: true, so the ' +
+    'defect check above is passing for some other reason');
+  assert.strictEqual(s.items.length, 5, 'the mutant changed more than intended');
+});
+
+// ---------------------------------------------------------------------------
+// Status vocabulary -- neither a false green nor a silent vanish
+// ---------------------------------------------------------------------------
+
+check('the neutral states all resolve to a real colour', () => {
+  // These are the states that describe "not a health reading" -- the ones most
+  // at risk of being quietly treated as OK.
+  assert.strictEqual(normaliseSynopsis({ status: 'active' }).status, 'blue');
+  assert.strictEqual(normaliseSynopsis({ status: 'pending' }).status, 'amber');
+  assert.strictEqual(normaliseSynopsis({ status: 'idle' }).status, 'grey');
+  assert.strictEqual(normaliseSynopsis({ status: 'unknown' }).status, 'grey');
+  assert.strictEqual(normaliseSynopsis({ status: 'none' }).status, 'grey');
+});
+
+check('an unrecognised status never becomes green', () => {
+  ['blocked', 'chartreuse', 'OK-ish', '', 'true'].forEach(s => {
+    const out = normaliseSynopsis({ status: s, headline: 'something happened' });
+    assert.notStrictEqual(out.status, 'green',
+      `status "${s}" was read as healthy`);
+  });
+});
+
+check('an unrecognised status does not take the headline down with it', () => {
+  // The other half. Dropping the whole synopsis would make an unknown status
+  // MORE destructive than a known bad one.
+  const out = normaliseSynopsis({ status: 'blocked', headline: 'Waiting on a local token' });
+  assert.strictEqual(out.status, '', 'an unknown status reached the DOM as a class name');
+  assert.strictEqual(out.headline, 'Waiting on a local token',
+    'the headline vanished with the unrecognised status, so a board can say ' +
+    'nothing at all because of one bad field');
+});
+
+check('MUST-FAIL CONTROL: the false-green check detects a permissive default', () => {
+  const permissive = buildSynopsis(s =>
+    s.replace("STATUS_ALIASES[String(raw.status || '').trim().toLowerCase()] || ''",
+      "STATUS_ALIASES[String(raw.status || '').trim().toLowerCase()] || 'green'"));
+  assert.strictEqual(permissive.normaliseSynopsis({ status: 'blocked' }).status, 'green',
+    'defaulting unknown statuses to green did not produce a green, so the ' +
+    'false-green check cannot detect one');
+});
+
+// ---------------------------------------------------------------------------
+// Nothing sensitive reaches the log sink
+// ---------------------------------------------------------------------------
+//
+// `docker logs` is the WRONG INSTRUMENT here: lib/logger.js batches into the
+// Postgres `logs` table and falls back to a file when PG is down, so a payload
+// could be logged without ever appearing on stdout. The assertable place is
+// therefore the ARGUMENT handed to logger, before any sink sees it -- which is
+// also the only place testable offline.
+
+check('the ingest audit log carries no board content', async () => {
+  const CANARY_BODY = 'CANARY-BODY-c0ffee';
+  const CANARY_META = 'CANARY-META-deadbeef';
+  const CANARY_SUMMARY = 'CANARY-SUMMARY-facade';
+  const boards = [{
+    slug: 'nexus-daily-brief', agent_key: 'nexus',
+    summary: CANARY_SUMMARY,
+    body_md: `- ${CANARY_BODY}\n- customer pipeline figures\n`,
+    metadata: { token: CANARY_META },
+    synopsis: { status: 'green', headline: CANARY_SUMMARY },
+  }];
+  const { securityCalls, auditCalls } = await runIngest(boards, knownTabKeys);
+  assert.strictEqual(securityCalls.length, 1, 'the ingest push was not audited at all');
+
+  const logged = JSON.stringify({ security: securityCalls, audit: auditCalls });
+  [CANARY_BODY, CANARY_META, CANARY_SUMMARY].forEach(canary => {
+    assert.ok(!logged.includes(canary),
+      `${canary} reached the logger, and from there the Postgres logs table ` +
+      `and the file fallback: ${logged.slice(0, 400)}`);
+  });
+  // The slug and the action ARE logged, deliberately -- that is the audit trail.
+  assert.ok(logged.includes('nexus-daily-brief:created:private'),
+    'the audit trail no longer records what was written, which is the point of it');
+});
+
+check('MUST-FAIL CONTROL: the canary scan can actually see a leak', async () => {
+  const CANARY_BODY = 'CANARY-BODY-c0ffee';
+  const leaky = await runIngest(
+    [{ slug: 'nexus-daily-brief', agent_key: 'nexus', body_md: CANARY_BODY }],
+    knownTabKeys,
+    { mutate: s => s.replace('      ip: req.ip,', '      ip: req.ip,\n      bodies: incoming,') },
+  );
+  const logged = JSON.stringify(leaky.securityCalls);
+  assert.ok(logged.includes(CANARY_BODY),
+    'a deliberately leaked body was not detected, so the canary scan is inert ' +
+    'and the check above proves nothing');
+});
+
+check('the token guard logs no token material, not even a prefix', () => {
+  const guard = extract(/function requireFrostToken\(req, res, next\) \{[\s\S]*?\n\}/,
+    'requireFrostToken');
+  const logCalls = guard.match(/logger\.security\([\s\S]*?\);/g) || [];
+  assert.ok(logCalls.length >= 2, 'the rejection paths are no longer audited');
+  logCalls.forEach(call => {
+    assert.ok(!/match\[1\]|provided|expected|authorization|req\.headers/i.test(call),
+      `a rejection log references token material: ${call}`);
+  });
+});
+
+check('MUST-FAIL CONTROL: the token-material scan detects a leak', () => {
+  const guard = extract(/function requireFrostToken\(req, res, next\) \{[\s\S]*?\n\}/,
+    'requireFrostToken');
+  const mutated = guard.replace('{ ip: req.ip }', '{ ip: req.ip, got: match[1] }');
+  assert.notStrictEqual(mutated, guard, 'the mutation did not apply');
+  const leaked = (mutated.match(/logger\.security\([\s\S]*?\);/g) || [])
+    .some(call => /match\[1\]/.test(call));
+  assert.ok(leaked,
+    'logging the supplied token was not detected, so the scan above is inert');
+});
+
+// ---------------------------------------------------------------------------
+
+// MUST-FAIL CONTROL for the harness itself. Runs LAST so its failure is
+// visible, and asserts that a failing async check is actually counted -- the
+// harness's original inline `fn()` would have reported this as ok.
+check('MUST-FAIL CONTROL: the harness counts a failing async check', async () => {
+  const before = { passed, failed };
+  const probe = [];
+  const inner = (name, fn) => probe.push(async () => {
+    try { await fn(); throw new Error('the failing probe reported success'); }
+    catch (e) {
+      if (/the failing probe reported success/.test(e.message)) throw e;
+    }
+  });
+  inner('probe', async () => {
+    await Promise.resolve();
+    assert.fail('this async check must be seen to fail');
+  });
+  for (const t of probe) await t();
+  assert.strictEqual(passed, before.passed,
+    'the control mutated the tally it is measuring');
+  assert.strictEqual(failed, before.failed);
+});
+
+(async () => {
+  for (const test of queue) await test();
+  console.log(`\n  passed ${passed}  failed ${failed}\n`);
+  process.exit(failed ? 1 : 0);
+})();
