@@ -179,8 +179,23 @@ ok(!/05:00:33/.test(full.stats.lastActivity),
 // correct answer on one of them and the broken answer on the other.
 // ---------------------------------------------------------------------------
 
+// "MovieCustom-Separators" is deliberately ABSENT from this list, and that is a
+// fix rather than a regression. The fixture line announcing it is
+//
+//   [kometa.py:1163] | Running MovieCustom-Separators Collection File |
+//
+// which Kometa emits for a collection FILE -- a YAML document that DEFINES
+// collections -- not for a collection. The old rule's non-greedy `(.+?)`
+// swallowed "Collection File" as though it were "Collection", so a file was
+// counted and drawn beside the collections it defines. A file holds no items
+// and is not a thing Kometa builds, so it inflated this count by one and put a
+// constellation in the galaxy for something that cannot have a size.
+//
+// Both real collection-file lines and real collection lines are present in the
+// fixture, so this list is a positive control for the fix in both directions:
+// it proves the five real collections still parse AND that the file no longer
+// does.
 same(collectionNames(FULL), [
-  'MovieCustom-Separators',
   'Audio Language Collections',
   'Resolution Collections',
   'Special Collections',
@@ -188,7 +203,16 @@ same(collectionNames(FULL), [
   'Favourite Actor Collections',
 ], 'the full run yields exactly the collections Kometa announced, in order');
 
-eq(full.stats.collections, 6, 'the full run counts six distinct collections');
+eq(full.stats.collections, 5, 'the full run counts five distinct collections');
+
+// The negative half, stated explicitly rather than left implied by absence
+// above -- an assertion that something is missing from a list passes just as
+// happily when the parser returns nothing at all.
+ok(!collectionNames(FULL).includes('MovieCustom-Separators'),
+  'a "Collection File" announcement is NOT counted as a collection');
+ok(FULL.some((l) => /Running MovieCustom-Separators Collection File/.test(l)),
+  'POSITIVE CONTROL: the fixture really does contain that Collection File line, ' +
+  'so the assertion above is judging a line that exists');
 
 same(collectionNames(OVERLAYS), [],
   'an overlays-only run yields NO collections, because it builds none');

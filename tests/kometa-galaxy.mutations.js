@@ -59,8 +59,8 @@ const MUTATIONS = [
   {
     name: 'the invisible hit target is dropped, leaving only 3px stars to click',
     file: 'public/js/app.js',
-    from: '      hit + joins + stars +',
-    to: '      joins + stars +',
+    from: '      hit + unsized + joins + stars +',
+    to: '      unsized + joins + stars +',
   },
   {
     name: 'the hit target is given a fill, so it paints over the sky as a fake blob',
@@ -101,8 +101,74 @@ const MUTATIONS = [
     // a comfortable lie about how much the log recorded, and it must go red.
     name: 'the animation budget buys frames by dropping stars instead of the twinkle',
     file: 'public/js/app.js',
-    from: '    const sky = list.map((col, i) => kometaGalaxyConstellation(col, i, count, showLabels, longest)).join(\'\');',
-    to: '    const sky = list.slice(0, 200).map((col, i) => kometaGalaxyConstellation(col, i, count, showLabels, longest)).join(\'\');',
+    from: '    const sky = list.map((col, i) => kometaGalaxyConstellation(',
+    to: '    const sky = list.slice(0, 200).map((col, i) => kometaGalaxyConstellation(',
+  },
+  {
+    // The defect that started this work. Size is now the primary magnitude, and
+    // if the coefficient is flattened the galaxy silently returns to the state
+    // where a 47-film collection and a 2-film one are the same size on screen.
+    name: 'the size magnitude is flattened, so a huge collection stops standing out',
+    file: 'public/js/app.js',
+    from: '    return 1 + 2.6 * Math.sqrt(Math.min(1, itemCount / largest));',
+    to: '    return 1 + 0.02 * Math.sqrt(Math.min(1, itemCount / largest));',
+  },
+  {
+    // The honesty rule, in its sharpest form. A collection whose size the log
+    // never recorded must sit at the FLOOR, not at a plausible middle -- a
+    // middling magnitude is a positive claim about a quantity nobody measured.
+    name: 'a collection with no item count is sized to a plausible middle value',
+    file: 'public/js/app.js',
+    from: '    if (itemCount === null || itemCount === undefined || !isFinite(itemCount) || itemCount < 0) return 1;',
+    to: '    if (itemCount === null || itemCount === undefined || !isFinite(itemCount) || itemCount < 0) return 2.1;',
+  },
+  {
+    name: 'the dashed ring marking an unknown item count is dropped',
+    file: 'public/js/app.js',
+    from: "    const unsized = sized ? '' :",
+    to: "    const unsized = true ? '' :",
+  },
+  {
+    // The parser half of the same rule. Coercing an absent count to 0 makes an
+    // uncounted collection indistinguishable from a genuinely empty one, and
+    // both would then draw at the floor with no ring to tell them apart.
+    name: 'an absent item count is coerced to zero instead of staying absent',
+    file: 'lib/kometaLog.js',
+    from: '    itemCount: collectionItemCount(run),',
+    to: '    itemCount: collectionItemCount(run) === null ? 0 : collectionItemCount(run),',
+  },
+  {
+    // A collection FILE defines collections; it is not one, holds no items and
+    // can never have a size. Drawing it puts a permanently unsized constellation
+    // in the sky next to the collections it defines.
+    name: 'a "Collection File" announcement is counted as a collection again',
+    file: 'lib/kometaLog.js',
+    from: '/\\b(Running|Finished)\\s+(.+?)\\s+Collection\\b(?!\\s+File)/i',
+    to: '/\\b(Running|Finished)\\s+(.+?)\\s+Collection\\b/i',
+  },
+  {
+    // The second half of "I cannot find Marvel". Even drawn large, the biggest
+    // collection was anonymous above the label limit because EVERY name was
+    // hidden. This restores that behaviour.
+    name: 'every name is hidden above the label limit, so the largest is anonymous again',
+    file: 'public/js/app.js',
+    from: '      col, i, count, labelled === null || labelled.has(col.name), longest, largest)).join(\'\');',
+    to: '      col, i, count, showLabels, longest, largest)).join(\'\');',
+  },
+  {
+    // The top-N budget must be spent on SIZE. Spending it on log order names an
+    // arbitrary dozen collections and leaves the biggest hidden, which looks
+    // like it works while failing at the exact thing it exists for.
+    name: 'the surviving labels are chosen by log order rather than by size',
+    file: 'public/js/app.js',
+    from: '      .sort((a, b) => (b.itemCount - a.itemCount) || (a.order - b.order))',
+    to: '      .sort((a, b) => (a.order - b.order))',
+  },
+  {
+    name: 'the summary row\u2019s "kept" column is dropped, undercounting every collection',
+    file: 'lib/kometaLog.js',
+    from: '  return added + unchanged;',
+    to: '  return added;',
   },
   {
     name: 'the animation budget stops being applied, so a huge sky keeps twinkling',

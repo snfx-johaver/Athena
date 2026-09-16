@@ -1,0 +1,23 @@
+### SYNTHETIC FIXTURE - rendered from Kometa 2.4.8 print_status() and logger.separator() source, NOT captured from a real run ###
+[2026-09-01 05:00:33,000] [kometa.py:605]                      [INFO]     |======================================== Starting 05:00 Run ========================================|
+[2026-09-01 05:00:34,000] [kometa.py:485]                      [INFO]     |     Version: 2.4.8 (Docker: master)                                                                  |
+[2026-09-01 05:00:34,000] [kometa.py:489]                      [INFO]     |     Total Memory: 62 GB                                                                              |
+[2026-09-01 05:00:35,000] [kometa.py:1163]                      [INFO]     |========================== Running MovieCustom-Separators Collection File ==========================|
+[2026-09-01 05:00:36,000] [kometa.py:1271]                      [INFO]     |=========================== Running Marvel Cinematic Universe Collection ===========================|
+[2026-09-01 05:00:40,000] [overlays.py:531]           [WARNING]  | Plex Error: No Items found in Plex                          |
+[2026-09-01 05:00:53,000] [kometa.py:1449]                      [INFO]     |========================== Finished Marvel Cinematic Universe Collection ===========================|
+[2026-09-01 05:00:54,000] [kometa.py:1271]                      [INFO]     |================================ Running Star Wars Saga Collection =================================|
+[2026-09-01 05:01:02,000] [kometa.py:1449]                      [INFO]     |================================ Finished Star Wars Saga Collection ================================|
+[2026-09-01 05:01:03,000] [kometa.py:1271]                      [INFO]     |================================== Running Tiny Shorts Collection ==================================|
+[2026-09-01 05:01:04,000] [kometa.py:1449]                      [INFO]     |================================= Finished Tiny Shorts Collection ==================================|
+[2026-09-01 05:01:05,000] [kometa.py:1271]                      [INFO]     |============================== Running Unsummarised Oddity Collection ==============================|
+[2026-09-01 05:01:09,000] [kometa.py:1449]                      [INFO]     |============================= Finished Unsummarised Oddity Collection ==============================|
+[2026-09-01 05:02:28,000] [kometa.py:982]                      [INFO]     |============================================= Summary ==============================================|
+[2026-09-01 05:02:28,000] [kometa.py:985]                      [INFO]     |========================================== Movies Summary ==========================================|
+[2026-09-01 05:02:29,000] [kometa.py:971]                      [INFO]     |           Title           |   +   |   =   |   -   | Run Time | Status                                |
+[2026-09-01 05:02:29,000] [kometa.py:975]                      [INFO]     | Marvel Cinematic Universe |     3 |    44 |     1 |  0:00:17 | Modified                              |
+[2026-09-01 05:02:29,000] [kometa.py:975]                      [INFO]     | Star Wars Saga            |     0 |    11 |     0 |  0:00:08 | Unchanged                             |
+[2026-09-01 05:02:29,000] [kometa.py:975]                      [INFO]     | Tiny Shorts               |     0 |     2 |     0 |  0:00:01 | Unchanged                             |
+[2026-09-01 05:02:29,000] [kometa.py:996]                      [INFO]     |======================================== Playlists Summary =========================================|
+[2026-09-01 05:02:29,000] [kometa.py:975]                      [INFO]     | Weekend Watchlist         |     9 |     9 |     0 |  0:00:04 | Modified                              |
+[2026-09-01 05:02:30,000] [kometa.py:870]                      [INFO]     |======================================== Finished 05:00 Run ========================================|

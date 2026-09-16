@@ -1417,8 +1417,24 @@
   //     over absent measurements. The depth in the backdrop is a continuous
   //     radial gradient, which cannot be mistaken for a point.
   //   * Star size and colour encode the KIND of event, never a quantity.
-  //     Kometa's log carries no per-collection item counts, poster counts or
-  //     sizes, so there is no magnitude to encode and none is invented.
+  //   * HOW LARGE a constellation is drawn is HOW MANY ITEMS the collection
+  //     holds. This replaced run duration as the magnitude, and the reason is
+  //     worth recording: a 47-film collection that processed quickly was drawn
+  //     smaller than a 2-film collection that took a while, so the biggest
+  //     collection in the library did not stand out and could not be found.
+  //
+  //     The count is real and it comes from Kometa's own end-of-run summary
+  //     table (`print_status`, kometa.py 2.4.8 lines 968-975): items left
+  //     unchanged plus items added this run. It is NOT derived from the number
+  //     of log events, which is a different quantity entirely -- a collection
+  //     that logged 12 events is not a collection of 12 films.
+  //
+  //     An earlier version of this comment asserted that "Kometa's log carries
+  //     no per-collection item counts". That was wrong. It does; the summary
+  //     table was simply never parsed.
+  //   * A collection whose size the log never stated is drawn at the FLOOR of
+  //     the scale with a dashed ring that says so on sight -- never at a
+  //     plausible middle value, and never silently as zero.
   //   * There is no sample or demo galaxy, behind a flag or otherwise. With no
   //     Kometa on the host the map is empty and says why.
   //
@@ -1429,6 +1445,11 @@
   // Above this many constellations the permanent labels are suppressed and the
   // count is stated, because overlapping text is worse than no text.
   const KOMETA_GALAXY_LABEL_LIMIT = 40;
+  // Above the label limit, this many of the LARGEST collections keep their
+  // names. Hiding every name was why a large collection could not be found on
+  // the map; hiding all but the biggest keeps the sky readable while leaving
+  // the thing a visitor is most likely searching for legible.
+  const KOMETA_GALAXY_TOP_LABELS = 12;
   // Above this many drawn stars the twinkle stops. Measured, not guessed, on a
   // generated sky using this exact markup and stylesheet: 1800 animated stars
   // held 59 fps, 3000 fell to 22, 4200 to 15 and 12000 to 5. The same 12000
@@ -1505,16 +1526,71 @@
   }
 
   // Duration, expressed as how far a constellation's stars sit from each other,
-  // relative to the longest collection in THIS run. Relative because Kometa
-  // gives no absolute scale to calibrate against -- a run of quick collections
-  // should still be readable -- and the UI says out loud that it is relative.
+  // relative to the longest collection in THIS run.
   //
-  // Returns exactly 1 when there is nothing to measure against, so an
-  // unmeasured collection is never spread to a plausible middle value.
+  // NO LONGER THE MAGNITUDE. It is kept because the dashed join still reports
+  // whether a duration was measured at all, and the detail panel still states
+  // it. Size is `kometaGalaxyMagnitude` and comes from the item count.
   function kometaGalaxySpread(seconds, longest) {
     if (seconds === null || seconds === undefined || !isFinite(seconds) || seconds < 0) return 1;
     if (!isFinite(longest) || longest <= 0) return 1;
     return 1 + 0.9 * Math.sqrt(Math.min(1, seconds / longest));
+  }
+
+  // THE magnitude: how many items the collection holds, relative to the biggest
+  // collection in this run.
+  //
+  // Square-rooted so the figure reads as AREA rather than as radius -- a
+  // collection with four times the items is drawn twice as wide, not four
+  // times, which is what keeps a 400-film library from filling the sky while a
+  // 40-film one vanishes. The 2.6 coefficient is deliberately larger than the
+  // 0.9 that duration used: the whole defect being fixed here is that the
+  // biggest collection did not visibly stand out, and a timid coefficient
+  // would reproduce it.
+  //
+  // Returns exactly 1 -- the floor, not a middle -- when the count is absent or
+  // when there is nothing to scale against. An unsized collection is drawn at
+  // the floor and carries a dashed ring, exactly as an unmeasured duration is
+  // drawn at the floor and carries a dashed join.
+  function kometaGalaxyMagnitude(itemCount, largest) {
+    if (itemCount === null || itemCount === undefined || !isFinite(itemCount) || itemCount < 0) return 1;
+    if (!isFinite(largest) || largest <= 0) return 1;
+    return 1 + 2.6 * Math.sqrt(Math.min(1, itemCount / largest));
+  }
+
+  // The largest item count in the sky, or 0 when no collection in this run
+  // stated one. 0 is the signal that the whole dimension is absent, and it is
+  // what makes every constellation fall back to the floor together rather than
+  // one of them being crowned on no evidence.
+  function kometaGalaxyLargest(list) {
+    let largest = 0;
+    for (const col of list) {
+      const n = col && col.itemCount;
+      if (n !== null && n !== undefined && isFinite(n) && n > largest) largest = n;
+    }
+    return largest;
+  }
+
+  // Which constellations get a permanent name.
+  //
+  // Returning null means "every one of them". Above the limit, labelling all of
+  // them is unreadable -- but labelling NONE of them was the reason a large
+  // collection could not be found on the map at all: with no names shown, the
+  // only way to identify Marvel was to click every star in turn. So above the
+  // limit the BIGGEST collections keep their names, which is precisely the set
+  // a visitor is looking for.
+  //
+  // Collections with no stated size cannot be ranked and are not labelled here;
+  // they are not silently treated as small, they are simply not candidates, and
+  // the sky's notice says how many there are.
+  function kometaGalaxyLabelled(list, limit, topN) {
+    if (list.length <= limit) return null;
+    const sized = list.filter(c => c && c.itemCount !== null && c.itemCount !== undefined &&
+      isFinite(c.itemCount));
+    return new Set(sized.slice()
+      .sort((a, b) => (b.itemCount - a.itemCount) || (a.order - b.order))
+      .slice(0, topN)
+      .map(c => c.name));
   }
 
   // The longest measured duration in the sky, or 0 when no collection in this
@@ -1543,12 +1619,13 @@
     return 'Not measured';
   }
 
-  function kometaGalaxyConstellation(col, index, count, showLabel, longest) {
+  function kometaGalaxyConstellation(col, index, count, showLabel, longest, largest) {
     const centre = kometaGalaxyPoint(col.name, col.order, count);
     const events = Array.isArray(col.events) ? col.events : [];
     const measured = col.durationSeconds !== null && col.durationSeconds !== undefined &&
       isFinite(col.durationSeconds);
-    const spread = kometaGalaxySpread(col.durationSeconds, longest) * kometaGalaxyRoom(count);
+    const sized = col.itemCount !== null && col.itemCount !== undefined && isFinite(col.itemCount);
+    const spread = kometaGalaxyMagnitude(col.itemCount, largest) * kometaGalaxyRoom(count);
     const points = events.map((ev, i) => {
       const off = kometaGalaxyStar(col.name, i, spread);
       return { x: centre.x + off.dx, y: centre.y + off.dy, ev: ev };
@@ -1577,7 +1654,9 @@
         '" style="animation-delay:' + phase.toFixed(2) + 's" />';
     }).join('');
 
-    const summary = col.name + ', ' + kometaGalaxyStatusLabel(col.status).toLowerCase() +
+    const summary = col.name + ', ' +
+      (sized ? col.itemCount + ' item' + (col.itemCount === 1 ? '' : 's') : 'item count not recorded') +
+      ', ' + kometaGalaxyStatusLabel(col.status).toLowerCase() +
       ', ' + events.length + ' logged event' + (events.length === 1 ? '' : 's') +
       ', ' + (measured ? 'took ' + kometaGalaxyDuration(col.durationSeconds) : 'duration not measured');
 
@@ -1592,6 +1671,15 @@
     const hit = '<circle class="kmt-galaxy-hit" cx="' + centre.x.toFixed(2) +
       '" cy="' + centre.y.toFixed(2) + '" r="' + (reach + 12).toFixed(2) + '" />';
 
+    // A collection whose size the log never stated is drawn at the floor of the
+    // scale, which makes it look identical to a genuinely tiny one. This ring
+    // is the thing that stops that being a lie: it says "this is not small,
+    // this is unknown" on sight, without inventing a size to draw. It is the
+    // same device as the dashed join for an unmeasured duration.
+    const unsized = sized ? '' :
+      '<circle class="kmt-galaxy-unsized" cx="' + centre.x.toFixed(2) +
+      '" cy="' + centre.y.toFixed(2) + '" r="' + (reach + 7).toFixed(2) + '" />';
+
     // The label clears the constellation's OWN lowest star rather than a fixed
     // offset from the centre. A long-running collection is spread wider, so a
     // constant offset put the name through the middle of its own stars.
@@ -1600,10 +1688,11 @@
       : centre.y;
 
     return '<g class="kmt-galaxy-group' + (kometaState.galaxySelected === col.name ? ' is-selected' : '') +
+        (sized ? '' : ' is-unsized') +
         '" role="button" tabindex="0" data-kmt-galaxy-name="' + escapeHtml(col.name) + '"' +
         ' data-kmt-galaxy-x="' + centre.x.toFixed(2) + '" data-kmt-galaxy-y="' + centre.y.toFixed(2) + '"' +
         ' aria-label="' + escapeHtml(summary) + '">' +
-      hit + joins + stars +
+      hit + unsized + joins + stars +
       (showLabel
         ? '<text class="kmt-galaxy-label" x="' + centre.x.toFixed(2) + '" y="' + (lowest + 14).toFixed(2) +
           '" text-anchor="middle">' + escapeHtml(col.name) + '</text>'
@@ -1619,7 +1708,17 @@
         '<p>Select a constellation to read what the log recorded for it.</p></div>';
     }
     const events = Array.isArray(col.events) ? col.events : [];
+    const sized = col.itemCount !== null && col.itemCount !== undefined && isFinite(col.itemCount);
+    // "Not recorded in the run summary" rather than an em dash or a zero. A
+    // reader must be able to tell an empty collection from one whose size the
+    // log never stated, and those two are the same pixel otherwise.
+    const breakdown = sized && Number.isFinite(col.itemsAdded) && Number.isFinite(col.itemsUnchanged)
+      ? ' (' + col.itemsUnchanged + ' kept, ' + col.itemsAdded + ' added' +
+        (Number.isFinite(col.itemsRemoved) && col.itemsRemoved > 0
+          ? ', ' + col.itemsRemoved + ' removed' : '') + ')'
+      : '';
     const rows = [
+      ['Items held', sized ? String(col.itemCount) + breakdown : 'Not recorded in the run summary'],
       ['Status', kometaGalaxyStatusLabel(col.status)],
       ['Started', col.startedAt || '\u2014'],
       ['Finished', col.finishedAt || '\u2014'],
@@ -1680,7 +1779,10 @@
     }
 
     const longest = kometaGalaxyLongest(list);
-    const sky = list.map((col, i) => kometaGalaxyConstellation(col, i, count, showLabels, longest)).join('');
+    const largest = kometaGalaxyLargest(list);
+    const labelled = kometaGalaxyLabelled(list, KOMETA_GALAXY_LABEL_LIMIT, KOMETA_GALAXY_TOP_LABELS);
+    const sky = list.map((col, i) => kometaGalaxyConstellation(
+      col, i, count, labelled === null || labelled.has(col.name), longest, largest)).join('');
     const cam = kometaGalaxyCamera();
     const stars = list.reduce((n, c) => n + (Array.isArray(c.events) ? c.events.length : 0), 0);
     const still = stars > KOMETA_GALAXY_ANIMATE_LIMIT;
@@ -1696,7 +1798,20 @@
     }
     if (!showLabels) {
       notes.push('Names are hidden above ' + KOMETA_GALAXY_LABEL_LIMIT +
-        ' constellations to keep them readable; select a constellation to name it.');
+        ' constellations to keep them readable, except for the ' + KOMETA_GALAXY_TOP_LABELS +
+        ' largest, which stay named so the biggest collections can still be found; ' +
+        'select a constellation to name any of the others.');
+    }
+
+    const unsized = list.filter(c => !(c.itemCount !== null && c.itemCount !== undefined &&
+      isFinite(c.itemCount))).length;
+    if (!largest) {
+      notes.push('No collection in this run has an item count in the log\u2019s summary table, so ' +
+        'every constellation is drawn at the base size and none is sized by how much it holds.');
+    } else if (unsized) {
+      notes.push(unsized + ' of these ' + count + ' collections has no item count in the run ' +
+        'summary' + (unsized === 1 ? '' : 's') + '; those are drawn at the base size with a dashed ' +
+        'ring rather than being placed somewhere plausible on the scale.');
     }
 
     if (still) {
@@ -1718,13 +1833,16 @@
     }
 
     return head +
-      '<p class="kmt-hint">Every star is one event Kometa logged: a start, a finish, or an error ' +
-        'or warning recorded in between. Size and colour say which kind — not how big the ' +
-        'collection is. Kometa\u2019s log does not record item counts, so none are shown. ' +
-        'How far apart a constellation\u2019s stars sit is how long it ran, relative to the ' +
-        'longest collection in this run' +
-        (longest ? ' (' + kometaGalaxyDuration(longest) + ')' : '') +
-        '; a dashed join means that collection\u2019s duration was never measured.</p>' +
+      '<p class="kmt-hint">How large a constellation is drawn is how many items the collection ' +
+        'holds' + (largest ? ', relative to the largest in this run (' + largest + ' items)' : '') +
+        '. That count is Kometa\u2019s own end-of-run summary \u2014 items kept plus items added \u2014 ' +
+        'not the number of log lines. A dashed ring means the summary recorded no count for that ' +
+        'collection, and it is drawn at the base size rather than guessed at. ' +
+        'Every star is one event Kometa logged: a start, a finish, or an error ' +
+        'or warning recorded in between. Size and colour say which kind. ' +
+        'How long a collection ran is in its detail panel' +
+        (longest ? '; the longest in this run took ' + kometaGalaxyDuration(longest) : '') +
+        ', and a dashed join means that duration was never measured.</p>' +
       (notes.length ? '<p class="kmt-notice is-info">' + notes.map(escapeHtml).join(' ') + '</p>' : '') +
       '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
         '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
