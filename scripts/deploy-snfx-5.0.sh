@@ -835,11 +835,12 @@ WW_COUNT="$(printf '%s' "$WW_MEMBERS" | grep -c . || true)"
 # `tar -x` does not delete what it was not given. That is the whole reason the
 # graphs have survived every deploy so far, and it cuts both ways:
 #
-#   payload has them | disk had them | production | correct verdict
-#   -----------------+---------------+------------+-----------------
-#   yes              | --            | fine       | pass
-#   no               | yes           | fine       | WARN, do not stop
-#   no               | no            | broken     | die
+#   payload has them | disk had them    | production | correct verdict
+#   -----------------+------------------+------------+-----------------
+#   yes              | --               | fine       | pass
+#   no               | yes              | fine       | WARN, do not stop
+#   no               | names, 0 bytes   | broken     | die
+#   no               | no               | broken     | die
 #
 # An earlier version of this check read `WW_COUNT` -- the PAYLOAD's member
 # count -- and died on row 2. That is a false abort: an archive built with the
@@ -852,6 +853,34 @@ WW_COUNT="$(printf '%s' "$WW_MEMBERS" | grep -c . || true)"
 # payload contained -- and it catches a case the payload-count version could
 # not see at all: a box that never had the models, being deployed to with an
 # archive that happens to carry them is fine, but one that does not is not.
+#
+# ROW 3 IS AN AMENDMENT, and it is the same mistake this file has now made
+# twice in a row. `-type f` counts NAMES. The commentary above this block
+# already argues, about the identity check, that
+#
+#   "a transfer that lands every name but truncates or empties the sidecar
+#    leaves ALL FOUR FILES PRESENT and the model unloadable, so a presence
+#    check passes on a stub"
+#
+# and that reasoning was applied to identity and then not applied here. The
+# floor asked "are there four things called .onnx?" when the question it exists
+# to answer is "are there four GRAPHS?". A directory of four zero-byte files is
+# COHERENT with row 2 -- the payload carries nothing to compare, so the identity
+# loop below is legitimately empty and cannot fire -- and the deploy printed a
+# green presence line over an unloadable model. Reachable by an interrupted
+# copy of the models onto the host, then any deploy built with the superseded
+# README recipe.
+#
+# So the floor counts files of NON-ZERO SIZE. The name count is kept, because
+# "nothing is there" and "four stubs are there" need different instructions:
+# an operator told "there are NO wake-word graphs" who then runs `ls` and sees
+# four files concludes the guard is broken, and a guard believed to be broken
+# is a guard about to be commented out.
+#
+# It stays a FLOOR. It does not assert the four expected names, because the
+# host has no ref to derive that set from -- the same discipline `treeFloor`
+# and `lockfileFloor` keep in deploy-drift.js: derive what is derivable, and do
+# not claim an equality that is not.
 # ---------------------------------------------------------------------------
 WW_DIR="${DEPLOY_DIR}/public/models/wakeword"
 
@@ -866,11 +895,54 @@ if [ -d "$WW_DIR" ]; then
     models as unknown. Restore from $BACKUP if the site misbehaves."
   fi
   WW_DISK_COUNT="$(printf '%s' "$WW_DISK" | grep -c . || true)"
+
+  # The same instrument discipline a second time, for the same reason. This is
+  # the listing the FLOOR reads, so swallowing its failure would put the
+  # vacuous pass back exactly where it was taken out.
+  if ! WW_REAL="$(find "$WW_DIR" -maxdepth 1 -type f -size +0c -print 2>/dev/null)"; then
+    die "could not size the files in ${WW_DIR} -- the wake-word models were NOT
+    checked. ${WW_DISK_COUNT} name(s) are there, but a name is not a graph and
+    this is an instrument failure, not a clean result. Restore from $BACKUP if
+    the site misbehaves."
+  fi
+  WW_REAL_COUNT="$(printf '%s' "$WW_REAL" | grep -c . || true)"
+
+  if ! WW_STUBS="$(find "$WW_DIR" -maxdepth 1 -type f -size 0c -print 2>/dev/null)"; then
+    WW_STUBS=''
+  fi
 else
   WW_DISK_COUNT=0
+  WW_REAL_COUNT=0
+  WW_STUBS=''
 fi
 
-if [ "$WW_DISK_COUNT" -eq 0 ]; then
+if [ "$WW_REAL_COUNT" -eq 0 ] && [ "$WW_DISK_COUNT" -gt 0 ]; then
+  die "every wake-word file on disk is ZERO BYTES after extraction.
+
+    Looked in: ${WW_DIR}
+
+$(printf '%s' "$WW_STUBS" | sed 's/^/      /')
+
+    All ${WW_DISK_COUNT} name(s) are present, so an \`ls\` here looks correct and a
+    presence check passes. None of them contains a graph: frost.onnx cannot
+    load without its weights, and this box offers 'wake-word-model' in the
+    admin panel as an option that fails only when somebody chooses it.
+
+    The payload carried ${WW_COUNT} wake-word member(s). If that is zero it could
+    not have repaired them and the stubs predate this deploy -- rebuild the
+    next archive with the line below. If it is not zero then the extraction
+    itself wrote them empty, and the identity comparison further down would
+    have refused them too; it simply never got the chance.
+
+    The tree has already been extracted. Restore from $BACKUP.
+
+      git -c core.autocrlf=false -c core.eol=lf archive HEAD \\
+        ':(exclude)public/models/*.glb' ':(exclude)public/audio' \\
+        ':(exclude)public/models-alternative' ':(exclude)data' \\
+        ':(exclude)public/uploads' '.' -o snfx-payload.tar"
+fi
+
+if [ "$WW_REAL_COUNT" -eq 0 ]; then
   die "there are NO wake-word graphs on disk after extraction.
 
     Looked in: ${WW_DIR}
@@ -890,7 +962,30 @@ if [ "$WW_DISK_COUNT" -eq 0 ]; then
         ':(exclude)public/models-alternative' ':(exclude)data' \\
         ':(exclude)public/uploads' '.' -o snfx-payload.tar"
 fi
-ok "wake-word graphs present on disk (${WW_DISK_COUNT} files)"
+ok "wake-word graphs present on disk (${WW_REAL_COUNT} non-empty files)"
+
+# The floor is met, but a stub sitting beside real graphs still makes the model
+# unloadable -- and if the payload carries nothing, the identity loop below will
+# never look at it. Say so, by name.
+#
+# WARN AND NOT DIE, deliberately. This deploy did not create the stub: `tar -x`
+# does not empty what it was not given, so a zero-byte file that survives here
+# was already zero before the archive landed. Killing a deploy over a
+# pre-existing condition it cannot repair is the false-abort shape that made
+# the payload-count floor useless, and the operator's remedy -- ship an archive
+# that actually carries public/models/wakeword -- is a deploy, not a rollback.
+if [ "$WW_REAL_COUNT" -gt 0 ] && [ -n "$WW_STUBS" ]; then
+  warn "$(printf '%s' "$WW_STUBS" | grep -c . || true) wake-word file(s) on disk are ZERO BYTES:
+
+$(printf '%s' "$WW_STUBS" | sed 's/^/         /')
+
+       The model is incomplete and will fail to load, even though the other
+       ${WW_REAL_COUNT} file(s) are intact. The deploy is not stopped HERE: if the
+       payload carried these members the identity check below refuses them,
+       and if it carried none then nothing this deploy did could have emptied
+       a file it was never given. Ship an archive that carries
+       public/models/wakeword to repair it."
+fi
 
 # ---------------------------------------------------------------------------
 # Identity, for whatever the payload actually carried.
@@ -904,8 +999,8 @@ ok "wake-word graphs present on disk (${WW_DISK_COUNT} files)"
 # ---------------------------------------------------------------------------
 if [ "$WW_COUNT" -eq 0 ]; then
   warn "this payload carries no wake-word members, so identity was NOT verified.
-       The ${WW_DISK_COUNT} file(s) on disk are left over from an earlier deploy
-       and the site still works, which is why this is a warning and not a stop.
+       The ${WW_REAL_COUNT} non-empty file(s) on disk are left over from an earlier
+       deploy, which is why this is a warning and not a stop.
        This archive could not have restored them: it was built with a pathspec
        that excludes public/models whole. Rebuild the next one with
 
