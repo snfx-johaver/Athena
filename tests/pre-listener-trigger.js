@@ -572,9 +572,76 @@ check('a minimum interval between transcriptions is enforced',
   PRELISTENER_MIN_INTERVAL_MS > 0 && /_lastSendAt/.test(PL));
 check('a per-minute ceiling is enforced',
   PRELISTENER_MAX_PER_MINUTE > 0 && /_sendTimes/.test(PL));
-check('the ceiling leaves headroom under aiLimiter (30/min, shared)',
+// Named for what it is rather than for a relationship that no longer exists.
+// This used to read "leaves headroom under aiLimiter (30/min, shared)", which
+// stopped being true when the pre-listener moved to its own pool -- the bound
+// is still worth having as an absolute ceiling on speculative work, but it is
+// no longer a share of anything. The number is unchanged; only the claim is.
+check('the ceiling is a sane absolute bound on speculative work',
   PRELISTENER_MAX_PER_MINUTE <= 15,
   'got ' + PRELISTENER_MAX_PER_MINUTE);
+
+/*
+ * The interval is NOT the rate limit, and the comment that says so is tied to
+ * the constant here.
+ *
+ * lib/preListener.js used to state that 2000ms "caps the pre-listener at
+ * 30/minute on its own". True arithmetic, wrong conclusion, and it produced
+ * that wrong conclusion in the two people most familiar with the file during
+ * an argument about rate limits -- because both were reasoning from the prose,
+ * and there was no assertion to reason from instead.
+ *
+ * So the prose now states the arithmetic explicitly and this derives the same
+ * arithmetic from the constant. The comment cannot drift away from the code
+ * without going red, which is the only thing that distinguishes a guard from
+ * a well-written paragraph.
+ *
+ * Matched against unwrapped prose, not the raw file. A JSDoc line break puts
+ * `\n * ` in the middle of any sentence long enough to matter, so a regex run
+ * over the raw text would find nothing and -- without the control below --
+ * would have reported that as "no claim to check" rather than as a broken
+ * instrument. It did exactly that on the first run here.
+ */
+const PRELISTENER_LIB_PROSE = PRELISTENER_LIB
+  .replace(/\r\n/g, '\n')
+  .replace(/\n\s*\*\s?/g, ' ')
+  .replace(/\s+/g, ' ');
+const intervalClaim = PRELISTENER_LIB_PROSE.match(/(\d+)\/(\d+) permits (\d+) sends per minute/);
+check('CONTROL: the interval claim was located in the comment',
+  intervalClaim !== null);
+// Sensitivity: the regex must be shown to reject a WRONG rendering, or a
+// pattern that matches anything numeric proves nothing about this one.
+check('CONTROL: the claim pattern does not match arbitrary text',
+  !/(\d+)\/(\d+) permits (\d+) sends per minute/.test('60000 divided by 2000 is 30 per minute'));
+const [, claimWindow, claimInterval, claimRate] = intervalClaim || [, '0', '0', '0'];
+check('the comment\'s window is the real one-minute window',
+  Number(claimWindow) === 60000,
+  'comment says ' + claimWindow);
+check('the comment\'s interval is the constant actually shipped',
+  Number(claimInterval) === PRELISTENER_MIN_INTERVAL_MS,
+  'comment says ' + claimInterval + ', constant is ' + PRELISTENER_MIN_INTERVAL_MS);
+check('the comment\'s arithmetic is correct',
+  Number(claimRate) === Number(claimWindow) / Number(claimInterval),
+  claimWindow + '/' + claimInterval + ' != ' + claimRate);
+
+// The claim the comment actually makes: the interval is never the binding
+// bound. If it ever became the lower of the two, the enforced ceiling would
+// silently stop being PRELISTENER_MAX_PER_MINUTE and every statement about
+// the budget written against that number would be describing nothing.
+check('the interval is not the binding constraint -- the per-minute cap is',
+  Number(claimRate) > PRELISTENER_MAX_PER_MINUTE,
+  'interval permits ' + claimRate + ', cap is ' + PRELISTENER_MAX_PER_MINUTE);
+check('the enforced ceiling is therefore the lower of the two',
+  Math.min(Number(claimRate), PRELISTENER_MAX_PER_MINUTE) === PRELISTENER_MAX_PER_MINUTE);
+// Both bounds, not one: _maySend() has to refuse on either, or the pairing
+// the comment describes is not what the code does.
+check('CONTROL: _maySend() was found',
+  PL.includes('_maySend(now) {'));
+const maySendAt = PL.indexOf('_maySend(now) {');
+const maySend = maySendAt === -1 ? '' : PL.slice(maySendAt, maySendAt + 400);
+check('_maySend() enforces the interval AND the per-minute cap together',
+  /PRE_LISTENER_MIN_INTERVAL_MS/.test(maySend)
+  && /PRE_LISTENER_MAX_PER_MINUTE/.test(maySend));
 
 // ---------------------------------------------------------------------------
 console.log('\na speculative consumer cannot starve a committed one');
