@@ -50,8 +50,8 @@ const MUTATIONS = [
     'if (false) {'],
 
   ['an undetermined ancestry result is treated as a determined yes',
-    /if \(typeof facts\.isAncestor !== 'boolean'\) return \{ ok: false, why: 'ancestry was not determined' \};/,
-    ''],
+    /ok: false, kind: KIND\.UNDETERMINED/,
+    'ok: true, kind: KIND.UNDETERMINED'],
 
   // ---- half 2: agreement, not merely "not behind" -------------------------
   //
@@ -76,12 +76,98 @@ const MUTATIONS = [
     'if (false) {'],
 
   ['an unreadable main package.json stops being a failure',
-    /if \(!declared\) return \{ ok: false, why: `main package\.json version is not semver: \$\{JSON\.stringify\(facts\.mainVersion\)\}` \};/,
-    'if (!declared) return { ok: true, why: null };'],
+    /ok: false, kind: KIND\.BAD_MAIN_VERSION/,
+    'ok: true, kind: KIND.BAD_MAIN_VERSION'],
 
   ['a tag list that parses to nothing stops being a failure',
-    /if \(!newest\) return \{ ok: false, why: 'no tag in the list parsed as semver' \};/,
-    'if (!newest) return { ok: true };'],
+    /ok: false, kind: KIND\.UNPARSED_TAGS/,
+    'ok: true, kind: KIND.UNPARSED_TAGS'],
+
+  // ---- REMEDIATION SAFETY (the #191 regression) ---------------------------
+  //
+  // #191 failed with "main is AHEAD of the newest tag" and was told to delete
+  // the "orphaned" tag. That tag was an ancestor of main and carried a
+  // published GitHub Release. Following the advice would have manufactured the
+  // 2026-09-14 outage this file exists to prevent. Every mutant below is a way
+  // of putting that advice back.
+  ['every verdict gets the orphaned-tag deletion runbook again, exactly as in #191',
+    /switch \(verdict\.kind\) \{/,
+    'switch (KIND.ORPHANED_TAG) {'],
+
+  ['main-ahead is relabelled as needing a destructive repair',
+    /(case KIND\.MAIN_AHEAD:\r?\n\s+return \{\r?\n\s+destructive: )false,/,
+    '$1true,'],
+
+  ['main-behind is relabelled as needing a destructive repair',
+    /(case KIND\.MAIN_BEHIND:\r?\n\s+return \{\r?\n\s+destructive: )false,/,
+    '$1true,'],
+
+  ['the main-ahead advice text smuggles the tag-deletion command back in',
+    /'from the release commit, never to delete an existing one\.',/,
+    "'from the release commit, or `git push origin :refs/tags/` to drop it.',"],
+
+  ['a genuinely orphaned tag stops getting the deletion runbook, so a real outage has no repair',
+    /(case KIND\.ORPHANED_TAG:\r?\n\s+return \{\r?\n\s+destructive: )true,/,
+    '$1false,'],
+
+  ['the deletion runbook drops the "has anything consumed it" check',
+    /check whether a GitHub Release object exists for it ' \+[\s\S]{0,240}?do NOT ` \+/,
+    "'' +"],
+
+  ['an instrument failure starts recommending a destructive repair',
+    /(default:\r?\n\s+return \{\r?\n\s+destructive: )false,/,
+    '$1true,'],
+
+  ['an orphaned tag is reported as being on main, so the safety net cannot fire',
+    /kind: KIND\.ORPHANED_TAG, newest: newestStr, tagOnMain: false/,
+    'kind: KIND.ORPHANED_TAG, newest: newestStr, tagOnMain: true'],
+
+  ['the two tag-on-main kinds collapse into one, so main-ahead cannot be told apart',
+    /kind: behind \? KIND\.MAIN_BEHIND : KIND\.MAIN_AHEAD,/,
+    'kind: KIND.MAIN_BEHIND,'],
+
+  // ---- SKEW CLASSIFICATION ------------------------------------------------
+  ['monotonicity is ignored, so the real 2026-09-14 outage gets deferred for a re-read',
+    /if \(verdict\.monotone\) return false;/,
+    ''],
+
+  ['monotone is computed backwards, so a main BELOW the newest tag looks re-readable',
+    /const monotone = cmpSemver\(declared, newest\) < 0;/,
+    'const monotone = cmpSemver(declared, newest) > 0;'],
+
+  // NOTE: two mutants were written here and then deleted as provably
+  // equivalent, not as survivors worth tolerating:
+  //   * "main-behind becomes skew-explicable" -- MAIN_BEHIND is defined by
+  //     declared < newest, which is exactly the definition of `monotone`, so
+  //     the earlier `if (verdict.monotone) return false` always fires first.
+  //     Adding MAIN_BEHIND to the allow-list cannot change any output.
+  //   * "even a healthy verdict is called skew-explicable" -- HEALTHY is not in
+  //     the allow-list, so dropping the `verdict.ok` short-circuit cannot
+  //     change any output either. The short-circuit is kept as documentation.
+  ['nothing is ever skew-explicable, so the re-read never happens',
+    /if \(!verdict \|\| verdict\.ok\) return false;/,
+    'if (verdict) return false;'],
+
+  // ---- THE RE-READ --------------------------------------------------------
+  //
+  // The re-read must rescue a transient skew and must NOT excuse a violation
+  // that persists. A mutant for each direction, plus the warn-only mutant --
+  // the fix must never downgrade a real failure to a warning.
+  ['the re-read reports the FIRST verdict, so a resolved skew still fails',
+    /return \{ verdict: second, reads: 2, retried: true, first \};/,
+    'return { verdict: first, reads: 2, retried: true, first };'],
+
+  ['the re-read becomes warn-only: having retried is treated as having passed',
+    /return \{ verdict: second, reads: 2, retried: true, first \};/,
+    'return { verdict: { ...second, ok: true }, reads: 2, retried: true, first };'],
+
+  ['the refetch is skipped, so the second read observes exactly the same stale state',
+    /\n  refetch\(\);\r?\n/,
+    '\n'],
+
+  ['the re-read fires unconditionally, delaying even a monotone violation',
+    /if \(!skewExplicable\(first\)\) \{/,
+    'if (false) {'],
 
   // ---- ordering -----------------------------------------------------------
   ['the newest tag is chosen by position rather than by semver',
