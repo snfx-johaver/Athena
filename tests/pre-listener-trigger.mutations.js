@@ -343,6 +343,38 @@ const mutants = [
     'lib',
     'const normalized = text.toLowerCase();',
     'const normalized = text;'],
+
+  // --- The four occurrence-count guards -------------------------------------
+  //
+  // These four assertions were each true only by uniqueness: the covering
+  // regex matched a string that happened to appear once, and nothing asserted
+  // that it appeared once. The hazard is a SECOND occurrence, not a missing
+  // one, so each mutant below PLANTS a duplicate rather than removing the
+  // original. The original stays in place throughout -- the presence test still
+  // passes -- which is exactly the point: only the count assertion can go red.
+  //
+  // A mutant that deleted the string would prove nothing new; the old presence
+  // test already caught that.
+
+  ['plant a second committed-pool fall-through elsewhere in server.js',
+    'server',
+    'return aiLimiter(req, res, next);',
+    'return aiLimiter(req, res, next);\n      // planted duplicate\n      if (false) return aiLimiter(req, res, next);'],
+
+  ['plant a second trigger-source suspend call in Frost.js',
+    'frost',
+    'voiceController._suspendTriggerSources();',
+    'voiceController._suspendTriggerSources();\n      if (false) voiceController._suspendTriggerSources();'],
+
+  ['plant a second filtered-transcript branch in PreListener.js',
+    'pl',
+    'if (data.filtered) {',
+    'if (false) if (data.filtered) { /* planted */ }\n      if (data.filtered) {'],
+
+  ['plant a second instrument-failure reason literal in PreListener.js',
+    'pl',
+    "reason: 'transcribe-failed'",
+    "reason: 'transcribe-failed' /* planted duplicate: 'transcribe-failed' */"],
 ];
 
 console.log('baseline ...');

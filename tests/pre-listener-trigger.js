@@ -380,6 +380,17 @@ const plSuspend = plSuspendAt === -1 ? '' : PL.slice(plSuspendAt, plSuspendAt + 
 check('the pre-listener suspend() DOES release the device',
   /_teardown\(|release\(/.test(plSuspend));
 
+// Occurrence-counted. The presence form was true only by uniqueness: it
+// asserted the helper is called somewhere in Frost.js and read that as proof
+// MUTE calls it. A second call site -- a dismiss path, a shutdown path -- would
+// satisfy the regex while mute itself stopped suspending anything.
+const suspendCallSites = (FROST.match(/_suspendTriggerSources\(\)/g) || []).length;
+check('CONTROL: the trigger-source suspend call was actually found in Frost.js',
+  suspendCallSites > 0);
+check('exactly one site in Frost.js suspends the trigger sources',
+  suspendCallSites === 1,
+  'found ' + suspendCallSites + '; with more than one, presence no longer '
+  + 'identifies the mute path this check is named for');
 check('mute in Frost.js routes through the trigger-source helper',
   /_suspendTriggerSources\(\)/.test(FROST));
 
@@ -570,11 +581,34 @@ check('the source is declared server-side too',
   /'frost-pre-listener'/.test(TURN_ACOUSTICS));
 
 // A dropped hallucination is not a match and is not an empty transcript.
+//
+// Occurrence-counted. The presence form asserted only that the branch exists,
+// not that it is the single place a filtered result is handled. A second
+// `if (data.filtered)` elsewhere in the file -- one that fell through to the
+// matcher instead of returning -- would leave this green.
+const filteredBranches = (PL.match(/if \(data\.filtered\)/g) || []).length;
+check('CONTROL: the filtered-transcript branch was actually found',
+  filteredBranches > 0);
+check('exactly one branch in PreListener.js handles a filtered transcript',
+  filteredBranches === 1,
+  'found ' + filteredBranches + '; a second handler could route past the return');
 check('a server-filtered transcript never reaches the matcher',
   /if \(data\.filtered\)/.test(PL));
 
 // A failed request is not a non-match. Reporting it as one would put a dead
 // backend and a silent room in the same bucket.
+//
+// Occurrence-counted. The presence form asserted the literal exists somewhere
+// in PreListener.js, not that it is reached on the failure path. A second
+// `transcribe-failed` -- in a log line, a comment, an unrelated branch -- would
+// satisfy it while the failure path stopped emitting the reason entirely.
+const transcribeFailedSites = (PL.match(/transcribe-failed/g) || []).length;
+check('CONTROL: the instrument-failure reason literal was actually found',
+  transcribeFailedSites > 0);
+check('exactly one site emits the instrument-failure reason',
+  transcribeFailedSites === 1,
+  'found ' + transcribeFailedSites + '; presence alone stops identifying the '
+  + 'failure path once the literal appears more than once');
 check('a failed request is reported as an instrument failure',
   /transcribe-failed/.test(PL));
 check('a missing matcher script is reported, not treated as no-match',
@@ -716,28 +750,53 @@ check('the dispatcher routes ONLY the declared pre-listener source off the share
   /req\.body\.source === PRE_LISTENER_SOURCE/.test(SERVER)
   && /return preListenerLimiter\(req, res, next\);/.test(SERVER));
 
+// Occurrence-counted, not presence-tested. The old form asserted that the
+// string `return aiLimiter(req, res, next);` appeared SOMEWHERE in a 3,300-line
+// server.js and read that as proof it was the dispatcher's fall-through. It was
+// true only because the string happened to be unique, and nothing asserted the
+// uniqueness. A second `return aiLimiter(req, res, next);` added anywhere in
+// the file -- a different route, a different guard -- would leave this green
+// while the property it names quietly stopped being established.
+const committedFallThroughs =
+  (SERVER.match(/return aiLimiter\(req, res, next\);/g) || []).length;
+check('CONTROL: the committed-pool fall-through was actually found',
+  committedFallThroughs > 0,
+  'zero would make the count assertion below vacuous rather than failing');
+check('exactly one site falls through to the COMMITTED pool',
+  committedFallThroughs === 1,
+  'found ' + committedFallThroughs + '; more than one and this check no longer '
+  + 'identifies the dispatcher branch it is named for');
 check('an unknown or absent source falls through to the COMMITTED pool',
   /return aiLimiter\(req, res, next\);/.test(SERVER),
   'failing open the other way would let anything claim the speculative exemption');
 
-// The invariant itself. Worst case the server can be FORCED into by
-// speculative traffic, given the client bounds are unenforceable.
-const speculativeDrawOnSharedPool =
-  /app\.post\('\/api\/ai\/transcribe', transcribeLimiter,/.test(SERVER) ? 0 : AI_LIMITER_MAX;
-const budgetLeftForARealTurn = AI_LIMITER_MAX - speculativeDrawOnSharedPool;
-
-check('sustained speculative load leaves a complete conversation turn affordable',
-  budgetLeftForARealTurn >= CONVERSATION_TURN_MIN_REQUESTS,
-  'transcribe + chat + tts is ' + CONVERSATION_TURN_MIN_REQUESTS
-  + ' requests; budget left under sustained speculative load is ' + budgetLeftForARealTurn);
-
-// TTS is chunked, so the floor above is not the real cost of a long answer.
-// The mid-sentence 429 -- chat succeeded, chunk one played, chunk three
-// refused, every indicator green -- is the failure this margin buys off.
-const CHUNKED_TTS_ANSWER = CONVERSATION_TURN_MIN_REQUESTS + 5;
-check('a chunked answer is still affordable under sustained speculative load',
-  budgetLeftForARealTurn >= CHUNKED_TTS_ANSWER,
-  'need ' + CHUNKED_TTS_ANSWER + ', have ' + budgetLeftForARealTurn);
+// DELETED HERE: two budget-arithmetic checks, `sustained speculative load
+// leaves a complete conversation turn affordable` and `a chunked answer is
+// still affordable under sustained speculative load`.
+//
+// They were not wrong; they were unfalsifiable by their own subject. Both
+// derived a margin from
+//
+//   speculativeDrawOnSharedPool = <transcribe on transcribeLimiter> ? 0 : 30
+//
+// which, once separation landed, is binary. With the dedicated route present
+// the draw is 0, the margin is the whole of aiLimiter's 30, and the checks
+// reduce to `30 >= 3` and `30 >= 8`. No edit to CONVERSATION_TURN_MIN_REQUESTS
+// -- the constant both names -- can redden them; it could be raised to 25 and
+// both stay green. The only mutation that reddened them was removing the
+// dedicated route, and that is caught, by construction rather than by
+// arithmetic, by:
+//
+//   'the pre-listener's transcription path is NOT on the shared pool'
+//
+// which is now the sole carrier of that property.
+//
+// Budget COMPETITION between the speculative and committed consumers ended at
+// separation. These checks were the last place still modelling it, and a name
+// promising budget arithmetic that no longer happens is worse than no check:
+// it reports on a mechanism the architecture removed. Tightening the bound was
+// considered and rejected -- an invented threshold with a test's authority and
+// nothing measured underneath is the pre-roll `>= 500 ms` mistake.
 
 // ---------------------------------------------------------------------------
 console.log('\nboth options surface in the admin panel');
