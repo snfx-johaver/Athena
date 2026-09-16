@@ -241,6 +241,54 @@ const mutants = [
     'lib',
     'const PRELISTENER_MIN_INTERVAL_MS = 2000;',
     'const PRELISTENER_MIN_INTERVAL_MS = 0;'],
+
+  // --- the four silent-failure hazards ---------------------------------
+  //
+  // These four were documented at length in the source and asserted nowhere,
+  // found by auditing the comments rather than by counting mutants. Each was
+  // run against the suite as it stood BEFORE its assertion existed and
+  // recorded as a SURVIVOR; the comment beside each records that result, so a
+  // later reader can tell a guard that was earned from one that was assumed.
+  //
+  // They share a shape: every one of them leaves the application running,
+  // every indicator reading healthy, and the failure arrives later and
+  // elsewhere. That is what made them expensive to mutate and is the same
+  // reason they were the ones left undefended.
+
+  // Survived the pre-assertion suite: 100 checks, 0 failed.
+  // _setState() does `this[key] = value`, so a state key that collides with
+  // the instance field replaces the live PreListener with a string. The
+  // microphone is disarmed and `isListening` still reports true.
+  ['alias the pre-listener instance with its own state key',
+    'vc',
+    "this._setState('preListenerState', state);",
+    "this._setState('preListener', state);"],
+
+  // Survived the pre-assertion suite: 100 checks, 0 failed.
+  // Resuming the pre-listener while the panel is engaged puts two consumers
+  // on one utterance and buys a second transcription for every turn, charged
+  // to the NAS and to the shared budget.
+  ['resume the pre-listener while a conversation is still active',
+    'vc',
+    'if (this.conversationActive) {\n          this._setState(\'isListening\', false);\n          return;\n        }\n        const ok = this.preListener.resume();',
+    'const ok = this.preListener.resume();'],
+
+  // Survived the pre-assertion suite: 100 checks, 0 failed.
+  // With no pre-roll the clip begins after the energy gate trips, so a bare
+  // "Frost" is captured as "ost" and never matches. Intermittent, and
+  // indistinguishable from the detector being deaf.
+  ['remove the pre-roll so the capture starts after the onset',
+    'pl',
+    'const PREROLL_MS = 2000;',
+    'const PREROLL_MS = 0;'],
+
+  // Survived the pre-assertion suite: 100 checks, 0 failed.
+  // The hub keys claims by consumer id. Reusing another consumer's id evicts
+  // that consumer instead of claiming alongside it.
+  ['reuse the conversation recorder\'s hub consumer id',
+    'pl',
+    "const AUDIO_CONSUMER_ID = 'frost-pre-listener';",
+    "const AUDIO_CONSUMER_ID = 'recorder';"],
 ];
 
 console.log('baseline ...');
