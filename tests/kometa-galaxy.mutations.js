@@ -354,6 +354,24 @@ const MUTATIONS = [
     from: '  if (!rows.length && Number.isFinite(size) && size > 0) {',
     to: '  if (!rows.length && Number.isFinite(size) && size < 0) {',
   },
+  {
+    name: 'a collection Plex measured as empty is redrawn from the log count instead',
+    file: 'public/js/galaxy3d.js',
+    from: '        : (plexAnswered ? 0 : (Number.isFinite(col.itemCount) ? col.itemCount : 0));',
+    to: '        : (Number.isFinite(col.itemCount) ? col.itemCount : 0);',
+  },
+  {
+    name: 'the log and Plex disagreeing about a collection is not counted',
+    file: 'public/js/galaxy3d.js',
+    from: '      if (plexAnswered && !items.length &&',
+    to: '      if (false && plexAnswered && !items.length &&',
+  },
+  {
+    name: 'a collection Plex reports as empty is never mentioned on the page',
+    file: 'public/js/app.js',
+    from: '    if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex > 0) {',
+    to: '    if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex < 0) {',
+  },
 ];
 
 for (const m of MUTATIONS) {

@@ -257,15 +257,38 @@ export class Galaxy3D {
     let rendered = 0;
     let artRequested = 0;
     let artless = 0;
+    let emptyInPlex = 0;
 
     collections.forEach((col, ci) => {
       const centre = clusterCentre(ci, total, 90 + Math.min(120, total * 1.2));
       const items = Array.isArray(col.items) ? col.items : [];
-      // With no title list, fall back to the log's own count so the cluster is
-      // still the right SIZE. Those panels carry no title and are not indexed
-      // for search -- claiming a searchable title we never read would be
-      // inventing data.
-      const count = items.length || (Number.isFinite(col.itemCount) ? col.itemCount : 0);
+      // An empty title list has two completely different causes and they must
+      // not be treated alike.
+      //
+      // If Plex was never asked, or could not be reached, or did not match this
+      // collection, then we know nothing about its contents and the log's own
+      // count is the best available size. Those panels carry no title and are
+      // not indexed for search -- claiming a searchable title we never read
+      // would be inventing data.
+      //
+      // But if Plex MATCHED this collection and answered completely and
+      // returned nothing, that is a measurement: the collection is empty.
+      // Measured against a real server, this is common -- the first collection
+      // in section 1, "Audio Language Collections", has childCount 0. Falling
+      // back to the log's count there would draw frames for titles Plex has
+      // explicitly said do not exist, which is the same invention the paragraph
+      // above refuses, arriving from the other direction.
+      const plexAnswered = col.plexMatched === true && col.plexSearchComplete !== false;
+      const count = items.length
+        ? items.length
+        : (plexAnswered ? 0 : (Number.isFinite(col.itemCount) ? col.itemCount : 0));
+      // A collection the run log says holds titles but Plex reports as empty is
+      // a disagreement between two sources, not a rendering detail. It is
+      // counted so the page can say so rather than just drawing nothing.
+      if (plexAnswered && !items.length &&
+          Number.isFinite(col.itemCount) && col.itemCount > 0) {
+        emptyInPlex++;
+      }
       const group = new THREE.Group();
       group.position.copy(centre);
       group.userData.collection = col.name;
@@ -322,6 +345,7 @@ export class Galaxy3D {
       rendered,
       artRequested,
       artless,
+      emptyInPlex,
       posterBudget,
       budgetApplied: artRequested >= posterBudget,
     };

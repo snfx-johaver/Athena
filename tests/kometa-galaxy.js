@@ -936,6 +936,57 @@ ok(/matchMedia\(\s*'\(prefers-reduced-motion: reduce\)'\s*\)/.test(g3dCode),
 ok(/wireframe:\s*true/.test(g3dSrc),
   'a missing poster becomes a hollow wireframe frame, not an opaque stand-in panel');
 
+// ---- an empty title list: measured zero vs never asked ----
+// This module cannot be imported here (ES module, needs THREE), so the real
+// decision is lifted out of the source and evaluated. That matters: a
+// re-implementation would pass while the shipped line stayed broken, which is
+// precisely the mistake these checks exist to catch. Mutating the source text
+// therefore changes what runs here.
+const countBlock = g3dSrc.slice(
+  g3dSrc.indexOf('      const plexAnswered ='),
+  g3dSrc.indexOf('      const group = new THREE.Group();'));
+ok(countBlock && countBlock.includes('emptyInPlex++'),
+  'positive control: the size decision was actually located in the source, not silently extracted as an empty string');
+const decideSize = new Function('col', 'items',
+  'let emptyInPlex = 0;\n' + countBlock + '\nreturn { count, emptyInPlex };');
+
+{
+  // Plex matched this collection, answered completely, and returned nothing.
+  // Real case: "Audio Language Collections" has childCount 0 on the server.
+  const r = decideSize({ plexMatched: true, plexSearchComplete: true, itemCount: 12 }, []);
+  eq(r.count, 0,
+    'a collection Plex answered for and reported EMPTY draws nothing -- the log count does not overrule a measurement');
+  eq(r.emptyInPlex, 1,
+    'the log and Plex disagreeing about that collection is counted, so the page can say so instead of just drawing nothing');
+}
+{
+  // The control that stops the check above from simply zeroing everything.
+  const r = decideSize({ plexMatched: false, plexSearchComplete: true, itemCount: 12 }, []);
+  eq(r.count, 12,
+    'positive control: a collection Plex never matched still falls back to the log count, because nothing was measured about it');
+  eq(r.emptyInPlex, 0,
+    'a collection Plex never matched is not counted as a disagreement -- there is no second opinion to disagree with');
+}
+{
+  const r = decideSize({ plexMatched: true, plexSearchComplete: false, itemCount: 12 }, []);
+  eq(r.count, 12,
+    'a collection whose lookup was incomplete falls back to the log count rather than being drawn as empty');
+  eq(r.emptyInPlex, 0,
+    'an incomplete lookup is not reported as Plex disagreeing with the log');
+}
+{
+  const r = decideSize({ plexMatched: true, plexSearchComplete: true, itemCount: 12 },
+    [{ title: 'a' }, { title: 'b' }, { title: 'c' }]);
+  eq(r.count, 3,
+    'when Plex returns titles they are what is drawn, not the log count');
+  eq(r.emptyInPlex, 0, 'a collection with titles is not a disagreement');
+}
+{
+  const r = decideSize({ plexMatched: true, plexSearchComplete: true, itemCount: 0 }, []);
+  eq(r.emptyInPlex, 0,
+    'a collection the log ALSO says is empty is not a disagreement -- both sources agree on zero');
+}
+
 // ---- the CSP the posters and the 3D module actually depend on ----
 // No CSP change was needed for this feature, which is worth pinning rather than
 // leaving as a happy accident: posters are same-origin because they go through
@@ -966,19 +1017,23 @@ ok(!/plex/i.test(cspBlock),
 // a stubbed fetch, so they pin the AGGREGATION -- enumeration, per-section
 // requests, de-duplication, partial success and total failure.
 //
-// The BODY shape of the per-section collections response is no longer assumed:
-// a real /library/sections/1/collections response was read, and it corrected
-// this code. Its rows are `Directory`, not `Metadata`, so the original reader
-// found none and every section would have yielded zero collections while
-// looking perfectly healthy. tests/fixtures/plex-section-collections.json is
-// six rows lifted verbatim out of that response, Marvel among them.
+// The BODY shapes are now MEASURED for both endpoints, and the first one
+// corrected this code. /library/sections/{key}/collections carries its rows as
+// `Directory`, not `Metadata`, so the original reader found none and every
+// section would have yielded zero collections while looking perfectly healthy.
+// tests/fixtures/plex-section-collections.json is six rows lifted verbatim out
+// of that response, Marvel among them.
 //
-// Two honest caveats on that fixture. The response was read as XML from a
-// browser, and the attribute-to-key mapping into JSON is INFERRED from how
-// /library/sections already behaves rather than observed; and the /children
-// response for a single collection has still never been seen, so the shape
-// plexCollectionItems expects remains assumed. See the unverified list in the
-// PR.
+// /library/collections/{key}/children was measured separately and is NOT the
+// same shape: its container carries only `Metadata` and `size`. The checks
+// below pin the fields actually observed -- ratingKey as a string, year and
+// size as numbers, thumbs under /library/metadata/ -- rather than a confident
+// fixture invented around them.
+//
+// What remains unverified is narrower than it was, and still worth stating:
+// the XML-to-JSON key mapping is inferred from how /library/sections already
+// behaves rather than observed directly, and no response has been exercised
+// against a server under load or mid-scan. See the unverified list in the PR.
 // ---------------------------------------------------------------------------
 
 (async () => {
@@ -1208,6 +1263,43 @@ ok(!/plex/i.test(cspBlock),
         'positive control: a container claiming ZERO and yielding zero is an empty library, not a shape failure');
     }
 
+    // --- the children endpoint, measured ---
+    // Its container is NOT shaped like the collections container. Measured, it
+    // carries ONLY `Metadata` and `size` -- no librarySectionID, no title1, no
+    // viewGroup. Anything reaching for a section field off this container gets
+    // undefined silently, on a 200, with a full Metadata array present. So this
+    // drives the real function through a container with exactly those two keys.
+    {
+      stub({
+        '/library/collections/23314/children': { body: { MediaContainer: { size: 2, Metadata: [
+          { ratingKey: '3613', title: 'Alien', type: 'movie', year: 1979,
+            thumb: '/library/metadata/3613/thumb/1788317699' },
+          { ratingKey: '3614', title: 'Aliens', type: 'movie', year: 1986,
+            thumb: '/library/metadata/3614/thumb/1788317700' },
+        ] } } },
+      });
+      const out = await plexLib.plexCollectionItems('23314', PLEX_ENV);
+      eq(out.items.length, 2,
+        'the children endpoint is read from a container carrying ONLY Metadata and size -- no section field is required for it to work');
+      eq(out.items[0].title, 'Alien', 'the measured title field is read');
+      eq(out.items[0].ratingKey, '3613',
+        'ratingKey arrives as a STRING on the real server and is carried as one, deliberately and not by luck');
+      eq(out.items[0].year, 1979, 'year arrives as a number and is kept as one');
+      eq(out.items[0].thumb, '/library/metadata/3613/thumb/1788317699',
+        'the measured thumb path survives the allowlist -- every real thumb observed lives under /library/metadata/, including collections own');
+    }
+
+    // --- a collection Plex reports as genuinely empty ---
+    // childCount 0 is common: the first collection in section 1 has it. An
+    // empty children response is a real answer, not a shape failure.
+    {
+      stub({ '/library/collections/23319/children': { body: { MediaContainer: { size: 0, Metadata: [] } } } });
+      const out = await plexLib.plexCollectionItems('23319', PLEX_ENV);
+      eq(out.items.length, 0,
+        'a collection Plex reports as empty yields no titles rather than throwing');
+      eq(out.total, 0, 'and its total is reported as a real zero');
+    }
+
     globalThis.fetch = realFetch;
 
     // --- the route does not claim a complete search it did not perform ---
@@ -1241,6 +1333,25 @@ ok(!/plex/i.test(cspBlock),
     });
     ok(artlessOnly && /no cover/i.test(artlessOnly),
       'positive control: with the library fully read, genuinely artless titles ARE reported as artless');
+
+    // --- a collection Plex reports as empty is named, not silently absent ---
+    const emptied = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 0, emptyInPlex: 3,
+    });
+    ok(emptied && /disagree/i.test(emptied),
+      'a collection the log says holds titles but Plex reports as empty is reported as a disagreement between two sources');
+    ok(emptied && !/no cover/.test(emptied),
+      'that disagreement outranks the hollow-frame message: a collection missing from the sky is more confusing than a visible frame without art');
+    const emptiedButUnread = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 2, emptyInPlex: 3,
+    });
+    ok(emptiedButUnread && /could not/i.test(emptiedButUnread),
+      'when a section did not answer we do not claim Plex reported a collection empty -- the incomplete search still outranks it');
+    const noneEmpty = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 0, emptyInPlex: 0,
+    });
+    ok(noneEmpty && /no cover/i.test(noneEmpty),
+      'positive control: with nothing empty in Plex, the artless message is still the one shown');
   } catch (err) {
     ok(false, 'the Plex aggregation checks ran to completion', String(err && err.stack || err));
   }

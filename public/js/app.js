@@ -1676,6 +1676,16 @@
    * returned no cover" would state something we cannot support, which is the
    * exact failure this feature exists to prevent.
    *
+   * The empty-in-Plex branch sits between them, and it reports an absence of a
+   * different kind: a collection the run log says holds titles that Plex,
+   * asked and answering, reports as empty. Those clusters are drawn with
+   * nothing in them, so the collection is simply NOT THERE in the sky. That is
+   * the most confusing possible outcome for a reader looking for a specific
+   * collection -- it is the exact question this feature was built to answer --
+   * so it outranks the hollow-frame message, which describes titles that are at
+   * least visible. It sits below the incomplete-search branch because when a
+   * section did not answer we cannot claim Plex reported anything at all.
+   *
    * It is still a partial answer, and worth naming as one given that this whole
    * feature exists to stop missing art being papered over. If the combination
    * turns out to matter in practice, the fix is to compose the causes into one
@@ -1699,6 +1709,12 @@
         'completely: at least one Plex library section did not answer, so those titles may exist ' +
         'and simply be unreadable right now. They are drawn as empty frames \u2014 but that is ' +
         'NOT evidence that Plex has no artwork for them, only that we could not ask.';
+    }
+    if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex > 0) {
+      return status.emptyInPlex + ' of the collections in this run are recorded in the log as ' +
+        'holding titles, but Plex answered and reported them as empty. They are drawn with ' +
+        'nothing in them, so they will look missing from the sky \u2014 that is Plex\u2019s answer, ' +
+        'not a rendering failure, and the two sources genuinely disagree.';
     }
     if (Number.isFinite(status.artless) && status.artless > 0) {
       return status.artless + ' of ' + status.rendered + ' titles are drawn as empty frames: ' +
@@ -2064,7 +2080,7 @@
     const canvas = document.querySelector('[data-kmt-galaxy-canvas]');
     if (!canvas) return;
     try {
-      const mod = await import('/js/galaxy3d.js?v=2');
+      const mod = await import('/js/galaxy3d.js?v=3');
       const status = await kometaGalaxyLoadPlex();
       const list = kometaState.galaxyCollections;
 
