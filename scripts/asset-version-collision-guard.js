@@ -87,11 +87,76 @@
 //      absence are indistinguishable, and this check is worthless the moment it
 //      silently matches nothing. This is a throw, not a failed assertion,
 //      because it means the instrument is broken rather than the branch.
-//   2. The ref counts must MATCH between the two sides.
+//   2. The two sides must be COMPARABLE, in three separate senses -- 2A, 2B and
+//      2C below. This used to be a single check, "the ref counts must MATCH",
+//      and the reason it was replaced is recorded in the next section because
+//      the replacement is the delicate part of this file.
 //   3. EXACTLY N refs differ, and the classification of those N is exhaustive.
 //   4. Every difference is a FORWARD bump.
 //   5. NO CLAIMED VALUE EQUALS A PUBLISHED VALUE, for any asset whose content
 //      this branch changed.
+//
+// ---------------------------------------------------------------------------
+// WHY FLOOR 2 IS NO LONGER "THE COUNTS MUST MATCH"
+// ---------------------------------------------------------------------------
+// Count parity refused EVERY branch that added a new versioned asset, which is
+// an ordinary and correct thing for a branch to do. A guard that is unavoidably
+// red for a routine action trains everyone to ignore it, and an ignored guard
+// protects nothing. That is a worse outcome than the defect it was built for.
+//
+// The justification parity carried for years -- "floors 3 and 4 are arithmetic
+// over a pairing of the two sides, and a pairing between sides of different
+// sizes is undefined" -- WAS NOT TRUE OF THIS CODE. Floor 3 already skips any
+// key missing from the other side (`if (!p) continue;`), so it is computed over
+// the INTERSECTION and is well defined at any two sizes. Floor 5 never consults
+// the pairing at all: it iterates every claimed ref and looks the published
+// versions up by ASSET, not by reference site. Deleting parity outright would
+// not have made any of floors 3, 4 or 5 undefined.
+//
+// What parity actually bought is the OTHER half of its old comment, and that
+// half is real:
+//
+//     it also catches the case where one side's parse partially failed, which
+//     floor 1 cannot see because it only asks for "more than zero".
+//
+// Floor 1 asks `> 0`. A grep that returned 54 of 55 references passes it and
+// silently shrinks the published version index -- which is the exact input
+// floor 5 convicts on. A partial parse on the published side is therefore a
+// FALSE GREEN generator for the catching clause, and parity was the only thing
+// standing in front of it. So parity is not relaxed here; it is replaced by two
+// checks that discriminate a broken parse from an authored addition, which
+// parity only ever did by accident and at the cost of failing every addition.
+//
+//   2A. KEY DENSITY -- throws. Within each (file, spec) group the occurrence
+//       indices must be exactly 0..n-1 and every key must be literally
+//       `file|spec#index`. The identity scheme's whole guarantee is that THE
+//       VERSION IS NOT PART OF THE KEY: if it ever leaks in, every bump
+//       presents as one site removed and a different one added, `differing`
+//       collapses to empty, and floors 3 and 4 measure nothing while staying
+//       green. Parity used to make that shape visible as a side effect. 2A
+//       names it instead, and throws rather than failing, because keys that are
+//       not occurrence indices mean the instrument is broken, not the branch.
+//   2B. AUTHORSHIP EVIDENCE -- refuses. Every ADDED reference site must be
+//       textually introduced by this branch's diff. A branch that really adds
+//       `app.js -> /js/galaxy3d.js?v=1` has a `+` line that says so; a grep
+//       that dropped a reference manufactures an "added" site that appears in
+//       no hunk at all. This is the mechanism the old error text only gestured
+//       at: "say so in the pull request" has no reader, "say so in the diff" is
+//       checkable.
+//   2C. REMOVALS ARE STILL REFUSED. A removal can strand a still-shipped asset
+//       and NOTHING in this repository fails that today:
+//       tests/dead-asset-removal.js locks a hard-coded list of eight files that
+//       were already deleted, plus a public/ui/*.js global-usage rule;
+//       tests/static-asset-versioning.js runs a real reachability walk but only
+//       PRINTS A NOTE for an asset that has become unreachable, deliberately,
+//       because it errs toward demanding a version rather than toward failing
+//       an unreferenced file. Until a removal can be validated, refusing it is
+//       the honest answer. A narrower fix that is sound beats a complete one
+//       that is not.
+//
+// An added reference is EXEMPT FROM NOTHING. It still faces floors 3, 4 and 5
+// unchanged -- and floor 5 already scanned added refs today, it simply never
+// got there because parity short-circuited the verdict first.
 //
 // Run:  node scripts/asset-version-collision-guard.js
 //
@@ -178,6 +243,55 @@ function changedTargets(published, claimed, cwd) {
   };
 }
 
+// FLOOR 2B's fact. Returns the set of `file|spec` bases for which this diff
+// contains an ADDED line carrying a ?v= reference -- direct textual evidence
+// that the reference site was authored rather than manufactured by a parse that
+// dropped a hit on the other side.
+//
+// WHAT "ADDED" MEANS HERE, because the word is doing more work than it looks.
+// This is a TWO-DOT diff, `git diff PUBLISHED CLAIMED`, so it reports the net
+// difference between the two TIPS -- not what this branch committed. If main
+// removed a reference that a stale branch still carries, that reference appears
+// as a `+` line here and 2B will find "evidence" for a site the branch never
+// authored.
+//
+// That is a definition, not a defect, and the reason is that the verdict is
+// computed on exactly the same frame of reference: `added` is "present on the
+// claimed side and absent from the published tip", derived from the same two
+// revisions. Evidence and verdict therefore agree by construction, which is the
+// property that matters -- a mismatch between the two frames is what would
+// admit an unexplained site. Read `added` as "present here and not at the tip",
+// never as "authored by this branch". And note the admission buys nothing on
+// its own: floors 3, 4 and 5 still apply to every added reference, and a stale
+// branch of that shape is already convicted by floor 4, which refuses a
+// branch that has not been rebased onto the tip it is compared against.
+function addedRefEvidence(published, claimed, cwd) {
+  const run = git(['diff', '-U0', '--no-color', published, claimed, '--', ...REF_PATHSPEC], cwd);
+  if (!run.ok) return { ok: false, error: run.stderr.trim() || `git diff exited ${run.status}` };
+  const bases = new Set();
+  const scan = new RegExp(REF_PATTERN, 'g');
+  let file = null;
+  for (const line of run.stdout.split(/\r?\n/)) {
+    if (line.startsWith('+++ ')) {
+      const p = line.slice(4).trim();
+      file = p === '/dev/null' ? null : p.replace(/^b\//, '');
+      continue;
+    }
+    // `--- ` and `+++ ` are headers, not content. The `+++` case is consumed
+    // above; this keeps a `---` header from being read as a removed line and,
+    // more importantly, keeps `+++` out of the `+` branch below.
+    if (!file || !line.startsWith('+') || line.startsWith('+++')) continue;
+    if (!REF_EXTENSIONS.test(file)) continue;
+    scan.lastIndex = 0;
+    let m;
+    while ((m = scan.exec(line)) !== null) {
+      const hit = REF_RE.exec(m[0]);
+      if (hit) bases.add(`${file}|${hit[1]}`);
+    }
+  }
+  return { ok: true, bases: Array.from(bases) };
+}
+
 // ---------------------------------------------------------------------------
 // The rule, as a pure function over facts. Everything the runner reports is
 // decided here, so it can be exercised on inputs this repository does not
@@ -195,14 +309,62 @@ function versionsByTarget(refs) {
   return map;
 }
 
+// FLOOR 2A. Within each (file, spec) group the occurrence indices must be
+// exactly 0..n-1, and every key must be literally `file|spec#index`.
+//
+// This is the invariant the whole identity scheme rests on: THE VERSION IS NOT
+// PART OF THE KEY. If it ever leaks in, a bump stops looking like a changed
+// site and starts looking like one site removed and a different one added --
+// `differing` collapses to empty, and floors 3 and 4 measure nothing at all
+// while reporting a clean partition. Count parity used to make that shape
+// visible as a side effect of its arithmetic; nothing else did.
+//
+// It THROWS for floor 1's reason. Keys that are not occurrence indices mean the
+// instrument is broken, not that the branch is bad, and those two claims must
+// never share an exit path.
+function assertKeyDensity(refs, side) {
+  const groups = new Map();
+  for (const r of refs) {
+    const base = `${r.from}|${r.spec}`;
+    if (!groups.has(base)) groups.set(base, []);
+    groups.get(base).push(r);
+  }
+  for (const [base, group] of groups) {
+    const indices = [];
+    for (const r of group) {
+      const prefix = `${base}#`;
+      const suffix = typeof r.key === 'string' && r.key.startsWith(prefix)
+        ? r.key.slice(prefix.length) : null;
+      if (suffix === null || !/^\d+$/.test(suffix)) {
+        throw new VacuousGuard(
+          `the ${side} side carries a reference key that is not \`file|spec#occurrence\`: ` +
+          `${JSON.stringify(r.key)} for ${base}. A reference site's identity MUST survive a ` +
+          'version change -- if the version is part of the key, every bump presents as one ' +
+          'site removed and a different one added, the difference set collapses to empty, and ' +
+          'floors 3 and 4 measure nothing while staying green. Refusing to certify.');
+      }
+      indices.push(Number(suffix));
+    }
+    indices.sort((a, b) => a - b);
+    if (indices.some((n, i) => n !== i)) {
+      throw new VacuousGuard(
+        `the ${side} side's occurrence indices for ${base} are ${JSON.stringify(indices)}, ` +
+        'which is not a dense 0..n-1 run. The trailing number is an OCCURRENCE INDEX, and a ' +
+        'gap in it means the keys are not what this engine pairs on -- so the pairing, and ' +
+        'every count derived from it, is meaningless. Refusing to certify.');
+    }
+  }
+}
+
 /**
- * facts = { published: Ref[], claimed: Ref[], changed: string[] }
- * Throws VacuousGuard when the comparison cannot mean anything (floor 1).
+ * facts = { published: Ref[], claimed: Ref[], changed: string[], addedEvidence: string[] }
+ * Throws VacuousGuard when the comparison cannot mean anything (floors 1 and 2A).
  */
 function collisionVerdict(facts) {
   const published = (facts && facts.published) || [];
   const claimed = (facts && facts.claimed) || [];
   const changed = new Set((facts && facts.changed) || []);
+  const evidence = new Set((facts && facts.addedEvidence) || []);
 
   // FLOOR 1 -- throw, do not return a verdict. A side that parsed zero refs is
   // a broken instrument, and every clause below would be trivially satisfied by
@@ -221,19 +383,40 @@ function collisionVerdict(facts) {
       'Check that the claimed revision resolves and that public/ is present in it.');
   }
 
+  // FLOOR 2A -- the keys must behave like occurrence indices on BOTH sides,
+  // before anything is paired on them.
+  assertKeyDensity(published, 'published');
+  assertKeyDensity(claimed, 'claimed');
+
   const pubByKey = new Map(published.map(r => [r.key, r]));
   const clmByKey = new Map(claimed.map(r => [r.key, r]));
 
-  // FLOOR 2 -- the counts must match. This is not cosmetic: floors 3 and 4 are
-  // arithmetic over a pairing, and a pairing between sides of different sizes is
-  // undefined. It also catches the case where one side's parse partially failed,
-  // which floor 1 cannot see because it only asks for "more than zero".
-  const added = claimed.filter(r => !pubByKey.has(r.key)).map(r => r.key);
-  const removed = published.filter(r => !clmByKey.has(r.key)).map(r => r.key);
+  // The two asymmetries between the sides. `added` means "present on the
+  // claimed side and absent from the published tip" -- see addedRefEvidence for
+  // why that is not the same as "authored by this branch", and why it does not
+  // need to be.
+  const addedRefs = claimed.filter(r => !pubByKey.has(r.key));
+  const removedRefs = published.filter(r => !clmByKey.has(r.key));
+  const added = addedRefs.map(r => r.key);
+  const removed = removedRefs.map(r => r.key);
   const countsMatch = published.length === claimed.length;
 
+  // FLOOR 2B -- every added reference site must be textually introduced by the
+  // diff between the two revisions. This is what replaces count parity as the
+  // partial-parse detector: a real addition has a `+` line carrying the
+  // reference, while a grep that dropped a hit on the published side
+  // manufactures an "added" site that appears in no hunk at all. Floor 1 cannot
+  // see that, because it only asks for "more than zero".
+  const unexplainedAdded = addedRefs
+    .filter(r => !evidence.has(`${r.from}|${r.spec}`))
+    .map(r => r.key);
+  const addedAdmissible = unexplainedAdded.length === 0;
+
   // FLOOR 3 -- exactly the refs present on both sides with different versions,
-  // enumerated rather than counted.
+  // enumerated rather than counted. Note this is already scoped to the
+  // INTERSECTION and always was: a key missing from the other side is skipped,
+  // so this clause is well defined at any two sizes and never depended on count
+  // parity. The header explains why that mattered.
   const differing = [];
   for (const [key, c] of clmByKey) {
     const p = pubByKey.get(key);
@@ -255,6 +438,12 @@ function collisionVerdict(facts) {
   // same asset. Note what is NOT required: that the reference changed. A
   // dropped bump leaves an unchanged reference, so requiring a change would
   // look straight past the defect.
+  //
+  // This loop is keyed on the ASSET and iterates EVERY claimed reference,
+  // including added ones. It never consults the pairing, which is why an
+  // addition is exempt from nothing: an added reference claiming a version the
+  // tip already publishes for a changed asset is convicted here, exactly as the
+  // old floor-2 message promised and never delivered.
   const collisions = [];
   const pubVersions = versionsByTarget(published);
   for (const c of claimed) {
@@ -268,10 +457,11 @@ function collisionVerdict(facts) {
     }
   }
 
-  const ok = countsMatch && backward.length === 0 && collisions.length === 0;
+  const ok = addedAdmissible && removed.length === 0
+    && backward.length === 0 && collisions.length === 0;
   return {
     ok,
-    countsMatch, added, removed,
+    countsMatch, added, removed, unexplainedAdded, addedAdmissible,
     differing, forward, backward, collisions,
     publishedCount: published.length,
     claimedCount: claimed.length,
@@ -280,7 +470,8 @@ function collisionVerdict(facts) {
 }
 
 module.exports = {
-  collectRefs, changedTargets, collisionVerdict, versionsByTarget, resolveRef, VacuousGuard,
+  collectRefs, changedTargets, addedRefEvidence, collisionVerdict, versionsByTarget,
+  resolveRef, assertKeyDensity, VacuousGuard,
   REF_PATHSPEC, REF_EXTENSIONS, REF_PATTERN, REF_RE,
 };
 
@@ -321,9 +512,14 @@ if (!clm.ok) die(`could not read references at ${CLAIMED}: ${clm.error}`);
 const chg = changedTargets(PUBLISHED, CLAIMED);
 if (!chg.ok) die(`could not diff ${PUBLISHED}..${CLAIMED}: ${chg.error}`);
 
+const evd = addedRefEvidence(PUBLISHED, CLAIMED);
+if (!evd.ok) die(`could not read the diff between ${PUBLISHED} and ${CLAIMED}: ${evd.error}`);
+
 let verdict;
 try {
-  verdict = collisionVerdict({ published: pub.refs, claimed: clm.refs, changed: chg.targets });
+  verdict = collisionVerdict({
+    published: pub.refs, claimed: clm.refs, changed: chg.targets, addedEvidence: evd.bases,
+  });
 } catch (e) {
   if (e instanceof VacuousGuard) die(`VACUOUS: ${e.message}`);
   throw e;
@@ -332,21 +528,44 @@ try {
 console.log(`  ${verdict.publishedCount} published refs, ${verdict.claimedCount} claimed refs, ` +
             `${verdict.changedCount} changed files under public/`);
 console.log(`  ${verdict.differing.length} refs differ ` +
-            `(${verdict.forward.length} forward, ${verdict.backward.length} backward)\n`);
+            `(${verdict.forward.length} forward, ${verdict.backward.length} backward)`);
+console.log(`  ${verdict.added.length} added, ${verdict.removed.length} removed ` +
+            `(counts ${verdict.countsMatch ? 'match' : 'differ'})\n`);
 
 let failed = false;
 
-if (!verdict.countsMatch) {
+for (const key of verdict.unexplainedAdded) {
   failed = true;
-  console.error(`  \u2717 the two sides do not carry the same number of ?v= references ` +
-    `(${verdict.publishedCount} published, ${verdict.claimedCount} claimed)`);
-  if (verdict.added.length) console.error(`      added by this branch   : ${verdict.added.join(', ')}`);
-  if (verdict.removed.length) console.error(`      removed by this branch : ${verdict.removed.join(', ')}`);
-  console.error('      Floors 3 and 4 are arithmetic over a pairing of the two sides, and a ' +
-    'pairing between sides of different sizes is undefined -- so this is refused rather ' +
-    'than measured. If a reference was genuinely added or removed on purpose, say so in ' +
-    'the pull request; the added reference must still claim a version the tip does not ' +
-    'already publish for that asset.');
+  console.error(`  \u2717 ${key} is present here and absent from ${PUBLISHED}, but NO line adding ` +
+    'it appears in the diff between the two revisions');
+  console.error('      A reference this branch really added has a `+` line that says so. A ' +
+    `reference that appears only because the scan of ${PUBLISHED} dropped a hit does not -- and ` +
+    'a partial parse silently shrinks the published version index, which is the exact input ' +
+    'the collision clause below convicts on. Floor 1 cannot see that, because it only asks for ' +
+    '"more than zero". So this is refused as an INSTRUMENT failure, not as a verdict about the ' +
+    'branch: re-run with the remote freshly fetched, and check the reference grammar at the ' +
+    'top of this file still matches how the reference is written.');
+}
+
+for (const key of verdict.removed) {
+  failed = true;
+  console.error(`  \u2717 ${key} exists at ${PUBLISHED} and is gone here -- removals are refused`);
+  console.error('      Not because the pairing breaks -- floors 3 and 4 are scoped to the ' +
+    'references present on BOTH sides and are well defined without this one. Because a removal ' +
+    'can strand a still-shipped asset and NOTHING in this repository currently goes red for ' +
+    'that: tests/dead-asset-removal.js locks a hard-coded list of files already deleted plus a ' +
+    'public/ui/*.js rule, and tests/static-asset-versioning.js only PRINTS A NOTE when an asset ' +
+    'becomes unreachable. Until a removal can be validated, refusing it is the honest answer. ' +
+    'KNOWN FALSE POSITIVE -- a RENAME or a one-for-one REPLACEMENT has exactly this shape: ' +
+    'one reference site removed, one added, counts unchanged. Such a change is legitimate and ' +
+    'this check refuses it anyway. Be clear about what will and will not clear it: deleting ' +
+    'the old asset does NOT, and there is deliberately NO override -- no env var, no trailer, ' +
+    'no allowlist -- because an untested escape hatch is the same false-green family this ' +
+    'guard exists to prevent. Today the only route is a human waiver. The rule that would ' +
+    'admit a rename automatically is target existence, NOT authorship: a removal is admissible ' +
+    'if the removed reference\'s target no longer exists in the claimed tree, or if at least ' +
+    'one other claimed reference still points at it. Authorship cannot be the test -- the ' +
+    'dangerous collapse this floor guards is authored by the branch too.');
 }
 
 for (const d of verdict.backward) {
@@ -375,7 +594,7 @@ if (failed) {
   process.exit(1);
 }
 
-console.log('  \u2713 counts match between the two sides');
+console.log('  \u2713 every added reference is introduced by the diff, and none was removed');
 console.log(`  \u2713 all ${verdict.differing.length} differing refs are forward bumps`);
 console.log('  \u2713 no claimed value equals a value the published tip already serves');
 console.log('\n  approved\n');
