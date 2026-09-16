@@ -264,6 +264,11 @@ function fakeRes() {
   const audits = [];
   const deps = {
     contentSections,
+    // Supplied because the shipped handler now calls it to report which fields
+    // the PUBLIC copy will lose. The real function, not a stub: this file's
+    // whole premise is that it runs the code that ships, and a stub here would
+    // quietly excuse a change in what that call returns.
+    previewPublicScrub: require('../lib/publicPayloadGuard').previewPublicScrub,
     readJSON: () => JSON.parse(JSON.stringify(DISK)),
     writeJSON: (file, data) => { written = { file, data }; },
     dal: { audit: { log: (...a) => audits.push(a) } },

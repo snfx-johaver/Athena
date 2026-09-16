@@ -1902,6 +1902,38 @@
   //
   // A 409 is reported verbatim and the button is left in an error state rather
   // than retried: the point of the check is that somebody must look.
+  // WHAT THE PUBLIC WILL NOT SEE, SHOWN TO THE ONLY PERSON WHO CAN FIX IT.
+  //
+  // The public payload guard skips authenticated requests, which is right --
+  // but it means the author is the one person who never sees the scrub. He
+  // previews his own site and reads exactly the text the public lost. The
+  // server now reports the field paths on the save response; this renders them.
+  //
+  // It does NOT auto-clear. Every other status here vanishes after 2.5s, which
+  // is correct for "Saved" and wrong for this: a warning that erases itself
+  // before it has been read is the same silence it exists to break. The flag
+  // below is what the save timer checks before blanking the element.
+  //
+  // Nothing is repaired and nothing is re-saved. The author's copy is stored
+  // intact; this only tells him the two copies differ.
+  function showPublicScrubWarning(paths) {
+    const el = document.getElementById('content-status');
+    if (!el) return;
+    if (!Array.isArray(paths) || paths.length === 0) {
+      delete el.dataset.scrubWarning;
+      return;
+    }
+    const many = paths.length !== 1;
+    el.dataset.scrubWarning = '1';
+    el.className = 'status-msg warning';
+    el.textContent =
+      '⚠ Saved — but ' + paths.length + (many ? ' fields' : ' field') +
+      ' will be EMPTY for logged-out visitors, because ' +
+      (many ? 'they contain' : 'it contains') +
+      ' a private network address: ' + paths.join(', ') +
+      '. You can still see the text because you are signed in; the public cannot.';
+  }
+
   window.saveContentSection = async function(pageId, btn) {
     const pages = getPageData();
     const index = pages.findIndex(p => p.id === pageId);
@@ -1931,6 +1963,7 @@
       // Keep the token current so a second save from this same tab is not
       // rejected by the change this one just made.
       if (body.version) sectionVersions[pageId] = body.version;
+      showPublicScrubWarning(body.publicScrubWarnings);
       if (body.section) {
         storedSections[pageId] = {
           title: body.section.title || '',
@@ -2003,6 +2036,10 @@
       if (body && body.sectionVersions) sectionVersions = body.sectionVersions;
       statusEl.textContent = '✓ Saved';
       statusEl.className = 'status-msg success';
+      // After the success line, so a warning replaces it rather than being
+      // overwritten by it. A clean save clears the flag and the timer below
+      // blanks the element as usual.
+      showPublicScrubWarning(body && body.publicScrubWarnings);
       saveBtn.textContent = '✓ Saved!';
       saveBtn.classList.add('btn-saved');
     } else {
@@ -2011,7 +2048,10 @@
       saveBtn.textContent = '✕ Error';
     }
     setTimeout(() => {
-      statusEl.textContent = '';
+      // The warning outlives the timer on purpose. Everything else here is
+      // transient feedback about an action that finished; the warning is a
+      // standing statement about what the site now serves.
+      if (!statusEl.dataset.scrubWarning) statusEl.textContent = '';
       saveBtn.textContent = '💾 Save All Content';
       saveBtn.disabled = false;
       saveBtn.classList.remove('btn-saved');

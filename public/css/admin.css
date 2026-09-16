@@ -145,6 +145,10 @@ textarea { resize: vertical; }
 }
 .status-msg.success { color: var(--accent2); }
 .status-msg.error   { color: var(--danger); }
+/* A scrub warning is not an error -- the save succeeded. It reports that the
+   PUBLIC copy of what was just saved will be missing a field, which the author
+   cannot see for himself because the guard skips authenticated requests. */
+.status-msg.warning { color: var(--warn, #ffb020); }
 
 .error-msg {
   color: var(--danger);
@@ -639,6 +643,16 @@ body {
 
 .panel-header-actions .status-msg {
   white-space: nowrap;
+}
+
+/* The nowrap above exists so a one-word status like "Saved" never breaks across
+   lines in the header row. A scrub warning names field paths and is far longer,
+   so it must be exempt -- left to nowrap it would run off the panel and the
+   author would read half a sentence about text he cannot see. */
+.panel-header-actions .status-msg.warning {
+  white-space: normal;
+  max-width: 46ch;
+  text-align: right;
 }
 
 /* ---- DASHBOARD ---- */
