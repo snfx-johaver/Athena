@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.10](https://github.com/snfx-johaver/snfx-online/compare/v5.24.9...v5.24.10) (2026-09-16)
+
+
+### Fixed
+
+* **deploy:** floor the wake-word check on graphs, not on names ([#195](https://github.com/snfx-johaver/snfx-online/issues/195)) ([19dcf3a](https://github.com/snfx-johaver/snfx-online/commit/19dcf3a78d3afc451bb0f6850506d90033a33c09)), closes [#194](https://github.com/snfx-johaver/snfx-online/issues/194)
+
 ## [5.24.9](https://github.com/snfx-johaver/snfx-online/compare/v5.24.8...v5.24.9) (2026-09-16)
 
 
