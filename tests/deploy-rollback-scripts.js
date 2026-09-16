@@ -1517,5 +1517,290 @@ if (bash.status === 0) {
   skipped += 4;
 }
 
+// ---------------------------------------------------------------------------
+// the wake-word ONNX graphs survive a deploy: PRESENCE *AND* IDENTITY
+// ---------------------------------------------------------------------------
+//
+// These are driven BEHAVIOURALLY -- the guard is lifted out of the script and
+// executed against real tarballs -- rather than by grepping the script for
+// reassuring words. A `check` that only proves a string is present passes on a
+// guard that has been commented out, reordered behind an early exit, or had its
+// comparison inverted, which is most of the ways this could actually break.
+//
+// The payload here is synthetic on purpose: hermetic, ~1 KB, and it exercises
+// the sidecar-truncation case that the real 610 KB frost.onnx.data exists to
+// represent without reading 2 MB of model off disk on every test run.
+
+const wwStart = deploy.indexOf('WAKEWORD_RE=');
+const wwEndMark = 'ok "wake-word models byte-identical';
+const wwEnd = wwStart >= 0 ? deploy.indexOf(wwEndMark, wwStart) : -1;
+
+// The anchor control. If the guard is renamed or removed, every behavioural
+// check below would silently not run -- so the absence of the anchor is itself
+// a failure, not a reason to skip.
+check('the wake-word guard can be located in the deploy script',
+  wwStart >= 0 && wwEnd > wwStart,
+  'WAKEWORD_RE / the byte-identical ok line were not both found; '
+  + 'the behavioural checks below cannot run');
+
+if (wwStart >= 0 && wwEnd > wwStart && bash.status === 0) {
+  const wwBlock = deploy.slice(wwStart, deploy.indexOf('\n', wwEnd) + 1) + 'fi\n';
+
+  // One bash program for all scenarios: the tarballs are built once, and each
+  // scenario re-extracts into a fresh directory so they cannot contaminate each
+  // other. Machine-readable output, parsed below.
+  const program = `
+set -u
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+printf '%s' "$WW_BLOCK" > "$T/block.sh"
+
+say()  { :; }
+ok()   { printf '    ok %s\\n' "$*"; }
+warn() { printf '    warn %s\\n' "$*"; }
+die()  { printf 'STOPPED: %s\\n' "$*" >&2; exit 1; }
+
+# A payload shaped like the real one: the graph, its weight sidecar, and two
+# companions. frost.onnx is small and frost.onnx.data is large, which is the
+# asymmetry that makes presence-only checks unsafe.
+mkdir -p "$T/src/public/models/wakeword" "$T/src/public/js"
+head -c 200  /dev/urandom > "$T/src/public/models/wakeword/frost.onnx"
+head -c 4096 /dev/urandom > "$T/src/public/models/wakeword/frost.onnx.data"
+head -c 300  /dev/urandom > "$T/src/public/models/wakeword/melspectrogram.onnx"
+head -c 300  /dev/urandom > "$T/src/public/models/wakeword/embedding_model.onnx"
+echo 'app' > "$T/src/public/js/app.js"
+tar -cf "$T/good.tar" -C "$T/src" .
+# The ':(exclude)public/models' shape: everything else, no models at all.
+tar -cf "$T/nomodels.tar" -C "$T/src" --exclude='./public/models' .
+
+run_scenario() {
+  name="$1"; payload="$2"; mutate="$3"
+  D="$T/d_$name"; rm -rf "$D"; mkdir -p "$D"
+  tar -xf "$payload" -C "$D"
+  eval "$mutate"
+  (
+    DEPLOY_DIR="$D"
+    PAYLOAD="$payload"
+    BACKUP="$T/backup.tar.gz"
+    . "$T/block.sh"
+  ) > "$T/out_$name" 2>&1
+  printf 'SCENARIO %s exit=%s\\n' "$name" "$?"
+  sed 's/^/    | /' "$T/out_$name"
+}
+
+run_scenario intact    "$T/good.tar"     ':'
+run_scenario nomodels  "$T/nomodels.tar" ':'
+run_scenario truncated "$T/good.tar"     'head -c 64 "$D/public/models/wakeword/frost.onnx.data" > "$T/t" && mv "$T/t" "$D/public/models/wakeword/frost.onnx.data"'
+run_scenario dropped   "$T/good.tar"     'rm -f "$D/public/models/wakeword/frost.onnx.data"'
+run_scenario emptied   "$T/good.tar"     ': > "$D/public/models/wakeword/frost.onnx"'
+
+# The control that makes the three failures meaningful: after truncation all
+# four NAMES are still there, so a presence-only guard would have passed.
+printf 'NAMES_PRESENT %s\\n' "$(ls -1 "$T/d_truncated/public/models/wakeword" | wc -l | tr -d ' ')"
+`;
+
+  const res = spawnSync('bash', ['-c', program], {
+    encoding: 'utf8',
+    env: { ...process.env, WW_BLOCK: wwBlock },
+  });
+  const out = `${res.stdout || ''}${res.stderr || ''}`;
+  const exitOf = (name) => {
+    const m = out.match(new RegExp(`SCENARIO ${name} exit=(\\d+)`));
+    return m ? Number(m[1]) : null;
+  };
+
+  // CONTROL FIRST. If the harness itself did not run, every "the guard caught
+  // it" below would be an assertion about nothing.
+  check('CONTROL: the wake-word harness ran all five scenarios',
+    ['intact', 'nomodels', 'truncated', 'dropped', 'emptied']
+      .every((n) => exitOf(n) !== null),
+    `harness output was:\n${out.slice(0, 1200)}`);
+
+  check('an intact payload passes the wake-word check',
+    exitOf('intact') === 0,
+    'a guard that fails on a correct deploy would be turned off within a week');
+
+  check('the intact run reports how many files it compared',
+    /ok wake-word models byte-identical to the payload \(4 files/.test(out),
+    'a green line that does not say what it measured cannot be told apart '
+    + 'from one that measured nothing');
+
+  // The item-1 regression: the README's archive line, which excluded
+  // public/models whole.
+  check('a payload carrying no wake-word models is refused',
+    exitOf('nomodels') === 1,
+    'this is exactly what ":(exclude)public/models" produces');
+
+  check('the refusal names the pathspec that caused it',
+    /exclude\)public\/models\/\*\.glb/.test(out),
+    'the operator has to be told which archive line to use, not just that one was wrong');
+
+  // THE ONE THAT MATTERS. All four names present, model unloadable.
+  check('a TRUNCATED weight sidecar is refused',
+    exitOf('truncated') === 1,
+    'presence alone passes here -- this is why the set is hashed');
+
+  check('CONTROL: all four names were still present when truncation was caught',
+    /NAMES_PRESENT 4/.test(out),
+    'if a name had gone missing, the truncation check would have been passing '
+    + 'for the wrong reason and would not prove identity is checked');
+
+  check('a sidecar present in the payload but missing on disk is refused',
+    exitOf('dropped') === 1);
+
+  check('a zero-byte graph is refused',
+    exitOf('emptied') === 1,
+    'the stub case a presence check is blindest to');
+
+  // Identity, not a size heuristic: the mismatch must be reported as digests.
+  check('the mismatch is reported as a sha256 pair, not a size',
+    /payload\s+[0-9a-f]{64}/.test(out) && /on disk\s+[0-9a-f]{64}/.test(out),
+    'size is not identity; the evidence printed has to be the digest');
+} else if (wwStart >= 0 && wwEnd > wwStart) {
+  console.log('  (bash unavailable -- 10 wake-word behavioural checks SKIPPED, not passed)');
+  skipped += 10;
+}
+
+// ---------------------------------------------------------------------------
+// the documented archive command must agree with the guard that enforces it
+// ---------------------------------------------------------------------------
+//
+// readme.txt is where a session looks before building a payload, and until
+// 5.24.2 it documented ':(exclude)public/models' -- the whole tree. Following
+// the documentation produced precisely the payload the guard above now
+// refuses. A guard in a script and a procedure in a readme that disagree is
+// worse than either alone: the operator does the documented thing, the deploy
+// stops, and the obvious conclusion is that the guard is broken.
+const readmePath = path.join(repoRoot, 'readme.txt');
+check('readme.txt exists', fs.existsSync(readmePath));
+
+if (fs.existsSync(readmePath)) {
+  const readme = fs.readFileSync(readmePath, 'utf8');
+
+  // The instrument is SHAPE-SENSITIVE, and that has to be demonstrated rather
+  // than assumed: ':(exclude)public/models/*.glb' CONTAINS the substring
+  // ':(exclude)public/models', so a naive `includes` test reports the safe form
+  // as the dangerous one. The discriminator is the character after "models" --
+  // a closing quote ends the pathspec at the tree, a slash continues it to the
+  // glob.
+  const wholeTree = /:\(exclude\)public\/models'/;
+  check('CONTROL: the pathspec detector tells the two forms apart',
+    wholeTree.test("':(exclude)public/models'")
+    && !wholeTree.test("':(exclude)public/models/*.glb'"),
+    'a detector that cannot separate these would classify the fix as the bug');
+
+  check('readme.txt does not document excluding public/models whole',
+    !wholeTree.test(readme),
+    'that line ships a release with no wake-word models');
+
+  check('readme.txt documents the *.glb exclusion instead',
+    /:\(exclude\)public\/models\/\*\.glb'/.test(readme),
+    'the saving is the meshes, not the models');
+
+  // The deploy script's own header documents the same command. Two copies of
+  // one procedure is two things to update; at minimum they must not disagree.
+  check('the deploy script header documents the same *.glb pathspec',
+    /exclude\)public\/models\/\*\.glb/.test(deploy));
+
+  check('readme.txt points sessions at --backup-only rather than a hand-rolled tar',
+    /--backup-only/.test(readme),
+    'the 437 MB archives came from sessions writing their own tar; the fix is '
+    + 'making the correct thing the easy thing, which requires it be findable');
+}
+
+// ---------------------------------------------------------------------------
+// the backup's own exclude audit
+// ---------------------------------------------------------------------------
+const auditStart = deploy.indexOf('BACKUP_EXCLUDED_TREES=');
+const auditEnd = auditStart >= 0
+  ? deploy.indexOf('\n}', deploy.indexOf('archive_excluded_trees()', auditStart))
+  : -1;
+
+check('the backup exclude audit can be located in the deploy script',
+  auditStart >= 0 && auditEnd > auditStart);
+
+check('the tar excludes are generated from the named tree list, not written twice',
+  /for t in "\$\{BACKUP_EXCLUDED_TREES\[@\]\}"; do TAR_EXCLUDES\+=/.test(deploy),
+  'a second hand-written copy of the list is a list that drifts from the audit');
+
+if (auditStart >= 0 && auditEnd > auditStart && bash.status === 0) {
+  const auditBlock = deploy.slice(auditStart, auditEnd + 2);
+
+  const program = `
+set -u
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+printf '%s' "$AUDIT_BLOCK" > "$T/fn.sh"
+. "$T/fn.sh"
+
+mkdir -p "$T/src/public/models/wakeword" "$T/src/public/audio" \
+         "$T/src/node_modules/x" "$T/src/data" "$T/src/.deploy-backup"
+echo a > "$T/src/server.js"
+echo b > "$T/src/data/content.json"
+echo c > "$T/src/public/models/wakeword/frost.onnx"
+echo d > "$T/src/public/audio/track.wav"
+echo e > "$T/src/node_modules/x/package.json"
+echo f > "$T/src/.deploy-backup/old.tar.gz"
+
+TAR_EXCLUDES=()
+for t in "\${BACKUP_EXCLUDED_TREES[@]}"; do TAR_EXCLUDES+=(--exclude="./$t"); done
+tar -czf "$T/clean.tar.gz" "\${TAR_EXCLUDES[@]}" -C "$T/src" . 2>/dev/null
+tar -czf "$T/dirty.tar.gz" -C "$T/src" . 2>/dev/null
+
+printf 'CLEAN %s\\n'  "$(archive_excluded_trees "$T/clean.tar.gz")"
+printf 'DIRTY %s\\n'  "$(archive_excluded_trees "$T/dirty.tar.gz")"
+printf 'ABSENT %s\\n' "$(archive_excluded_trees "$T/does-not-exist.tar.gz")"
+`;
+
+  const res = spawnSync('bash', ['-c', program], {
+    encoding: 'utf8',
+    env: { ...process.env, AUDIT_BLOCK: auditBlock },
+  });
+  const out = `${res.stdout || ''}${res.stderr || ''}`;
+  const field = (k) => {
+    const m = out.match(new RegExp(`^${k} (\\d+)\\|(.*)$`, 'm'));
+    return m ? { entries: Number(m[1]), trees: m[2].trim() } : null;
+  };
+  const clean = field('CLEAN');
+  const dirty = field('DIRTY');
+  const absent = field('ABSENT');
+
+  check('CONTROL: the backup audit harness ran',
+    clean !== null && dirty !== null && absent !== null,
+    `harness output was:\n${out.slice(0, 1000)}`);
+
+  if (clean && dirty && absent) {
+    check('a correctly excluded backup reports no stowaway trees',
+      clean.trees === '', `got "${clean.trees}"`);
+
+    // Non-vacuity. "No stowaways" is only meaningful if something was read.
+    check('CONTROL: the clean archive was actually read',
+      clean.entries > 0,
+      'zero entries would report "clean" for the reason this audit exists to reject');
+
+    check('a hand-rolled backup is flagged for every excluded tree it carries',
+      /\bpublic\/models\b/.test(dirty.trees)
+      && /\bpublic\/audio\b/.test(dirty.trees)
+      && /\bnode_modules\b/.test(dirty.trees)
+      && /\.deploy-backup/.test(dirty.trees),
+      `got "${dirty.trees}" -- this is the 437 MB shape`);
+
+    check('an unreadable archive reports zero entries rather than a clean result',
+      absent.entries === 0 && absent.trees === '',
+      'the caller distinguishes these by the entry count; a silent "clean" here '
+      + 'would be an instrument failure wearing a pass');
+
+    // The tree names must be matched as path components. `.deploy-backup`
+    // unescaped is a regex matching any character before "deploy-backup".
+    check('the audit did not match a tree it should not have',
+      !/\bdata\b/.test(dirty.trees),
+      'data/ is NOT an excluded tree for backups -- it is the live content '
+      + 'the backup exists to capture');
+  }
+} else if (auditStart >= 0 && auditEnd > auditStart) {
+  console.log('  (bash unavailable -- 6 backup-audit checks SKIPPED, not passed)');
+  skipped += 6;
+}
+
 console.log(`passed ${passed}   failed ${failed}${skipped ? `   SKIPPED ${skipped}` : ''}`);
 process.exit(failed ? 1 : 0);

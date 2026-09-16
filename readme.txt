@@ -649,10 +649,10 @@ SHIPPING A RELEASE TO THE NAS
 
     git -c core.autocrlf=false -c core.eol=lf archive <SHA> \
       -- ':(exclude)data' ':(exclude)public/uploads' \
-         ':(exclude)public/models' ':(exclude)public/audio' \
+         ':(exclude)public/models/*.glb' ':(exclude)public/audio' \
          ':(exclude)public/models-alternative' '.'
 
-  Three details in that line are load-bearing, each one learned from a failure:
+  Four details in that line are load-bearing, each one learned from a failure:
 
   core.autocrlf=false / core.eol=lf. `git archive` honours the checkout's line
   ending config, so running it from a Windows clone silently produces a CRLF
@@ -676,8 +676,31 @@ SHIPPING A RELEASE TO THE NAS
   ever does get extracted, re-apply `chown <container-uid>:<gid> public/uploads`
   or every upload fails with EACCES while existing images keep serving normally.
 
-  The model/audio exclusions are size, not safety: they take the archive from
-  ~633 MB to ~23 MB.
+  ':(exclude)public/models/*.glb', and NOT the bare public/models tree. This
+  line excluded the whole tree until 5.24.2, and that was wrong in a way
+  nothing reported. public/models is ~306 MB of .glb scene meshes AND ~3 MB of
+  wake-word ONNX graphs under public/models/wakeword/, which 5.0 newly tracked
+  in git. Excluding the parent ships a release whose wake-word models are
+  absent, and they have survived every deploy so far only because `tar -x` does
+  not delete what it was not given -- the copies on the NAS were placed by hand
+  in May and nothing has maintained them since.
+
+  That matters more than "a retired feature is missing", because PR #184
+  retired this detector by SETTING rather than by deletion:
+  `voiceTriggerMode: 'wake-word-model'` is still selectable in the admin panel,
+  deliberately, because the model is the evidence of how that approach failed.
+  A payload without the graphs leaves the option visible and broken, and the
+  person who selects it is the one trying to compare the old detector against
+  the new trigger.
+
+  Measured on HEAD: the whole-tree exclusion yields 28 MB / 357 entries and
+  carries no public/models/wakeword/ files at all; the '*.glb' form yields
+  31 MB / 363 entries and carries all four. The deploy script now refuses a
+  payload of the first shape, so this is enforced rather than merely written
+  down -- but build the archive correctly and you will never meet that error.
+
+  The model/audio exclusions are size, not safety: without them the archive is
+  611 MB against 31 MB.
 
 VERIFYING A DEPLOY
 ------------------
@@ -697,8 +720,39 @@ VERIFYING A DEPLOY
 
     docker exec snfx-online sh -c 'test -w /app/data && test -w /app/public/uploads && echo OK'
 
-  Back up before extracting. The convention is .deploy-backup/<label>-<stamp>/
-  beside the application root.
+  Back up before extracting -- and do NOT hand-roll a `tar -czf` to do it.
+  There is one command, it runs on the NAS, and it takes no payload:
+
+    bash scripts/deploy-snfx-5.0.sh --backup-only <label>
+
+  Validate retention first without creating or deleting anything:
+
+    DRY_RUN=1 KEEP_BACKUPS=10 bash scripts/deploy-snfx-5.0.sh --backup-only <label>
+
+  It writes .deploy-backup/<label>-<stamp>.tar.gz beside the application root,
+  and it already knows the five excluded trees, the naming convention that
+  keeps retention scoped to your own label, and the pruning floor. It also
+  dumps the DATABASE to .deploy-backup/<label>-<stamp>.sql.gz and verifies the
+  dump by counting rows inside it.
+
+  That last part is the reason to prefer it over a tar you write yourself. The
+  site's posts are NOT on the filesystem at all: at HEAD, data/ tracks exactly
+  three files (content.json, settings.json, social-settings.json) and holds no
+  posts. An earlier data/posts.json was tracked and has since been removed, so
+  a backup that predates this note may contain a stale copy and give the
+  impression the posts are covered. The live rows are in blog_posts in the
+  snfx-postgres container (migrate/schema.sql). Of the 73 archives found in
+  .deploy-backup, none contained the database.
+
+  Measured there: only 21 of those 73 followed this script's naming; the rest
+  were hand-rolled by coding sessions, and three were 437 MB each against this
+  script's ~54 MB, because a bespoke tar has none of the excludes and swallows
+  public/models, public/audio and public/models-alternative. The deploy script
+  now audits the archive it writes and warns if an excluded tree got in -- but
+  it can only audit its own output, which is the other reason to use it.
+
+  Nothing in this path deletes an existing backup, and retention only ever
+  prunes within the label it was given.
 
 
 ================================================================================
@@ -1226,6 +1280,13 @@ snfx-online/
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
     deploy-drift-rule.mutations.js  Mutation harness for the above; 45 defects, all caught
+    deploy-corroborate.js     Corroborating declared exclusions against the box:
+                             parses `docker diff`, scopes it to one declared
+                             tree without letting public/models swallow
+                             public/models-alternative, and renders a verdict
+                             that distinguishes "compared and agreed" from
+                             "had nothing to compare". Pure functions, so it
+                             runs in CI, which has no docker daemon for the app
     release-workflow-guard.js  The release workflow is serialised: ref-keyed
                              concurrency, queueing rather than cancelling, so
                              two pushes to main cannot interleave and tag a
