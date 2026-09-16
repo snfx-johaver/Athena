@@ -232,7 +232,7 @@ const MUTATIONS = [
   // nothing mismatches, and the deploy prints a confident ok having compared
   // nothing -- on exactly the payload that ':(exclude)public/models' produces,
   // which is what readme.txt documented until this commit.
-  ['M-x  the wake-word floor is removed, so an empty set passes vacuously',
+  ['M-x  the payload-shape branch is removed, so an empty set passes vacuously',
     'if [ "$WW_COUNT" -eq 0 ]; then',
     'if false; then'],
 
@@ -268,6 +268,32 @@ const MUTATIONS = [
   ['M-ac the audit fakes its entry count, so an unread archive reads as clean',
     "entries=\"$(printf '%s' \"$listing\" | grep -c . || true)\"",
     'entries=1'],
+
+  // --- the disk floor -------------------------------------------------------
+  // The floor asserts a property of the FILESYSTEM. These four arms exist
+  // because the previous version of this guard asserted a property of the
+  // PAYLOAD instead, which both missed a real failure and aborted a healthy
+  // deploy. M-ae is the arm that pins the surface down: it changes nothing but
+  // which of the two counts is consulted.
+
+  ['M-ad the disk floor is removed, so a box with no models deploys green',
+    'if [ "$WW_DISK_COUNT" -eq 0 ]; then',
+    'if false; then'],
+
+  ['M-ae the floor reads the payload instead of the disk (the original flaw)',
+    'if [ "$WW_DISK_COUNT" -eq 0 ]; then',
+    'if [ "$WW_COUNT" -eq 0 ]; then'],
+
+  ['M-af the floor is downgraded to a warning',
+    '  die "there are NO wake-word graphs on disk after extraction.',
+    '  warn "there are NO wake-word graphs on disk after extraction.'],
+
+  // "Could not look" collapsed into "looked and found nothing". Note this one
+  // still EXITS 1 -- it is caught by the message, not the status, which is why
+  // the blindfind check asserts both.
+  ['M-ag an unreadable listing is swallowed into a clean zero',
+    'if ! WW_DISK="$(find "$WW_DIR" -maxdepth 1 -type f -print 2>/dev/null)"; then',
+    'if ! WW_DISK="$(find "$WW_DIR" -maxdepth 1 -type f -print 2>/dev/null || true)"; then'],
 ];
 
 function run() {

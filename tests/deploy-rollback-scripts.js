@@ -1574,7 +1574,7 @@ tar -cf "$T/good.tar" -C "$T/src" .
 tar -cf "$T/nomodels.tar" -C "$T/src" --exclude='./public/models' .
 
 run_scenario() {
-  name="$1"; payload="$2"; mutate="$3"
+  name="$1"; payload="$2"; mutate="$3"; prehook="\${4:-:}"
   D="$T/d_$name"; rm -rf "$D"; mkdir -p "$D"
   tar -xf "$payload" -C "$D"
   eval "$mutate"
@@ -1582,21 +1582,45 @@ run_scenario() {
     DEPLOY_DIR="$D"
     PAYLOAD="$payload"
     BACKUP="$T/backup.tar.gz"
+    eval "$prehook"
     . "$T/block.sh"
   ) > "$T/out_$name" 2>&1
   printf 'SCENARIO %s exit=%s\\n' "$name" "$?"
   sed 's/^/    | /' "$T/out_$name"
 }
 
+# Restores the wake-word files a payload did not carry, standing in for a box
+# that received them from an earlier deploy.
+PRELOAD='mkdir -p "$D/public/models/wakeword" && cp -r "$T/src/public/models/wakeword/." "$D/public/models/wakeword/"'
+
 run_scenario intact    "$T/good.tar"     ':'
-run_scenario nomodels  "$T/nomodels.tar" ':'
 run_scenario truncated "$T/good.tar"     'head -c 64 "$D/public/models/wakeword/frost.onnx.data" > "$T/t" && mv "$T/t" "$D/public/models/wakeword/frost.onnx.data"'
 run_scenario dropped   "$T/good.tar"     'rm -f "$D/public/models/wakeword/frost.onnx.data"'
 run_scenario emptied   "$T/good.tar"     ': > "$D/public/models/wakeword/frost.onnx"'
+# Payload intact, disk wiped: the box that ends up without the models even
+# though the archive carried them (a partial or interrupted extraction). The
+# floor must catch this; it is the case a payload-count check cannot see.
+run_scenario diskwiped "$T/good.tar"     'rm -rf "$D/public/models/wakeword"'
+
+# THE DISCRIMINATING PAIR. Identical payload -- one that carries no wake-word
+# members at all -- run against two different DISK states. If the floor were
+# reading the payload rather than the filesystem, both would die; if there were
+# no floor at all, both would pass green having verified nothing. Only a floor
+# that actually looks at the disk separates them.
+run_scenario nomodels  "$T/nomodels.tar" ':'
+run_scenario staledisk "$T/nomodels.tar" "$PRELOAD"
+
+# The instrument-failure branch: find cannot look. Overriding it as a shell
+# function is portable, unlike chmod, which is unreliable on Windows bash and a
+# no-op under root.
+run_scenario blindfind "$T/good.tar"     ':' 'find() { return 1; }'
 
 # The control that makes the three failures meaningful: after truncation all
 # four NAMES are still there, so a presence-only guard would have passed.
 printf 'NAMES_PRESENT %s\\n' "$(ls -1 "$T/d_truncated/public/models/wakeword" | wc -l | tr -d ' ')"
+# And the control for the pair: the stale-disk box really does have the files.
+printf 'STALEDISK_FILES %s\\n' "$(ls -1 "$T/d_staledisk/public/models/wakeword" | wc -l | tr -d ' ')"
+printf 'NOMODELS_FILES %s\\n' "$(ls -1 "$T/d_nomodels/public/models/wakeword" 2>/dev/null | wc -l | tr -d ' ')"
 `;
 
   const res = spawnSync('bash', ['-c', program], {
@@ -1608,13 +1632,28 @@ printf 'NAMES_PRESENT %s\\n' "$(ls -1 "$T/d_truncated/public/models/wakeword" | 
     const m = out.match(new RegExp(`SCENARIO ${name} exit=(\\d+)`));
     return m ? Number(m[1]) : null;
   };
+  // Per-scenario output. Whole-output matching would let one scenario's warn
+  // satisfy an assertion about another's, which is how a guard gets credited
+  // for a line it never printed.
+  const outOf = (name) => {
+    const m = out.match(
+      new RegExp(`SCENARIO ${name} exit=\\d+\\n([\\s\\S]*?)(?=SCENARIO |NAMES_PRESENT |$)`));
+    return m ? m[1] : '';
+  };
+
+  const SCENARIOS = ['intact', 'truncated', 'dropped', 'emptied', 'diskwiped',
+    'nomodels', 'staledisk', 'blindfind'];
 
   // CONTROL FIRST. If the harness itself did not run, every "the guard caught
   // it" below would be an assertion about nothing.
-  check('CONTROL: the wake-word harness ran all five scenarios',
-    ['intact', 'nomodels', 'truncated', 'dropped', 'emptied']
-      .every((n) => exitOf(n) !== null),
-    `harness output was:\n${out.slice(0, 1200)}`);
+  check('CONTROL: the wake-word harness ran all eight scenarios',
+    SCENARIOS.every((n) => exitOf(n) !== null),
+    `harness output was:\n${out.slice(0, 1600)}`);
+
+  check('CONTROL: per-scenario output can be told apart',
+    /ok wake-word/.test(outOf('intact')) && outOf('nomodels') !== outOf('intact'),
+    'if every scenario returned the same text, the warn-vs-die assertions '
+    + 'below would all be reading the same blob and proving nothing');
 
   check('an intact payload passes the wake-word check',
     exitOf('intact') === 0,
@@ -1625,15 +1664,73 @@ printf 'NAMES_PRESENT %s\\n' "$(ls -1 "$T/d_truncated/public/models/wakeword" | 
     'a green line that does not say what it measured cannot be told apart '
     + 'from one that measured nothing');
 
-  // The item-1 regression: the README's archive line, which excluded
-  // public/models whole.
-  check('a payload carrying no wake-word models is refused',
-    exitOf('nomodels') === 1,
-    'this is exactly what ":(exclude)public/models" produces');
+  // -------------------------------------------------------------------------
+  // THE DISCRIMINATING PAIR: identical payload, different disk.
+  // -------------------------------------------------------------------------
+  // `nomodels` and `staledisk` are extracted from the SAME tarball, one that
+  // carries no wake-word members at all. The only difference is whether the box
+  // already had the files. A floor that reads the payload cannot separate them;
+  // neither can no floor at all.
 
-  check('the refusal names the pathspec that caused it',
-    /exclude\)public\/models\/\*\.glb/.test(out),
-    'the operator has to be told which archive line to use, not just that one was wrong');
+  check('CONTROL: the pair really does differ only on disk state',
+    /NOMODELS_FILES 0/.test(out) && /STALEDISK_FILES 4/.test(out),
+    'the two scenarios must be 0-on-disk and 4-on-disk for the pair to isolate '
+    + 'the floor; if both were populated the fatal case would not be exercised');
+
+  // A. The floor must KILL this one. The identity loop is legitimately empty
+  // here -- the payload carries nothing to compare -- so conditions 2-5 are
+  // vacuous and cannot be what fires. Only the disk floor can catch it.
+  check('no models in the payload AND none on disk is fatal',
+    exitOf('nomodels') === 1,
+    'this is the state where the admin panel offers wake-word-model and it '
+    + 'fails only when chosen');
+
+  check('...and it is the DISK floor that refuses it, not the payload count',
+    /NO wake-word graphs on disk after extraction/.test(outOf('nomodels')),
+    'if this died for any other reason the floor is not what is holding the '
+    + 'line, and the assertion would not survive the payload-count mutant');
+
+  check('the fatal floor names the pathspec that produces this payload',
+    /exclude\)public\/models\/\*\.glb/.test(outOf('nomodels')),
+    'the operator has to be told which archive line to use');
+
+  check('the fatal floor names the backup to restore from',
+    /backup\.tar\.gz/.test(outOf('nomodels')),
+    'the tree is already extracted by this point');
+
+  // B. The floor must NOT kill this one. Same payload, but the box already has
+  // the models, so production is fine and stopping the deploy is a false abort.
+  check('no models in the payload but present on disk does NOT stop the deploy',
+    exitOf('staledisk') === 0,
+    'tar -x does not delete what it was not given; this deploy leaves a '
+    + 'working box, and a guard that stops it is stopping a good deploy');
+
+  check('...it warns instead, and says identity was not verified',
+    /warn .*carries no wake-word members/.test(outOf('staledisk'))
+    && /identity was NOT verified/.test(outOf('staledisk')),
+    'silent tolerance would let the superseded recipe spread unnoticed');
+
+  check('...and the warn path never prints the green identity line',
+    !/ok wake-word models byte-identical/.test(outOf('staledisk')),
+    'THE VACUOUS PASS: an empty comparison loop printing the same ok as a real '
+    + 'one is exactly the failure mode this whole block exists to refuse');
+
+  check('...but it does confirm what it actually did check -- disk presence',
+    /ok wake-word graphs present on disk \(4 files\)/.test(outOf('staledisk')),
+    'the honest report is presence verified, identity not');
+
+  // -------------------------------------------------------------------------
+  // The instrument-failure branch.
+  // -------------------------------------------------------------------------
+  check('a listing that cannot be read is an instrument failure, not a pass',
+    exitOf('blindfind') === 1
+    && /could not enumerate/.test(outOf('blindfind')),
+    'find returns 0 for "looked, found nothing" and non-zero for "could not '
+    + 'look"; collapsing those turns an unreadable directory into a clean zero');
+
+  check('CONTROL: the same payload passes when the listing works',
+    exitOf('intact') === 0,
+    'otherwise blindfind might be failing for a reason unrelated to find');
 
   // THE ONE THAT MATTERS. All four names present, model unloadable.
   check('a TRUNCATED weight sidecar is refused',
@@ -1652,13 +1749,25 @@ printf 'NAMES_PRESENT %s\\n' "$(ls -1 "$T/d_truncated/public/models/wakeword" | 
     exitOf('emptied') === 1,
     'the stub case a presence check is blindest to');
 
+  // The user-named mutant: payload intact, disk emptied. A payload-count floor
+  // is blind to this by construction -- it would see four members and be
+  // satisfied -- so the disk floor is the only thing that can refuse it early.
+  check('an intact payload does NOT excuse an empty wakeword directory on disk',
+    exitOf('diskwiped') === 1,
+    'the archive carrying the models is not evidence that they landed');
+
+  check('...and the disk floor is what refuses it',
+    /NO wake-word graphs on disk after extraction/.test(outOf('diskwiped')),
+    'if identity caught this instead, the floor would be unexercised here and '
+    + 'the box-never-had-them case would still be invisible');
+
   // Identity, not a size heuristic: the mismatch must be reported as digests.
   check('the mismatch is reported as a sha256 pair, not a size',
     /payload\s+[0-9a-f]{64}/.test(out) && /on disk\s+[0-9a-f]{64}/.test(out),
     'size is not identity; the evidence printed has to be the digest');
 } else if (wwStart >= 0 && wwEnd > wwStart) {
-  console.log('  (bash unavailable -- 10 wake-word behavioural checks SKIPPED, not passed)');
-  skipped += 10;
+  console.log('  (bash unavailable -- 22 wake-word behavioural checks SKIPPED, not passed)');
+  skipped += 22;
 }
 
 // ---------------------------------------------------------------------------

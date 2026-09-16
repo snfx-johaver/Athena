@@ -815,6 +815,12 @@ ok "extracted (data/ and public/uploads/ left untouched)"
 # THE DEPLOY PRESERVED WHAT IT WAS GIVEN, so the payload is hashed as the
 # source of truth and compared against what landed on disk. The expected value
 # travels with the release.
+#
+# TWO SURFACES, AND THEY ARE NOT THE SAME QUESTION. "Is the model on the box?"
+# is a fact about the FILESYSTEM after extraction. "Did the deploy preserve
+# what it was given?" is a fact about the PAYLOAD. The check below answers both,
+# separately, and only the first one is allowed to stop a deploy -- see the
+# table over the floor for why conflating them produces a false abort.
 # ---------------------------------------------------------------------------
 WAKEWORD_RE='^(\./)?public/models/wakeword/[^/]+$'
 
@@ -823,32 +829,91 @@ WAKEWORD_RE='^(\./)?public/models/wakeword/[^/]+$'
 WW_MEMBERS="$(tar -tf "$PAYLOAD" | grep -E "$WAKEWORD_RE" || true)"
 WW_COUNT="$(printf '%s' "$WW_MEMBERS" | grep -c . || true)"
 
-# THE FLOOR, and the reason this is a check rather than a loop. An empty member
-# list makes every comparison below vacuously true: the `while` body never runs,
-# nothing mismatches, and the deploy prints a confident `ok` having verified
-# exactly nothing. That is not a hypothetical -- it is the precise shape a
-# payload built with ':(exclude)public/models' has, which is what the README
-# documented. The zero case is the defect, so it is spelled out first.
-if [ "$WW_COUNT" -eq 0 ]; then
-  die "this payload carries NO files under public/models/wakeword/.
+# ---------------------------------------------------------------------------
+# THE FLOOR IS A PROPERTY OF THE DISK, NOT OF THE PAYLOAD.
+#
+# `tar -x` does not delete what it was not given. That is the whole reason the
+# graphs have survived every deploy so far, and it cuts both ways:
+#
+#   payload has them | disk had them | production | correct verdict
+#   -----------------+---------------+------------+-----------------
+#   yes              | --            | fine       | pass
+#   no               | yes           | fine       | WARN, do not stop
+#   no               | no            | broken     | die
+#
+# An earlier version of this check read `WW_COUNT` -- the PAYLOAD's member
+# count -- and died on row 2. That is a false abort: an archive built with the
+# superseded README recipe, extracted onto a box that already has the models,
+# leaves the site perfectly functional. Stopping it helps nobody, and a guard
+# that stops good deploys gets commented out within a week.
+#
+# So the fatal floor below counts what is ON DISK after extraction. It is the
+# assertion that must never be vacuous, because it holds regardless of what the
+# payload contained -- and it catches a case the payload-count version could
+# not see at all: a box that never had the models, being deployed to with an
+# archive that happens to carry them is fine, but one that does not is not.
+# ---------------------------------------------------------------------------
+WW_DIR="${DEPLOY_DIR}/public/models/wakeword"
+
+# The instrument is checked before its result is trusted. `find` returns 0 for
+# "looked, found nothing" and non-zero for "could not look"; collapsing those
+# two into a bare count would turn an unreadable directory into a clean zero,
+# which is the exact vacuous-pass shape this whole block exists to refuse.
+if [ -d "$WW_DIR" ]; then
+  if ! WW_DISK="$(find "$WW_DIR" -maxdepth 1 -type f -print 2>/dev/null)"; then
+    die "could not enumerate ${WW_DIR} -- the wake-word models were NOT checked.
+    This is an instrument failure, not a clean result: treat the state of the
+    models as unknown. Restore from $BACKUP if the site misbehaves."
+  fi
+  WW_DISK_COUNT="$(printf '%s' "$WW_DISK" | grep -c . || true)"
+else
+  WW_DISK_COUNT=0
+fi
+
+if [ "$WW_DISK_COUNT" -eq 0 ]; then
+  die "there are NO wake-word graphs on disk after extraction.
+
+    Looked in: ${WW_DIR}
 
     The wake-word ONNX graphs are tracked in git and 'wake-word-model' is still
-    a selectable voiceTriggerMode, so shipping without them leaves an option in
-    the admin panel that fails only when somebody chooses it.
+    a selectable voiceTriggerMode, so a box without them offers an option in the
+    admin panel that fails only when somebody chooses it -- and that somebody is
+    whoever is trying to A/B the old detector against the new trigger.
 
-    This is what ':(exclude)public/models' produces. The archive must exclude
-    ONLY the scene meshes:
+    The tree has already been extracted. Restore from $BACKUP.
+
+    If the payload was built with ':(exclude)public/models' it excluded the
+    whole tree. The archive must exclude ONLY the scene meshes:
 
       git -c core.autocrlf=false -c core.eol=lf archive HEAD \\
         ':(exclude)public/models/*.glb' ':(exclude)public/audio' \\
         ':(exclude)public/models-alternative' ':(exclude)data' \\
         ':(exclude)public/uploads' '.' -o snfx-payload.tar"
 fi
+ok "wake-word graphs present on disk (${WW_DISK_COUNT} files)"
 
-# The instrument, checked before it is trusted. Without a hasher the honest
-# report is "identity NOT verified", never a green line -- a measurement that
-# did not happen must not wear the same colour as one that agreed.
-if ! command -v sha256sum >/dev/null 2>&1; then
+# ---------------------------------------------------------------------------
+# Identity, for whatever the payload actually carried.
+#
+# If the payload carries no wake-word members this loop is LEGITIMATELY empty,
+# and that is now safe to allow: the floor above has already established that
+# the models are on disk. What is not safe is letting an empty loop print the
+# green identity line, so the zero case takes the warn branch and never reaches
+# the `ok`. A measurement that did not happen must not wear the colour of one
+# that agreed.
+# ---------------------------------------------------------------------------
+if [ "$WW_COUNT" -eq 0 ]; then
+  warn "this payload carries no wake-word members, so identity was NOT verified.
+       The ${WW_DISK_COUNT} file(s) on disk are left over from an earlier deploy
+       and the site still works, which is why this is a warning and not a stop.
+       This archive could not have restored them: it was built with a pathspec
+       that excludes public/models whole. Rebuild the next one with
+
+         git -c core.autocrlf=false -c core.eol=lf archive HEAD \\
+           ':(exclude)public/models/*.glb' ':(exclude)public/audio' \\
+           ':(exclude)public/models-alternative' ':(exclude)data' \\
+           ':(exclude)public/uploads' '.' -o snfx-payload.tar"
+elif ! command -v sha256sum >/dev/null 2>&1; then
   warn "sha256sum is unavailable -- the ${WW_COUNT} wake-word file(s) were NOT
        verified for identity. Presence alone passes on a truncated sidecar."
 else
@@ -859,7 +924,8 @@ else
     landed="${DEPLOY_DIR}/${rel}"
 
     [ -f "$landed" ] || die "the payload carries ${rel} but it is not on disk after
-    extraction. The wake-word model is incomplete and will fail to load."
+    extraction. The wake-word model is incomplete and will fail to load.
+    The tree has already been extracted -- restore from $BACKUP."
 
     want="$(tar -xOf "$PAYLOAD" "$m" 2>/dev/null | sha256sum | cut -d' ' -f1)"
     got="$(sha256sum < "$landed" | cut -d' ' -f1)"
@@ -868,7 +934,9 @@ else
     # only if the landed file is also empty; otherwise it mismatches and dies
     # below. But a payload member that cannot be read at all is an instrument
     # failure, so say so rather than letting it score as agreement.
-    [ -n "$want" ] || die "could not read ${m} out of the payload to hash it"
+    [ -n "$want" ] || die "could not read ${m} out of the payload to hash it.
+    This is an instrument failure, not agreement: identity is unverified.
+    The tree has already been extracted -- restore from $BACKUP."
 
     if [ "$want" != "$got" ]; then
       die "${rel} does not match the payload after extraction.
