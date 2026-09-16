@@ -1291,6 +1291,10 @@ snfx-online/
     public-surface-guard.js   Every anonymous /api response is scrubbed of private
                              addresses, over real HTTP; asserts no unauthenticated
                              route exits by a path the guard cannot see
+    public-surface-static.js  The same property for the surface res.json cannot
+                             see: express.static and sendFile bypass the guard
+                             entirely, so every served file is swept on disk and
+                             the admin page re-checked over anonymous HTTP
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is

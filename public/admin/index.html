@@ -649,7 +649,7 @@
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
               <label for="int-localai-url">LLM Base URL</label>
-              <input type="text" id="int-localai-url" class="input" placeholder="http://192.168.1.5:10000" />
+              <input type="text" id="int-localai-url" class="input" placeholder="http://server-host:10000" />
             </div>
             <div class="form-group">
               <label for="int-localai-key">API Key</label>
@@ -661,12 +661,12 @@
             </div>
             <div class="form-group">
               <label for="int-stt-url">STT Base URL (Faster-Whisper)</label>
-              <input type="text" id="int-stt-url" class="input" placeholder="http://192.168.1.5:10020" />
+              <input type="text" id="int-stt-url" class="input" placeholder="http://server-host:10020" />
               <small class="form-hint">Dedicated speech-to-text server (OpenAI-compatible API).</small>
             </div>
             <div class="form-group">
               <label for="int-coqui-tts-url">TTS Base URL (Coqui XTTS)</label>
-              <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://192.168.1.5:10024" />
+              <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://server-host:10024" />
               <small class="form-hint">Coqui XTTS server for the Frost custom voice.</small>
             </div>
             <button class="btn btn-secondary" id="test-localai-btn">🔍 Test AI Connection</button>
@@ -712,7 +712,7 @@
               </div>
               <div class="form-group">
                 <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / configured AI provider — leave empty to use Coqui)</small></label>
-                <input type="text" id="int-localai-tts-url" class="input" placeholder="http://192.168.1.5:5001" />
+                <input type="text" id="int-localai-tts-url" class="input" placeholder="http://server-host:5001" />
               </div>
               <div class="form-group">
                 <label for="int-localai-tts-voice">TTS Voice ID</label>
@@ -837,7 +837,7 @@
             <div class="integration-status" id="int-searxng-status"></div>
             <div class="form-group">
               <label for="int-searxng-url">Base URL</label>
-              <input type="text" id="int-searxng-url" class="input" placeholder="http://192.168.1.5:10002" />
+              <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
             </div>
             <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
           </div>
@@ -899,7 +899,7 @@
             <div class="integration-status" id="db-pg-status"></div>
             <div class="form-group">
               <label for="db-pg-host">Host</label>
-              <input type="text" id="db-pg-host" class="input" value="192.168.1.5" />
+              <input type="text" id="db-pg-host" class="input" placeholder="hostname or IP" />
             </div>
             <div class="form-group">
               <label for="db-pg-port">Port</label>
@@ -932,7 +932,7 @@
             <div class="integration-status" id="db-redis-status"></div>
             <div class="form-group">
               <label for="db-redis-host">Host</label>
-              <input type="text" id="db-redis-host" class="input" value="127.0.0.1" />
+              <input type="text" id="db-redis-host" class="input" placeholder="hostname or IP" />
             </div>
             <div class="form-group">
               <label for="db-redis-port">Port</label>
@@ -1430,7 +1430,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=52"></script>
+  <script src="/js/admin.js?v=53"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
