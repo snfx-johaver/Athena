@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.24.12](https://github.com/snfx-johaver/snfx-online/compare/v5.24.11...v5.24.12) (2026-09-16)
+
+
+### Fixed
+
+* **kometa:** size the galaxy by what a collection holds, not how long it ran ([#198](https://github.com/snfx-johaver/snfx-online/issues/198)) ([129e99c](https://github.com/snfx-johaver/snfx-online/commit/129e99c82d088bcf68c0a0ba230bb0a79881561b))
+
 ## [5.24.11](https://github.com/snfx-johaver/snfx-online/compare/v5.24.10...v5.24.11) (2026-09-16)
 
 ## [5.24.10](https://github.com/snfx-johaver/snfx-online/compare/v5.24.9...v5.24.10) (2026-09-16)
