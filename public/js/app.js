@@ -1661,6 +1661,19 @@
    * alike: nobody configured Plex, Plex was asked and had no artwork, or the
    * images failed in transit. Returning null when everything is fine keeps the
    * page quiet in the normal case.
+   *
+   * PRECEDENCE, and what it suppresses: this returns on the FIRST matching
+   * cause, so only one is ever shown. A sky that is both over the poster budget
+   * AND carrying artless titles reports the artless count only -- the budget
+   * message is suppressed, and the reader is not told that art was additionally
+   * capped. That ordering is deliberate: "Plex has no cover for these" is the
+   * more alarming fact and the one likelier to be acted on.
+   *
+   * It is still a partial answer, and worth naming as one given that this whole
+   * feature exists to stop missing art being papered over. If the combination
+   * turns out to matter in practice, the fix is to compose the causes into one
+   * sentence, not to reorder them -- reordering would just suppress a different
+   * half.
    */
   function kometaGalaxyPosterNote(status) {
     if (!status) return null;
@@ -2038,7 +2051,7 @@
     const canvas = document.querySelector('[data-kmt-galaxy-canvas]');
     if (!canvas) return;
     try {
-      const mod = await import('/js/galaxy3d.js?v=1');
+      const mod = await import('/js/galaxy3d.js?v=2');
       const status = await kometaGalaxyLoadPlex();
       const list = kometaState.galaxyCollections;
 

@@ -39,11 +39,21 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 // requesting artwork and draws untextured panels instead. The number is
 // REPORTED on the page rather than applied silently -- a galaxy that quietly
 // dropped art would look identical to one whose art failed to load.
+//
+// UNMEASURED -- this is not a measured cliff. It was reasoned about, never
+// profiled against a real library, so treat it as a placeholder rather than a
+// tuned value. What makes it safe to ship at a guessed number is that it is
+// reported: if it is wrong, the page says so instead of hiding it.
 const POSTER_BUDGET = 1200;
 
 // Concurrent poster requests. Without a cap, a 900-title collection opens 900
 // sockets at once and the browser queues them all anyway, but the page becomes
 // unresponsive while it happens.
+//
+// This is the ONLY concurrency ceiling on poster fetching anywhere in the stack.
+// lib/plex.js deliberately has none -- see the concurrency note there. Raising
+// this number raises the load on the Plex server directly, with nothing on the
+// server side to catch it.
 const POSTER_CONCURRENCY = 6;
 
 const CAMERA_TWEEN_MS = 1100;
