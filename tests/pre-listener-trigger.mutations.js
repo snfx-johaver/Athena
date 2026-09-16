@@ -289,6 +289,49 @@ const mutants = [
     'pl',
     "const AUDIO_CONSUMER_ID = 'frost-pre-listener';",
     "const AUDIO_CONSUMER_ID = 'recorder';"],
+
+  // --- comment/constant drift on the rate bounds -------------------------
+  //
+  // The prose in lib/preListener.js states the arithmetic that the interval
+  // permits. These mutate the constant WITHOUT touching the prose, which is
+  // the drift the tie exists to catch -- and is what actually happens in
+  // practice, because a constant is edited by someone fixing a rate and the
+  // paragraph above it is not re-read.
+
+  // Changes the rate without changing the sentence that states it.
+  ['drift the interval away from the arithmetic its comment states',
+    'lib',
+    'const PRELISTENER_MIN_INTERVAL_MS = 2000;',
+    'const PRELISTENER_MIN_INTERVAL_MS = 3000;'],
+
+  // The subtler one: at 6000 the interval permits exactly 10/minute, so it
+  // becomes co-binding with the per-minute cap and the comment's central
+  // claim -- "this constant is never the enforced ceiling" -- stops holding,
+  // while the number still looks conservative to a reviewer.
+  ['make the interval the binding constraint without saying so',
+    'lib',
+    'const PRELISTENER_MIN_INTERVAL_MS = 2000;',
+    'const PRELISTENER_MIN_INTERVAL_MS = 6000;'],
+
+  // The reverse direction: the prose is edited and the constant is not.
+  ['restate the arithmetic in the comment without changing the constant',
+    'lib',
+    '60000/2000 permits 30 sends per',
+    '60000/1000 permits 60 sends per'],
+
+  // Inverts the relationship the comment's central claim rests on: at 30 the
+  // per-minute cap stops being lower than what the interval permits, so the
+  // interval becomes co-binding and "this constant is never the enforced
+  // ceiling" is no longer true of either.
+  //
+  // NOTE this kills JOINTLY -- it trips the absolute-ceiling bound as well.
+  // No single-site mutation isolates the binding-constraint assertion, so its
+  // independent strength is demonstrated by neither this nor any other mutant
+  // here, and it should not be credited with more than it has earned.
+  ['invert which bound is binding by raising the per-minute cap',
+    'lib',
+    'const PRELISTENER_MAX_PER_MINUTE = 10;',
+    'const PRELISTENER_MAX_PER_MINUTE = 30;'],
 ];
 
 console.log('baseline ...');
