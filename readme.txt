@@ -1302,6 +1302,10 @@ snfx-online/
                              he is the one person who never sees what it removed;
                              the save response names the fields the public will
                              get empty, without changing what the scrub does
+    author-sees-public-scrub-posts.js  The same, for the blog editor, which is
+                             where prose is actually written; also pins that
+                             GET /api/posts sits below the guard mount, since
+                             that ordering is the whole premise of the warning
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is

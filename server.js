@@ -2292,11 +2292,33 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
     date: new Date().toISOString().split('T')[0],
     published: !!req.body.published,
   };
+  // WHAT THE PUBLIC COPY OF THIS POST WILL LOSE.
+  //
+  // The public reads posts from GET /api/posts, which is registered below the
+  // publicPayloadMiddleware mount and so IS scrubbed for anonymous callers. A
+  // private address anywhere in this post costs the whole field, publicly and
+  // silently, while the author -- exempt from the guard -- keeps seeing it.
+  //
+  // The WHOLE post is previewed, not just the fields this request changed, and
+  // that is a deliberate departure from the per-section rule next door. There,
+  // scoping to the saved section was required so one section's problem was not
+  // reported against another's edit. Here the post IS the unit in the editor:
+  // title, text, cover, gallery and link are all on screen together, so every
+  // path reported is a path the author is looking at.
+  //
+  // Drafts are previewed too, on purpose. Warning only at publish time would
+  // put the warning at the moment of least attention -- the author is clicking
+  // publish, not reading prose -- and the cost of fixing it is lowest while the
+  // post is still being written.
+  const publicScrubWarnings = previewPublicScrub(newPost);
   try {
     await dal.posts.create(newPost);
     dal.audit.log(req.session.username, 'post_created', { postId: newPost.id, title: newPost.title }, req.ip);
     console.log(`[ADMIN] Post created: ${newPost.id} by ${req.session.username}`);
-    res.json(newPost);
+    // Additive, and ABSENT when there is nothing to say: a clean save answers
+    // byte-for-byte what it answered before, so the response shape changes only
+    // in the case that already needs the author's attention.
+    res.json(publicScrubWarnings.length ? { ...newPost, publicScrubWarnings } : newPost);
   } catch (err) {
     console.error('[API] post create error:', err.message);
     res.status(500).json({ error: 'Failed to create post' });
@@ -2332,11 +2354,18 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   // that safety is a property of the read side, not of this route, and the
   // guard is what makes a caller that has never heard of the field harmless.
   if (!gallery.absent) updated.gallery = gallery.value;
+  // The saved post as the public would receive it -- the merge, not `updated`
+  // alone. A cover or gallery the author left untouched is still part of the
+  // post the public gets, and it is still on screen in the editor, so a private
+  // address sitting in it is this author's to fix and not a stranger's.
+  // Reasoning in full at the create route above, including why drafts count.
+  const savedPost = { ...existing, ...updated };
+  const publicScrubWarnings = previewPublicScrub(savedPost);
   try {
     await dal.posts.update(req.params.id, updated);
     dal.audit.log(req.session.username, 'post_updated', { postId: req.params.id, title: updated.title }, req.ip);
     console.log(`[ADMIN] Post updated: ${req.params.id} by ${req.session.username}`);
-    res.json({ ...existing, ...updated });
+    res.json(publicScrubWarnings.length ? { ...savedPost, publicScrubWarnings } : savedPost);
   } catch (err) {
     console.error('[API] post update error:', err.message);
     res.status(500).json({ error: 'Failed to update post' });
