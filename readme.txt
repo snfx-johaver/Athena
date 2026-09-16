@@ -1117,6 +1117,8 @@ snfx-online/
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
+    speech-evidence.mutations.js  Breaks the decoder-loop rule six ways and names the
+                             checks that catch each one
     voice-conversation-bound.js  One wake word may not hold the microphone open forever
     voice-chat-retry-safety.js  A chat turn that times out is never dispatched twice; an
                              abandoned turn is cancelled at the gateway instead of

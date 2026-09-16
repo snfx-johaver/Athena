@@ -48,6 +48,7 @@
     "test:gallery-editor-mutations": "node tests/admin-gallery-editor.mutations.js",
     "test:deploy-script-mutations": "node tests/deploy-script.mutations.js",
     "test:acoustics-mutations": "node tests/turn-acoustics.mutations.js",
+    "test:speech-evidence-mutations": "node tests/speech-evidence.mutations.js",
     "test:music": "node tests/music-logged-in.js",
     "test:headings": "node tests/section-heading-binding.js",
     "test:tts": "node tests/tts-provider-health.js && node tests/tts-fallback-honesty.js",

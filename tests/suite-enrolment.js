@@ -229,6 +229,24 @@ const EXCLUDED = {
     'harness caught them -- is a better story and did not happen. Run it by ' +
     'hand when the acoustics payload or the sanitiser changes: ' +
     'npm run test:acoustics-mutations',
+  'speech-evidence.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into lib/speechEvidence.js and reverts them, ' +
+    'which CI must not do to tracked source on every push. It grades ' +
+    'speech-evidence.js against the decoder-loop rule added in 5.24.9 (6/6 ' +
+    'killed). Unlike the harnesses above it reports WHICH checks died, by ' +
+    'name: the graded suite fails fast on the first assert to throw, so a ' +
+    'plain run attributes every mutant to whichever check sits earliest in the ' +
+    'file, which is a kill count wearing the costume of evidence. It therefore ' +
+    'rebuilds the suite with a non-fatal check() into a copy in the OS temp ' +
+    'directory, and refuses to run at all if that helper no longer matches. ' +
+    'Its two most valuable mutants are the ones that do NOT restore the old ' +
+    'bug -- firing on text length instead of repetition, and collapsing the ' +
+    'new reason code back into filler-weak-speech. Both leave every turn ' +
+    'dropped and would pass any check asserting only keep === false, which is ' +
+    'why every check in the graded suite asserts the reason code. Run it by ' +
+    'hand when the repetition rule or its floor changes: ' +
+    'npm run test:speech-evidence-mutations',
   'admin-gallery-editor.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into public/js/admin.js and reverts them, which ' +
