@@ -556,8 +556,16 @@ for (const key of verdict.removed) {
     'that: tests/dead-asset-removal.js locks a hard-coded list of files already deleted plus a ' +
     'public/ui/*.js rule, and tests/static-asset-versioning.js only PRINTS A NOTE when an asset ' +
     'becomes unreachable. Until a removal can be validated, refusing it is the honest answer. ' +
-    'If the asset is genuinely going away, delete the asset in the same change and say so in ' +
-    'the pull request so a human confirms nothing still loads it.');
+    'KNOWN FALSE POSITIVE -- a RENAME or a one-for-one REPLACEMENT has exactly this shape: ' +
+    'one reference site removed, one added, counts unchanged. Such a change is legitimate and ' +
+    'this check refuses it anyway. Be clear about what will and will not clear it: deleting ' +
+    'the old asset does NOT, and there is deliberately NO override -- no env var, no trailer, ' +
+    'no allowlist -- because an untested escape hatch is the same false-green family this ' +
+    'guard exists to prevent. Today the only route is a human waiver. The rule that would ' +
+    'admit a rename automatically is target existence, NOT authorship: a removal is admissible ' +
+    'if the removed reference\'s target no longer exists in the claimed tree, or if at least ' +
+    'one other claimed reference still points at it. Authorship cannot be the test -- the ' +
+    'dangerous collapse this floor guards is authored by the branch too.');
 }
 
 for (const d of verdict.backward) {
