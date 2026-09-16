@@ -1764,7 +1764,8 @@ app.get('/api/kometa/plex/items', requireAuth, async (req, res) => {
   const name = String(req.query.collection || '').trim();
   if (!name) return res.status(400).json({ error: 'A collection name is required' });
   try {
-    const collections = await plex.plexCollections();
+    const found = await plex.plexCollections();
+    const collections = found.collections;
     // Exact match first. A case-insensitive match is the fallback because
     // Kometa's log prints the configured name and Plex stores what it was
     // given, and those differ in case more often than they differ in substance.
@@ -1774,9 +1775,17 @@ app.get('/api/kometa/plex/items', requireAuth, async (req, res) => {
       // Not an error, and not an empty list either. "Plex has no collection by
       // this name" is a real answer and the page says so, rather than drawing
       // an empty constellation that looks like a collection with no films.
+      //
+      // But it is only a real answer when the whole library was actually read.
+      // If a section could not be read, this collection may live in it, and
+      // saying "Plex does not have it" would be a claim we cannot support.
+      // `searchComplete` carries that distinction to the client rather than
+      // flattening both cases into the same reassuring "not found".
       return res.json({
         configured: true, matched: false, collection: name,
         items: [], truncated: false, total: 0,
+        searchComplete: !found.partial,
+        unreadableSections: found.unreadable.map(s => s.title || s.key),
       });
     }
     const result = await plex.plexCollectionItems(match.ratingKey);

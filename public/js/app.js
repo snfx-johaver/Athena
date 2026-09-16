@@ -1669,6 +1669,13 @@
    * capped. That ordering is deliberate: "Plex has no cover for these" is the
    * more alarming fact and the one likelier to be acted on.
    *
+   * The incomplete-search branch sits ABOVE artless for a stronger reason than
+   * alarm: it does not merely outrank the artless message, it INVALIDATES it.
+   * When a library section could not be read, an empty frame is not evidence
+   * that Plex lacks artwork -- we never got to ask. Reporting those as "Plex
+   * returned no cover" would state something we cannot support, which is the
+   * exact failure this feature exists to prevent.
+   *
    * It is still a partial answer, and worth naming as one given that this whole
    * feature exists to stop missing art being papered over. If the combination
    * turns out to matter in practice, the fix is to compose the causes into one
@@ -1686,6 +1693,12 @@
         ' not set. Collections are still sized by how much they hold, from the run log. ' +
         'Every title is drawn as an empty frame because no artwork was requested \u2014 ' +
         'not because the artwork is missing from Plex.';
+    }
+    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {
+      return status.searchIncomplete + ' of the collections in this run could not be looked up ' +
+        'completely: at least one Plex library section did not answer, so those titles may exist ' +
+        'and simply be unreadable right now. They are drawn as empty frames \u2014 but that is ' +
+        'NOT evidence that Plex has no artwork for them, only that we could not ask.';
     }
     if (Number.isFinite(status.artless) && status.artless > 0) {
       return status.artless + ' of ' + status.rendered + ' titles are drawn as empty frames: ' +
@@ -2068,6 +2081,11 @@
             const data = await res.json();
             col.items = Array.isArray(data.items) ? data.items : [];
             col.plexMatched = data.matched === true;
+            // False only when Plex answered but could not read part of itself.
+            // Kept distinct from plexMatched: "not in Plex" and "we could not
+            // look everywhere" are different facts and the note below must not
+            // report the second as the first.
+            col.plexSearchComplete = data.searchComplete !== false;
             col.plexTruncated = data.truncated === true;
           } catch (e) { /* a collection Plex could not answer stays artless */ }
         }
@@ -2083,7 +2101,9 @@
         kometaGalaxy3D.truncatedSky = true;
       }
 
-      kometaState.galaxyPlex = Object.assign({}, status || { configured: false, missing: [] }, built);
+      kometaState.galaxyPlex = Object.assign({}, status || { configured: false, missing: [] }, built, {
+        searchIncomplete: list.filter(c => c.plexSearchComplete === false).length,
+      });
       kometaGalaxy3D.start();
       kometaPaint();
     } catch (err) {

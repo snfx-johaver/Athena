@@ -951,5 +951,167 @@ ok(/scriptSrc:\s*\[[^\]]*cdn\.jsdelivr\.net/.test(cspBlock),
 ok(!/plex/i.test(cspBlock),
   'no Plex host appears in the CSP: the browser never talks to Plex directly, only to us');
 
-console.log(`\npassed ${pass}   failed ${fail}\n`);
-process.exit(fail ? 1 : 0);
+// ---------------------------------------------------------------------------
+// Layer 9 -- the collection lookup, after a real-server measurement.
+//
+// The original call site asked for /library/sections/all/collections. Measured
+// against a real Plex server that endpoint returns 404: it does not exist. The
+// controls run alongside it are what make that a finding rather than a guess --
+// /identity answered 200 unauthenticated, /library/sections answered 200 with a
+// token and 401 without one, and the per-section collections endpoint answered
+// 200. The 401 proves the token was being accepted on the calls that worked, so
+// the 404 is the endpoint's own answer and not auth noise.
+//
+// WHAT THESE CHECKS DO AND DO NOT PROVE. They drive the real functions through
+// a stubbed fetch, so they pin the AGGREGATION -- enumeration, per-section
+// requests, de-duplication, partial success and total failure. They do NOT
+// confirm the JSON body shape, because that was never read from a real server;
+// only the status codes and collection counts were. The response shapes here
+// are still assumed, and a fixture written from reported numbers would only
+// restate the assumption more confidently. See the unverified list in the PR.
+// ---------------------------------------------------------------------------
+
+(async () => {
+  try {
+    const PLEX_ENV = { PLEX_URL: 'http://nas:32400', PLEX_TOKEN: 'sekrit' };
+    const realFetch = globalThis.fetch;
+
+    function stub(routes) {
+      const calls = [];
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        calls.push(u);
+        const hit = Object.keys(routes).find((k) => u.endsWith(k));
+        if (!hit) return { ok: false, status: 404, json: async () => ({}) };
+        const r = routes[hit];
+        if (r.status && r.status >= 400) {
+          return { ok: false, status: r.status, json: async () => ({}) };
+        }
+        return { ok: true, status: 200, json: async () => r.body };
+      };
+      return calls;
+    }
+
+    // Section keys are NOT contiguous on the real server: 1, 3, 4, 5, no 2.
+    const SECTIONS = {
+      body: { MediaContainer: { Directory: [
+        { key: '1', title: 'HN-Movies', type: 'movie' },
+        { key: '3', title: 'HN-Movies Dutch', type: 'movie' },
+        { key: '4', title: 'HN-TV Shows', type: 'show' },
+        { key: '5', title: 'HN-Music', type: 'artist' },
+      ] } },
+    };
+    const meta = (rows) => ({ body: { MediaContainer: { Metadata: rows } } });
+
+    // --- the dead endpoint is gone from executable code ---
+    // The comment above the function quotes the 404 URL deliberately, to record
+    // why it is not used, so this scans comment-stripped source. plexCode is the
+    // same treatment already applied to the token check.
+    ok(!/sections\/all\/collections/.test(plexCode),
+      'the 404 endpoint /library/sections/all/collections is not called by any executable line');
+    ok(/sections\/all\/collections/.test(plexSrc),
+      'positive control: the scan CAN see that string -- it is still present in the comment that explains the 404');
+
+    // --- enumeration, not iteration ---
+    {
+      const calls = stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel', childCount: 47 }]),
+        '/library/sections/3/collections': meta([{ ratingKey: '30', title: 'Nederlands' }]),
+        '/library/sections/4/collections': meta([]),
+        '/library/sections/5/collections': meta([]),
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+
+      ok(calls.some((c) => c.endsWith('/library/sections')),
+        'the section list is read first, rather than section keys being guessed');
+      ok(calls.some((c) => c.endsWith('/library/sections/3/collections')),
+        'positive control: a section key returned by the server IS requested');
+      ok(!calls.some((c) => c.endsWith('/library/sections/2/collections')),
+        'a key the server did not return is never requested -- real section keys are not contiguous');
+      eq(out.collections.length, 2,
+        'collections from every readable section are aggregated into one list');
+      eq(out.partial, false, 'a library where every section answered is not reported as partial');
+      same(out.unreadable, [], 'a fully readable library names no unreadable section');
+    }
+
+    // --- the same collection reachable twice is counted once ---
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel' }]),
+        '/library/sections/3/collections': meta([{ ratingKey: '10', title: 'Marvel' }]),
+        '/library/sections/4/collections': meta([]),
+        '/library/sections/5/collections': meta([]),
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.collections.length, 1,
+        'one collection returned by two sections is de-duplicated by rating key, not counted twice');
+    }
+
+    // --- partial success is reported, not swallowed ---
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel' }]),
+        '/library/sections/3/collections': { status: 500 },
+        '/library/sections/4/collections': meta([]),
+        '/library/sections/5/collections': meta([]),
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.collections.length, 1,
+        'one failing section does not discard the sections that answered');
+      eq(out.partial, true,
+        'a library read with a section missing is reported as PARTIAL, not as a complete short list');
+      eq(out.unreadable.length, 1, 'the unreadable section is counted');
+      eq(out.unreadable[0].title, 'HN-Movies Dutch',
+        'the unreadable section is NAMED, so the gap can be reported rather than guessed at');
+    }
+
+    // --- total failure is not an empty answer ---
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { status: 500 },
+        '/library/sections/3/collections': { status: 500 },
+        '/library/sections/4/collections': { status: 500 },
+        '/library/sections/5/collections': { status: 500 },
+      });
+      let threw = null;
+      try { await plexLib.plexCollections(PLEX_ENV); } catch (e) { threw = e; }
+      ok(threw, 'a library where NO section could be read throws rather than returning an empty list');
+      eq(threw && threw.code, 'PLEX_NO_SECTIONS_READABLE',
+        'the total-failure error is identifiable, not a generic one');
+    }
+
+    globalThis.fetch = realFetch;
+
+    // --- the route does not claim a complete search it did not perform ---
+    const itemsRoute = serverSrc.slice(
+      serverSrc.indexOf("'/api/kometa/plex/items'"),
+      serverSrc.indexOf("'/api/kometa/plex/poster'"));
+    ok(/searchComplete:\s*!found\.partial/.test(itemsRoute),
+      'a "not found" answer reports whether the whole library was actually searched');
+    ok(/unreadableSections/.test(itemsRoute),
+      'a partial search names the sections it could not read');
+
+    // --- and the page does not report an unread section as missing artwork ---
+    const incomplete = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 2,
+    });
+    ok(incomplete && /could not/i.test(incomplete),
+      'an incomplete Plex search is reported as a search failure');
+    ok(incomplete && !/Plex returned no cover/.test(incomplete),
+      'an unread section is NOT reported as "Plex has no artwork" -- that claim was never established');
+    const artlessOnly = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 0,
+    });
+    ok(artlessOnly && /no cover/i.test(artlessOnly),
+      'positive control: with the library fully read, genuinely artless titles ARE reported as artless');
+  } catch (err) {
+    ok(false, 'the Plex aggregation checks ran to completion', String(err && err.stack || err));
+  }
+
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail ? 1 : 0);
+})();

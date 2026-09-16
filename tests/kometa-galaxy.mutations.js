@@ -306,6 +306,42 @@ const MUTATIONS = [
     from: "'(prefers-reduced-motion: reduce)'",
     to: "'(prefers-nothing: reduce)'",
   },
+  {
+    name: 'the collection lookup goes back to the endpoint that really returns 404',
+    file: 'lib/plex.js',
+    from: "'/library/sections/' + section.key + '/collections'",
+    to: "'/library/sections/all/collections'",
+  },
+  {
+    name: 'one unreadable section discards the sections that did answer',
+    file: 'lib/plex.js',
+    from: '  if (unreadable.length === sections.length) {',
+    to: '  if (unreadable.length > 0) {',
+  },
+  {
+    name: 'a partial library read reports itself as complete',
+    file: 'lib/plex.js',
+    from: '  return { collections, sections, unreadable, partial: unreadable.length > 0 };',
+    to: '  return { collections, sections, unreadable, partial: false };',
+  },
+  {
+    name: 'a collection reachable from two sections is counted twice',
+    file: 'lib/plex.js',
+    from: '      if (!ratingKey || !title || seen.has(ratingKey)) continue;',
+    to: '      if (!ratingKey || !title) continue;',
+  },
+  {
+    name: 'the items route claims a complete search it did not perform',
+    file: 'server.js',
+    from: '        searchComplete: !found.partial,',
+    to: '        searchComplete: true,',
+  },
+  {
+    name: 'an unread library section is reported as missing artwork instead',
+    file: 'public/js/app.js',
+    from: '    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {',
+    to: '    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete < 0) {',
+  },
 ];
 
 for (const m of MUTATIONS) {
