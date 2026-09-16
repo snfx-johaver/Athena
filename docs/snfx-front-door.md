@@ -9,6 +9,25 @@ client it describes**. Where something could not be measured it says
 **Re-verify before relying on any of it** — three of the five findings here turn
 on browser defaults, and those move.
 
+> ⚠️ **NOTHING MECHANICALLY VERIFIES THIS FILE, AND IT WILL DRIFT SILENTLY.**
+> `tests/suite-enrolment.js` indexes `tests/*.js` only; nothing indexes `docs/`,
+> and no CI check reads markdown. So every measurement below is held honest by
+> review alone — the weaker of the two mechanisms, and the same shape as the
+> prose-claim limitation `suite-enrolment.js` names in itself.
+>
+> This is stated rather than hidden because the two behave differently in a
+> reader's hands: someone who knows there is no guard re-measures, and someone
+> who assumes one exists does not. Building that guard is a separate change and
+> deliberately not done here.
+>
+> **Why this block exists at all**, recorded because the example is better than
+> the argument: this note was merged **without** this paragraph, and for a short
+> window `main` carried a careful set of measurements with nothing saying how
+> much to trust them. Nothing in it was wrong. The caveat was simply absent —
+> and an absent caveat produces no error, no failing check, and nothing to
+> investigate. It reads as confidence. That is the failure mode this block
+> guards against, and the note had briefly instantiated it itself.
+
 Measured **2026-09-16** against Chrome `152.0.7977.83` and the live DSM reverse
 proxy (shim `Last-Modified: Wed, 16 Sep 2026 05:15:25 GMT`, `ETag "6aaa25ed-1ee"`).
 
@@ -88,6 +107,21 @@ timeout*. This measurement says *refused*. Different vantage points and possibly
 different router behaviour for hairpinned versus external traffic (`REJECT` in,
 `DROP` out). **Both are recorded because the difference is unexplained.** The
 conclusion is identical either way: nothing reachable is on the other side.
+
+The general form, because this will come up again:
+
+> **When two honest measurements disagree and the conclusion is unchanged,
+> record both and name the vantage points — the disagreement is the finding.**
+
+Neither reading is "the" state of that port. Each is *a measurement from a
+vantage point*, and the vantage point is part of the result. Collapsing them to
+one confident value would assert something neither probe measured, and it would
+look *better* for doing so — cleaner, more decisive, no caveat. That is the
+false-green shape in prose. It is also the only thing in this note that
+demonstrates that where you stand changes what you see; delete it and the next
+person measures from a third vantage point, gets a third answer, and has no way
+to know that is expected. Same reason §4 keeps its control instead of just its
+result.
 
 ## 2. The HSTS header
 
