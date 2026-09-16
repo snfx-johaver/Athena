@@ -6021,8 +6021,7 @@ body.blog-reader-open .blog-card {
   stroke-dasharray: 3 3;
   stroke: color-mix(in srgb, var(--muted) 70%, transparent);
 }
-/* The unsized ring. A collection whose item count the log never stated is drawn
-   at the FLOOR of the size scale, which makes it look identical to a genuinely
+/* The unsized ring. A collection whose item count the log never stated is drawn   at the FLOOR of the size scale, which makes it look identical to a genuinely
    tiny one -- this ring is the only thing that distinguishes "unknown" from
    "small", so it must paint. It is not a measurement and encodes no quantity:
    its radius follows the constellation's own extent, exactly as the hit target
@@ -6032,6 +6031,29 @@ body.blog-reader-open .blog-card {
   stroke: color-mix(in srgb, var(--muted) 65%, transparent);
   stroke-width: 0.8;
   stroke-dasharray: 2 4;
+}
+/* The 3D layer. The canvas gets an explicit height because a WebGL canvas has
+   no intrinsic size and would otherwise collapse to zero and render nothing --
+   which looks exactly like a renderer that failed. */
+.kmt-galaxy.is-3d { display: block; }
+.kmt-galaxy-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(340px, 62vh, 760px);
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 40%,
+    color-mix(in srgb, var(--kmt-accent) 7%, transparent), transparent 70%);
+  touch-action: none;
+  cursor: grab;
+}
+.kmt-galaxy-canvas:active { cursor: grabbing; }
+.kmt-galaxy-search { flex: 1 1 220px; min-width: 0; }
+.kmt-galaxy-search .kmt-input { width: 100%; }
+/* The search notice keeps its place in the layout even when empty, so an answer
+   appearing does not shove the canvas down the page mid-flight. */
+.kmt-notice.is-hidden {
+  visibility: hidden;
+  min-height: 1.2em;
 }
 .kmt-galaxy-star {
   fill: var(--kmt-accent);

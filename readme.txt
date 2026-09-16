@@ -889,6 +889,7 @@ snfx-online/
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
+    plex.js                   Read-only Plex client for the galaxy's titles & posters
     linkedinFormatter.js      LinkedIn post formatting
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)

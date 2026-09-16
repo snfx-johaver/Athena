@@ -353,7 +353,8 @@ ok(constSrc.every(Boolean),
 
 const RENDER_FNS = [
   'kometaGalaxyStatusLabel', 'kometaGalaxyDuration', 'kometaGalaxyConstellation',
-  'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaRenderGalaxy',
+  'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaGalaxySearchNotice',
+  'kometaGalaxyPosterNote', 'kometaRenderGalaxy',
 ];
 const renderFnSrc = RENDER_FNS.map(n => sliceFunction(appSrc, n));
 ok(renderFnSrc.every(Boolean),
@@ -371,6 +372,7 @@ const renderState = {
   galaxyConfigured: true, galaxyLoaded: true, galaxyLoading: false,
   galaxyLog: 'meta.log', galaxyCollections: [], galaxySelected: null,
   galaxyTruncated: false, galaxyMaxCollections: 0,
+  galaxy3D: false, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
 };
 const render = new Function('kometaState', 'escapeHtml', 'kometaUnconfigured',
   [constSrc.join('\n'), eventConstSrc, geometrySrc.join('\n'), renderFnSrc.join('\n')].join('\n') +
@@ -767,5 +769,593 @@ ok(/MAX_COLLECTIONS_TRACKED/.test(libSrc), 'the collection cap is still applied'
 ok(/collections: acc\.collections\.size/.test(libSrc),
   'finalizeStats still returns the SIZE for the stat card, untouched by this feature');
 
-console.log(`\npassed ${pass}   failed ${fail}\n`);
-process.exit(fail ? 1 : 0);
+// ---------------------------------------------------------------------------
+// Layer 8 -- the search answer, the poster note, and the Plex boundary.
+//
+// These three are the honesty-critical surfaces of the poster/3D work. None of
+// them can be verified visually (the Galaxy is behind auth), so the contract is
+// pinned in text here instead: each distinguishable cause must produce a
+// distinguishable sentence, and none of them may invent reassurance.
+// ---------------------------------------------------------------------------
+
+const notice = new Function(renderFnSrc[5] + '\nreturn kometaGalaxySearchNotice;')();
+const posterNote = new Function(renderFnSrc[6] + '\nreturn kometaGalaxyPosterNote;')();
+
+eq(notice(null, 'marvel'), null, 'no search state produces no notice at all');
+eq(notice({ status: 'empty', matches: [] }, ''), null,
+  'an empty query is silent rather than announcing zero results');
+
+const foundNote = notice(
+  { status: 'found', matches: [{ title: 'Iron Man', collection: 'Marvel Cinematic Universe' }] },
+  'iron man');
+eq(foundNote.tone, 'ok', 'a single hit is an ok-toned answer');
+ok(foundNote.text.includes('Iron Man') && foundNote.text.includes('Marvel Cinematic Universe'),
+  'a single hit names both the title and the collection it flew to', foundNote.text);
+
+const manyNote = notice({
+  status: 'multiple',
+  matches: Array.from({ length: 7 }, (unused, i) => ({ title: 'Avengers ' + i, collection: 'MCU' })),
+}, 'avengers');
+ok(/^7 titles match/.test(manyNote.text),
+  'a multiple match leads with the COUNT, so flying to the first is not mistaken for the only',
+  manyNote.text);
+ok(manyNote.text.includes('and 2 more'),
+  'a multiple match past the listing cap says how many it did not name', manyNote.text);
+
+// The case the brief singled out: present in the data, absent from the sky.
+// A "no match" here would be a false statement, and silence would be worse.
+const unrenderedNote = notice(
+  { status: 'unrendered', matches: [{ title: 'Eternals', collection: 'Marvel Cinematic Universe' }] },
+  'eternals');
+eq(unrenderedNote.tone, 'warn', 'a known-but-undrawn title is a warning, not a success');
+ok(unrenderedNote.text.includes('Eternals'),
+  'a known-but-undrawn title is named rather than reported as absent', unrenderedNote.text);
+ok(/not drawn|not.*in the current sky/i.test(unrenderedNote.text),
+  'a known-but-undrawn title says explicitly that it is not on screen', unrenderedNote.text);
+ok(!/no match|nothing .* matches/i.test(unrenderedNote.text),
+  'a known-but-undrawn title is NOT reported as having no match', unrenderedNote.text);
+ok(/limit/i.test(unrenderedNote.text),
+  'a known-but-undrawn title points at the limit responsible, so the gap is actionable',
+  unrenderedNote.text);
+
+const noneNote = notice({ status: 'none', matches: [] }, 'zzzz');
+eq(noneNote.tone, 'warn', 'a genuine miss is a warning');
+ok(noneNote.text.includes('zzzz'), 'a genuine miss quotes what was searched for', noneNote.text);
+ok(noneNote.text !== unrenderedNote.text,
+  'a genuine miss and an undrawn title do NOT produce the same sentence');
+
+// --- the poster note: three causes, three sentences ---
+eq(posterNote(null), null, 'an unknown Plex state produces no claim about artwork');
+eq(posterNote({ configured: true, rendered: 40, artless: 0, budgetApplied: false }), null,
+  'a fully-covered sky says nothing, rather than congratulating itself');
+
+const unconf = posterNote({ configured: false, missing: ['PLEX_TOKEN'] });
+ok(unconf.includes('PLEX_TOKEN'),
+  'an unconfigured Plex NAMES the variable that is missing', unconf);
+ok(/not because the artwork is missing/i.test(unconf),
+  'an unconfigured Plex distinguishes "never asked" from "asked and got nothing"', unconf);
+
+const artless = posterNote({ configured: true, rendered: 120, artless: 17, budgetApplied: false });
+ok(artless.includes('17') && artless.includes('120'),
+  'missing artwork is counted out of the total rather than hand-waved', artless);
+ok(/hollow|empty frame/i.test(artless) && /stand-in|placeholder/i.test(artless),
+  'missing artwork is stated to be left hollow rather than given a stand-in', artless);
+
+const budgeted = posterNote({ configured: true, rendered: 2000, artless: 0, budgetApplied: true, posterBudget: 1200 });
+ok(budgeted.includes('1200'),
+  'a budgeted sky states the budget figure it actually applied', budgeted);
+ok(/still real titles|still searchable/i.test(budgeted),
+  'a budgeted sky says the art-less panels are still real titles, not padding', budgeted);
+ok(budgeted !== artless,
+  'a budget ceiling and genuinely absent artwork do NOT produce the same sentence');
+
+// --- the Plex boundary, asserted against lib/plex.js itself ---
+const plexSrc = fs.readFileSync(path.join(ROOT, 'lib/plex.js'), 'utf8');
+const plexLib = require(path.join(ROOT, 'lib/plex.js'));
+
+// The comment block in lib/plex.js legitimately quotes the query-parameter form
+// in order to explain why it is not used, so this scans executable lines only --
+// the same treatment tests/openclaw-gateway-status.js gives lib/openclawGateway.js.
+const plexCode = plexSrc
+  .split('\n')
+  .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+  .join('\n');
+ok(!/X-Plex-Token=/.test(plexCode),
+  'the Plex token is never placed in a query string, where it would land in access logs');
+ok(/headers/.test(plexSrc) && /'X-Plex-Token'/.test(plexSrc),
+  'the Plex token travels as a header');
+ok(/redirect:\s*'error'/.test(plexSrc),
+  'a redirect from the Plex host is refused rather than followed to an unknown origin');
+
+const statusOff = plexLib.plexStatus({});
+eq(statusOff.configured, false, 'no Plex environment reports unconfigured rather than throwing');
+same(statusOff.missing.slice().sort(), ['PLEX_TOKEN', 'PLEX_URL'],
+  'an unconfigured Plex names both missing variables');
+ok(!('token' in statusOff),
+  'the status payload has no token field at all, so it cannot leak one by accident');
+const statusOn = plexLib.plexStatus({ PLEX_URL: 'http://nas:32400', PLEX_TOKEN: 'sekrit' });
+eq(statusOn.configured, true, 'a fully configured Plex reports configured');
+ok(!JSON.stringify(statusOn).includes('sekrit'),
+  'a configured status payload does not contain the token value anywhere');
+
+// The poster proxy forwards a caller-supplied path to the Plex host, so the
+// allowlist is the whole of its SSRF defence. Both arms are asserted: it must
+// accept the real shape AND reject each escape.
+ok(plexLib.isSafeThumbPath('/library/metadata/12345/thumb/1699999999'),
+  'a real Plex thumb path is accepted');
+for (const bad of [
+  '', null, undefined, '../../etc/passwd', '/library/metadata/../../secret',
+  'http://evil.example/x', '//evil.example/x', '/library/metadata/1/thumb/1?a=b',
+  '\\library\\metadata\\1', '/library/metadata/%2e%2e/1', '/status/sessions',
+  '/library/metadata/1/thumb/1#frag',
+]) {
+  ok(!plexLib.isSafeThumbPath(bad),
+    'the thumb allowlist rejects ' + JSON.stringify(bad));
+}
+
+// ---- the three Plex routes ----
+for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kometa/plex/poster']) {
+  const at = serverSrc.indexOf("app.get('" + r + "'");
+  ok(at > 0, r + ' is registered');
+  ok(/requireAuth/.test(serverSrc.slice(at, at + 200)),
+    r + ' is behind requireAuth -- the galaxy is not public and neither is its art');
+}
+const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
+const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
+// Asserted structurally, not by mere presence: an earlier draft of this check
+// only looked for the string "isSafeThumbPath" in the route body, and a planted
+// `if (false && !plex.isSafeThumbPath(thumb))` sailed straight past it. The
+// guard must be the WHOLE condition, and it must return a 4xx.
+const guardMatch = posterBody.match(/if\s*\(\s*!plex\.isSafeThumbPath\(\s*thumb\s*\)\s*\)\s*\{\s*return\s+res\s*\.status\((4\d\d)\)/);
+ok(guardMatch,
+  'the poster proxy refuses a path the allowlist rejects, as the entire condition and with a 4xx',
+  posterBody.slice(0, 160));
+// Structural for the same reason as the allowlist guard above: a presence test
+// for "image/" stayed green when the check was replaced with `if (false)`,
+// because the `|| 'image/jpeg'` fallback still contained the string.
+const typeGuard = posterBody.match(/if\s*\(\s*!\/\^image\\\/\/i\.test\(\s*type\s*\)\s*\)\s*\{[\s\S]{0,400}?return\s+res\s*\.status\((5\d\d)\)/);
+ok(typeGuard,
+  'the poster proxy rejects a non-image upstream response, as a live condition with a 5xx',
+  posterBody.slice(0, 160));
+ok(/Cache-Control/.test(posterBody) && /private/.test(posterBody),
+  'poster responses are marked private, so a shared cache cannot serve one user\u2019s art to another');
+
+// ---- the 3D module's honesty contract, asserted as source ----
+const g3dSrc = fs.readFileSync(path.join(ROOT, 'public/js/galaxy3d.js'), 'utf8');
+ok(/unrendered/.test(g3dSrc),
+  'the 3D search can return the unrendered verdict the notice above depends on');
+// Executable lines only: the module also DISCUSSES reduced motion in a comment,
+// and an earlier draft of this check stayed green when the real matchMedia call
+// was mutated away, satisfied by the prose alone.
+const g3dCode = g3dSrc
+  .split('\n')
+  .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+  .join('\n');
+ok(/matchMedia\(\s*'\(prefers-reduced-motion: reduce\)'\s*\)/.test(g3dCode),
+  'the camera flight actually queries prefers-reduced-motion rather than only mentioning it');
+ok(/wireframe:\s*true/.test(g3dSrc),
+  'a missing poster becomes a hollow wireframe frame, not an opaque stand-in panel');
+
+// ---- an empty title list: measured zero vs never asked ----
+// This module cannot be imported here (ES module, needs THREE), so the real
+// decision is lifted out of the source and evaluated. That matters: a
+// re-implementation would pass while the shipped line stayed broken, which is
+// precisely the mistake these checks exist to catch. Mutating the source text
+// therefore changes what runs here.
+const countBlock = g3dSrc.slice(
+  g3dSrc.indexOf('      const plexAnswered ='),
+  g3dSrc.indexOf('      const group = new THREE.Group();'));
+ok(countBlock && countBlock.includes('emptyInPlex++'),
+  'positive control: the size decision was actually located in the source, not silently extracted as an empty string');
+const decideSize = new Function('col', 'items',
+  'let emptyInPlex = 0;\n' + countBlock + '\nreturn { count, emptyInPlex };');
+
+{
+  // Plex matched this collection, answered completely, and returned nothing.
+  // Real case: "Audio Language Collections" has childCount 0 on the server.
+  const r = decideSize({ plexMatched: true, plexSearchComplete: true, itemCount: 12 }, []);
+  eq(r.count, 0,
+    'a collection Plex answered for and reported EMPTY draws nothing -- the log count does not overrule a measurement');
+  eq(r.emptyInPlex, 1,
+    'the log and Plex disagreeing about that collection is counted, so the page can say so instead of just drawing nothing');
+}
+{
+  // The control that stops the check above from simply zeroing everything.
+  const r = decideSize({ plexMatched: false, plexSearchComplete: true, itemCount: 12 }, []);
+  eq(r.count, 12,
+    'positive control: a collection Plex never matched still falls back to the log count, because nothing was measured about it');
+  eq(r.emptyInPlex, 0,
+    'a collection Plex never matched is not counted as a disagreement -- there is no second opinion to disagree with');
+}
+{
+  const r = decideSize({ plexMatched: true, plexSearchComplete: false, itemCount: 12 }, []);
+  eq(r.count, 12,
+    'a collection whose lookup was incomplete falls back to the log count rather than being drawn as empty');
+  eq(r.emptyInPlex, 0,
+    'an incomplete lookup is not reported as Plex disagreeing with the log');
+}
+{
+  const r = decideSize({ plexMatched: true, plexSearchComplete: true, itemCount: 12 },
+    [{ title: 'a' }, { title: 'b' }, { title: 'c' }]);
+  eq(r.count, 3,
+    'when Plex returns titles they are what is drawn, not the log count');
+  eq(r.emptyInPlex, 0, 'a collection with titles is not a disagreement');
+}
+{
+  const r = decideSize({ plexMatched: true, plexSearchComplete: true, itemCount: 0 }, []);
+  eq(r.emptyInPlex, 0,
+    'a collection the log ALSO says is empty is not a disagreement -- both sources agree on zero');
+}
+
+// ---- the CSP the posters and the 3D module actually depend on ----
+// No CSP change was needed for this feature, which is worth pinning rather than
+// leaving as a happy accident: posters are same-origin because they go through
+// our own proxy, and Three.js comes from a CDN that was already allowed.
+const cspAt = serverSrc.indexOf('contentSecurityPolicy: {');
+const cspBlock = serverSrc.slice(cspAt, serverSrc.indexOf('crossOriginEmbedderPolicy', cspAt));
+ok(/imgSrc:\s*\[[^\]]*"'self'"/.test(cspBlock),
+  'img-src allows self, which is how the proxied posters load at all');
+ok(/connectSrc:\s*\[[^\]]*"'self'"/.test(cspBlock),
+  'connect-src allows self, which is how the Plex status and item calls are made');
+ok(/scriptSrc:\s*\[[^\]]*cdn\.jsdelivr\.net/.test(cspBlock),
+  'script-src still allows jsdelivr, which is where the already-loaded Three.js comes from');
+ok(!/plex/i.test(cspBlock),
+  'no Plex host appears in the CSP: the browser never talks to Plex directly, only to us');
+
+// ---------------------------------------------------------------------------
+// Layer 9 -- the collection lookup, after a real-server measurement.
+//
+// The original call site asked for /library/sections/all/collections. Measured
+// against a real Plex server that endpoint returns 404: it does not exist. The
+// controls run alongside it are what make that a finding rather than a guess --
+// /identity answered 200 unauthenticated, /library/sections answered 200 with a
+// token and 401 without one, and the per-section collections endpoint answered
+// 200. The 401 proves the token was being accepted on the calls that worked, so
+// the 404 is the endpoint's own answer and not auth noise.
+//
+// WHAT THESE CHECKS DO AND DO NOT PROVE. They drive the real functions through
+// a stubbed fetch, so they pin the AGGREGATION -- enumeration, per-section
+// requests, de-duplication, partial success and total failure.
+//
+// The BODY shapes are now MEASURED for both endpoints, and the first one
+// corrected this code. /library/sections/{key}/collections carries its rows as
+// `Directory`, not `Metadata`, so the original reader found none and every
+// section would have yielded zero collections while looking perfectly healthy.
+// tests/fixtures/plex-section-collections.json is six rows lifted verbatim out
+// of that response, Marvel among them.
+//
+// /library/collections/{key}/children was measured separately and is NOT the
+// same shape: its container carries only `Metadata` and `size`. The checks
+// below pin the fields actually observed -- ratingKey as a string, year and
+// size as numbers, thumbs under /library/metadata/ -- rather than a confident
+// fixture invented around them.
+//
+// What remains unverified is narrower than it was, and still worth stating:
+// the XML-to-JSON key mapping is inferred from how /library/sections already
+// behaves rather than observed directly, and no response has been exercised
+// against a server under load or mid-scan. See the unverified list in the PR.
+// ---------------------------------------------------------------------------
+
+(async () => {
+  try {
+    const PLEX_ENV = { PLEX_URL: 'http://nas:32400', PLEX_TOKEN: 'sekrit' };
+    const realFetch = globalThis.fetch;
+
+    function stub(routes) {
+      const calls = [];
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        calls.push(u);
+        const hit = Object.keys(routes).find((k) => u.endsWith(k));
+        if (!hit) return { ok: false, status: 404, json: async () => ({}) };
+        const r = routes[hit];
+        if (r.status && r.status >= 400) {
+          return { ok: false, status: r.status, json: async () => ({}) };
+        }
+        return { ok: true, status: 200, json: async () => r.body };
+      };
+      return calls;
+    }
+
+    // Section keys are NOT contiguous on the real server: 1, 3, 4, 5, no 2.
+    const SECTIONS = {
+      body: { MediaContainer: { Directory: [
+        { key: '1', title: 'HN-Movies', type: 'movie' },
+        { key: '3', title: 'HN-Movies Dutch', type: 'movie' },
+        { key: '4', title: 'HN-TV Shows', type: 'show' },
+        { key: '5', title: 'HN-Music', type: 'artist' },
+      ] } },
+    };
+    const meta = (rows) => ({ body: { MediaContainer: { Metadata: rows } } });
+
+    // --- the dead endpoint is gone from executable code ---
+    // The comment above the function quotes the 404 URL deliberately, to record
+    // why it is not used, so this scans comment-stripped source. plexCode is the
+    // same treatment already applied to the token check.
+    ok(!/sections\/all\/collections/.test(plexCode),
+      'the 404 endpoint /library/sections/all/collections is not called by any executable line');
+    ok(/sections\/all\/collections/.test(plexSrc),
+      'positive control: the scan CAN see that string -- it is still present in the comment that explains the 404');
+
+    // --- enumeration, not iteration ---
+    {
+      const calls = stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel', childCount: 47 }]),
+        '/library/sections/3/collections': meta([{ ratingKey: '30', title: 'Nederlands' }]),
+        '/library/sections/4/collections': meta([]),
+        '/library/sections/5/collections': meta([]),
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+
+      ok(calls.some((c) => c.endsWith('/library/sections')),
+        'the section list is read first, rather than section keys being guessed');
+      ok(calls.some((c) => c.endsWith('/library/sections/3/collections')),
+        'positive control: a section key returned by the server IS requested');
+      ok(!calls.some((c) => c.endsWith('/library/sections/2/collections')),
+        'a key the server did not return is never requested -- real section keys are not contiguous');
+      eq(out.collections.length, 2,
+        'collections from every readable section are aggregated into one list');
+      eq(out.partial, false, 'a library where every section answered is not reported as partial');
+      same(out.unreadable, [], 'a fully readable library names no unreadable section');
+    }
+
+    // --- the same collection reachable twice is counted once ---
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel' }]),
+        '/library/sections/3/collections': meta([{ ratingKey: '10', title: 'Marvel' }]),
+        '/library/sections/4/collections': meta([]),
+        '/library/sections/5/collections': meta([]),
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.collections.length, 1,
+        'one collection returned by two sections is de-duplicated by rating key, not counted twice');
+    }
+
+    // --- partial success is reported, not swallowed ---
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel' }]),
+        '/library/sections/3/collections': { status: 500 },
+        '/library/sections/4/collections': meta([]),
+        '/library/sections/5/collections': meta([]),
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.collections.length, 1,
+        'one failing section does not discard the sections that answered');
+      eq(out.partial, true,
+        'a library read with a section missing is reported as PARTIAL, not as a complete short list');
+      eq(out.unreadable.length, 1, 'the unreadable section is counted');
+      eq(out.unreadable[0].title, 'HN-Movies Dutch',
+        'the unreadable section is NAMED, so the gap can be reported rather than guessed at');
+    }
+
+    // --- total failure is not an empty answer ---
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { status: 500 },
+        '/library/sections/3/collections': { status: 500 },
+        '/library/sections/4/collections': { status: 500 },
+        '/library/sections/5/collections': { status: 500 },
+      });
+      let threw = null;
+      try { await plexLib.plexCollections(PLEX_ENV); } catch (e) { threw = e; }
+      ok(threw, 'a library where NO section could be read throws rather than returning an empty list');
+      eq(threw && threw.code, 'PLEX_NO_SECTIONS_READABLE',
+        'the total-failure error is identifiable, not a generic one');
+    }
+
+    // --- an unrecognised response shape is refused, not read as "empty" ---
+    // This is the most likely way this feature breaks: the endpoints were
+    // measured against a real server but the BODY shapes were not. Reading an
+    // unexpected body as zero collections would draw an empty sky that looks
+    // perfectly healthy, which is the failure mode worth the most noise.
+    {
+      stub({ '/library/sections': { body: { somethingElse: [] } } });
+      let threw = null;
+      try { await plexLib.plexCollections(PLEX_ENV); } catch (e) { threw = e; }
+      eq(threw && threw.code, 'PLEX_SHAPE',
+        'a response with no MediaContainer is refused, not silently read as an empty library');
+    }
+    {
+      stub({ '/library/sections': { body: { MediaContainer: { Directory: [] } } } });
+      let threw = null;
+      try { await plexLib.plexCollections(PLEX_ENV); } catch (e) { threw = e; }
+      eq(threw && threw.code, 'PLEX_NO_SECTIONS',
+        'a server that yields no usable section keys is refused rather than reported as an empty library');
+    }
+    {
+      // The control that keeps the check above honest: a section with genuinely
+      // nothing in it omits Metadata entirely, and that IS a real zero.
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/3/collections': meta([{ ratingKey: '30', title: 'Nederlands' }]),
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.collections.length, 1,
+        'positive control: an EMPTY section is a real answer of zero, not a shape failure');
+      eq(out.partial, false,
+        'an empty section is not counted as unreadable');
+    }
+    {
+      // And the same discipline one level down, on the children endpoint --
+      // the shape this PR has least evidence for.
+      stub({ '/library/collections/10/children': { body: { notWhatWeExpected: true } } });
+      let threw = null;
+      try { await plexLib.plexCollectionItems('10', PLEX_ENV); } catch (e) { threw = e; }
+      eq(threw && threw.code, 'PLEX_SHAPE',
+        'an unrecognised children response is refused rather than read as a collection with no titles');
+    }
+
+    // --- the real response shape, read off a real server ---
+    // Everything above this point drove the code through bodies this repository
+    // invented. This block drives it through six rows copied out of an actual
+    // /library/sections/1/collections response. It is the only Plex body in the
+    // suite that was not written here, and it is the one that found the bug.
+    {
+      const REAL = require('./fixtures/plex-section-collections.json');
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: REAL },
+        '/library/sections/3/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+
+      eq(out.collections.length, 6,
+        'a real Plex collections body is read -- its rows are Directory, not Metadata, and reading only Metadata found NONE of them');
+
+      const marvel = out.collections.find((c) => c.title === 'Marvel Cinematic Universe');
+      ok(marvel,
+        'the collection Joris could not find in the galaxy is present in the parse of the real response');
+      eq(marvel && marvel.ratingKey, '23316',
+        'the real rating key is carried through, so the children endpoint can be built from it');
+      eq(marvel && marvel.childCount, 39,
+        'childCount comes back as a NUMBER off the real row -- Plex reports item count itself, it does not have to be inferred from log events');
+      ok(marvel && marvel.thumb,
+        'the real collection thumb survives the safe-path filter rather than being discarded as unsafe');
+
+      const small = out.collections.find((c) => c.title === '28 Days/Weeks/Years Later');
+      eq(small && small.childCount, 2,
+        'a genuinely small real collection reports 2, so childCount is read per row and not carried over from a neighbour');
+    }
+
+    // --- the hole the shape guard used to have ---
+    // MediaContainer was present, so the guard passed; the rows were under a key
+    // this code did not read, so the answer was zero. That combination is what
+    // shipped, and it is indistinguishable from an empty library at the call
+    // site. The container's own `size` is the discriminator: it claimed 204.
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: { MediaContainer: { size: 204, SomeOtherKey: [{ ratingKey: '1', title: 'x' }] } } },
+        '/library/sections/3/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.partial, true,
+        'a container claiming 204 rows while yielding none is a SHAPE failure, not a library with nothing in it');
+      ok(out.unreadable.length === 1 && /size 204/.test(out.unreadable[0].reason),
+        'the refusal names the count the container claimed, so the mismatch is legible rather than a bare error');
+    }
+    {
+      // The control that stops the check above from simply refusing everything:
+      // a container that claims nothing and yields nothing is a real zero. Real
+      // data backs this -- section 4 and 5 hold 0 collections on the server.
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/collections': { body: { MediaContainer: { size: 0, SomeOtherKey: [] } } },
+        '/library/sections/3/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/4/collections': { body: { MediaContainer: { size: 0 } } },
+        '/library/sections/5/collections': { body: { MediaContainer: { size: 0 } } },
+      });
+      const out = await plexLib.plexCollections(PLEX_ENV);
+      eq(out.partial, false,
+        'positive control: a container claiming ZERO and yielding zero is an empty library, not a shape failure');
+    }
+
+    // --- the children endpoint, measured ---
+    // Its container is NOT shaped like the collections container. Measured, it
+    // carries ONLY `Metadata` and `size` -- no librarySectionID, no title1, no
+    // viewGroup. Anything reaching for a section field off this container gets
+    // undefined silently, on a 200, with a full Metadata array present. So this
+    // drives the real function through a container with exactly those two keys.
+    {
+      stub({
+        '/library/collections/23314/children': { body: { MediaContainer: { size: 2, Metadata: [
+          { ratingKey: '3613', title: 'Alien', type: 'movie', year: 1979,
+            thumb: '/library/metadata/3613/thumb/1788317699' },
+          { ratingKey: '3614', title: 'Aliens', type: 'movie', year: 1986,
+            thumb: '/library/metadata/3614/thumb/1788317700' },
+        ] } } },
+      });
+      const out = await plexLib.plexCollectionItems('23314', PLEX_ENV);
+      eq(out.items.length, 2,
+        'the children endpoint is read from a container carrying ONLY Metadata and size -- no section field is required for it to work');
+      eq(out.items[0].title, 'Alien', 'the measured title field is read');
+      eq(out.items[0].ratingKey, '3613',
+        'ratingKey arrives as a STRING on the real server and is carried as one, deliberately and not by luck');
+      eq(out.items[0].year, 1979, 'year arrives as a number and is kept as one');
+      eq(out.items[0].thumb, '/library/metadata/3613/thumb/1788317699',
+        'the measured thumb path survives the allowlist -- every real thumb observed lives under /library/metadata/, including collections own');
+    }
+
+    // --- a collection Plex reports as genuinely empty ---
+    // childCount 0 is common: the first collection in section 1 has it. An
+    // empty children response is a real answer, not a shape failure.
+    {
+      stub({ '/library/collections/23319/children': { body: { MediaContainer: { size: 0, Metadata: [] } } } });
+      const out = await plexLib.plexCollectionItems('23319', PLEX_ENV);
+      eq(out.items.length, 0,
+        'a collection Plex reports as empty yields no titles rather than throwing');
+      eq(out.total, 0, 'and its total is reported as a real zero');
+    }
+
+    globalThis.fetch = realFetch;
+
+    // --- the route does not claim a complete search it did not perform ---
+    const itemsRoute = serverSrc.slice(
+      serverSrc.indexOf("'/api/kometa/plex/items'"),
+      serverSrc.indexOf("'/api/kometa/plex/poster'"));
+    ok(/searchComplete:\s*!found\.partial/.test(itemsRoute),
+      'a "not found" answer reports whether the whole library was actually searched');
+    ok(/unreadableSections/.test(itemsRoute),
+      'a partial search names the sections it could not read');
+
+    // --- a failed lookup is recorded as unanswered, not as artless ---
+    const fetchLoop = appSrc.slice(
+      appSrc.indexOf("'/api/kometa/plex/items?collection='"),
+      appSrc.indexOf('kometaGalaxy3D = new mod.Galaxy3D'));
+    eq((fetchLoop.match(/col\.plexSearchComplete = false/g) || []).length, 2,
+      'both failure paths on the item lookup -- a bad response and a thrown error -- mark the search incomplete');
+    ok(!/continue;\s*\n\s*const data/.test(fetchLoop),
+      'a failed lookup no longer falls through silently, leaving the collection to be reported as artless');
+
+    // --- the page does not report an unread section as missing artwork ---
+    const incomplete = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 2,
+    });
+    ok(incomplete && /could not/i.test(incomplete),
+      'an incomplete Plex search is reported as a search failure');
+    ok(incomplete && !/Plex returned no cover/.test(incomplete),
+      'an unread section is NOT reported as "Plex has no artwork" -- that claim was never established');
+    const artlessOnly = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 0,
+    });
+    ok(artlessOnly && /no cover/i.test(artlessOnly),
+      'positive control: with the library fully read, genuinely artless titles ARE reported as artless');
+
+    // --- a collection Plex reports as empty is named, not silently absent ---
+    const emptied = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 0, emptyInPlex: 3,
+    });
+    ok(emptied && /disagree/i.test(emptied),
+      'a collection the log says holds titles but Plex reports as empty is reported as a disagreement between two sources');
+    ok(emptied && !/no cover/.test(emptied),
+      'that disagreement outranks the hollow-frame message: a collection missing from the sky is more confusing than a visible frame without art');
+    const emptiedButUnread = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 2, emptyInPlex: 3,
+    });
+    ok(emptiedButUnread && /could not/i.test(emptiedButUnread),
+      'when a section did not answer we do not claim Plex reported a collection empty -- the incomplete search still outranks it');
+    const noneEmpty = posterNote({
+      configured: true, rendered: 100, artless: 40, searchIncomplete: 0, emptyInPlex: 0,
+    });
+    ok(noneEmpty && /no cover/i.test(noneEmpty),
+      'positive control: with nothing empty in Plex, the artless message is still the one shown');
+  } catch (err) {
+    ok(false, 'the Plex aggregation checks ran to completion', String(err && err.stack || err));
+  }
+
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail ? 1 : 0);
+})();

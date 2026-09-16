@@ -245,6 +245,133 @@ const MUTATIONS = [
     from: '  if (summary && !acc.inPlaylistSummary) {',
     to: '  if (summary) {',
   },
+
+  // --- the poster / 3D / search surface -------------------------------------
+  // Each of these was first run as a planted positive control and confirmed to
+  // turn tests/kometa-galaxy.js red before being fixed here as a permanent arm.
+  {
+    name: 'the Plex token moves into a query string, where access logs would keep it',
+    file: 'lib/plex.js',
+    from: "    'X-Plex-Token': token,",
+    to: '      query_token: `?X-Plex-Token=${token}`,',
+  },
+  {
+    name: 'a redirect from the Plex host is followed to an unknown origin',
+    file: 'lib/plex.js',
+    from: "    redirect: 'error',",
+    to: "    redirect: 'follow',",
+  },
+  {
+    // The poster proxy forwards a caller-supplied path upstream, so this
+    // allowlist is the whole of its SSRF defence.
+    name: 'the thumb-path allowlist accepts anything',
+    file: 'lib/plex.js',
+    from: 'function isSafeThumbPath(value) {',
+    to: 'function isSafeThumbPath(value) {\n  if (value) return true;',
+  },
+  {
+    // Guarded structurally rather than by presence: an earlier draft of the
+    // check looked only for the identifier and this mutation sailed past it.
+    name: 'the poster proxy keeps the allowlist call but disables the branch',
+    file: 'server.js',
+    from: '  if (!plex.isSafeThumbPath(thumb)) {',
+    to: '  if (false && !plex.isSafeThumbPath(thumb)) {',
+  },
+  {
+    name: 'the poster proxy relays whatever the upstream returns, image or not',
+    file: 'server.js',
+    from: '    if (!/^image\\//i.test(type)) {',
+    to: '    if (false) {',
+  },
+  {
+    // The case the brief singled out. A title that exists in the data but is
+    // not drawn must SAY so; collapsing it into the "no match" branch turns a
+    // known gap into a false statement.
+    name: 'a title present in data but not drawn is reported as an ordinary miss',
+    file: 'public/js/app.js',
+    from: "    if (result.status === 'unrendered') {",
+    to: '    if (false) {',
+  },
+  {
+    // A stand-in panel would make an absent poster indistinguishable from a
+    // present one, which is precisely the dishonesty the brief forbade.
+    name: 'a missing poster is given an opaque stand-in instead of staying hollow',
+    file: 'public/js/galaxy3d.js',
+    from: '    wireframe: true,',
+    to: '    wireframe: false,',
+  },
+  {
+    name: 'the camera flight ignores the reduced-motion preference',
+    file: 'public/js/galaxy3d.js',
+    from: "'(prefers-reduced-motion: reduce)'",
+    to: "'(prefers-nothing: reduce)'",
+  },
+  {
+    name: 'the collection lookup goes back to the endpoint that really returns 404',
+    file: 'lib/plex.js',
+    from: "'/library/sections/' + section.key + '/collections'",
+    to: "'/library/sections/all/collections'",
+  },
+  {
+    name: 'one unreadable section discards the sections that did answer',
+    file: 'lib/plex.js',
+    from: '  if (unreadable.length === sections.length) {',
+    to: '  if (unreadable.length > 0) {',
+  },
+  {
+    name: 'a partial library read reports itself as complete',
+    file: 'lib/plex.js',
+    from: '  return { collections, sections, unreadable, partial: unreadable.length > 0 };',
+    to: '  return { collections, sections, unreadable, partial: false };',
+  },
+  {
+    name: 'a collection reachable from two sections is counted twice',
+    file: 'lib/plex.js',
+    from: '      if (!ratingKey || !title || seen.has(ratingKey)) continue;',
+    to: '      if (!ratingKey || !title) continue;',
+  },
+  {
+    name: 'the items route claims a complete search it did not perform',
+    file: 'server.js',
+    from: '        searchComplete: !found.partial,',
+    to: '        searchComplete: true,',
+  },
+  {
+    name: 'an unread library section is reported as missing artwork instead',
+    file: 'public/js/app.js',
+    from: '    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {',
+    to: '    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete < 0) {',
+  },
+  {
+    name: 'collection rows are read from Metadata only, the key the real server does not use',
+    file: 'lib/plex.js',
+    from: '    : Array.isArray(container.Directory) ? container.Directory',
+    to: '    : Array.isArray(container.NotTheRealKey) ? container.NotTheRealKey',
+  },
+  {
+    name: 'a container that claims rows but yields none is reported as an empty library',
+    file: 'lib/plex.js',
+    from: '  if (!rows.length && Number.isFinite(size) && size > 0) {',
+    to: '  if (!rows.length && Number.isFinite(size) && size < 0) {',
+  },
+  {
+    name: 'a collection Plex measured as empty is redrawn from the log count instead',
+    file: 'public/js/galaxy3d.js',
+    from: '        : (plexAnswered ? 0 : (Number.isFinite(col.itemCount) ? col.itemCount : 0));',
+    to: '        : (Number.isFinite(col.itemCount) ? col.itemCount : 0);',
+  },
+  {
+    name: 'the log and Plex disagreeing about a collection is not counted',
+    file: 'public/js/galaxy3d.js',
+    from: '      if (plexAnswered && !items.length &&',
+    to: '      if (false && plexAnswered && !items.length &&',
+  },
+  {
+    name: 'a collection Plex reports as empty is never mentioned on the page',
+    file: 'public/js/app.js',
+    from: '    if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex > 0) {',
+    to: '    if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex < 0) {',
+  },
 ];
 
 for (const m of MUTATIONS) {

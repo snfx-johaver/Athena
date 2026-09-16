@@ -1271,6 +1271,10 @@
     galaxyLoaded: false, galaxyLoading: false, galaxyConfigured: null,
     galaxyPath: '', galaxyLog: '', galaxyCollections: [], galaxyStats: null,
     galaxyTruncated: false, galaxyMaxCollections: 0, galaxySelected: null,
+    // The 3D layer. `galaxyPlex` holds the poster/Plex status object that
+    // kometaGalaxyPosterNote reads; null means "not asked yet", which is not
+    // the same as "unconfigured" and must not print the unconfigured message.
+    galaxy3D: false, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
   });
   let kometaState = kometaInitial();
   let kometaTimer = null;
@@ -1593,6 +1597,138 @@
       .map(c => c.name));
   }
 
+  /**
+   * What the search says back.
+   *
+   * Pure, and separate from the renderer on purpose: the four outcomes are the
+   * part that can be wrong in a way nobody notices, and this way they can be
+   * tested without a GPU. Every branch produces a VISIBLE sentence. None of
+   * them is silence, and the third one is the whole reason this function
+   * exists.
+   */
+  function kometaGalaxySearchNotice(result, query) {
+    const q = String(query || '').trim();
+    if (!result || result.status === 'empty') return null;
+
+    if (result.status === 'found') {
+      const m = result.matches[0];
+      return {
+        tone: 'ok',
+        text: 'Flying to \u201c' + m.title + '\u201d in ' + m.collection + '.',
+      };
+    }
+
+    if (result.status === 'multiple') {
+      const names = result.matches.slice(0, 5)
+        .map(m => m.title + ' (' + m.collection + ')').join(', ');
+      const more = result.matches.length > 5
+        ? ' and ' + (result.matches.length - 5) + ' more' : '';
+      return {
+        tone: 'info',
+        // The count leads. Flying to the first of several without saying so is
+        // how a search quietly answers a different question than the one asked.
+        text: result.matches.length + ' titles match \u201c' + q + '\u201d: ' + names + more +
+          '. Showing the first; refine the search to reach the others.',
+      };
+    }
+
+    if (result.status === 'unrendered') {
+      const m = result.matches[0];
+      return {
+        tone: 'warn',
+        // The case the brief singled out. The title exists, the site knows it
+        // exists, and it is not on screen. Saying "no match" here would be a
+        // lie, and doing nothing at all would be worse.
+        text: '\u201c' + m.title + '\u201d is in ' +
+          (m.collection ? m.collection : 'this run\u2019s data') +
+          ' but is not drawn in the current sky, so there is nothing to fly to. ' +
+          'It was left out by one of the limits named above \u2014 raise the limit or ' +
+          'narrow the run to bring it into view.',
+      };
+    }
+
+    return {
+      tone: 'warn',
+      text: 'Nothing in this sky matches \u201c' + q + '\u201d. ' +
+        'Only titles Plex returned for the collections in this run are searchable.',
+    };
+  }
+
+  /**
+   * Why there is no cover art, when there is none.
+   *
+   * An art-less galaxy has three quite different causes and they must not look
+   * alike: nobody configured Plex, Plex was asked and had no artwork, or the
+   * images failed in transit. Returning null when everything is fine keeps the
+   * page quiet in the normal case.
+   *
+   * PRECEDENCE, and what it suppresses: this returns on the FIRST matching
+   * cause, so only one is ever shown. A sky that is both over the poster budget
+   * AND carrying artless titles reports the artless count only -- the budget
+   * message is suppressed, and the reader is not told that art was additionally
+   * capped. That ordering is deliberate: "Plex has no cover for these" is the
+   * more alarming fact and the one likelier to be acted on.
+   *
+   * The incomplete-search branch sits ABOVE artless for a stronger reason than
+   * alarm: it does not merely outrank the artless message, it INVALIDATES it.
+   * When a library section could not be read, an empty frame is not evidence
+   * that Plex lacks artwork -- we never got to ask. Reporting those as "Plex
+   * returned no cover" would state something we cannot support, which is the
+   * exact failure this feature exists to prevent.
+   *
+   * The empty-in-Plex branch sits between them, and it reports an absence of a
+   * different kind: a collection the run log says holds titles that Plex,
+   * asked and answering, reports as empty. Those clusters are drawn with
+   * nothing in them, so the collection is simply NOT THERE in the sky. That is
+   * the most confusing possible outcome for a reader looking for a specific
+   * collection -- it is the exact question this feature was built to answer --
+   * so it outranks the hollow-frame message, which describes titles that are at
+   * least visible. It sits below the incomplete-search branch because when a
+   * section did not answer we cannot claim Plex reported anything at all.
+   *
+   * It is still a partial answer, and worth naming as one given that this whole
+   * feature exists to stop missing art being papered over. If the combination
+   * turns out to matter in practice, the fix is to compose the causes into one
+   * sentence, not to reorder them -- reordering would just suppress a different
+   * half.
+   */
+  function kometaGalaxyPosterNote(status) {
+    if (!status) return null;
+    if (status.configured === false) {
+      const missing = Array.isArray(status.missing) && status.missing.length
+        ? status.missing.join(' and ')
+        : 'PLEX_URL and PLEX_TOKEN';
+      return 'Cover art is off because ' + missing + ' ' +
+        (status.missing && status.missing.length === 1 ? 'is' : 'are') +
+        ' not set. Collections are still sized by how much they hold, from the run log. ' +
+        'Every title is drawn as an empty frame because no artwork was requested \u2014 ' +
+        'not because the artwork is missing from Plex.';
+    }
+    if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {
+      return status.searchIncomplete + ' of the collections in this run could not be looked up ' +
+        'completely: at least one Plex library section did not answer, so those titles may exist ' +
+        'and simply be unreadable right now. They are drawn as empty frames \u2014 but that is ' +
+        'NOT evidence that Plex has no artwork for them, only that we could not ask.';
+    }
+    if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex > 0) {
+      return status.emptyInPlex + ' of the collections in this run are recorded in the log as ' +
+        'holding titles, but Plex answered and reported them as empty. They are drawn with ' +
+        'nothing in them, so they will look missing from the sky \u2014 that is Plex\u2019s answer, ' +
+        'not a rendering failure, and the two sources genuinely disagree.';
+    }
+    if (Number.isFinite(status.artless) && status.artless > 0) {
+      return status.artless + ' of ' + status.rendered + ' titles are drawn as empty frames: ' +
+        'Plex returned no cover for them, or the cover failed to load. They are left ' +
+        'hollow rather than given a stand-in image, so a gap looks like a gap.';
+    }
+    if (status.budgetApplied) {
+      return 'Cover art was requested for the first ' + status.posterBudget + ' titles only. ' +
+        'Past that the panels are drawn without artwork to keep the sky moving; ' +
+        'they are still real titles and still searchable.';
+    }
+    return null;
+  }
+
   // The longest measured duration in the sky, or 0 when no collection in this
   // run recorded one. 0 is the signal that the whole dimension is absent.
   function kometaGalaxyLongest(list) {
@@ -1765,6 +1901,16 @@
         escapeHtml(kometaState.galaxyLog || '\u2014') + ' \u2014 ' +
         count + ' collection' + (count === 1 ? '' : 's') +
       '</span>' +
+      '<label class="kmt-galaxy-search">' +
+        '<span class="sr-only">Search for a title</span>' +
+        '<input type="search" class="kmt-input" placeholder="Search for a title\u2026"' +
+          ' data-kmt-galaxy-search="1" autocomplete="off"' +
+          ' value="' + escapeHtml(kometaState.galaxyQuery || '') + '" />' +
+      '</label>' +
+      '<button class="kmt-btn" type="button" data-kmt-galaxy-3d="1"' +
+        ' aria-pressed="' + (kometaState.galaxy3D ? 'true' : 'false') + '">' +
+        (kometaState.galaxy3D ? 'Flat view' : '3D view') +
+      '</button>' +
       '<button class="kmt-btn" type="button" data-kmt-galaxy-refresh="1">Refresh</button>' +
     '</div>';
 
@@ -1832,6 +1978,10 @@
         'rather than being placed somewhere plausible on the scale.');
     }
 
+    const posterNote = kometaGalaxyPosterNote(kometaState.galaxyPlex);
+    const searchNote = kometaGalaxySearchNotice(
+      kometaState.galaxySearchResult, kometaState.galaxyQuery);
+
     return head +
       '<p class="kmt-hint">How large a constellation is drawn is how many items the collection ' +
         'holds' + (largest ? ', relative to the largest in this run (' + largest + ' items)' : '') +
@@ -1844,13 +1994,28 @@
         (longest ? '; the longest in this run took ' + kometaGalaxyDuration(longest) : '') +
         ', and a dashed join means that duration was never measured.</p>' +
       (notes.length ? '<p class="kmt-notice is-info">' + notes.map(escapeHtml).join(' ') + '</p>' : '') +
-      '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
-        '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
-          ' role="group" aria-label="Kometa collection map" preserveAspectRatio="xMidYMid meet">' +
-          '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
-        '</svg>' +
-        kometaGalaxyDetail() +
-      '</div>';
+      (posterNote ? '<p class="kmt-notice is-info" data-kmt-galaxy-posters="1">' +
+        escapeHtml(posterNote) + '</p>' : '') +
+      // The search's answer lives in an aria-live region so a screen reader is
+      // told what happened. A camera move is invisible to anyone not watching
+      // it, and "no match" is the whole message in that case.
+      '<p class="kmt-notice' + (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
+        ' data-kmt-galaxy-searchnote="1" role="status" aria-live="polite">' +
+        (searchNote ? escapeHtml(searchNote.text) : '') + '</p>' +
+      (kometaState.galaxy3D
+        ? '<div class="kmt-galaxy is-3d">' +
+            '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
+              ' role="img" aria-label="Kometa collection map in three dimensions. ' +
+              'Drag to rotate, scroll to zoom. Use the search field to fly to a title."></canvas>' +
+            kometaGalaxyDetail() +
+          '</div>'
+        : '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
+            '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
+              ' role="group" aria-label="Kometa collection map" preserveAspectRatio="xMidYMid meet">' +
+              '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
+            '</svg>' +
+            kometaGalaxyDetail() +
+          '</div>');
   }
 
   // The camera is a plain transform on the whole sky rather than a viewBox
@@ -1889,6 +2054,120 @@
       kometaSetNotice('error', 'Could not load the collection map.');
     } finally {
       kometaState.galaxyLoading = false;
+    }
+  }
+
+  // ---- the 3D layer ----
+  //
+  // Loaded on demand. The flat SVG galaxy stays the default and costs nothing
+  // extra; the WebGL module and its Three.js import are only fetched when a
+  // visitor actually asks for 3D. That keeps the page's cost where it was for
+  // anyone who never presses the button.
+  let kometaGalaxy3D = null;
+  let kometaGalaxySearchTimer = null;
+
+  async function kometaGalaxyLoadPlex() {
+    try {
+      const res = await kometaFetch('/api/kometa/plex/status');
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function kometaGalaxyMount3D() {
+    const canvas = document.querySelector('[data-kmt-galaxy-canvas]');
+    if (!canvas) return;
+    try {
+      const mod = await import('/js/galaxy3d.js?v=3');
+      const status = await kometaGalaxyLoadPlex();
+      const list = kometaState.galaxyCollections;
+
+      // Titles come from Plex, per collection. With Plex unconfigured this
+      // whole loop is skipped and every cluster is built from the log's item
+      // count alone -- the right number of panels, all of them artless, and
+      // the page says why.
+      if (status && status.configured) {
+        for (const col of list) {
+          try {
+            const res = await kometaFetch('/api/kometa/plex/items?collection=' +
+              encodeURIComponent(col.name));
+            if (!res.ok) {
+              // A collection we could not look up is NOT a collection with no
+              // art. It goes down the same "could not ask" path as an unreadable
+              // section, so the note reports a lookup failure rather than
+              // claiming Plex answered and had nothing.
+              col.plexSearchComplete = false;
+              continue;
+            }
+            const data = await res.json();
+            col.items = Array.isArray(data.items) ? data.items : [];
+            col.plexMatched = data.matched === true;
+            // False only when Plex answered but could not read part of itself.
+            // Kept distinct from plexMatched: "not in Plex" and "we could not
+            // look everywhere" are different facts and the note below must not
+            // report the second as the first.
+            col.plexSearchComplete = data.searchComplete !== false;
+            col.plexTruncated = data.truncated === true;
+          } catch (e) {
+            // Same reasoning as the !res.ok branch: unanswered is not artless.
+            col.plexSearchComplete = false;
+          }
+        }
+      }
+
+      kometaGalaxy3D = new mod.Galaxy3D(canvas);
+      const built = kometaGalaxy3D.build(list);
+
+      // Titles Plex returned but the parser's collection cap left out of the
+      // list entirely. Registered so the search can say "it exists, it is not
+      // drawn" rather than "no match".
+      if (kometaState.galaxyTruncated) {
+        kometaGalaxy3D.truncatedSky = true;
+      }
+
+      kometaState.galaxyPlex = Object.assign({}, status || { configured: false, missing: [] }, built, {
+        searchIncomplete: list.filter(c => c.plexSearchComplete === false).length,
+      });
+      kometaGalaxy3D.start();
+      kometaPaint();
+    } catch (err) {
+      // A WebGL failure is reported, not swallowed into an empty black box.
+      kometaState.galaxy3D = false;
+      kometaSetNotice('error',
+        'The 3D view could not start in this browser, so the flat map is still shown.',
+        err && err.message ? String(err.message) : '');
+      kometaPaint();
+    }
+  }
+
+  function kometaGalaxyUnmount3D() {
+    if (kometaGalaxy3D) {
+      kometaGalaxy3D.dispose();
+      kometaGalaxy3D = null;
+    }
+    kometaState.galaxyPlex = null;
+  }
+
+  function kometaGalaxyRunSearch() {
+    const q = kometaState.galaxyQuery;
+    if (!kometaGalaxy3D) {
+      // Search is a 3D affordance. Saying so is better than a dead input.
+      kometaState.galaxySearchResult = q
+        ? { status: 'none', matches: [] }
+        : null;
+      kometaPaint();
+      return;
+    }
+    kometaState.galaxySearchResult = kometaGalaxy3D.search(q);
+    // Repaint the notice only. A full repaint would replace the canvas element
+    // the renderer is drawing into and tear down the WebGL context mid-flight.
+    const note = document.querySelector('[data-kmt-galaxy-searchnote]');
+    const rendered = kometaGalaxySearchNotice(kometaState.galaxySearchResult, q);
+    if (note) {
+      note.className = 'kmt-notice' + (rendered ? ' is-' + rendered.tone : ' is-hidden');
+      note.textContent = rendered ? rendered.text : '';
     }
   }
 
@@ -2095,6 +2374,16 @@
   }
 
   function kometaWire(container) {
+    // Search runs on input, debounced. A camera flight per keystroke would be
+    // unusable; waiting for Enter would make the feature feel broken.
+    container.addEventListener('input', (e) => {
+      const box = e.target.closest('[data-kmt-galaxy-search]');
+      if (!box) return;
+      kometaState.galaxyQuery = box.value;
+      clearTimeout(kometaGalaxySearchTimer);
+      kometaGalaxySearchTimer = setTimeout(() => kometaGalaxyRunSearch(), 220);
+    });
+
     container.addEventListener('click', (e) => {
       const tab = e.target.closest('.kmt-tab');
       if (tab) {
@@ -2110,6 +2399,14 @@
       if (e.target.closest('[data-kmt-galaxy-refresh]')) {
         kometaState.galaxyLoaded = false;
         kometaShowGalaxy();
+        return;
+      }
+      if (e.target.closest('[data-kmt-galaxy-3d]')) {
+        kometaState.galaxy3D = !kometaState.galaxy3D;
+        kometaState.galaxySearchResult = null;
+        kometaShowGalaxy();
+        if (kometaState.galaxy3D) kometaGalaxyMount3D();
+        else kometaGalaxyUnmount3D();
         return;
       }
       const star = e.target.closest('[data-kmt-galaxy-name]');
