@@ -150,17 +150,20 @@ function privateHostLines(text) {
 // fixed problem stays "known" forever.
 // ---------------------------------------------------------------------------
 const EXPOSED_AND_OWNED = {
-  'js/frost/VoiceController.js':
-    'Serves 192.168.1.5:10003 (the OpenClaw gateway) in a comment; confirmed ' +
-    'anonymously reachable at 200, 144,297 bytes. Excluded BY OWNERSHIP, NOT ' +
-    'BECAUSE IT IS CLEAN: public/js/frost/ is owned by another session, and ' +
-    'the fix is open as PR #200 (b17d6969). Delete this entry when #200 ' +
-    'merges -- the staleness check below will demand it.',
-  'js/frost/speechChunker.js':
-    'Serves 192.168.1.5 as a decimal-point example in a comment. Found only ' +
-    'AFTER this sweep was taught to read quoted literals -- the unnormalised ' +
-    'scan reported the whole tree clean while this was being served. Excluded ' +
-    'BY OWNERSHIP, NOT BECAUSE IT IS CLEAN; also fixed in PR #200 (b17d6969).',
+  // EMPTY ON PURPOSE, AND THAT IS THE INTERESTING STATE.
+  //
+  // This held two entries: js/frost/VoiceController.js (a comment naming the
+  // OpenClaw gateway) and js/frost/speechChunker.js (an address used as a
+  // decimal-point example). Both were excluded BY OWNERSHIP, not because they
+  // were clean -- public/js/frost/ belonged to another session, whose fix was
+  // open as PR #200. #200 merged as 418b6085 and both files came back clean,
+  // at which point the staleness check below failed and demanded these entries
+  // be deleted. That is what it is for: an allowlist entry whose justification
+  // has expired teaches the next reader that the line is acceptable, when the
+  // truth was only that it was someone else's job.
+  //
+  // Add an entry here only with a reason that names who is fixing it and how
+  // that will be known to be done. It will be deleted for you when they land.
 };
 
 // ---------------------------------------------------------------------------
