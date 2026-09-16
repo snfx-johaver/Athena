@@ -120,7 +120,7 @@ function isSentenceEnd(text, index, streaming) {
     if (text[index - 1] === '.') return false;
   }
 
-  // A decimal point: digit, dot, digit. "3.14", "v1.2", "192.168.1.5".
+  // A decimal point: digit, dot, digit. "3.14", "v1.2", "2.4.8".
   const prev = text[index - 1];
   const next = text[index + 1];
   if (ch === '.' && /[0-9]/.test(prev || '') && /[0-9]/.test(next || '')) return false;

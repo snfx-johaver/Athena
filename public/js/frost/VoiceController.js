@@ -246,8 +246,8 @@ const SILENCE_POLL_MS = 50;
  * RAISED FROM 30000, AND THE RETRY ON EXPIRY REMOVED. Both halves are
  * necessary; either alone leaves the defect reachable.
  *
- * MEASURED, against the production OpenClaw gateway at 192.168.1.5:10003, from
- * its own `agent.wait` response times (n=24, the full retained log window):
+ * MEASURED, against the production OpenClaw gateway, from its own `agent.wait`
+ * response times (n=24, the full retained log window):
  *
  *     min ....................    709 ms
  *     p50 ..................... 15 484 ms
