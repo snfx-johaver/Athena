@@ -4717,9 +4717,11 @@
       document.getElementById('socialTargetInstagram').checked = (post.platforms || []).includes('instagram');
       document.getElementById('socialTargetBlog').checked = false;
       if (post.scheduled_at) {
+        // Both fields from the LOCAL clock. Mixing a UTC date with a local
+        // time is what made an edit-and-save cycle drift the post forward.
         var scheduled = new Date(post.scheduled_at);
-        schedDate.value = scheduled.toISOString().split('T')[0];
-        schedTime.value = scheduled.toTimeString().slice(0, 5);
+        schedDate.value = toDateFieldValue(scheduled);
+        schedTime.value = toTimeFieldValue(scheduled);
       } else {
         schedDate.value = '';
         schedTime.value = '09:00';
@@ -4821,8 +4823,11 @@
 
       var start = new Date(year, month, 1 - firstDay);
       var end = new Date(year, month + 1, 0);
-      var startStr = start.toISOString().split('T')[0];
-      var endStr = end.toISOString().split('T')[0];
+      // start/end are built from LOCAL components above, so render them with
+      // the local calendar day too. toISOString() here would shift the window
+      // a day early for any zone ahead of UTC.
+      var startStr = toDateFieldValue(start);
+      var endStr = toDateFieldValue(end);
 
       fetch('/social/api/calendar?start=' + startStr + '&end=' + endStr)
         .then(function(r) { return r.json(); })
@@ -4929,9 +4934,48 @@
       schedToggle.classList.toggle('active', !schedPicker.classList.contains('hidden'));
     });
 
+    // ---- Scheduling across a timezone boundary -----------------------------
+    // The author types a wall-clock time in their OWN zone. The server stores
+    // an instant -- Postgres `timestamptz`, plus a BullMQ delay derived from
+    // the same value -- and runs in UTC. Two rules keep those clocks apart:
+    //
+    //   1. Anything SENT must be an unambiguous instant. A bare
+    //      "YYYY-MM-DDTHH:mm" carries no offset, and ECMA-262 says a date-time
+    //      form without one is local to whoever parses it -- which is the UTC
+    //      server, not the browser. The author's 14:41 CEST was therefore read
+    //      as 14:41 UTC and the post fired at 16:41 local.
+    //   2. Anything shown in the form must be derived from the LOCAL clock,
+    //      with BOTH fields from the same source. Taking the date from
+    //      toISOString() (UTC) while taking the time from toTimeString()
+    //      (local) puts two zones in one form: combined with rule 1 that drifts
+    //      the time by one offset on every edit-and-save cycle, and near
+    //      midnight it puts the date a whole day out.
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+    function toDateFieldValue(d) {
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    }
+
+    function toTimeFieldValue(d) {
+      return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    }
+
+    // The inverse. The two fields name a wall-clock time in the author's zone,
+    // so build the Date from local components instead of parsing a bare string
+    // whose meaning depends on who reads it.
+    function scheduleFieldsToDate(dateStr, timeStr) {
+      var dParts = String(dateStr || '').split('-');
+      var tParts = String(timeStr || '09:00').split(':');
+      return new Date(
+        Number(dParts[0]), Number(dParts[1]) - 1, Number(dParts[2]),
+        Number(tParts[0]) || 0, Number(tParts[1]) || 0, 0, 0
+      );
+    }
+
     function getScheduledAt() {
       if (!schedDate.value) return null;
-      return schedDate.value + 'T' + (schedTime.value || '09:00');
+      // Send the INSTANT. See rule 1 above.
+      return scheduleFieldsToDate(schedDate.value, schedTime.value).toISOString();
     }
 
     function updateScheduleLabel() {
@@ -4939,7 +4983,9 @@
         schedLabel.textContent = 'Publish now';
         schedToggle.classList.remove('active');
       } else {
-        var d = new Date(schedDate.value + 'T' + (schedTime.value || '09:00'));
+        // Same constructor as getScheduledAt, so the label and the transmitted
+        // value denote the same instant structurally rather than by luck.
+        var d = scheduleFieldsToDate(schedDate.value, schedTime.value);
         schedLabel.textContent = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' at ' + (schedTime.value || '09:00');
         schedToggle.classList.add('active');
       }
@@ -4955,9 +5001,11 @@
           schedDate.value = '';
           schedTime.value = '09:00';
         } else {
+          // "Tomorrow" is a LOCAL calendar day. toISOString() would still be
+          // reporting yesterday's date between midnight and the UTC offset.
           var d = new Date();
           d.setDate(d.getDate() + offset);
-          schedDate.value = d.toISOString().split('T')[0];
+          schedDate.value = toDateFieldValue(d);
           schedTime.value = '09:00';
         }
         updateScheduleLabel();
@@ -6009,6 +6057,9 @@
         inputEl.style.height = 'auto';
         appendMessage('user', text);
         chatHistory.push({ role: 'user', content: text });
+        // Before the history is resent -- which is the moment the cost of an
+        // old search block is actually paid.
+        boundSearchContext();
 
         if (isSearchEnabled) {
           doSearchThenChat(text);
@@ -6197,7 +6248,30 @@
         return err;
       }
 
-      // Wrap a fetch in a deadline whose expiry is reported as OUR timeout.
+      // Wrap a fetch AND ITS BODY READ in a deadline, reported as OUR timeout.
+      //
+      // THE DEFECT THIS NAME USED TO HIDE. The previous version was called
+      // searchFetchWithDeadline and cleared the timer the moment the `fetch()`
+      // promise settled -- that is, the moment the RESPONSE HEADERS arrived.
+      // `response.json()` was then awaited by the caller with nothing bounding
+      // it at all. So a SearXNG that sent `200 OK` promptly and then trickled
+      // its body forever was entirely outside the guard: the deadline was real,
+      // it just did not cover the half of the operation that an overloaded
+      // upstream is most likely to be slow in. The surface said "deadline",
+      // the code meant "time-to-first-byte", and the gap between those two
+      // readings is an unbounded wedge of exactly the kind the deadline was
+      // added to remove.
+      //
+      // The fix is the timer's LIFETIME, not its length: it now stays armed
+      // across the body read and is cleared only once the parsed JSON (or a
+      // rejection) is in hand. `controller.abort()` errors the response body
+      // stream per spec, so the abort ends a trickling body rather than merely
+      // detaching from it -- the socket is released, not orphaned.
+      //
+      // Returning parsed DATA rather than a Response is deliberate. A helper
+      // that hands back a Response invites the caller to read the body outside
+      // the deadline, which is precisely the defect above. The only way to get
+      // the body from this helper is bounded.
       //
       // THIS IS A DELIBERATE DUPLICATE of fetchWithDeadline in
       // public/js/frost/errors.js, and the duplication is forced by the load
@@ -6224,8 +6298,10 @@
       // TypeError from a real network failure landing in the same tick passes
       // through untouched rather than being relabelled a timeout. This never
       // invents a timeout that did not happen.
-      function searchFetchWithDeadline(url, options, timeoutMs) {
-        if (typeof AbortController === 'undefined') return fetch(url, options);
+      function searchJsonWithDeadline(url, options, timeoutMs) {
+        if (typeof AbortController === 'undefined') {
+          return fetch(url, options).then(function(response) { return response.json(); });
+        }
         var controller = new AbortController();
         var timedOut = false;
         var timer = setTimeout(function() {
@@ -6237,14 +6313,20 @@
           if (Object.prototype.hasOwnProperty.call(options, key)) withSignal[key] = options[key];
         }
         withSignal.signal = controller.signal;
-        // Cleared on BOTH arms. A timer left running past a settled request
-        // aborts nothing here, but it keeps the closure alive and would fire
-        // an abort on a controller whose request has already completed --
-        // harmless today, and exactly the kind of loose end that stops being
-        // harmless when this helper is reused.
+        // The body read is INSIDE the timer's lifetime, not after it. Note
+        // there is no clearTimeout in this first .then: arriving headers are
+        // not the end of the operation and must not disarm the deadline.
+        //
+        // Cleared on BOTH arms of the SECOND .then. A timer left running past
+        // a settled request aborts nothing here, but it keeps the closure
+        // alive and would fire an abort on a controller whose request has
+        // already completed -- harmless today, and exactly the kind of loose
+        // end that stops being harmless when this helper is reused.
         return fetch(url, withSignal).then(function(response) {
+          return response.json();
+        }).then(function(data) {
           clearTimeout(timer);
-          return response;
+          return data;
         }, function(err) {
           clearTimeout(timer);
           if (timedOut && err && err.name === 'AbortError') throw searchTimeoutError(url, timeoutMs);
@@ -6271,6 +6353,119 @@
         return deadlineExpired
           ? '🔍 Search timed out — answering without web context.'
           : '🔍 Search failed — answering without web context.';
+      }
+
+      // ---- Bounding the cost of search context -------------------------------
+      //
+      // THE DEFECT. Every web-search turn pushed a system message into
+      // chatHistory and NOTHING EVER REMOVED IT. chatHistory is resent in full
+      // on every subsequent turn, so the cost of one search is not paid once --
+      // it is paid again on every turn for the rest of the conversation.
+      //
+      // Measured against the shipped format, with the server's own caps (at
+      // most 5 results, each `content` sliced to 300 chars in server.js):
+      //
+      //   one block at the server ceiling ~2402 chars, ~601 tokens (chars/4)
+      //   realistic mid case              ~1627 chars, ~407 tokens
+      //
+      // and, because it is resent: 3 searches followed by 20 further turns
+      // sent ~36,000 tokens of search context in total, with ~1,800 tokens
+      // permanently occupying the window. That compounding, not the latency,
+      // is the reason web search cannot be switched on by default.
+      //
+      // WHY NOT JUST DROP THE OLD BLOCKS. Search results are evidence for a
+      // specific answer, and the model may legitimately be asked about them
+      // several turns later. An assistant that cited a source two turns ago
+      // and can no longer name it has visibly forgotten something it just
+      // said, which reads as a worse fault than being slow. Naive truncation
+      // buys the token bound and pays for it in exactly the currency the
+      // feature exists to earn.
+      //
+      // THE CHOICE. Bound by turn distance, and COMPACT rather than delete:
+      //
+      //   age <= SEARCH_CONTEXT_FULL_TURNS   full block, snippets and all
+      //   older                              replaced IN PLACE by a reference
+      //                                      keeping query + titles + URLs
+      //   beyond SEARCH_CONTEXT_MAX_REFS     removed from chatHistory entirely
+      //
+      // WHAT THIS COSTS, stated plainly rather than only what it saves. After
+      // compaction the model can still say what was searched and cite which
+      // source said it, but it can no longer quote or reason from the snippet
+      // body. A follow-up that needs a detail living only in that snippet gets
+      // an honest "I'd need to search again" instead of an answer -- so this
+      // trades a rare, recoverable re-search for a permanent, compounding
+      // context cost. The compact form says so in its own text, so the model
+      // declines rather than reconstructs from the title.
+      //
+      // The second bound matters as much as the first: references are capped
+      // too. Compacting without capping still grows without limit, just more
+      // slowly, and "slower unbounded growth" is still unbounded.
+
+      // Turns a block stays FULL for. 2 covers the common "and what about X?"
+      // follow-up that is really still about the search just performed.
+      var SEARCH_CONTEXT_FULL_TURNS = 2;
+      // Compacted references retained. Beyond this the oldest is dropped.
+      var SEARCH_CONTEXT_MAX_REFS = 3;
+      // Caps on the compact form itself. Without these a reference is only
+      // smaller than the block it replaced by accident, and a page with a
+      // 4KB <title> would make eviction a cost INCREASE.
+      var SEARCH_REF_MAX_SOURCES = 3;
+      var SEARCH_REF_TITLE_CHARS = 60;
+      var SEARCH_REF_URL_CHARS = 120;
+
+      // Entries are held BY OBJECT IDENTITY, not by index. chatHistory has
+      // other things pushed into it between searches, and an index recorded
+      // now is a different message by the time it is used.
+      var searchContextEntries = [];
+
+      function compactSearchReference(query, results) {
+        var ref = 'Earlier web search for "' + query + '" — sources retained for citation, snippets dropped:\n';
+        (results || []).slice(0, SEARCH_REF_MAX_SOURCES).forEach(function(r, i) {
+          ref += (i + 1) + '. ' + String((r && r.title) || '').slice(0, SEARCH_REF_TITLE_CHARS)
+            + ' (' + String((r && r.url) || '').slice(0, SEARCH_REF_URL_CHARS) + ')\n';
+        });
+        return ref + 'Full text no longer in context — cite these if sufficient, otherwise say a fresh search is needed rather than inferring detail.';
+      }
+
+      // Build the message AND register it for later compaction, in one place.
+      // Two call sites -- push here, remember there -- is how the registration
+      // gets missed, and a missed registration is a block that is never bounded
+      // and never noticed, because nothing about it looks wrong.
+      function rememberSearchContext(query, results, fullContent) {
+        var msg = { role: 'system', content: fullContent };
+        searchContextEntries.push({
+          msg: msg,
+          age: 0,
+          compacted: false,
+          compact: compactSearchReference(query, results),
+        });
+        return msg;
+      }
+
+      // Called once per USER turn, before the history is resent. Age is
+      // measured in user turns because that is the unit the user experiences
+      // "a couple of turns ago" in; counting raw chatHistory entries would
+      // make the window depend on how many system messages happened to land.
+      function boundSearchContext() {
+        for (var i = 0; i < searchContextEntries.length; i++) {
+          var e = searchContextEntries[i];
+          e.age++;
+          if (!e.compacted && e.age > SEARCH_CONTEXT_FULL_TURNS) {
+            // IN PLACE. The message object stays in chatHistory at its original
+            // position, so the evidence keeps its place in the conversation's
+            // order relative to the answer it supported.
+            e.msg.content = e.compact;
+            e.compacted = true;
+          }
+        }
+        var compacted = searchContextEntries.filter(function(e) { return e.compacted; });
+        var excess = compacted.length - SEARCH_CONTEXT_MAX_REFS;
+        for (var j = 0; j < excess; j++) {
+          var drop = compacted[j];
+          var at = chatHistory.indexOf(drop.msg);
+          if (at !== -1) chatHistory.splice(at, 1);
+          searchContextEntries.splice(searchContextEntries.indexOf(drop), 1);
+        }
       }
 
       // Web search + chat
@@ -6335,12 +6530,11 @@
         // above then handles correctly. The turn still ends in exactly one
         // doChat(), just without web context -- a search timeout degrades the
         // answer, it must never lose the question.
-        searchFetchWithDeadline('/api/ai/search', {
+        searchJsonWithDeadline('/api/ai/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query: query }),
         }, SEARCH_DEADLINE_MS)
-        .then(function(r) { return r.json(); })
         .then(function(data) {
           var searchMs = performance.now() - searchStarted;
           try {
@@ -6361,7 +6555,8 @@
               data.results.forEach(function(r, i) {
                 searchContext += (i + 1) + '. ' + r.title + ' (' + r.url + '): ' + r.content + '\n';
               });
-              chatHistory.push({ role: 'system', content: searchContext + '\nUse these results to answer the user\'s question. Cite sources when relevant.' });
+              chatHistory.push(rememberSearchContext(query, data.results,
+                searchContext + '\nUse these results to answer the user\'s question. Cite sources when relevant.'));
             } else {
               searchDiv.innerHTML = '🔍 No web results found.';
             }

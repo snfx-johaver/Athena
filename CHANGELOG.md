@@ -3,6 +3,34 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.9](https://github.com/snfx-johaver/snfx-online/compare/v5.25.8...v5.25.9) (2026-09-17)
+
+
+### Fixed
+
+* **social:** send scheduled posts as an instant, not a bare local datetime ([#222](https://github.com/snfx-johaver/snfx-online/issues/222)) ([d338730](https://github.com/snfx-johaver/snfx-online/commit/d338730a0ff58165129e2655161634121902d0c5))
+
+## [5.25.8](https://github.com/snfx-johaver/snfx-online/compare/v5.25.7...v5.25.8) (2026-09-17)
+
+
+### Fixed
+
+* **search:** bound the SearXNG request, the body read, and the search context ([#221](https://github.com/snfx-johaver/snfx-online/issues/221)) ([238fce9](https://github.com/snfx-johaver/snfx-online/commit/238fce982a9006e2cd15411582fb7905da8c2d50))
+
+## [5.25.7](https://github.com/snfx-johaver/snfx-online/compare/v5.25.6...v5.25.7) (2026-09-17)
+
+
+### Documentation
+
+* **release:** record that the timeout evidence is wall-clock, not job time ([#220](https://github.com/snfx-johaver/snfx-online/issues/220)) ([60ab480](https://github.com/snfx-johaver/snfx-online/commit/60ab48067651e352c87be73da1df4fde960decce))
+
+## [5.25.6](https://github.com/snfx-johaver/snfx-online/compare/v5.25.5...v5.25.6) (2026-09-17)
+
+
+### Fixed
+
+* **social:** publish a scheduled cross-post's blog row when it goes out ([#219](https://github.com/snfx-johaver/snfx-online/issues/219)) ([8e1442e](https://github.com/snfx-johaver/snfx-online/commit/8e1442e25257233652417b91fb7b50391898d5ae))
+
 ## [5.25.5](https://github.com/snfx-johaver/snfx-online/compare/v5.25.4...v5.25.5) (2026-09-17)
 
 ## [5.25.4](https://github.com/snfx-johaver/snfx-online/compare/v5.25.3...v5.25.4) (2026-09-17)

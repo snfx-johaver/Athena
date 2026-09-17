@@ -106,8 +106,16 @@ const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
 // dispatch is the entire subject. tests/frost-search-deadline.js is where the
 // deadline's own behaviour is asserted; here it just has to be the real thing.
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
-const SRC_DEADLINE = lift('searchFetchWithDeadline', 'searchFetchWithDeadline(url, options, timeoutMs)');
+const SRC_DEADLINE = lift('searchJsonWithDeadline', 'searchJsonWithDeadline(url, options, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
+// Registration of the injected block for later context bounding. Lifted, not
+// stubbed: if the shipped registration throws, doSearchThenChat's own
+// try/catch swallows it and every healthy search is quietly downgraded to
+// "couldn't read the web results" -- which is precisely the misreported
+// success this suite exists to prevent.
+const SRC_COMPACT_REF = lift('compactSearchReference', 'compactSearchReference(query, results)');
+const SRC_REMEMBER = lift('rememberSearchContext', 'rememberSearchContext(query, results, fullContent)');
+const SRC_CTX_CONSTS = (APP_JS.match(/^      var SEARCH_(?:CONTEXT|REF)_[A-Z_]+ = \d+;$/gm) || []).join('\n');
 
 // ---------------------------------------------------------------------------
 // The sandbox
@@ -153,6 +161,7 @@ function run(opts) {
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
     chatHistory: state.chatHistory,
+    searchContextEntries: [],
     document: { createElement: () => searchDiv },
     recordActivity() {},
     hideTyping() {},
@@ -183,8 +192,10 @@ function run(opts) {
   vm.createContext(sandbox);
 
   vm.runInContext(
-    SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
-    + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n' + SRC_SEARCH + '\n', sandbox);
+    SRC_CTX_CONSTS + '\n'
+    + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
+    + SRC_COMPACT_REF + '\n' + SRC_REMEMBER + '\n' + SRC_SEARCH + '\n', sandbox);
 
   // forEach-throw is injected by making results.forEach throw, which is what a
   // malformed payload does in the shipped code.

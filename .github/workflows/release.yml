@@ -69,10 +69,31 @@ jobs:
     # minutes, 12% of the monthly quota. Measured runs are 66-347 seconds, so 15
     # minutes cannot trip on a normal release -- including the slow tail.
     #
+    # MEASURE JOB DURATION, NOT RUN DURATION. This caveat is worth more than the
+    # ceiling it explains, and the 66-347 figures above are exactly what it warns
+    # about. `timeout-minutes` bounds how long the JOB EXECUTES. The obvious place
+    # to look -- `gh run list`, or any createdAt->updatedAt subtraction -- reports
+    # RUN wall-clock, which includes QUEUE time the timeout has no opinion about.
+    #
+    # Measured 2026-09-17: a release run of 837 seconds wall-clock contained a
+    # 69-second job. The other 768 seconds was queueing. That is a 12x
+    # overstatement, dangerous in the direction that matters -- it makes a correct
+    # ceiling look nearly breached (837s against 15 minutes reads as almost no
+    # headroom) and invites raising a limit that is fine. It was very nearly acted
+    # on. Job-level figures from the same day put this job at 62-80 seconds across
+    # twelve runs: ~11x headroom, not 1.1x.
+    #
+    # That also casts doubt on the 330/344/347 values above -- nothing measured at
+    # job level comes near them, so they are most likely wall-clock too. Left in
+    # place rather than quietly rewritten, because that is unverified; but do not
+    # treat them as job durations when sizing this number. Note too that the
+    # concurrency block says "the last ten runs" and then lists eight figures.
+    #
+    # Anyone tightening this from evidence must read job duration
+    # (`gh run view <id> --json jobs`), never run duration.
+    #
     # The concurrency block above is untouched and `cancel-in-progress` remains
-    # FALSE by design; read its comment before altering it. The only other
-    # changes in this file are the three `uses:` version bumps below, which move
-    # the actions off the deprecated Node 20 runtime and change no input.
+    # FALSE by design; read its comment before altering it.
     timeout-minutes: 15
 
     steps:
