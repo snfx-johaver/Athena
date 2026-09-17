@@ -100,6 +100,14 @@ function lift(name, signature) {
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
 const SRC_DOCHAT = lift('doChat', 'doChat()');
 const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
+// The search fetch is wrapped in a deadline, so the helper that wraps it is
+// part of the path under test and is lifted too rather than faked. Faking it
+// would put a stub between this suite and the dispatch it counts, and the
+// dispatch is the entire subject. tests/frost-search-deadline.js is where the
+// deadline's own behaviour is asserted; here it just has to be the real thing.
+const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
+const SRC_DEADLINE = lift('searchFetchWithDeadline', 'searchFetchWithDeadline(url, options, timeoutMs)');
+const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
 
 // ---------------------------------------------------------------------------
 // The sandbox
@@ -132,6 +140,13 @@ function run(opts) {
     JSON,
     Promise,
     Error,
+    // The deadline helper needs a clock and a controller. Real ones: nothing
+    // in THIS suite hangs, so the timer never fires, and the assertions here
+    // are about dispatch counts rather than about time.
+    setTimeout,
+    clearTimeout,
+    AbortController,
+    SEARCH_DEADLINE_MS: 10000,
     // ---- fakes the lifted code closes over ----
     isStreaming: false,
     chatInFlight: false,
@@ -168,7 +183,8 @@ function run(opts) {
   vm.createContext(sandbox);
 
   vm.runInContext(
-    SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_SEARCH + '\n', sandbox);
+    SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n' + SRC_SEARCH + '\n', sandbox);
 
   // forEach-throw is injected by making results.forEach throw, which is what a
   // malformed payload does in the shipped code.
@@ -297,7 +313,13 @@ const SEARCH_FAILED = 'Search failed';
     // and nothing would have told us it had silently reverted. So the shape is
     // asserted lexically, the same way the single-flight suite matches on the
     // fetch being INSIDE the queued task rather than merely present nearby.
-    ok(/\}, function\(\) \{/.test(SRC_SEARCH),
+    // The parameter list is `(err)` now, not `()`: the failure handler has to
+    // read the rejection to tell OUR expired deadline from a transport
+    // failure, because those two are different things to tell the user. The
+    // load-bearing part of this assertion is the `}, function` -- the handler
+    // being the SECOND ARGUMENT rather than a chained .catch -- so the
+    // parameter is matched loosely and the position strictly.
+    ok(/\}, function\([A-Za-z_$][\w$]*\) \{|\}, function\(\) \{/.test(SRC_SEARCH),
       'the failure handler is the SECOND ARGUMENT to .then, not a .catch',
       'a .catch attached after the success handler also catches throws FROM\n      '
       + 'it, which is the entire mechanism of the double dispatch');
