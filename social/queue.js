@@ -196,14 +196,37 @@ async function publishCrossPostedBlog(db, blogPostId) {
  * social/router.js rendering an admin view. The data needed to prevent the
  * duplicate was being recorded and thrown away.
  *
- * WHAT COUNTS AS EVIDENCE. `status = 'published'` alone is not enough, and the
- * distinction is the whole point: a row saying "we attempted LinkedIn" is a
- * different fact from "LinkedIn issued us a URN". Only the provider-issued id
- * is proof that a post exists on the network, so the id must be present AND
- * non-empty. A row with a NULL or blank provider_post_id is treated as no
- * evidence at all, and the platform is published to -- because the alternative,
- * suppressing a publish on the strength of a log line that cannot name what it
- * published, means a post the author scheduled silently never goes out.
+ * WHAT COUNTS AS EVIDENCE, AND WHY THE STRICTER TEST WAS WRONG. The first
+ * version of this function required a non-empty provider_post_id, reasoning
+ * that "we attempted LinkedIn" is a different fact from "LinkedIn issued us a
+ * URN". The principle is sound and it is wrong HERE, because it assumes an
+ * attempt row exists that could be mistaken for a success row. In this schema
+ * none does. There are exactly two writers of publish_logs and no UPDATE or
+ * DELETE anywhere in the repository:
+ *
+ *   - the success INSERT in publishToPlatform, which writes status 'published'
+ *     with the real platform name and is reached ONLY after provider.publishPost
+ *     has returned without throwing;
+ *   - the failure INSERT in the worker's catch, which writes status 'failed'
+ *     and always the literal platform 'unknown'.
+ *
+ * Every publishPost path in every provider either throws or performs a real
+ * HTTP publish that came back ok. So a 'published' row naming a real platform
+ * is ALREADY proof that a post went out. The provider id proves WHICH post --
+ * which is why it is still selected and still written back as the blog link --
+ * but it is not what makes the row evidence that a post happened.
+ *
+ * Requiring it made the evidence test stricter than the fact it was testing,
+ * and the gap between the two was a live duplicate: LinkedIn returns the id in
+ * the x-restli-id or location header, Headers.get() yields null when a header
+ * is absent, and neither createTextPost nor createImagePost treats a missing
+ * one as an error. LinkedIn accepts the post, we record provider_post_id NULL,
+ * the strict read filters our own success row out, and the retry posts again.
+ *
+ * Hence: a 'published' row for a named platform suppresses a re-send, id or no
+ * id. The 'unknown' sentinel needs no special handling -- it is only ever
+ * written with status 'failed', and no real platform is named 'unknown', so it
+ * can neither be selected here nor match a platform being iterated.
  *
  * THIS DELIBERATELY DOES NOT CATCH. Every other write-back in this file
  * swallows its errors, because there the post is already live and failing the
@@ -213,7 +236,10 @@ async function publishCrossPostedBlog(db, blogPostId) {
  * fails the job before anything is sent, and the retry re-reads. Unavailable
  * must mean "do not publish", never "publish unguarded".
  *
- * Returns a Map of platform -> provider post id. Empty when nothing is proven.
+ * Returns a Map of platform -> provider post id, the id being null when the
+ * provider issued none. MEMBERSHIP is the guard; the value is only the payload
+ * for the blog write-back. Callers must test with .has(), never truthiness of
+ * .get() -- that truthiness test was the bug described above.
  */
 async function publishedPlatforms(db, postId) {
   const seen = new Map();
@@ -221,14 +247,13 @@ async function publishedPlatforms(db, postId) {
 
   const result = await db.query(
     `SELECT platform, provider_post_id FROM publish_logs
-     WHERE post_id = $1 AND status = 'published'
-       AND provider_post_id IS NOT NULL AND provider_post_id <> ''`,
+     WHERE post_id = $1 AND status = 'published'`,
     [postId]
   );
 
   for (const row of (result && result.rows) || []) {
-    if (row && row.platform && row.provider_post_id) {
-      seen.set(row.platform, row.provider_post_id);
+    if (row && row.platform) {
+      seen.set(row.platform, row.provider_post_id || null);
     }
   }
   return seen;
@@ -433,12 +458,15 @@ function startWorker(providers) {
       let result = null;
 
       const provenPostId = alreadyPublished.get(platform);
-      if (provenPostId) {
-        // This platform already issued us an id on an earlier attempt. Sending
-        // again is the defect. Note that the account lookup, the token refresh
-        // and the media read are all skipped with it: a revoked token or a
-        // deleted upload must not be able to fail a leg that is already out.
-        console.log(`[Social] ${platform} already published for post ${postId} (${provenPostId}) -- skipping`);
+      if (alreadyPublished.has(platform)) {
+        // This platform already published on an earlier attempt. Sending again
+        // is the defect. MEMBERSHIP, not truthiness: LinkedIn can accept a post
+        // and return no id at all (both header candidates absent), and testing
+        // `provenPostId` here would treat our own success row as no evidence
+        // and re-post. Note that the account lookup, the token refresh and the
+        // media read are all skipped with it: a revoked token or a deleted
+        // upload must not be able to fail a leg that is already out.
+        console.log(`[Social] ${platform} already published for post ${postId} (${provenPostId || 'no provider id'}) -- skipping`);
         result = { platform, postId: provenPostId, alreadyPublished: true };
       } else {
         try {

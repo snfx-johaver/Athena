@@ -67,16 +67,18 @@ const MUTANTS = [
     id: 'M2',
     file: QUEUE,
     why: 'The skip is computed and then ignored -- the guard becomes a log line.',
-    find: '      if (provenPostId) {',
-    replace: '      if (false && provenPostId) {',
+    find: '      if (alreadyPublished.has(platform)) {\n',
+    replace: '      if (false && alreadyPublished.has(platform)) {\n',
   },
   {
     id: 'M3',
     file: QUEUE,
-    why: 'Weak evidence counts: a row that merely claims success suppresses a publish, '
-      + 'so a post that never went out is silently dropped.',
-    find: "       AND provider_post_id IS NOT NULL AND provider_post_id <> ''",
-    replace: '',
+    why: 'THE REGRESSION THIS CORRECTION FIXES, re-applied at the SQL layer: the read '
+      + 'demands a provider-issued id again. LinkedIn can accept a post and return no '
+      + 'id, so our own success row stops being evidence and the retry re-posts.',
+    find: "     WHERE post_id = $1 AND status = 'published'`,",
+    replace: "     WHERE post_id = $1 AND status = 'published'\n"
+      + "       AND provider_post_id IS NOT NULL AND provider_post_id <> ''`,",
   },
   {
     id: 'M4',
@@ -138,29 +140,21 @@ const MUTANTS = [
   {
     id: 'M13',
     file: QUEUE,
-    why: 'BOTH halves of the evidence rule at once -- the SQL predicate AND the JS-side '
-      + 'filter. Each alone is redundant (M3 proves the SQL half is covered by the JS '
-      + 'half), so only removing both shows the rule is behaviourally load-bearing '
-      + 'rather than merely present.',
-    find: "       AND provider_post_id IS NOT NULL AND provider_post_id <> ''",
-    replace: '',
-    also: {
-      find: '    if (row && row.platform && row.provider_post_id) {',
-      replace: '    if (row && row.platform) {',
-    },
+    why: 'The same regression at the JS-filter layer: publishedPlatforms drops rows whose '
+      + 'provider id is absent, so an id-less success is forgotten between attempts.',
+    find: '    if (row && row.platform) {',
+    replace: '    if (row && row.platform && row.provider_post_id) {',
   },
   {
     id: 'M14',
-    why: 'ALL THREE layers of the evidence rule: the SQL predicate, the JS-side filter, '
-      + 'AND the truthiness test at the use site. M13 showed the first two are mutually '
-      + 'redundant -- a null id still failed `if (provenPostId)`. Only removing the third '
-      + 'as well changes behaviour, which is where the rule actually lives.',
     file: QUEUE,
-    edits: [
-      { find: "       AND provider_post_id IS NOT NULL AND provider_post_id <> ''", replace: '' },
-      { find: '    if (row && row.platform && row.provider_post_id) {', replace: '    if (row && row.platform) {' },
-      { find: '      if (provenPostId) {', replace: '      if (alreadyPublished.has(platform)) {' },
-    ],
+    why: 'The same regression at the USE SITE -- truthiness of the id instead of Map '
+      + 'membership. This is the layer that actually decided it: in the shipped-and-'
+      + 'corrected version, relaxing the SQL and the filter while leaving this in place '
+      + 'still re-posted. Each of M3/M13/M14 now kills on its own, which is the point: '
+      + 'the three layers used to mask each other, and no longer do.',
+    find: '      if (alreadyPublished.has(platform)) {',
+    replace: '      if (provenPostId) {',
   },
   {
     id: 'M11',
@@ -175,7 +169,7 @@ const MUTANTS = [
     file: DB,
     why: 'The backstop guards a different set of rows than the guard reads, so it '
       + 'constrains legitimate retry bookkeeping instead of duplicate proofs.',
-    find: "       WHERE status = 'published' AND provider_post_id IS NOT NULL AND provider_post_id <> ''`",
+    find: "       WHERE status = 'published'`",
     replace: '       WHERE attempt_number IS NOT NULL`',
   },
 ];

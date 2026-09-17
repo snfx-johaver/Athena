@@ -163,18 +163,22 @@ async function migrate() {
   await db.query(`CREATE INDEX IF NOT EXISTS idx_publish_logs_post ON publish_logs(post_id)`);
 
   // THE DOUBLE-POST BACKSTOP. social/queue.js's worker reads this table back
-  // before publishing and skips any platform that already issued a provider id
-  // (see publishedPlatforms). That read is the guard. This index is what stops
-  // the EVIDENCE the guard depends on from ever being ambiguous: one proven
-  // publish per (post, platform), enforced by Postgres rather than by the
-  // worker being careful. If two workers ever raced past the read -- or a
+  // before publishing and skips any platform that already has a 'published'
+  // row (see publishedPlatforms). That read is the guard. This index is what
+  // stops the EVIDENCE the guard depends on from ever being ambiguous: one
+  // proven publish per (post, platform), enforced by Postgres rather than by
+  // the worker being careful. If two workers ever raced past the read -- or a
   // future caller inserted a success row by hand -- the second INSERT raises
   // instead of quietly creating a second "proof" for the same leg.
   //
-  // It matches the read's predicate exactly. A row without a provider id is
-  // not evidence of anything and is deliberately left unconstrained, so failure
-  // rows (which the worker writes with platform 'unknown' and no id) and any
-  // partial record can still accumulate as the audit trail they are.
+  // It matches the read's predicate exactly, and it was widened when the read
+  // was: an earlier version of both required a non-empty provider_post_id.
+  // LinkedIn can accept a post and return no id (both header candidates
+  // absent), so that narrower pair excluded our own success row from being
+  // evidence and let the retry post again. The status alone is the fact here --
+  // see publishedPlatforms for the full enumeration of who writes this table.
+  // Failure rows are still unconstrained (the worker writes them with platform
+  // 'unknown' and status 'failed'), so the audit trail still accumulates.
   //
   // NON-FATAL ON PURPOSE, and this is a real limitation rather than caution for
   // its own sake. migrate() runs on EVERY server boot. A database that already
@@ -184,12 +188,13 @@ async function migrate() {
   // whose only fault is that it was already bitten. The read-back guard works
   // with or without this index, so refusing to start in order to install a
   // backstop would trade a working site for a stricter one. The warning names
-  // the remedy instead.
+  // the remedy instead. Widening the predicate makes a legacy clash MORE
+  // likely, not less, which is exactly why it stays non-fatal.
   try {
     await db.query(
       `CREATE UNIQUE INDEX IF NOT EXISTS uniq_publish_logs_published_platform
        ON publish_logs(post_id, platform)
-       WHERE status = 'published' AND provider_post_id IS NOT NULL AND provider_post_id <> ''`
+       WHERE status = 'published'`
     );
   } catch (err) {
     console.warn(
@@ -198,7 +203,7 @@ async function migrate() {
       '\n  holds duplicate published rows for one (post_id, platform) -- i.e. a post that went',
       '\n  out twice before the guard shipped. Inspect with:',
       '\n    SELECT post_id, platform, count(*) FROM publish_logs',
-      '\n     WHERE status = \'published\' AND provider_post_id <> \'\'',
+      '\n     WHERE status = \'published\'',
       '\n     GROUP BY 1,2 HAVING count(*) > 1;'
     );
   }

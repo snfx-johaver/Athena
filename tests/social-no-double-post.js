@@ -169,10 +169,11 @@ function makeDb(opts) {
           else row[c] = params[Number(String(lit).replace('$', '')) - 1];
         });
         // What Postgres would do with uniq_publish_logs_published_platform.
-        if (o.enforceUniqueIndex && row.status === 'published'
-            && row.provider_post_id != null && row.provider_post_id !== '') {
+        // Predicate deliberately mirrors the shipped index: status alone. It
+        // was widened along with the read -- see section C.
+        if (o.enforceUniqueIndex && row.status === 'published') {
           const clash = logs.some((r) => r.post_id === row.post_id && r.platform === row.platform
-            && r.status === 'published' && r.provider_post_id != null && r.provider_post_id !== '');
+            && r.status === 'published');
           if (clash) {
             throw new Error('duplicate key value violates unique constraint '
               + '"uniq_publish_logs_published_platform"');
@@ -191,6 +192,14 @@ function makeDb(opts) {
       if (/^UPDATE blog_posts/i.test(flat)) {
         if (!blog) return { rowCount: 0, rows: [] };
         if (/linkedin_url/.test(flat)) {
+          // Models the URL write-back being lost on the first attempt -- the blog
+          // row not yet committed, a dropped connection, a transient error that
+          // recordLinkedInUrl swallows by design. The retry must repair it from
+          // the durable row rather than from the provider's return value.
+          if (o.blogUrlWriteFailsOnce && !this._blogUrlFailed) {
+            this._blogUrlFailed = true;
+            return { rowCount: 0, rows: [] };
+          }
           if (blog.linkedin_url) return { rowCount: 0, rows: [] };
           blog.linkedin_url = params[0];
           return { rowCount: 1, rows: [] };
@@ -254,9 +263,11 @@ async function runFullRetryCycle(db, providers) {
   return errors;
 }
 
+// Rows that record a real platform actually going out. The provider id is NOT
+// required: LinkedIn can accept a post and issue no id, and counting only
+// id-bearing rows here would hide exactly the duplicate this suite exists for.
 function publishedRowsFor(db, platform) {
-  return db.logs.filter((r) => r.platform === platform && r.status === 'published'
-    && r.provider_post_id != null && r.provider_post_id !== '');
+  return db.logs.filter((r) => r.platform === platform && r.status === 'published');
 }
 
 async function main() {
@@ -351,25 +362,80 @@ async function main() {
   }
 
   // -------------------------------------------------------------------------
-  // C. WHAT COUNTS AS EVIDENCE. A log line is not a URN.
+  // C. WHAT COUNTS AS EVIDENCE.
   //
-  // "We attempted LinkedIn" and "LinkedIn issued us an id" are different facts.
-  // Suppressing a publish on the weaker one means a post the author scheduled
-  // silently never goes out -- so only the provider-issued id may suppress.
+  // The first version of this suite asserted the opposite of what follows: that
+  // only a provider-issued id may suppress a publish, on the reasoning that "we
+  // attempted LinkedIn" is a weaker fact than "LinkedIn issued us a URN". That
+  // reasoning assumes an attempt row exists that could be mistaken for a
+  // success row. In this schema none does -- there are two writers of
+  // publish_logs and no UPDATE, and the only one that writes 'published' with a
+  // real platform name sits immediately after a provider.publishPost that
+  // returned without throwing.
+  //
+  // So the id proves WHICH post, not THAT a post happened, and requiring it
+  // made the test stricter than the fact. The gap was a live duplicate, and
+  // the first check below is that duplicate.
   // -------------------------------------------------------------------------
-  console.log('\n  C. only a provider-issued id suppresses a publish');
+  console.log('\n  C. a published row for a named platform is the evidence');
+
+  {
+    // THE HOLE. LinkedIn returns the id in x-restli-id or location; Headers.get
+    // yields null when a header is absent; createTextPost treats a missing one
+    // as success. So resp.ok can be true with postId null -- the post IS live.
+    // A guard keyed on the id filters our own success row out and re-sends.
+    const linkedin = countingProvider('linkedin', () => null);
+    const instagram = countingProvider('instagram', () => { throw new Error('IG down'); });
+    const db = makeDb({ platforms: ['linkedin', 'instagram'] });
+
+    await runAttempt(db, { linkedin, instagram }, 0);
+    eq(linkedin.calls.length, 1, 'a publish that returns NO provider id still goes out once',
+      'precondition: the first attempt must actually reach LinkedIn');
+
+    await runAttempt(db, { linkedin, instagram }, 1);
+    eq(linkedin.calls.length, 1,
+      'A SUCCESSFUL PUBLISH THAT RETURNED NO PROVIDER ID IS NOT SENT TWICE',
+      'LinkedIn accepted the post and issued no id; requiring an id to suppress '
+      + 'discards our own success row and posts to the real profile again');
+  }
+
+  {
+    // ...and across the whole retry policy, not just one retry.
+    const linkedin = countingProvider('linkedin', () => null);
+    const instagram = countingProvider('instagram', () => { throw new Error('IG down'); });
+    const db = makeDb({ platforms: ['linkedin', 'instagram'] });
+    await runFullRetryCycle(db, { linkedin, instagram });
+    eq(linkedin.calls.length, 1,
+      'AN ID-LESS PUBLISH SURVIVES THE ENTIRE FIVE-ATTEMPT POLICY WITHOUT REPEATING',
+      'this is the owner\'s "never", not "usually"');
+  }
+
+  {
+    // Same fact, across a process restart: the row alone must carry it.
+    const logs = [];
+    const first = makeDb({ platforms: ['linkedin', 'instagram'], logs });
+    await runAttempt(first, {
+      linkedin: countingProvider('linkedin', () => null),
+      instagram: countingProvider('instagram', () => { throw new Error('IG down'); }),
+    }, 0);
+
+    const linkedin = countingProvider('linkedin', () => null);
+    const after = makeDb({ platforms: ['linkedin', 'instagram'], logs });
+    await runAttempt(after, {
+      linkedin,
+      instagram: countingProvider('instagram', () => { throw new Error('IG down'); }),
+    }, 0);
+    eq(linkedin.calls.length, 0,
+      'a restarted worker does not republish an id-less success either',
+      'the durable row is the only thing that remembers, so it must be enough on its own');
+  }
 
   const WEAK_ROWS = [
     ['a failed attempt', { post_id: POST_ID, platform: 'linkedin', status: 'failed', provider_post_id: null }],
     ['a failure row logged against platform unknown',
       { post_id: POST_ID, platform: 'unknown', status: 'failed', provider_post_id: null }],
-    ['a published row with a NULL provider id',
-      { post_id: POST_ID, platform: 'linkedin', status: 'published', provider_post_id: null }],
-    ['a published row with an empty provider id',
-      { post_id: POST_ID, platform: 'linkedin', status: 'published', provider_post_id: '' }],
-    // The distinction the id alone cannot make. A row carrying a real URN but
-    // NOT claiming success is not proof that the post is live, so the status
-    // has to be consulted as well as the id -- neither alone is enough.
+    // A row carrying a real URN but NOT claiming success is not proof the post
+    // is live. The status is the fact; the id is the payload.
     ['a FAILED row that nevertheless carries a provider id',
       { post_id: POST_ID, platform: 'linkedin', status: 'failed', provider_post_id: URN }],
     ['a proven publish belonging to a DIFFERENT post',
@@ -388,22 +454,25 @@ async function main() {
       'the post was scheduled and has not gone out; refusing to send it is a silent drop');
   }
 
-  {
-    // ...and the strong row does suppress, so the list above is not passing
-    // merely because nothing ever suppresses anything.
+  const STRONG_ROWS = [
+    ['a published row with a provider id',
+      { post_id: POST_ID, platform: 'linkedin', status: 'published', provider_post_id: URN }],
+    ['a published row with a NULL provider id',
+      { post_id: POST_ID, platform: 'linkedin', status: 'published', provider_post_id: null }],
+    ['a published row with an empty provider id',
+      { post_id: POST_ID, platform: 'linkedin', status: 'published', provider_post_id: '' }],
+  ];
+
+  for (const [label, row] of STRONG_ROWS) {
     const linkedin = countingProvider('linkedin', () => URN);
-    const db = makeDb({
-      platforms: ['linkedin'],
-      logs: [{ post_id: POST_ID, platform: 'linkedin', status: 'published', provider_post_id: URN }],
-    });
+    const db = makeDb({ platforms: ['linkedin'], logs: [row] });
     const threw = await runAttempt(db, { linkedin }, 0);
-    ok(!threw, 'a post whose only platform already published completes without error',
-      threw && threw.message);
+    ok(!threw, `${label}: the job still completes`, threw && threw.message);
     eq(linkedin.calls.length, 0,
-      'CONTROL: a published row WITH a provider id does suppress the publish',
-      'without this, section C would pass against a guard that does nothing at all');
+      `${label} DOES suppress the publish`,
+      'the platform is already out; sending again is the defect this exists to prevent');
     eq(db.post.status, 'published',
-      'and the post is marked published rather than left stuck in processing');
+      `${label}: and the post is marked published rather than left stuck in processing`);
   }
 
   // -------------------------------------------------------------------------
@@ -493,10 +562,11 @@ async function main() {
     'the index is unique per (post_id, platform)',
     'per-post alone would forbid multi-platform posts; per-platform alone would span posts');
   ok(/status = 'published'/.test(INDEX_STMT)
-    && /provider_post_id IS NOT NULL/.test(INDEX_STMT)
-    && /provider_post_id <> ''/.test(INDEX_STMT),
+    && !/provider_post_id IS NOT NULL/.test(INDEX_STMT)
+    && !/provider_post_id <> ''/.test(INDEX_STMT),
     'the index predicate matches the guard read exactly',
-    'a backstop guarding a different set of rows than the guard reads is not a backstop');
+    'a backstop guarding a different set of rows than the guard reads is not a backstop; '
+    + 'it was widened with the read when the id requirement was dropped');
 
   // -------------------------------------------------------------------------
   // F. THE MIRROR DEFECT. A broken platform must not hold a working one hostage.
@@ -630,6 +700,32 @@ async function main() {
   }
 
   {
+    // The id is no longer the ADMISSION TICKET, but it is still the PAYLOAD, and
+    // it has to survive in the row to be recoverable. Attempt 1 publishes and
+    // loses the URL write-back; attempt 2 skips the publish and must repair the
+    // link from publish_logs. This is the round trip that proves the INSERT
+    // still carries provider_post_id and the read still hands it back.
+    const linkedin = countingProvider('linkedin', () => URN);
+    const db = makeDb({
+      platforms: ['linkedin', 'instagram'],
+      metadata: { blogPostId: BLOG_ID },
+      blog: { id: BLOG_ID, published: false, linkedin_url: '' },
+      blogUrlWriteFailsOnce: true,
+    });
+    const instagram = failingProvider('IG down');
+
+    await runAttempt(db, { linkedin, instagram }, 0);
+    eq(db.blog.linkedin_url, '', 'precondition: the first write-back was lost');
+
+    await runAttempt(db, { linkedin, instagram }, 1);
+    eq(linkedin.calls.length, 1, 'precondition: the retry skipped the publish');
+    eq(db.blog.linkedin_url, `https://www.linkedin.com/feed/update/${URN}`,
+      'THE SKIP PATH REPAIRS THE BLOG LINK FROM THE DURABLE ROW',
+      'the provider id must still be written to publish_logs and read back, or a lost '
+      + 'write-back can never be repaired -- the id stops being the ticket, not the payload');
+  }
+
+  {
     // The mirror: nothing published anywhere means nothing to make visible.
     const db = makeDb({
       platforms: ['linkedin'],
@@ -664,9 +760,20 @@ async function main() {
     'an unscoped read would suppress publishes for unrelated posts');
   ok(/status = 'published'/.test(SELECT_STMT),
     'the read only counts rows that claim success');
-  ok(/provider_post_id IS NOT NULL/.test(SELECT_STMT) && /provider_post_id <> ''/.test(SELECT_STMT),
-    'the read demands a provider-issued id',
-    "'we attempted LinkedIn' is not the same fact as 'LinkedIn issued us a URN'");
+  ok(!/provider_post_id IS NOT NULL/.test(SELECT_STMT) && !/provider_post_id <> ''/.test(SELECT_STMT),
+    'the read does NOT demand a provider-issued id',
+    'LinkedIn can accept a post and issue no id, so requiring one discards our '
+    + 'own success row and re-posts; the id proves WHICH post, not THAT one happened');
+  ok(/provider_post_id/.test(SELECT_STMT),
+    'but it still selects the provider id, as the payload for the blog write-back');
+
+  // MEMBERSHIP, not truthiness, at the use site. This is the third layer of the
+  // old id requirement and the one that actually decided: with `if (provenPostId)`
+  // a null id re-published even after the SQL and the JS filter were relaxed.
+  ok(/alreadyPublished\.has\(/.test(QUEUE_SRC),
+    'the skip decision is made by Map membership',
+    'testing the truthiness of the id reintroduces the id requirement at the use '
+    + 'site, where neither the SQL nor the filter can save it');
 
   // The read must happen BEFORE anything is published, and before the loop --
   // a read inside the loop after a publish would be reading its own writes.
