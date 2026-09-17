@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.4](https://github.com/snfx-johaver/snfx-online/compare/v5.29.3...v5.29.4) (2026-09-17)
+
+
+### Documentation
+
+* **tests:** attach provenance to numeric claims in two test headers ([#237](https://github.com/snfx-johaver/snfx-online/issues/237)) ([5b4adbf](https://github.com/snfx-johaver/snfx-online/commit/5b4adbfc7e2e650bc5d19a78319ebef43b346170))
+
 ## [5.29.3](https://github.com/snfx-johaver/snfx-online/compare/v5.29.2...v5.29.3) (2026-09-17)
 
 
