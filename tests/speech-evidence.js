@@ -30,8 +30,12 @@ const {
   NO_SPEECH_THRESHOLD,
   LOGPROB_THRESHOLD,
   REPETITION_SEGMENT_FLOOR,
+  REPETITION_MEAN_CYCLE_FLOOR,
   summariseSegments,
   maxSegmentRepetition,
+  countTextBearingSegments,
+  countDistinctSegments,
+  isSmallVocabularyLoop,
   isProbablySilence,
   isWeakSpeechEvidence,
   isLexicalFiller,
@@ -776,6 +780,411 @@ check('every reason code is a distinct fact', function () {
   assert.notStrictEqual(seen.loop, seen.filler);
   assert.notStrictEqual(seen.loop, seen.noSpeech);
   assert.notStrictEqual(seen.loop, seen.empty);
+});
+
+// ---------------------------------------------------------------------------
+// THE SMALL-VOCABULARY LOOP — the hole in the rule above, measured 5.25.2
+//
+// REPETITION_SEGMENT_FLOOR counts the most-repeated SINGLE segment. A loop that
+// CYCLES a handful of phrases never lets any one of them reach six, so it walks
+// straight past. SWEPT against the real assessTranscription -- N walked upward
+// for each vocabulary size k, largest N still KEPT recorded, each row checked
+// for monotonicity so the boundary is real and not the top of a ragged set:
+//
+//   k   largest N kept BEFORE   largest N kept AFTER
+//   2   10                      5
+//   3   15                      5
+//   4   20                      7
+//   5   25                      9
+//
+// The bound before was 5k. An earlier pass recorded 6k-1, from a coarse sample
+// that skipped N=13..16 and N=21..22 plus bad arithmetic; the sweep is
+// exhaustive and is the number to trust.
+//
+// So the evadable LENGTH grew without limit as the vocabulary grew, which is
+// the part that matters: this is not a two-phrase curiosity.
+//
+// WHAT IS NOT CLOSED. The AFTER column is a real column, not a victory lap. A
+// pure k-phrase cycle is still kept while N < max(6, 2k), so k=4/N=7 and
+// k=5/N=9 still evade. That is pinned below as a KNOWN GAP so nobody reads this
+// suite as claiming a total defence.
+//
+// One correction to the brief that commissioned this, recorded because getting
+// it wrong moves the boundary: alternating "Ja."/"Nee." x12 was NOT kept. Six
+// of each reaches the floor exactly, so the old rule already dropped it. The
+// last KEPT alternating case is x10. Both are pinned below so the boundary
+// cannot drift back without a named failure.
+//
+// EVERY DROP CHECK HERE IS PAIRED WITH A KEEP CONTROL. "It now drops
+// alternating speech" is not a fix on its own -- it is indistinguishable from a
+// broader filter until something proves ordinary speech still survives.
+// ---------------------------------------------------------------------------
+console.log('  --- the small-vocabulary loop, and the speech it must not eat ---');
+
+function segmentsFor(texts, noSpeech, logprob) {
+  return texts.map(function (t, i) {
+    return {
+      id: i,
+      text: ' ' + t,
+      no_speech_prob: typeof noSpeech === 'number' ? noSpeech : 0.05,
+      avg_logprob: typeof logprob === 'number' ? logprob : -0.3,
+    };
+  });
+}
+
+function transcript(texts, noSpeech, logprob) {
+  return { text: texts.join(' '), segments: segmentsFor(texts, noSpeech, logprob) };
+}
+
+function cycled(vocabulary, n) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(vocabulary[i % vocabulary.length]);
+  return transcript(out);
+}
+
+// --- the hole, closed ------------------------------------------------------
+
+check('alternating "Ja."/"Nee." x10 is dropped (THE HOLE)', function () {
+  // 5 of each, so maxSegmentRepetition is 5 and the old floor never fired.
+  // This exact shape reached the owner's chat panel as his own speech.
+  const d = cycled(['Ja.', 'Nee.'], 10);
+  assert.strictEqual(maxSegmentRepetition(d.segments), 5,
+    'the fixture no longer sits under the single-segment floor, so it stopped '
+    + 'testing the hole and started testing the rule that already worked');
+  const v = assessTranscription(d);
+  assert.strictEqual(v.reason, 'repetition-loop',
+    'a two-phrase decoder loop is being accepted as speech again');
+  assert.strictEqual(v.keep, false);
+  assert.strictEqual(v.text, '', 'the fabricated text reached the caller');
+});
+
+check('alternating "Ja."/"Nee." x12 is dropped, as it already was', function () {
+  // Pinned to keep the CORRECTION above honest. 6 of each reaches the floor, so
+  // this was never the hole. If it ever flips to kept, the old rule broke.
+  const d = cycled(['Ja.', 'Nee.'], 12);
+  assert.strictEqual(maxSegmentRepetition(d.segments), 6);
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop');
+});
+
+check('a three-phrase cycle x12 is dropped', function () {
+  // Built from REAL production hallucination strings measured on the `logs`
+  // table on 2026-09-17, not invented ones. maxSegmentRepetition is 4 here --
+  // nowhere near the floor -- so only the distinct-count rule can catch it.
+  const d = cycled([
+    'Thank you.',
+    'Thanks for watching!',
+    'I hope you enjoy this video.',
+  ], 12);
+  assert.strictEqual(maxSegmentRepetition(d.segments), 4,
+    'the fixture drifted above the single-segment floor and stopped being a '
+    + 'test of the new rule');
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop');
+});
+
+check('a four-phrase cycle x20 is dropped', function () {
+  // The k=4 row of the table: twenty segments of fabrication, and the old rule
+  // saw a maximum repetition of five.
+  const d = cycled([
+    'Hello everyone, welcome to my channel.',
+    'Today I will show you how to make a very simple and easy dessert.',
+    'Please subscribe to the channel.',
+    'I will see you in the next video.',
+  ], 20);
+  assert.strictEqual(maxSegmentRepetition(d.segments), 5);
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop');
+});
+
+// --- the controls, which matter exactly as much -----------------------------
+
+const SIX_DISTINCT = [
+  'Can you open the blog editor for me?',
+  'I want to fix the image on the infrastructure post.',
+  'The gallery there is showing nothing at all.',
+  'Check whether the deploy rewrote those links.',
+  'If it did not then we need a second pass.',
+  'Tell me before you change anything on main.',
+];
+
+check('SIX OR MORE DISTINCT SENTENCES ARE KEPT (the control that makes the fix a fix)', function () {
+  // Without this, "it drops alternating speech" is not a fix, it is a broader
+  // filter. Six segments is exactly at the total floor, so this is the closest
+  // ordinary speech ever gets to the new rule.
+  const d = transcript(SIX_DISTINCT);
+  assert.strictEqual(countTextBearingSegments(d.segments), 6);
+  assert.strictEqual(countDistinctSegments(d.segments), 6);
+  const v = assessTranscription(d);
+  assert.strictEqual(v.reason, 'speech',
+    'ordinary speech is now being eaten by the loop rule. This is the failure '
+    + 'the owner experiences as Frost ignoring him, and it is silent');
+  assert.strictEqual(v.keep, true);
+  assert.strictEqual(v.text, d.text, 'the text was altered on the way through');
+});
+
+check('eight distinct sentences are kept', function () {
+  const d = transcript(SIX_DISTINCT.concat([
+    'And send me the deploy log afterwards.',
+    'That is everything for now, thank you.',
+  ]));
+  assert.strictEqual(assessTranscription(d).reason, 'speech');
+});
+
+check('a real turn that repeats ONE short phrase is kept', function () {
+  // Seven segments, six distinct: "Yes." twice inside an ordinary turn. Mean
+  // cycle 7/6, comfortably under the ceiling. This is the shape a real
+  // conversation actually has, and it must not be near the boundary.
+  const d = transcript(SIX_DISTINCT.slice(0, 5).concat(['Yes.', 'Yes.']));
+  assert.strictEqual(countDistinctSegments(d.segments), 6);
+  assert.strictEqual(assessTranscription(d).reason, 'speech');
+});
+
+check('a genuine production sample repeated three times is kept', function () {
+  // "I hope you enjoy this video" is a real Whisper hallucination string from
+  // the 2026-09-17 census -- but at THREE segments it is below the total floor
+  // and this rule must not touch it. The acoustic and lexical gates own that
+  // case; the loop rule declining to guess is the correct behaviour.
+  const d = transcript(new Array(3).fill('I hope you enjoy this video.'));
+  assert.strictEqual(assessTranscription(d).reason, 'speech',
+    'the total floor has drifted below ' + REPETITION_SEGMENT_FLOOR
+    + ' and short turns are now reachable by the loop rule');
+});
+
+check('six slow deliberate "No."s are still dropped, unchanged and deliberately', function () {
+  // Named because it is a KNOWN false positive, not an oversight. It was
+  // already dropped before this change, it is pinned by "the floor itself
+  // drops" above, and this fix did NOT set out to rescue it -- raising the
+  // floor to do so would weaken the defence that does real work every day.
+  const d = transcript(new Array(6).fill('No.'));
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop',
+    'this is a documented cost of the floor. If it is ever to change it needs '
+    + 'a corpus, not a fixture');
+});
+
+// --- the regression gate ----------------------------------------------------
+
+check('THE DESSERT LOOP IS STILL DROPPED (regression gate)', function () {
+  // The fixed point. Whatever this rule becomes, the one loop actually observed
+  // in production must still produce no turn. If this goes green-to-red the
+  // change is wrong, regardless of what else it fixes.
+  const v = assessTranscription(OBSERVED_LOOP);
+  assert.strictEqual(v.reason, 'repetition-loop');
+  assert.strictEqual(v.keep, false);
+  assert.strictEqual(v.text, '');
+});
+
+// --- the boundary, pinned from both sides -----------------------------------
+
+check('the mean-cycle ceiling drops at exactly half distinct', function () {
+  // Six segments, three distinct, each twice: mean cycle exactly 2. On the
+  // ceiling, so dropped.
+  const d = cycled(['Yes.', 'Okay.', 'Right.'], 6);
+  assert.strictEqual(countDistinctSegments(d.segments), 3);
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop',
+    'the comparison went from <= to <, so the documented ceiling is off by one '
+    + 'from the one the code enforces');
+});
+
+check('one distinct phrase more than half is kept', function () {
+  // Six segments, five distinct. One step off the ceiling on the safe side.
+  const d = transcript(['Yes.', 'Okay.', 'Right.', 'Fine.', 'Good.', 'Good.']);
+  assert.strictEqual(countDistinctSegments(d.segments), 5);
+  assert.strictEqual(assessTranscription(d).reason, 'speech');
+});
+
+check('one segment under the total floor is kept however small the vocabulary', function () {
+  // Five segments, two distinct -- a ratio that would be condemned at six.
+  const d = cycled(['Ja.', 'Nee.'], 5);
+  assert.strictEqual(countTextBearingSegments(d.segments), 5);
+  assert.strictEqual(assessTranscription(d).reason, 'speech',
+    'the total floor drifted down and short turns became reachable');
+});
+
+check('the ceiling is declared as a ceiling, not a tuning', function () {
+  assert.strictEqual(REPETITION_MEAN_CYCLE_FLOOR, 2,
+    'the ceiling moved. 2 is the WEAKEST non-trivial claim available -- "every '
+    + 'distinct phrase recurred on average at least twice" -- and there is '
+    + 'still no corpus of genuine repetitive multi-phrase speech in this repo '
+    + 'against which a real value could be chosen. Moving it needs a '
+    + 'measurement, not a fixture. See the docstring on the constant');
+  assert.ok(REPETITION_MEAN_CYCLE_FLOOR > 1,
+    'at 1 the condition is "distinct <= total", which is every transcript ever');
+});
+
+check('the total floor is the SAME constant, not a second invented number', function () {
+  // The rule reuses REPETITION_SEGMENT_FLOOR rather than introducing its own
+  // count. If a second number ever appears here, this file has acquired the
+  // exact defect its own history is a list of.
+  const justUnder = cycled(['Ja.', 'Nee.'], REPETITION_SEGMENT_FLOOR - 1);
+  const atFloor = cycled(['Ja.', 'Nee.'], REPETITION_SEGMENT_FLOOR);
+  assert.strictEqual(assessTranscription(justUnder).reason, 'speech');
+  assert.strictEqual(assessTranscription(atFloor).reason, 'repetition-loop');
+});
+
+// --- counting asserted where it happens -------------------------------------
+
+check('countDistinctSegments counts distinct normalised text', function () {
+  assert.strictEqual(countDistinctSegments(undefined), 0);
+  assert.strictEqual(countDistinctSegments([]), 0);
+  assert.strictEqual(countDistinctSegments([{ no_speech_prob: 0.5 }]), 0,
+    'a segment with no text must be no evidence, not a distinct empty string');
+  assert.strictEqual(countDistinctSegments([
+    { text: ' One.' }, { text: 'one' }, { text: 'ONE!' }, { text: ' Two.' },
+  ]), 2, 'normaliseText is not being reused, so casing and punctuation now '
+    + 'defeat the distinct count while maxSegmentRepetition still collapses them');
+  assert.strictEqual(countDistinctSegments(OBSERVED_LOOP.segments), 2,
+    'the observed capture is an intro plus one repeated sentence');
+});
+
+check('countTextBearingSegments ignores empty segments', function () {
+  assert.strictEqual(countTextBearingSegments(undefined), 0);
+  assert.strictEqual(countTextBearingSegments([
+    { text: ' Hello.' }, { text: '   ' }, { text: '' }, { no_speech_prob: 0.2 }, null,
+  ]), 1, 'empty segments inflate the denominator and make ordinary speech look '
+    + 'repetitive, which is exactly backwards');
+});
+
+check('isSmallVocabularyLoop is conservative where it has no evidence', function () {
+  assert.strictEqual(isSmallVocabularyLoop(undefined), false);
+  assert.strictEqual(isSmallVocabularyLoop([]), false);
+  assert.strictEqual(isSmallVocabularyLoop(
+    new Array(20).fill({ no_speech_prob: 0.9 })), false,
+    'twenty textless segments must not read as a loop -- a backend that omits '
+    + 'segment text has told us nothing about repetition');
+  assert.strictEqual(isSmallVocabularyLoop(OBSERVED_LOOP.segments), true);
+});
+
+check('the new rule reports the loop reason, not a new or borrowed one', function () {
+  // The reason string is a contract: callers branch on it and the client
+  // renders it onto the owner's screen.
+  const v = assessTranscription(cycled(['Ja.', 'Nee.'], 10));
+  assert.strictEqual(v.reason, 'repetition-loop');
+  assert.notStrictEqual(v.reason, 'filler-weak-speech');
+  assert.notStrictEqual(v.reason, 'no-speech');
+  assert.ok(v.evidence, '"dropped" without "why" is the error branch that erases what happened');
+  assert.strictEqual(v.evidence.segments, 10);
+});
+
+// --- the OLD rule must stay independently load-bearing ----------------------
+//
+// The two conditions are OR'd, and that creates a hazard the mutation harness
+// caught immediately: the new distinct-count rule MASKS the old single-segment
+// rule on every fixture where both fire, so a defect in the old one stops being
+// visible. M5 (normalisation dropped) and M6 (>= off by one) both survived
+// until these two checks existed.
+//
+// The shape that isolates the old rule is a LARGE vocabulary containing one
+// heavily repeated phrase: thirteen segments, eight distinct, so
+// isSmallVocabularyLoop is false by a clear margin and only
+// maxSegmentRepetition can condemn it. This is also a real shape -- a loop that
+// starts partway through a genuine turn.
+
+const SEVEN_DISTINCT = [
+  'Can you open the blog editor for me?',
+  'I want to fix the image on the infrastructure post.',
+  'The gallery there is showing nothing at all.',
+  'Check whether the deploy rewrote those links.',
+  'If it did not then we need a second pass.',
+  'Tell me before you change anything on main.',
+  'And send me the deploy log afterwards.',
+];
+
+check('the single-segment floor still fires inside a LARGE vocabulary', function () {
+  // Eight distinct across thirteen segments: 8 * 2 > 13, so the new rule does
+  // not fire and this is a pure test of the old one.
+  const d = transcript(SEVEN_DISTINCT.concat(new Array(6).fill('Thanks for watching!')));
+  assert.strictEqual(countTextBearingSegments(d.segments), 13);
+  assert.strictEqual(countDistinctSegments(d.segments), 8);
+  assert.strictEqual(isSmallVocabularyLoop(d.segments), false,
+    'the fixture stopped isolating the old rule; the distinct-count rule now '
+    + 'covers it and a defect in maxSegmentRepetition would be invisible here');
+  assert.strictEqual(maxSegmentRepetition(d.segments), 6);
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop',
+    'the single-segment floor went off by one, or stopped firing, and only '
+    + 'this check can see it now that the two rules are OR\'d');
+});
+
+check('maxSegmentRepetition normalisation still matters inside a LARGE vocabulary', function () {
+  // The same isolation, applied to normalisation. Every repeat differs in
+  // casing, punctuation or whitespace, so a BYTE-EXACT comparison sees a
+  // maximum repetition of one and this transcript survives. The distinct-count
+  // rule cannot rescue it: eight distinct phrases across thirteen segments.
+  const variants = [
+    ' Subscribe to the channel.',
+    'subscribe to the channel!',
+    '  SUBSCRIBE   TO THE CHANNEL',
+    ' Subscribe to the channel,',
+    ' subscribe to the channel',
+    'Subscribe to the channel?',
+  ];
+  const d = {
+    text: SEVEN_DISTINCT.join(' ') + ' ' + variants.join(' '),
+    segments: SEVEN_DISTINCT.map(function (t, i) {
+      return { id: i, text: ' ' + t, no_speech_prob: 0.05, avg_logprob: -0.3 };
+    }).concat(variants.map(function (t, i) {
+      return { id: 7 + i, text: t, no_speech_prob: 0.05, avg_logprob: -0.3 };
+    })),
+  };
+  assert.strictEqual(new Set(d.segments.map(function (s) { return s.text; })).size, 13,
+    'the variants are no longer byte-distinct, so a byte-exact comparison '
+    + 'would still catch them and this stops testing normalisation');
+  assert.strictEqual(countDistinctSegments(d.segments), 8);
+  assert.strictEqual(isSmallVocabularyLoop(d.segments), false);
+  assert.strictEqual(maxSegmentRepetition(d.segments), 6);
+  assert.strictEqual(assessTranscription(d).reason, 'repetition-loop',
+    'case, punctuation and whitespace now defeat maxSegmentRepetition');
+});
+
+// --- the gap that is NOT closed, pinned so the claim stays honest ------------
+
+check('KNOWN GAP: a short loop over a large vocabulary still evades', function () {
+  // k=4, N=7: four distinct across seven segments, so 4 * 2 = 8 > 7 and the
+  // new rule declines; maxSegmentRepetition is 2, nowhere near the floor. This
+  // transcript is a decoder loop and it is KEPT.
+  //
+  // Pinned as a KEPT expectation on purpose. It is not an oversight and it is
+  // not a defect to be quietly fixed later by nudging a constant: closing it
+  // means either raising the ceiling, which eats genuine speech that the KEEP
+  // controls above exist to protect, or inventing a second threshold with no
+  // corpus behind it. If this check ever goes red, someone has narrowed the
+  // rule -- go and read what the KEEP controls did at the same time.
+  const d = cycled([
+    'Thank you.',
+    'Thanks for watching!',
+    'I hope you enjoy this video.',
+    'Please subscribe to the channel.',
+  ], 7);
+  assert.strictEqual(countTextBearingSegments(d.segments), 7);
+  assert.strictEqual(countDistinctSegments(d.segments), 4);
+  assert.strictEqual(maxSegmentRepetition(d.segments), 2);
+  assert.strictEqual(isSmallVocabularyLoop(d.segments), false);
+  assert.strictEqual(assessTranscription(d).reason, 'speech',
+    'this gap is documented as OPEN in REPETITION_MEAN_CYCLE_FLOOR. If it has '
+    + 'been closed, that docstring is now wrong and the KEEP controls above '
+    + 'need re-reading before anyone celebrates');
+});
+
+check('the swept boundary AFTER the change is max(floor, 2k) - 1', function () {
+  // The AFTER column of the table at the top of this block, executed rather
+  // than asserted from memory. A pure k-phrase cycle is kept below the bound
+  // and dropped at it.
+  const pool = [
+    'Thank you.',
+    'Thanks for watching!',
+    'I hope you enjoy this video.',
+    'Please subscribe to the channel.',
+    'See you in the next one.',
+  ];
+  [[2, 5], [3, 5], [4, 7], [5, 9]].forEach(function (row) {
+    const k = row[0];
+    const largestKept = row[1];
+    const vocab = pool.slice(0, k);
+    assert.strictEqual(assessTranscription(cycled(vocab, largestKept)).keep, true,
+      'k=' + k + ' N=' + largestKept + ' should still be KEPT; the rule has '
+      + 'broadened and the documented AFTER column is stale');
+    assert.strictEqual(assessTranscription(cycled(vocab, largestKept + 1)).reason,
+      'repetition-loop',
+      'k=' + k + ' N=' + (largestKept + 1) + ' should be dropped; the rule has '
+      + 'narrowed and the documented AFTER column is stale');
+  });
 });
 
 console.log('\n  ' + checks + ' checks passed\n');

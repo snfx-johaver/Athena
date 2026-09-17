@@ -35,6 +35,18 @@
  *     real artefact's leading spaces and casing walk straight past
  *   * the comparison goes off by one (M6)
  *
+ * SINCE 5.25.2 the rule has a second condition, and it gets the same treatment:
+ *
+ *   * the distinct-segment discriminator quietly stops existing (M7), which
+ *     reopens the measured hole exactly -- a two-phrase loop up to ten segments
+ *     and a three-phrase loop up to seventeen, accepted as the owner's speech
+ *   * the mean-cycle ceiling drifts up until small-vocabulary loops survive
+ *     again (M8)
+ *   * the ceiling comparison goes off by one (M9)
+ *   * the distinct count is replaced by the total (M10), which makes the rule
+ *     fire on ANY transcript of six or more segments -- strictly worse than the
+ *     hole, and invisible to any check that only asserts a drop
+ *
  * M3 AND M4 ARE THE ONES THAT MATTER. Neither restores the old bug; both
  * replace it with a different one that a `keep === false` assertion cannot
  * see. That is why every check in the graded suite asserts the REASON CODE.
@@ -77,7 +89,8 @@ const CHECK_HELPER =
 const MUTANTS = [
   {
     name: 'M1 the rule removed entirely -- the bug exactly as it shipped',
-    from: "    if (maxSegmentRepetition(data.segments) >= REPETITION_SEGMENT_FLOOR) {\n"
+    from: "    if (maxSegmentRepetition(data.segments) >= REPETITION_SEGMENT_FLOOR\n"
+        + "        || isSmallVocabularyLoop(data.segments)) {\n"
         + "      return { text: '', keep: false, reason: 'repetition-loop', evidence };\n"
         + "    }\n",
     to: '',
@@ -89,7 +102,8 @@ const MUTANTS = [
   },
   {
     name: 'STRICTLY WORSE: M3 fires on any long text, regardless of repetition',
-    from: 'if (maxSegmentRepetition(data.segments) >= REPETITION_SEGMENT_FLOOR) {',
+    from: 'if (maxSegmentRepetition(data.segments) >= REPETITION_SEGMENT_FLOOR\n'
+        + '        || isSmallVocabularyLoop(data.segments)) {',
     to: 'if (text.length > 200) {',
   },
   {
@@ -98,14 +112,44 @@ const MUTANTS = [
     to: "      return { text: '', keep: false, reason: 'filler-weak-speech', evidence };",
   },
   {
+    // Anchored on three lines, not one: since 5.25.2 normaliseText is called
+    // from countDistinctSegments as well, and a one-line anchor would match
+    // twice and be reported as a survivor rather than silently mutating the
+    // wrong function.
     name: 'M5 normalisation dropped, leaving a byte-exact segment comparison',
-    from: '    const key = normaliseText(seg.text);',
-    to: "    const key = typeof seg.text === 'string' ? seg.text : '';",
+    from: '    const key = normaliseText(seg.text);\n'
+        + '    if (!key) continue;\n'
+        + '    const n = (counts.get(key) || 0) + 1;',
+    to: "    const key = typeof seg.text === 'string' ? seg.text : '';\n"
+        + '    if (!key) continue;\n'
+        + '    const n = (counts.get(key) || 0) + 1;',
   },
   {
     name: 'M6 the floor comparison goes off by one (>= becomes >)',
-    from: 'if (maxSegmentRepetition(data.segments) >= REPETITION_SEGMENT_FLOOR) {',
-    to: 'if (maxSegmentRepetition(data.segments) > REPETITION_SEGMENT_FLOOR) {',
+    from: 'if (maxSegmentRepetition(data.segments) >= REPETITION_SEGMENT_FLOOR\n'
+        + '        || isSmallVocabularyLoop(data.segments)) {',
+    to: 'if (maxSegmentRepetition(data.segments) > REPETITION_SEGMENT_FLOOR\n'
+        + '        || isSmallVocabularyLoop(data.segments)) {',
+  },
+  {
+    name: 'M7 the distinct-segment discriminator removed -- the measured hole, reopened',
+    from: '\n        || isSmallVocabularyLoop(data.segments)',
+    to: '',
+  },
+  {
+    name: 'M8 mean-cycle ceiling loosened to 7, so small-vocabulary loops survive again',
+    from: 'const REPETITION_MEAN_CYCLE_FLOOR = 2;',
+    to: 'const REPETITION_MEAN_CYCLE_FLOOR = 7;',
+  },
+  {
+    name: 'M9 the ceiling comparison goes off by one (<= becomes <)',
+    from: '  return distinct * REPETITION_MEAN_CYCLE_FLOOR <= total;',
+    to: '  return distinct * REPETITION_MEAN_CYCLE_FLOOR < total;',
+  },
+  {
+    name: 'STRICTLY WORSE: M10 distinct replaced by total, so the rule eats every long turn',
+    from: '  const distinct = countDistinctSegments(segments);',
+    to: '  const distinct = countTextBearingSegments(segments);',
   },
 ];
 

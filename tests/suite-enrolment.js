@@ -241,8 +241,9 @@ const EXCLUDED = {
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into lib/speechEvidence.js and reverts them, ' +
     'which CI must not do to tracked source on every push. It grades ' +
-    'speech-evidence.js against the decoder-loop rule added in 5.24.9 (6/6 ' +
-    'killed). Unlike the harnesses above it reports WHICH checks died, by ' +
+    'speech-evidence.js against the decoder-loop rule added in 5.24.9 and the ' +
+    'distinct-segment discriminator added in 5.25.2 (10/10 killed). Unlike ' +
+    'the harnesses above it reports WHICH checks died, by ' +
     'name: the graded suite fails fast on the first assert to throw, so a ' +
     'plain run attributes every mutant to whichever check sits earliest in the ' +
     'file, which is a kill count wearing the costume of evidence. It therefore ' +

@@ -3,6 +3,22 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.5](https://github.com/snfx-johaver/snfx-online/compare/v5.25.4...v5.25.5) (2026-09-17)
+
+## [5.25.4](https://github.com/snfx-johaver/snfx-online/compare/v5.25.3...v5.25.4) (2026-09-17)
+
+
+### Fixed
+
+* **voice:** remove the stale-snapshot class from VoiceController, de-swallow PreListener diagnostics ([#217](https://github.com/snfx-johaver/snfx-online/issues/217)) ([336e8e9](https://github.com/snfx-johaver/snfx-online/commit/336e8e9947450cbbac9f465c53466d31c37529e1))
+
+## [5.25.3](https://github.com/snfx-johaver/snfx-online/compare/v5.25.2...v5.25.3) (2026-09-17)
+
+
+### Fixed
+
+* **speech:** catch decoder loops that cycle a small vocabulary ([#215](https://github.com/snfx-johaver/snfx-online/issues/215)) ([3c410a4](https://github.com/snfx-johaver/snfx-online/commit/3c410a41a4d01316f004a7926ef8b2d3781a8a1c))
+
 ## [5.25.2](https://github.com/snfx-johaver/snfx-online/compare/v5.25.1...v5.25.2) (2026-09-17)
 
 ## [5.25.1](https://github.com/snfx-johaver/snfx-online/compare/v5.25.0...v5.25.1) (2026-09-17)

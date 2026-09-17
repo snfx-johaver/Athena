@@ -169,6 +169,12 @@ export class PreListener {
     this._lastLoudAt = 0;
     this._maxCaptureTimer = null;
 
+    // _poll() runs every POLL_MS, so a broken onAudioLevel throws on EVERY
+    // tick. Logging each one would replace a swallowed diagnostic with a
+    // console flood, which denies diagnostics just as effectively. The first
+    // occurrence is reported in full and the rest are silent.
+    this._audioLevelWarned = false;
+
     // Rate limiting. See lib/preListener.js for why both bounds exist: one
     // spaces out a burst, the other bounds the total against aiLimiter's
     // shared 30/minute budget.
@@ -277,10 +283,14 @@ export class PreListener {
     this._chunks = [];
     this._acoustics = null;
     if (rec && rec.state !== 'inactive') {
-      try { rec.ondataavailable = null; rec.onstop = null; rec.stop(); } catch { /* already gone */ }
+      try { rec.ondataavailable = null; rec.onstop = null; rec.stop(); } catch (err) {
+        console.warn('[Frost] Pre-listener could not stop the recorder while pausing:', err && err.message);
+      }
     }
 
-    try { this.onAudioLevel(0); } catch { /* display only */ }
+    try { this.onAudioLevel(0); } catch (err) {
+      console.warn('[Frost] Pre-listener onAudioLevel failed while pausing:', err && err.message);
+    }
     this._setState(PRE_LISTENER_STATES.PAUSED);
   }
 
@@ -351,18 +361,24 @@ export class PreListener {
     this._capturing = false;
     this._chunks = [];
     if (rec && rec.state !== 'inactive') {
-      try { rec.ondataavailable = null; rec.onstop = null; rec.stop(); } catch { /* already gone */ }
+      try { rec.ondataavailable = null; rec.onstop = null; rec.stop(); } catch (err) {
+        console.warn('[Frost] Pre-listener could not stop the recorder while stopping:', err && err.message);
+      }
     }
 
     if (this._hub) {
-      try { this._hub.release(AUDIO_CONSUMER_ID); } catch { /* already released */ }
+      try { this._hub.release(AUDIO_CONSUMER_ID); } catch (err) {
+        console.warn('[Frost] Pre-listener could not release the audio hub:', err && err.message);
+      }
     }
     this._hub = null;
     this._claim = null;
     this._analyser = null;
     this._data = null;
 
-    try { this.onAudioLevel(0); } catch { /* display only */ }
+    try { this.onAudioLevel(0); } catch (err) {
+      console.warn('[Frost] Pre-listener onAudioLevel failed while stopping:', err && err.message);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -420,7 +436,9 @@ export class PreListener {
       }
       const rec = this._recorder;
       if (rec && rec.state !== 'inactive') {
-        try { rec.stop(); } catch { /* the onstop path re-arms */ }
+        try { rec.stop(); } catch (err) {
+          console.warn('[Frost] Pre-listener could not stop the recorder while recycling:', err && err.message);
+        }
       }
     }, PREROLL_MS);
   }
@@ -442,7 +460,16 @@ export class PreListener {
 
     // Drive the orb. Same normalisation the detector used, so the visual
     // behaviour the owner already reports as working does not change.
-    try { this.onAudioLevel(Math.min(1, maxAmplitude / 128)); } catch { /* display only */ }
+    try { this.onAudioLevel(Math.min(1, maxAmplitude / 128)); } catch (err) {
+      // Latched: see _audioLevelWarned in the constructor. Every tick would
+      // otherwise log, and control flow here must not change -- the energy gate
+      // below is the whole point of the poll and a display failure must not
+      // stop it.
+      if (!this._audioLevelWarned) {
+        this._audioLevelWarned = true;
+        console.warn('[Frost] Pre-listener onAudioLevel failed while polling (logged once):', err && err.message);
+      }
+    }
 
     const now = Date.now();
     const loud = maxAmplitude > SPEECH_LEVEL_THRESHOLD;
