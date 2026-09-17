@@ -1306,6 +1306,28 @@ snfx-online/
                             but wrong fix), making the pill render level-triggered again,
                             dropping the fetch deadline -- and requiring every one to go
                             red; the restore is asserted byte-for-byte
+   voice-state-emission.js  The stale-snapshot CLASS behind the pill, not just the one
+                            instance PR #210 fixed. `_setState` emits a full snapshot per
+                            FIELD written, so any two consecutive writes emit twice and the
+                            first emission carries the OLD value of the second field --
+                            false, not merely redundant. Structural half: no two consecutive
+                            `_setState` calls anywhere in VoiceController.js, which covers
+                            the five sites no browserless driver can reach, plus a guard that
+                            PreListener._setState keeps its equality early-return.
+                            Behavioural half: drives the REAL shipped VoiceController through
+                            four reachable transitions and asserts each emits exactly one
+                            snapshot whose first emission already reports every field the
+                            transition wrote. Deliberately does NOT require an equality guard
+                            on _setState -- `wakeWord` is derived at emit time and Frost.js
+                            repaints the Realtime meter from live WebSocket readyState, so a
+                            key-level guard would suppress snapshots whose other fields changed
+   voice-state-emission.mutations.js  Proves the above suite is not vacuous by reverting each
+                            of the nine conversions in the shipped source and requiring every
+                            one to go red, counting the run of four as three stale snapshots
+                            rather than two. For the four sites the driver reaches it demands
+                            a BEHAVIOURAL check fail by name, so the structural sweep cannot
+                            mask a decorative driver; the per-field `_setStates` control fires
+                            the behavioural half alone. Restore asserted by SHA-256
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
                              underruns instead of swallowing them; _stopAudioPlayback
                              stops every already-scheduled BufferSource on barge-in,

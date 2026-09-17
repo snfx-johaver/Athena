@@ -99,7 +99,12 @@ test('the pipeline handle is cleared on the error path', () => {
   assert.ok(catchIdx !== -1, 'the chat error handler must still exist');
   const handler = src.slice(catchIdx, catchIdx + 400);
   assert.match(handler, /_activeSpeech = null/, 'the handle must be cleared when a turn fails');
-  assert.match(handler, /_setState\('isSpeaking', false\)/,
+  // Either spelling. The flag used to be written with a per-field
+  // `_setState('isSpeaking', false)`; the teardown is now batched into the
+  // single `_setStates({...})` that ends the turn, which emits ONE snapshot
+  // instead of four. The property guarded here is that the failed turn clears
+  // isSpeaking -- not which method writes it.
+  assert.match(handler, /_setState\('isSpeaking', false\)|_setStates\(\{[^}]*isSpeaking: false/,
     'a failed turn must not leave Frost stuck in the speaking state');
 });
 

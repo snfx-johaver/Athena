@@ -120,9 +120,13 @@ const mutants = [
 
   ['make the pre-listener pause() release the device (pause becomes suspend)',
     'pl',
-    '    try { this.onAudioLevel(0); } catch { /* display only */ }\n    this._setState(PRE_LISTENER_STATES.PAUSED);',
-    '    try { this.onAudioLevel(0); } catch { /* display only */ }\n'
-    + '    if (this._hub) this._hub.release(AUDIO_CONSUMER_ID);\n'
+    // Anchored on the state write alone, which is unique in the file. This used
+    // to quote the preceding `try { this.onAudioLevel(0); } catch { }` line too,
+    // and silently became a NO-OP the moment that bare catch was de-swallowed --
+    // the teardown this mutant probes had not changed at all. An anchor should
+    // be the narrowest unique thing that still identifies the site.
+    '    this._setState(PRE_LISTENER_STATES.PAUSED);',
+    '    if (this._hub) this._hub.release(AUDIO_CONSUMER_ID);\n'
     + '    this._setState(PRE_LISTENER_STATES.PAUSED);'],
 
   ['keep the in-flight capture across a pause, so Frost records himself',

@@ -324,11 +324,22 @@ check('streaming, synthesis and confirmation flags are broadcast',
     && /isSynthesizing:\s*this\.isSynthesizing/.test(vcRaw)
     && /isConfirming:\s*this\.isConfirming/.test(vcRaw));
 
+// Either spelling counts. A flag may be written with a per-field
+// `_setState('x', v)` or batched into a `_setStates({ x: v, ... })` that emits
+// ONE snapshot for the whole transition instead of one per field. What this
+// file guards is that the lifecycle WRITE EXISTS, not which method performs it;
+// coupling it to the per-field spelling would turn a correct de-duplication of
+// emissions into a test failure, which is how a guard starts arguing against
+// the fix it was written to protect.
+const writesFlag = (flag, value) => new RegExp(
+  `_setState\\('${flag}',\\s*${value}\\)|_setStates\\(\\{[^}]*${flag}:\\s*${value}`,
+).test(vcRaw);
+
 check('streaming and synthesis flags have clear/reset lifecycle writes',
-  /_setState\('isStreaming',\s*true\)/.test(vcRaw)
-    && /_setState\('isStreaming',\s*false\)/.test(vcRaw)
-    && /_setState\('isSynthesizing',\s*true\)/.test(vcRaw)
-    && /_setState\('isSynthesizing',\s*false\)/.test(vcRaw)
+  writesFlag('isStreaming', 'true')
+    && writesFlag('isStreaming', 'false')
+    && writesFlag('isSynthesizing', 'true')
+    && writesFlag('isSynthesizing', 'false')
     && /beginConfirmation\(\)/.test(vcRaw)
     && /resolveConfirmation\(\)/.test(vcRaw));
 
