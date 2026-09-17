@@ -62,7 +62,7 @@ const MUTANTS = [
     from: [
       '        }, function(err) {',
       "          recordActivity('search', 'Search', query, performance.now() - searchStarted, false);",
-      '          searchDiv.innerHTML = searchFailureSurface(err);',
+      '          searchDiv.textContent = searchFailureSurface(err);',
       '        })',
       '        .then(function() { doChat(); });',
     ].join('\n'),
@@ -71,7 +71,7 @@ const MUTANTS = [
       '        })',
       '        .catch(function(err) {',
       "          recordActivity('search', 'Search', query, performance.now() - searchStarted, false);",
-      '          searchDiv.innerHTML = searchFailureSurface(err);',
+      '          searchDiv.textContent = searchFailureSurface(err);',
       '          doChat();',
       '        });',
     ].join('\n'),
@@ -120,7 +120,7 @@ const MUTANTS = [
     name: 'swallow the search failure instead of reporting it',
     why: 'the fix must not become "dispatch once and say nothing" -- that '
        + 'passes a naive both-arms test while losing the surface entirely',
-    from: '          searchDiv.innerHTML = searchFailureSurface(err);\n',
+    from: '          searchDiv.textContent = searchFailureSurface(err);\n',
     to: '',
   },
 ];

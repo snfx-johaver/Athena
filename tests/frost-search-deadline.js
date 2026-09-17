@@ -430,6 +430,36 @@ const FAILED = 'Search failed';
     ok(/SEARCH_DEADLINE_MS/.test(SRC_SEARCH),
       'the call site passes the named constant, not a literal');
 
+    // Caught by CI, not by this suite: the failure surface was written through
+    // innerHTML. tests/frost-markdown-escaping.js pins the property that no
+    // unreviewed innerHTML sink exists between appendMessage and frostVoice,
+    // and this was a new one. The strings searchFailureSurface returns are
+    // plain text, so nothing was injectable TODAY -- but the sink is what
+    // decides that, not the current contents. The moment anyone interpolates
+    // err.message, a server-controlled string reaches the DOM as markup.
+    // textContent cannot, whatever the string turns into later.
+    ok(/searchDiv\.textContent = searchFailureSurface\(err\)/.test(SRC_SEARCH),
+      'the failure surface is written as TEXT, not as markup',
+      'innerHTML here is an injection waiting for someone to add the error\n      '
+      + 'text to the message. The adjacent "Searching the web" line already\n      '
+      + 'uses textContent; there was never a reason for this one to differ');
+
+    // NOT "no innerHTML at all". This mirrors the allowlist in
+    // tests/frost-markdown-escaping.js exactly -- a static literal, or the
+    // reviewed escaping renderer -- rather than inventing a stricter rule that
+    // happens to be red against correct code. The first two versions of this
+    // assertion did precisely that: banned the lot, then banned everything but
+    // the renderer, and each went red on a line that was never a defect.
+    // A guard whose wording is broader than the property it defends is a guard
+    // that will be edited until it stops complaining.
+    const sinks = (SRC_SEARCH.match(/searchDiv\.innerHTML\s*=\s*[^;]+/g) || [])
+      .filter((s) => !/=\s*renderSearchResults\(/.test(s))
+      .filter((s) => !/=\s*['"`]/.test(s));
+    ok(sinks.length === 0,
+      'the only innerHTML sinks on the search path are reviewed ones',
+      'every innerHTML on this path must be a static literal or go through\n      '
+      + 'renderSearchResults. Found: ' + sinks.join(' | '));
+
     ok(SEARCH_DEADLINE_MS > SLOW_RESPONSE_MS,
       'the deadline is long enough to be a deadline and not a cap',
       'measured at ' + SEARCH_DEADLINE_MS + 'ms, against a simulated slow\n      '

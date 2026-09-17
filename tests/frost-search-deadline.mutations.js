@@ -110,8 +110,16 @@ const MUTANTS = [
     name: 'push the search context even when the deadline expired',
     why: 'half a result set is worse than none -- the injected block tells '
        + 'the model to answer FROM these results',
-    from: '          searchDiv.innerHTML = searchFailureSurface(err);',
-    to: "          searchDiv.innerHTML = searchFailureSurface(err);\n          chatHistory.push({ role: 'system', content: 'Web search results for \"' + query + '\":\\n' });",
+    from: '          searchDiv.textContent = searchFailureSurface(err);',
+    to: "          searchDiv.textContent = searchFailureSurface(err);\n          chatHistory.push({ role: 'system', content: 'Web search results for \"' + query + '\":\\n' });",
+  },
+  {
+    name: 'write the failure surface through innerHTML again',
+    why: 'the sink CI caught. Nothing is injectable while the strings are '
+       + 'static literals, which is exactly why it survived review -- the '
+       + 'sink decides the exposure, not the string that happens to be in it',
+    from: '          searchDiv.textContent = searchFailureSurface(err);',
+    to: '          searchDiv.innerHTML = searchFailureSurface(err);',
   },
 ];
 

@@ -6376,7 +6376,7 @@
           }
         }, function(err) {
           recordActivity('search', 'Search', query, performance.now() - searchStarted, false);
-          searchDiv.innerHTML = searchFailureSurface(err);
+          searchDiv.textContent = searchFailureSurface(err);
         })
         .then(function() { doChat(); });
       }
