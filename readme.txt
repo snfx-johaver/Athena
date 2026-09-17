@@ -901,6 +901,10 @@ snfx-online/
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
     publicPayloadGuard.js     Strips private-network addresses from public responses
+    searxngSearch.js          The one bounded path to SearXNG: an AbortController deadline
+                              that stays armed across the BODY read, caps on result count
+                              and per-result content, and a timeout that is reported as a
+                              timeout rather than as an unreachable backend
     featureDefaults.js        Public feature defaults: one source for read & write
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
@@ -1194,6 +1198,70 @@ snfx-online/
                              looks exactly like one killed for the right reason.
                              Enrolled in test:unit: mutates a copy in os.tmpdir() via
                              SEARCH_DEADLINE_SRC, never tracked source
+    frost-search-body-deadline.js
+                             A deadline named for the whole request that only bounded
+                             half of it. SEARCH_DEADLINE_MS bounded the fetch() promise
+                             SETTLING -- which happens when the HEADERS arrive -- and the
+                             timer was cleared there, leaving response.json() awaited with
+                             nothing watching it. A SearXNG that answers 200 promptly and
+                             then trickles the body was outside the guard entirely, and
+                             that is the likelier hang, not the rarer one. The suite's
+                             fake settles headers and body INDEPENDENTLY, because a fake
+                             that resolves the whole response at once cannot tell this
+                             defect apart from having no deadline at all, and would pass
+                             against the unfixed code. The helper is lifted under EITHER
+                             name (searchJsonWithDeadline or the older
+                             searchFetchWithDeadline) so the suite RUNS against pre-fix
+                             source and fails on behaviour rather than on a missing symbol
+    frost-search-body-deadline.mutations.js
+                             Mutation control for the suite above: 7/7 killed. Mutates a
+                             copy in os.tmpdir() via SEARCH_BODY_DEADLINE_SRC, never
+                             tracked source
+    frost-search-context-bound.js
+                             Search results are evidence, and evidence was being kept
+                             forever. Each web-search turn pushed ~1.4-2.4KB into
+                             chatHistory permanently, and the whole history is resent every
+                             turn -- so the cost was never paid once, it was paid again on
+                             every turn that followed, compounding for the life of the
+                             conversation. This is the measured reason search is not on by
+                             default. The suite drives real multi-turn conversations
+                             through the shipped sendMessage() and asserts the total stays
+                             under an absolute ceiling at ANY search density. Note the arm
+                             comparing 12-turns/4-searches against 60-turns/30-searches was
+                             WRONG and is gone: a denser conversation legitimately holds
+                             more blocks inside a still-full recent window, which is a
+                             different ceiling, not a rising one. Comparing densities
+                             conflates "bounded" with "equal"
+    frost-search-context-bound.mutations.js
+                             Mutation control for the suite above: 10/10 killed. Mutates a
+                             copy in os.tmpdir() via SEARCH_CONTEXT_SRC, never tracked
+                             source
+    searxng-request-deadline.js
+                             The client deadline never bounded the SERVER. server.js called
+                             SearXNG with a bare `await fetch(url)` -- no AbortController,
+                             no timeout -- so a browser that gave up after 10s left the
+                             socket, the upstream connection and the open Express response
+                             held for as long as SearXNG felt like holding them. The suite
+                             lifts the SHIPPED /api/ai/search handler and runs it against a
+                             fake that can hang, trickle its body, refuse, or 500. The
+                             bounded searxngSearch helper is require()d in a try/catch and
+                             SUPPLIED
+                             to the sandbox rather than imported at the top, so against
+                             pre-fix source the handler runs its own inline fetch and the
+                             suite fails on the outcome, not on a missing module
+    searxng-request-deadline.mutations.js
+                             Mutation control for the suite above: 10/10 killed across TWO
+                             targets, which the other harnesses do not have. A perfect
+                             helper that nothing calls, and a perfect call site in front of
+                             a helper that bounds nothing, are both green if only one file
+                             is ever mutated -- and both ship the hang. So one mutant
+                             replaces the helper call in server.js with a bare fetch while
+                             leaving the helper untouched. "Tighten the deadline to 1ms" is
+                             killed LEXICALLY ONLY, because the sandbox overrides timeoutMs
+                             with its own fake value; that is a weaker kill than the others
+                             and is recorded as such. Mutates copies in os.tmpdir() via
+                             SEARXNG_DEADLINE_LIB_SRC and SEARXNG_DEADLINE_SERVER_SRC,
+                             never tracked source
     frost-search-toggle-state.js
                              The shipped aria-checked on the web-search switch cannot
                              silently disagree with the shipped isSearchEnabled: both

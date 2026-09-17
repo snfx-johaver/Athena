@@ -107,8 +107,25 @@ const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
 const SRC_DOCHAT = lift('doChat', 'doChat()');
 const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
-const SRC_DEADLINE = lift('searchFetchWithDeadline', 'searchFetchWithDeadline(url, options, timeoutMs)');
+const SRC_DEADLINE = lift('searchJsonWithDeadline', 'searchJsonWithDeadline(url, options, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
+// The search path now also registers each injected block for later bounding
+// (tests/frost-search-context-bound.js owns that property). Lifted rather than
+// stubbed: a stub would let the success arm below pass while the SHIPPED
+// registration threw, and a throw there is caught by doSearchThenChat's own
+// try/catch and surfaced as "couldn't read the web results" -- a silent
+// downgrade of every healthy search.
+const SRC_COMPACT_REF = lift('compactSearchReference', 'compactSearchReference(query, results)');
+const SRC_REMEMBER = lift('rememberSearchContext', 'rememberSearchContext(query, results, fullContent)');
+
+// The context-bounding constants, read out of the source for the same reason
+// SEARCH_DEADLINE_MS is: supplying them would let this suite pass against a
+// shipped value of 0.
+const SRC_CTX_CONSTS = (APP_JS.match(/^      var SEARCH_(?:CONTEXT|REF)_[A-Z_]+ = \d+;$/gm) || []).join('\n');
+ok(SRC_CTX_CONSTS.split('\n').filter(Boolean).length >= 5,
+  'the search-context constants are declared in app.js',
+  'found ' + SRC_CTX_CONSTS.split('\n').filter(Boolean).length + ' -- without them the '
+  + 'lifted rememberSearchContext() throws and every search is downgraded');
 
 // The deadline constant is a `var` in the same scope, not a parameter, so it is
 // read out of the source rather than supplied. Supplying it would let this
@@ -213,6 +230,7 @@ function run(opts) {
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
     chatHistory: state.chatHistory,
+    searchContextEntries: [],
     document: { createElement: () => searchDiv },
     recordActivity() {},
     hideTyping() {},
@@ -260,8 +278,10 @@ function run(opts) {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(
-    SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
-    + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n' + SRC_SEARCH + '\n', sandbox);
+    SRC_CTX_CONSTS + '\n'
+    + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
+    + SRC_COMPACT_REF + '\n' + SRC_REMEMBER + '\n' + SRC_SEARCH + '\n', sandbox);
 
   vm.runInContext('doSearchThenChat("q")', sandbox);
 
@@ -417,7 +437,13 @@ const FAILED = 'Search failed';
   // pass if the SHIPPED call site quietly went back to a bare fetch() while
   // the helper sat unused beside it, so the wiring is asserted directly.
   {
-    ok(/searchFetchWithDeadline\('\/api\/ai\/search'/.test(SRC_SEARCH),
+    // The helper was renamed searchFetchWithDeadline -> searchJsonWithDeadline
+    // when its deadline was widened to cover the BODY READ as well as the
+    // fetch settling; the old name described a guard that stopped at
+    // time-to-first-byte. tests/frost-search-body-deadline.js owns that
+    // property behaviourally. This assertion only pins that the call site goes
+    // through whichever bounded helper exists rather than around it.
+    ok(/searchJsonWithDeadline\('\/api\/ai\/search'/.test(SRC_SEARCH),
       'the search call site goes through the deadline helper',
       'a helper that exists but is not called is the most comfortable way for\n      '
       + 'this fix to revert: every behavioural test above still passes');
