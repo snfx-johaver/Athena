@@ -4673,6 +4673,10 @@ body.blog-reader-open .blog-card {
 }
 .social-composer-status.success { color: #4ade80; }
 .social-composer-status.error { color: #f87171; }
+/* Neither success nor error: the post WAS saved, and it is also going to fail
+   unless the account is reconnected first. Amber, and full opacity, because it
+   is the one status here that has to actually be read. */
+.social-composer-status.warn { color: #fbbf24; opacity: 1; }
 .social-diagnostics {
   margin-top: 16px;
   padding: 14px;
