@@ -304,8 +304,9 @@ function isInRuntimeImage(p, targets) {
 }
 
 // ---------------------------------------------------------------------------
-// CI workflows. The verdict "inert" is right today -- ci.yml runs tests,
-// commit-lint.yml lints, release.yml runs commit-and-tag-version and pushes a
+// CI workflows. The verdict "inert" is right today -- ci.yml runs tests and
+// lints commit messages (the former commit-lint.yml was folded into it as a
+// step), release.yml runs commit-and-tag-version and pushes a
 // tag; nothing builds or pushes an image, and deployment is a hand-run SSH
 // script. But the justification used to be PRESENCE ("not in the image, not a
 // build input"), and presence is the easy predicate rather than the true one.
