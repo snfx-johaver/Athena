@@ -781,6 +781,87 @@
     return (data.boards || []).filter(b => frostTabOf(b) === key);
   }
 
+  // ---- ROLE GROUPING ----
+  // Four Council roles run as TWO agent rows in two trust domains: a work-side
+  // agent on Scout and a home-side '-life' agent on OpenClaw. In the overview
+  // those two rows were two tiles, and because a tile renders its banner art
+  // only -- the art has the name painted into it, and each pair shares one
+  // image -- the two tiles were PIXEL-IDENTICAL. The distinction the split
+  // exists to express was invisible at exactly the surface meant to show it.
+  //
+  // So the overview and the tab strip present one entry per ROLE, and the role
+  // view splits WORK from PRIVATE inside itself.
+  //
+  // THIS IS PRESENTATION ONLY. The agent rows are not merged and no board's
+  // agent_key is rewritten: frost_boards.agent_key is plain text with no
+  // foreign key, the '-life' keys match OpenClaw agent ids exactly, and the
+  // ingest upsert re-writes agent_key on every push. Merging rows or
+  // repointing boards would orphan content and break ingest on the next push.
+  //
+  // The grouping key is CARRIED, not derived. Stripping a '-life' suffix in JS
+  // would be string surgery on an identifier that means something elsewhere,
+  // and it would mis-group the first role spelled differently -- silently, and
+  // in the direction of showing two identical tiles again. An agent with no
+  // twin is a role group of one rather than a special case, so nothing below
+  // needs a "does this have a twin" branch except the split renderer, where
+  // the distinction is the actual subject.
+  function frostRoleOf(tab) {
+    return (tab && (tab.role_key || tab.key)) || '';
+  }
+
+  // Agent tabs only. Static tabs (mcp, governance, council-map) are owned by
+  // the site, are not agents, and carry no role_key -- they must never be
+  // pulled into a group.
+  function frostAgentTabs(data) {
+    return (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
+  }
+
+  // Members of one role, in API order. The work side sorts first, which is what
+  // makes it the representative below and what puts WORK before PRIVATE.
+  function frostRoleMembers(roleKey, data) {
+    return frostAgentTabs(data).filter(t => frostRoleOf(t) === roleKey);
+  }
+
+  // One representative tab per role, order preserved. The representative is the
+  // member whose own key IS the role key -- the work side -- so a merged tile
+  // and a merged tab select the BARE key. Existing links and the ingest key
+  // space are therefore untouched by the merge.
+  function frostRoleTabs(data) {
+    const seen = new Set();
+    const out = [];
+    frostAgentTabs(data).forEach(t => {
+      const role = frostRoleOf(t);
+      if (seen.has(role)) return;
+      seen.add(role);
+      const members = frostRoleMembers(role, data);
+      out.push(members.find(m => m.key === role) || members[0] || t);
+    });
+    return out;
+  }
+
+  // Every board belonging to ANY member of the role. This is the SINGLE source
+  // the tile's count, worst-status and freshness all read from. Keeping one of
+  // them keyed by the bare agent key while the others were group-aware is the
+  // exact bug shape that produces a tile whose count and status disagree, so
+  // the per-key `counts` map that used to feed the caption is gone rather than
+  // left sitting alongside this.
+  function frostBoardsForRole(roleKey, data) {
+    const keys = new Set(frostRoleMembers(roleKey, data).map(m => m.key));
+    return (data.boards || []).filter(b => keys.has(frostTabOf(b)));
+  }
+
+  // Resolve any tab key to the key that is actually selectable. A '-life' key
+  // no longer has a tab of its own, so a deep link or a recent-activity row
+  // pointing at one must land on its role rather than falling through to
+  // Overview -- "somewhere sensible" instead of a blank pane. An unknown key
+  // still resolves to nothing here and is handled by the caller.
+  function frostResolveTab(key, data) {
+    if (!key) return '';
+    if ((data.tabs || []).some(t => t.static && t.key === key)) return key;
+    const member = frostAgentTabs(data).find(t => t.key === key);
+    return member ? frostRoleOf(member) : '';
+  }
+
   function frostTimeAgo(value) {
     if (!value) return '';
     const then = new Date(value).getTime();
@@ -968,7 +1049,68 @@
     return groups.sort((a, b) => (a.category ? 1 : 0) - (b.category ? 1 : 0));
   }
 
+  // Category groups for a list of boards. Shared by the plain index and by each
+  // half of a split role, so both render their cards identically and a change
+  // to one cannot drift from the other.
+  function frostCardGroups(boards) {
+    return frostGroupByCategory(boards).map(g =>
+      '<section class="fcc-group">' +
+        (g.category ? '<h4 class="fcc-group-title">' + escapeHtml(g.category) + '</h4>' : '') +
+        '<div class="fcc-cards">' + g.boards.map(frostIndexCard).join('') + '</div>' +
+      '</section>'
+    ).join('');
+  }
+
+  function frostCountLabel(n) {
+    return n + ' board' + (n === 1 ? '' : 's');
+  }
+
+  // The name a ROLE is shown under. A split role has no single agent name --
+  // its members are called "SENTINEL WORK" and "SENTINEL LIFE", and heading a
+  // panel that contains both with either one would be a false label. The role
+  // key is the role's identifier, so it is uppercased for display exactly as
+  // the recent-activity rows already do. That is reading an identifier, not
+  // stripping a suffix off one.
+  function frostRoleLabel(tab, data) {
+    const role = frostRoleOf(tab);
+    return frostRoleMembers(role, data).length > 1 ? role.toUpperCase() : tab.name;
+  }
+
+  // One half of a split role. The label names the TRUST DOMAIN, because that is
+  // what the split actually is: a different machine and a different set of
+  // credentials, not a category.
+  //
+  // A member with no boards renders an EXPLICIT empty state and is never
+  // dropped. "There is no such thing" and "there is nothing here yet" must not
+  // render identically -- that is the whole point of this view, and it is the
+  // same rule the server already applies when it suppresses an empty static tab
+  // while keeping it registered. Three of the four private agents currently
+  // have zero boards, so this is the common case, not the edge.
+  function frostRoleSection(member, label, data) {
+    const boards = frostBoardsFor(member.key, data);
+    return '<section class="fcc-role-section"' +
+      ' data-fcc-role-member="' + escapeHtml(member.key) + '">' +
+      '<header class="fcc-role-head">' +
+        '<h4 class="fcc-role-label">' + escapeHtml(label) + '</h4>' +
+        '<span class="fcc-role-count">' + frostCountLabel(boards.length) + '</span>' +
+      '</header>' +
+      '<p class="fcc-role-agent">' + escapeHtml(member.name) +
+        (member.tagline ? ' \u2014 ' + escapeHtml(member.tagline) : '') +
+      '</p>' +
+      (boards.length
+        ? frostCardGroups(boards)
+        : '<p class="fcc-role-empty">Nothing published here yet.</p>') +
+    '</section>';
+  }
+
   function frostRenderIndex(key, data) {
+    const members = frostRoleMembers(key, data);
+    // Fewer than two members means a static tab or a role of one, and both
+    // render exactly as they did before: no split, and NO empty second section.
+    // A role with no twin must show no second half at all, or "this role has no
+    // private side" would read the same as "its private side is quiet".
+    if (members.length > 1) return frostRenderRoleIndex(key, members, data);
+
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
 
@@ -982,12 +1124,7 @@
       '</div>';
     }
 
-    const groups = frostGroupByCategory(boards).map(g =>
-      '<section class="fcc-group">' +
-        (g.category ? '<h4 class="fcc-group-title">' + escapeHtml(g.category) + '</h4>' : '') +
-        '<div class="fcc-cards">' + g.boards.map(frostIndexCard).join('') + '</div>' +
-      '</section>'
-    ).join('');
+    const groups = frostCardGroups(boards);
 
     // A filter only earns its place once the list is long enough to need one.
     const filter = boards.length > 6
@@ -1001,7 +1138,7 @@
           '<h3 class="fcc-index-title">' + escapeHtml(tab.name) + '</h3>' +
           (tab.tagline ? '<p class="fcc-index-tagline">' + escapeHtml(tab.tagline) + '</p>' : '') +
         '</div>' +
-        '<span class="fcc-index-count">' + boards.length + ' board' + (boards.length === 1 ? '' : 's') + '</span>' +
+        '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
       filter +
       groups +
@@ -1009,8 +1146,45 @@
     '</div>';
   }
 
+  // A split role: one panel, two labelled halves, in API order so the work side
+  // leads. The header count is the ROLE total -- the same number the merged
+  // overview tile shows, read from the same helper, so the two surfaces cannot
+  // disagree about how much is behind a role.
+  function frostRenderRoleIndex(roleKey, members, data) {
+    const boards = frostBoardsForRole(roleKey, data);
+    const label = roleKey.toUpperCase();
+
+    const sections = members.map(m => frostRoleSection(
+      m,
+      m.key === roleKey ? 'WORK (Scout)' : 'PRIVATE (OpenClaw)',
+      data
+    )).join('');
+
+    const filter = boards.length > 6
+      ? '<input type="search" class="fcc-filter" placeholder="Filter ' +
+          escapeHtml(label) + ' boards\u2026" aria-label="Filter boards" />'
+      : '';
+
+    return '<div class="fcc-index fcc-index--split">' +
+      '<header class="fcc-index-head">' +
+        '<div>' +
+          '<h3 class="fcc-index-title">' + escapeHtml(label) + '</h3>' +
+          '<p class="fcc-index-tagline">One role, two trust domains.</p>' +
+        '</div>' +
+        '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
+      '</header>' +
+      filter +
+      sections +
+      '<p class="fcc-no-match" hidden>Nothing matches that filter.</p>' +
+    '</div>';
+  }
+
   function frostRenderDetail(key, data, slug) {
-    const boards = frostBoardsFor(key, data);
+    // Role-wide, so the pager walks the whole role rather than stopping dead at
+    // the seam between its work and private halves. For a static tab or a role
+    // of one this is the same list frostBoardsFor would have returned.
+    const members = frostRoleMembers(key, data);
+    const boards = members.length ? frostBoardsForRole(key, data) : frostBoardsFor(key, data);
     const board = boards.find(b => b.slug === slug);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     if (!board) return frostRenderIndex(key, data);
@@ -1020,7 +1194,8 @@
     const next = boards[pos + 1];
 
     return '<div class="fcc-detail">' +
-      '<button class="fcc-back" data-fcc-back="1">\u2190 All ' + escapeHtml(tab.name) + ' boards</button>' +
+      '<button class="fcc-back" data-fcc-back="1">\u2190 All ' +
+        escapeHtml(frostRoleLabel(tab, data)) + ' boards</button>' +
       (board.category ? '<p class="fcc-detail-cat">' + escapeHtml(board.category) + '</p>' : '') +
       frostBoardCard(board) +
       '<nav class="fcc-pager">' +
@@ -1034,9 +1209,11 @@
 
   function frostRenderOverview(data) {
     const boards = data.boards || [];
-    const agents = (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
-    const counts = {};
-    boards.forEach(b => { const k = frostTabOf(b); counts[k] = (counts[k] || 0) + 1; });
+    // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
+    // rendering per row produced two pixel-identical tiles; the four pairs
+    // collapse here and the five unsplit agents are unaffected.
+    const roles = frostRoleTabs(data);
+    const agents = frostAgentTabs(data);
 
     const overviewBoards = frostBoardsFor('overview', data);
     const latest = boards.slice().sort((a, b) =>
@@ -1044,13 +1221,21 @@
 
     // The tab artwork is a ~3:2 banner with the agent's name and tagline already
     // painted into it, so the tile shows the art and adds only the board count.
-    const tiles = agents.map(a => {
-      // Roll the agent's worst board status up onto its tile, so Overview shows
-      // where attention is needed without opening every tab.
-      const mine = frostBoardsFor(a.key, data);
+    const tiles = roles.map(a => {
+      const role = frostRoleOf(a);
+      const members = frostRoleMembers(role, data);
+      // ONE list, read by all three rollups below. The count used to come from a
+      // separate per-key map while the status and freshness came from the board
+      // list; keeping two lookups is how a tile ends up claiming "0 boards" next
+      // to a red dot. There is now nothing to fall out of step with.
+      const mine = frostBoardsForRole(role, data);
+      // Roll the role's worst board status up onto its tile, so Overview shows
+      // where attention is needed without opening every tab. Across BOTH members
+      // of a split role: a quiet work side does not make the role "OK" when its
+      // private side is critical.
       const worst = frostWorstStatus(mine);
-      // Freshness rolls up the same way, from the agent's NEWEST board -- an
-      // agent is only as stale as its most recent output, so one abandoned board
+      // Freshness rolls up the same way, from the role's NEWEST board -- a role
+      // is only as stale as its most recent output, so one abandoned board
       // must not mark a live agent. This is the signal that says "this producer
       // has stopped" without opening the tab, which is the case that previously
       // looked identical to "this producer had nothing to say".
@@ -1059,19 +1244,27 @@
         return (!Number.isNaN(t) && t > acc) ? t : acc;
       }, 0);
       const fresh = newest ? frostStaleness(newest) : '';
-      const tip = a.name + (a.tagline ? ' \u2014 ' + a.tagline : '') +
+      const label = frostRoleLabel(a, data);
+      // The tooltip names every member, because the tile art cannot: the merge
+      // is otherwise invisible, which is the failure this whole change is about.
+      const tip = (members.length > 1
+        ? label + ' \u2014 ' + members.map(m => m.name).join(' + ')
+        : a.name + (a.tagline ? ' \u2014 ' + a.tagline : '')) +
         (fresh ? ' \u2014 last update ' + frostTimeAgo(newest) : '');
-      return '<button class="fcc-agent-tile' + (fresh ? ' is-' + fresh : '') + '"' +
-        ' data-fcc-tab="' + escapeHtml(a.key) + '"' +
+      const count = mine.length;
+      return '<button class="fcc-agent-tile' + (fresh ? ' is-' + fresh : '') +
+        (members.length > 1 ? ' is-split' : '') + '"' +
+        // The BARE work key, so existing links and the ingest key space are
+        // untouched by the merge.
+        ' data-fcc-tab="' + escapeHtml(role) + '"' +
         ' title="' + escapeHtml(tip) + '"' +
         ' style="--fcc-accent:' + escapeHtml(a.accent_color || '#6c63ff') + '">' +
         (worst ? '<span class="fcc-agent-dot is-' + worst + '" title="' +
           escapeHtml(FROST_STATUS_WORD[worst]) + '"></span>' : '') +
         (a.image_url
-          ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(a.name) + '" loading="lazy" />'
-          : '<span class="fcc-agent-name">' + escapeHtml(a.name) + '</span>') +
-        '<span class="fcc-agent-count">' + (counts[a.key] || 0) + ' board' +
-          ((counts[a.key] || 0) === 1 ? '' : 's') +
+          ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(label) + '" loading="lazy" />'
+          : '<span class="fcc-agent-name">' + escapeHtml(label) + '</span>') +
+        '<span class="fcc-agent-count">' + frostCountLabel(count) +
           (fresh ? '<span class="fcc-agent-stale">' + escapeHtml(frostTimeAgo(newest)) + '</span>' : '') +
         '</span>' +
       '</button>';
@@ -1083,6 +1276,9 @@
     const stats =
       '<div class="fcc-stats">' +
         '<div class="fcc-stat"><span class="fcc-stat-num">' + boards.length + '</span><span class="fcc-stat-label">Boards</span></div>' +
+        // Counted in AGENTS, not tiles. The council really does have thirteen
+        // members; nine is how many roles they occupy. Printing the tile count
+        // here would make the merge look like agents had been deleted.
         '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">Council</span></div>' +
         // Only worth a tile when there is something to attend to; a permanent
         // "0 Attention" is noise that trains you to ignore the number.
@@ -1143,6 +1339,13 @@
       panel.querySelectorAll('.fcc-group').forEach(group => {
         group.hidden = !group.querySelector('.fcc-card:not([hidden])');
       });
+      // Same for a half of a split role -- but ONLY while a query is active. At
+      // rest an empty half must stay visible: hiding it would turn "this role's
+      // private side has published nothing" back into "this role has no private
+      // side", which is precisely the confusion the split exists to remove.
+      panel.querySelectorAll('.fcc-role-section').forEach(section => {
+        section.hidden = !!q && !section.querySelector('.fcc-card:not([hidden])');
+      });
       if (empty) empty.hidden = visible > 0;
     });
   }
@@ -1151,6 +1354,11 @@
     const root = document.querySelector('.fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
+    // A '-life' member no longer has a tab of its own, so resolve any agent key
+    // to its role before selecting. Without this a deep link or a recent-
+    // activity row pointing at a private member would miss the `tabs` lookup
+    // below and silently land on Overview -- the blank-pane failure.
+    key = frostResolveTab(key, frostState.data) || key;
     if (!tabs.some(t => t.key === key)) key = 'overview';
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
@@ -1174,7 +1382,14 @@
   function frostRenderCockpit(container, data) {
     frostState.data = data;
     const tabs = data.tabs || [];
-    const strip = tabs.map(t => {
+    // One tab per role, matching the overview grid. Filtering the ORIGINAL list
+    // rather than rebuilding it keeps overview first and the static tabs last,
+    // which is the order the server emits and the order the strip has always
+    // had. Static tabs are never agents and are always kept.
+    const representative = new Set(frostRoleTabs(data).map(t => t.key));
+    const stripTabs = tabs.filter(t =>
+      t.static || t.key === 'overview' || representative.has(t.key));
+    const strip = stripTabs.map(t => {
       const isImage = !!t.image_url;
       // The banner is cropped to the character on its right-hand side so the tab
       // stays a readable pill rather than a squashed, unreadable poster.
@@ -1184,7 +1399,7 @@
         (isImage
           ? '<img class="fcc-tab-img" src="' + escapeHtml(t.image_url) + '" alt="" aria-hidden="true" loading="lazy" />'
           : '') +
-        '<span class="fcc-tab-label">' + escapeHtml(t.name) + '</span>' +
+        '<span class="fcc-tab-label">' + escapeHtml(frostRoleLabel(t, data)) + '</span>' +
       '</button>';
     }).join('');
 

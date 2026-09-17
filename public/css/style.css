@@ -5391,6 +5391,60 @@ body.blog-reader-open .blog-card {
 
 .fcc-group { margin-bottom: 14px; }
 .fcc-group[hidden] { display: none; }
+
+/* A split role: one panel, two labelled halves. The label carries the trust
+   domain, so it must not be a colour-only distinction -- the left rule and the
+   uppercase label are the non-colour signals, for the same reason
+   .fcc-card-time.is-stale carries a text-decoration rather than a hue. */
+.fcc-role-section {
+  margin: 0 0 18px;
+  padding-left: 11px;
+  border-left: 2px solid rgba(255, 255, 255, 0.14);
+}
+.fcc-role-section[hidden] { display: none; }
+.fcc-role-section:last-of-type { margin-bottom: 6px; }
+.fcc-role-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+.fcc-role-label {
+  font-family: var(--font);
+  font-size: 0.74rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text);
+  margin: 0;
+}
+.fcc-role-count {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fcc-role-agent {
+  color: var(--muted);
+  font-size: 0.74rem;
+  margin: 0 0 9px;
+}
+/* An explicit "published nothing yet", never an absent section. A half that
+   vanished would read as "this role has no private side", which is a different
+   claim from "its private side is quiet" -- the exact ambiguity this view
+   exists to remove. Dashed, so it does not read as a broken card. */
+.fcc-role-empty {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-style: italic;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius);
+}
+
 .fcc-group-title {
   font-family: var(--font);
   font-size: 0.72rem;

@@ -213,6 +213,43 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_visibility ON frost_boards(visibilit
 CREATE INDEX IF NOT EXISTS idx_frost_boards_order
   ON frost_boards(agent_key, pinned DESC, sort_order ASC, published_at DESC);
 
+-- ROLE GROUPING. A split role is TWO agent rows that must present as ONE role
+-- in the cockpit overview. role_key names that role explicitly.
+--
+-- It is a stored column rather than something the client derives by stripping
+-- '-life', because that suffix is not decoration: it is part of an OpenClaw
+-- agent id, and string surgery on an identifier that carries meaning elsewhere
+-- mis-groups the first role whose keys do not happen to follow that spelling —
+-- silently, and in the direction of showing two identical tiles again.
+--
+-- Added after the initial ship, so it is an ALTER plus a backfill rather than a
+-- column in the CREATE above. An existing deployment must pick it up, and this
+-- block is re-applied by server.js on EVERY boot, so both backfills are guarded
+-- on `role_key IS NULL`. They fill a gap exactly once and can never stomp a
+-- hand-tuned value on a later restart — the same discipline as the
+-- DO NOTHING seed below, for the same reason.
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);
+
+-- The pair mapping runs FIRST. Order is load-bearing: the generic default below
+-- would otherwise claim these four rows as their own roles and the guard would
+-- then stop this statement from ever correcting them.
+--
+-- Enumerated rather than computed, so adding a fifth split role is a visible
+-- edit here instead of an emergent property of how someone spelled a key.
+UPDATE frost_agents SET role_key = pair.role
+FROM (VALUES
+  ('nexus-life',    'nexus'),
+  ('sentinel-life', 'sentinel'),
+  ('forge-life',    'forge'),
+  ('keeper-life',   'keeper')
+) AS pair(member, role)
+WHERE frost_agents.key = pair.member AND frost_agents.role_key IS NULL;
+
+-- Everything else is its own role. An unsplit agent is not a special case; it
+-- is a role group of one, which is what keeps the client from needing a
+-- "does this agent have a twin" branch in the grouping itself.
+UPDATE frost_agents SET role_key = key WHERE role_key IS NULL;
+
 -- Council seed. Order mirrors the local cockpit tab strip.
 --
 -- ON CONFLICT (key) DO NOTHING means this list only ever INSERTS keys the
@@ -243,20 +280,23 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_order
 -- Each pair shares the accent colour and tab image of its role, and sits side
 -- by side in sort_order, so a split role still reads as one role in two
 -- contexts.
-INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order) VALUES
-  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Scout)',                                                      '#6c63ff', '/images/frost/nexus-tab.png',     1),
-  ('nexus-life',    'NEXUS LIFE',    'Personal mail and calendar - home side (OpenClaw). No tools yet: no private M365 connector exists.',  '#6c63ff', '/images/frost/nexus-tab.png',     2),
-  ('hub',           'HUB',           'Team leadership and MSX business context',                                                            '#00d4aa', '/images/frost/hub-tab.png',       3),
-  ('atlas',         'ATLAS',         'Strategic thinking',                                                                                  '#4a9eff', '/images/frost/atlas-tab.png',     4),
-  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Scout)',                                                 '#ff4757', '/images/frost/sentinel-tab.png',  5),
-  ('sentinel-life', 'SENTINEL LIFE', 'Systems, secrets and boundaries - home side (OpenClaw)',                                              '#ff4757', '/images/frost/sentinel-tab.png',  6),
-  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Scout)',                                                 '#ff9f43', '/images/frost/forge-tab.png',     7),
-  ('forge-life',    'FORGE LIFE',    'Personal projects and home-lab engineering - home side (OpenClaw)',                                   '#ff9f43', '/images/frost/forge-tab.png',     8),
-  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Scout)',                                                            '#a55eea', '/images/frost/keeper-tab.png',    9),
-  ('keeper-life',   'KEEPER LIFE',   'Memory and knowledge - home side (OpenClaw)',                                                         '#a55eea', '/images/frost/keeper-tab.png',   10),
-  ('curator',       'CURATOR',       'Home, media and entertainment',                                                                       '#ff6b9d', '/images/frost/curator-tab.png',  11),
-  ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12),
-  ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13)
+--
+-- role_key is spelled out per row so a FRESH deploy is born grouped rather than
+-- relying on the backfill above, which only ever sees NULLs.
+INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order, role_key) VALUES
+  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Scout)',                                                      '#6c63ff', '/images/frost/nexus-tab.png',     1, 'nexus'),
+  ('nexus-life',    'NEXUS LIFE',    'Personal mail and calendar - home side (OpenClaw). No tools yet: no private M365 connector exists.',  '#6c63ff', '/images/frost/nexus-tab.png',     2, 'nexus'),
+  ('hub',           'HUB',           'Team leadership and MSX business context',                                                            '#00d4aa', '/images/frost/hub-tab.png',       3, 'hub'),
+  ('atlas',         'ATLAS',         'Strategic thinking',                                                                                  '#4a9eff', '/images/frost/atlas-tab.png',     4, 'atlas'),
+  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Scout)',                                                 '#ff4757', '/images/frost/sentinel-tab.png',  5, 'sentinel'),
+  ('sentinel-life', 'SENTINEL LIFE', 'Systems, secrets and boundaries - home side (OpenClaw)',                                              '#ff4757', '/images/frost/sentinel-tab.png',  6, 'sentinel'),
+  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Scout)',                                                 '#ff9f43', '/images/frost/forge-tab.png',     7, 'forge'),
+  ('forge-life',    'FORGE LIFE',    'Personal projects and home-lab engineering - home side (OpenClaw)',                                   '#ff9f43', '/images/frost/forge-tab.png',     8, 'forge'),
+  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Scout)',                                                            '#a55eea', '/images/frost/keeper-tab.png',    9, 'keeper'),
+  ('keeper-life',   'KEEPER LIFE',   'Memory and knowledge - home side (OpenClaw)',                                                         '#a55eea', '/images/frost/keeper-tab.png',   10, 'keeper'),
+  ('curator',       'CURATOR',       'Home, media and entertainment',                                                                       '#ff6b9d', '/images/frost/curator-tab.png',  11, 'curator'),
+  ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12, 'grid'),
+  ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13, 'hearth')
 ON CONFLICT (key) DO NOTHING;
 -- <<< FROST COMMAND CENTER END
 
