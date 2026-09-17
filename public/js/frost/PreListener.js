@@ -40,7 +40,8 @@
  * ---------------------------------------------------------------------------
  */
 
-import { VOICE_CONFIG } from './config.js?v=7';
+import { VOICE_CONFIG } from './config.js?v=8';
+import { fetchWithDeadline } from './errors.js?v=2';
 
 /**
  * Our AudioHub identity.
@@ -187,7 +188,11 @@ export class PreListener {
   _setState(next) {
     if (this._state === next) return;
     this._state = next;
-    try { this.onState(next); } catch { /* a display must not break the mic */ }
+    try { this.onState(next); } catch (err) {
+      // Reported, not swallowed -- see _report for why the empty block was a
+      // liability rather than caution.
+      console.error('[Frost] Pre-listener onState handler failed:', err && err.message);
+    }
   }
 
   /**
@@ -527,7 +532,20 @@ export class PreListener {
       const blob = new Blob(chunks, { type: (chunks[0] && chunks[0].type) || 'audio/webm' });
       const base64 = await this._blobToBase64(blob);
 
-      const res = await fetch(VOICE_CONFIG.WHISPER_ENDPOINT, {
+      // BOUNDED. Until 5.24.8 this was a bare `fetch` with no deadline, and it
+      // was the only transcribe call site in the codebase without one --
+      // VoiceController routes every request it makes through the same helper.
+      // A bare fetch has no timeout of its own, so a backend that accepted the
+      // connection and never answered left this promise pending forever: the
+      // `finally` below never ran, the pre-listener never returned to IDLE,
+      // and the listener stopped hearing anything with NO error raised and
+      // nothing on screen to say so. That is the worst shape a failure can
+      // take here, because it is indistinguishable from a quiet room.
+      //
+      // The expiry arrives as FrostTimeoutError and is caught below like any
+      // other failure, so it reaches the owner as a visible message instead of
+      // silence. See errors.js for why the deadline carries our own name.
+      const res = await fetchWithDeadline(fetch, VOICE_CONFIG.WHISPER_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -549,7 +567,7 @@ export class PreListener {
           } : undefined,
           source: 'frost-pre-listener',
         }),
-      });
+      }, VOICE_CONFIG.PRE_LISTENER_TRANSCRIBE_TIMEOUT_MS);
 
       if (!res.ok) {
         // A failed request is NOT a non-match. Reporting it as one would put a
@@ -603,7 +621,16 @@ export class PreListener {
   }
 
   _report(result) {
-    try { this.onHeard(result); } catch { /* a display must not break the mic */ }
+    try { this.onHeard(result); } catch (err) {
+      // A display must not break the mic -- but it must not be INVISIBLE
+      // either, and until 5.24.8 this was a bare `catch {}`. When the
+      // "transcribing…" pill stuck permanently in production, this swallow was
+      // one of the two live hypotheses and the empty block is precisely why it
+      // could not be ruled out from the logs. It was not the cause; the cost of
+      // finding that out was an evening. Keeping the mic alive and saying
+      // nothing are separable, so they are now separated.
+      console.error('[Frost] Pre-listener onHeard handler failed:', err && err.message);
+    }
   }
 
   _blobToBase64(blob) {

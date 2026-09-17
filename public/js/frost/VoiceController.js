@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=7';
+import { VOICE_CONFIG } from './config.js?v=8';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=1';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=2';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -520,6 +520,42 @@ export class VoiceController {
 
   _setState(key, value) {
     this[key] = value;
+    this._emitState();
+  }
+
+  /**
+   * Write SEVERAL fields and emit ONE snapshot.
+   *
+   * THE DEFECT THIS EXISTS FOR. `_setState` emits a full snapshot per field
+   * written, so a handler that updates two fields emits twice -- and the FIRST
+   * of those two emissions carries the OLD value of the second field. That
+   * snapshot is not merely redundant, it is FALSE: it reports a state the
+   * controller has already left.
+   *
+   * Measured on production 5.24.7, 2026-09-16. The pre-listener's onState
+   * handler wrote `isListening` and then `preListenerState`, so one transcribe
+   * cycle emitted:
+   *
+   *     state:transcribing   heard   state:transcribing   state:idle
+   *                                  ^^^^^^^^^^^^^^^^^^^
+   *                                  stale, and AFTER the result
+   *
+   * Frost.js renders the "· transcribing…" pill whenever a snapshot says
+   * `transcribing`, and the result that would have replaced it had already
+   * been rendered one event earlier. So the pill was painted back over a
+   * finished transcription and never cleared, while the requests themselves
+   * completed 200 in 548-694 ms. It looked exactly like a backend hang and was
+   * not one.
+   *
+   * Emitting once per TRANSITION rather than once per FIELD removes the false
+   * snapshot at the source, rather than asking every consumer to tolerate it.
+   */
+  _setStates(patch) {
+    Object.assign(this, patch);
+    this._emitState();
+  }
+
+  _emitState() {
     this.onStateChange({
       isListening: this.isListening,
       isRecording: this.isRecording,
@@ -904,16 +940,23 @@ export class VoiceController {
         getAudioHub: () => getAudioHub(),
         onAudioLevel: (level) => { if (this.onAudioLevel) this.onAudioLevel(level); },
         onState: (state) => {
+          // ONE emission for one transition. Writing these two fields with two
+          // separate `_setState` calls emitted a snapshot carrying the PREVIOUS
+          // preListenerState, which is the stuck "transcribing…" pill -- see
+          // _setStates for the measured sequence.
+          //
           // The listening indicator tracks the pre-listener's own account of
           // itself, not the fact that we asked it to start. start() returns
           // false in a non-secure context and on a denied device, and
           // asserting `true` because the call was made is the defect fixed in
           // 5.4.11 on the detector path.
-          this._setState('isListening',
-            state === PRE_LISTENER_STATES.IDLE
-            || state === PRE_LISTENER_STATES.CAPTURING
-            || state === PRE_LISTENER_STATES.TRANSCRIBING);
-          this._setState('preListenerState', state);
+          this._setStates({
+            isListening:
+              state === PRE_LISTENER_STATES.IDLE
+              || state === PRE_LISTENER_STATES.CAPTURING
+              || state === PRE_LISTENER_STATES.TRANSCRIBING,
+            preListenerState: state,
+          });
         },
         onHeard: (result) => {
           // Every completed attempt, match or not. This is the surface the
@@ -921,7 +964,10 @@ export class VoiceController {
           // only instrument that can tell him a panel opening was his voice
           // rather than static.
           this.lastHeard = result;
-          try { this.onHeard(result); } catch { /* a display must not break the mic */ }
+          try { this.onHeard(result); } catch (err) {
+            // Reported, not swallowed. See PreListener._report.
+            console.error('[Frost] onHeard handler failed:', err && err.message);
+          }
         },
         onTrigger: (verdict) => {
           console.log('[Frost] Name heard in transcript:', verdict.token);

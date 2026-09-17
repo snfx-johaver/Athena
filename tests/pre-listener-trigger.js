@@ -426,10 +426,28 @@ check('CONTROL: _setState() really does assign this[key] -- the hazard is real',
   /this\[key\]\s*=\s*value/.test(setStateBody));
 
 // Every literal key broadcast through _setState().
-const stateKeys = [...VC.matchAll(/_setState\(\s*'([^']+)'/g)].map((x) => x[1]);
+const singleKeys = [...VC.matchAll(/_setState\(\s*'([^']+)'/g)].map((x) => x[1]);
+
+// ...and through _setStates({ ... }), which broadcasts several at once and
+// carries EXACTLY the same hazard: the batch is applied with Object.assign, so
+// a key naming an object field replaces that object just as destructively as
+// `this[key] = value` does. Harvesting only the single form would mean the
+// guard silently stopped covering whichever form the code actually uses --
+// which is precisely what happened when the pre-listener's handler moved onto
+// the batch form to fix the stuck "transcribing…" pill.
+const batchKeys = [];
+for (const block of VC.matchAll(/_setStates\(\{([\s\S]*?)\}\)/g)) {
+  for (const k of block[1].matchAll(/(?:^|[\s{,])(\w+)\s*:/g)) batchKeys.push(k[1]);
+}
+
+const stateKeys = singleKeys.concat(batchKeys);
 check('CONTROL: _setState() call sites were found',
-  stateKeys.length > 10,
-  'found ' + stateKeys.length);
+  singleKeys.length > 10,
+  'found ' + singleKeys.length);
+check('CONTROL: _setStates() batch call sites were found',
+  batchKeys.length > 0,
+  'found none -- if the batch form is in use and this harvest sees nothing, '
+  + 'every key it broadcasts is outside the collision guard below');
 check('CONTROL: the pre-listener does broadcast a state of its own',
   stateKeys.includes('preListenerState'));
 

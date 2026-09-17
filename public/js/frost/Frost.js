@@ -1,5 +1,5 @@
-import { VoiceController } from './VoiceController.js?v=45';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=7';
+import { VoiceController } from './VoiceController.js?v=46';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=8';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -1452,6 +1452,22 @@ async function setupVoice() {
     el.style.display = 'block';
   }
 
+  // The last pre-listener state this surface has already reacted to.
+  //
+  // EDGE, NOT LEVEL, and that distinction is the bug. Rendering the pending
+  // pill on every snapshot that SAYS `transcribing` means any repeat of that
+  // value repaints "· transcribing…" over a result that has already been
+  // shown -- and nothing downstream ever clears it, because `idle` has no
+  // branch here. That is exactly what happened in production: see
+  // VoiceController._setStates for the measured event sequence.
+  //
+  // _setStates fixes the specific repeat that was observed. This guard is the
+  // independent half: ANY future second writer of a controller field during a
+  // transcribe would emit another truthful `transcribing` snapshot, and a
+  // level-triggered render would clobber the result again. Reacting to the
+  // TRANSITION cannot.
+  let lastPreListenerState = null;
+
   const voiceController = new VoiceController(VOICE_CONFIG, {
     onStateChange: (state) => {
       // Mode first, and outside the statusEl guard. The status element is
@@ -1461,8 +1477,13 @@ async function setupVoice() {
 
       // A pending transcription is visible immediately, so a two-second wait
       // reads as "working" rather than "did not hear me" -- the exact
-      // ambiguity this surface was asked for.
-      if (state.preListenerState === 'transcribing') renderHeard({ pending: true });
+      // ambiguity this surface was asked for. Fired on the TRANSITION into
+      // transcribing only; see lastPreListenerState above for why repeating it
+      // on every matching snapshot is what left the pill stuck permanently.
+      if (state.preListenerState !== lastPreListenerState) {
+        lastPreListenerState = state.preListenerState;
+        if (state.preListenerState === 'transcribing') renderHeard({ pending: true });
+      }
 
       if (!statusEl) return;
       const mic = panel.querySelector('.frost-mic-btn');
