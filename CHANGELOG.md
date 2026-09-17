@@ -3,6 +3,32 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.0](https://github.com/snfx-johaver/snfx-online/compare/v5.24.13...v5.25.0) (2026-09-17)
+
+
+### Added
+
+* **admin:** tell the author which fields the public will get empty ([5df638e](https://github.com/snfx-johaver/snfx-online/commit/5df638ebc437db258849f4df5b5d71708f5384d7))
+* **admin:** warn the blog author which fields the public copy will lose ([#207](https://github.com/snfx-johaver/snfx-online/issues/207)) ([bb9806b](https://github.com/snfx-johaver/snfx-online/commit/bb9806b9a37c89df38239014c0101bc19832fc31))
+* **kometa:** draw one poster per title and fly to it in 3D ([#199](https://github.com/snfx-johaver/snfx-online/issues/199)) ([35bc7f2](https://github.com/snfx-johaver/snfx-online/commit/35bc7f299030034f0cf283f429fa31562d1bcb8e)), closes [#198](https://github.com/snfx-johaver/snfx-online/issues/198)
+
+
+### Fixed
+
+* **frost:** declare synopsis truncation instead of hiding it, and pin the ingest contract ([#203](https://github.com/snfx-johaver/snfx-online/issues/203)) ([e4fbef7](https://github.com/snfx-johaver/snfx-online/commit/e4fbef733a37e791e0a88f42018e992919729ed8))
+* **frost:** sync frost_agents seed with live dual-context split ([#211](https://github.com/snfx-johaver/snfx-online/issues/211)) ([e42b2b8](https://github.com/snfx-johaver/snfx-online/commit/e42b2b86b29f13e19abe32a1c66074c5a68560a6))
+* **guard:** replace ?v= count parity with key density and diff evidence ([51298a6](https://github.com/snfx-johaver/snfx-online/commit/51298a615be9c46bb848afad09302bae566f78a8)), closes [#199](https://github.com/snfx-johaver/snfx-online/issues/199)
+* **security:** drop LAN addresses from the anonymously-served admin assets ([7137e14](https://github.com/snfx-johaver/snfx-online/commit/7137e14b537b9bcdc84045fcb6966253e3ea9c65)), closes [#202](https://github.com/snfx-johaver/snfx-online/issues/202)
+* **voice:** clear the transcribing pill, bound the transcribe fetch ([#210](https://github.com/snfx-johaver/snfx-online/issues/210)) ([2786a4a](https://github.com/snfx-johaver/snfx-online/commit/2786a4af75925e7f5e85099ff9cf10e2a2bfc1b2)), closes [#196](https://github.com/snfx-johaver/snfx-online/issues/196)
+
+
+### Documentation
+
+* **front-door:** name the vantage-point rule, and say the note has no guard ([#209](https://github.com/snfx-johaver/snfx-online/issues/209)) ([19cf094](https://github.com/snfx-johaver/snfx-online/commit/19cf09477be4c797b7f8f43d7d13018f41fd804c)), closes [#208](https://github.com/snfx-johaver/snfx-online/issues/208)
+* **front-door:** record why the snfx.nl http residual is a note, not a defect ([#208](https://github.com/snfx-johaver/snfx-online/issues/208)) ([9d69249](https://github.com/snfx-johaver/snfx-online/commit/9d6924938fbd977b20c6624d11e10248e3df8440))
+* **guard:** name the rename false positive in the 2C refusal message ([ac267a1](https://github.com/snfx-johaver/snfx-online/commit/ac267a1521c5434c4a9f1b32169154a2e9ebee75))
+* **tests:** register public-surface-static.js in the readme tree ([dd0e8e8](https://github.com/snfx-johaver/snfx-online/commit/dd0e8e89b506616ef4008d659defebdc73ae4b50))
+
 ## [5.24.13](https://github.com/snfx-johaver/snfx-online/compare/v5.24.12...v5.24.13) (2026-09-16)
 
 
