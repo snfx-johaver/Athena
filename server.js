@@ -197,20 +197,10 @@ const frostIngestLimiter = rateLimit({
   message: { error: 'Ingest rate limit reached' },
 });
 
-// The Architecture page's manual "refresh now" button.
-//
-// Tighter than anything above it, because one press fans out into ten
-// concurrent requests against LAN infrastructure. The hourly cache is the
-// normal path; this exists for the moment someone restarts a container and
-// wants to watch it come back, which is a handful of presses, not a poll. A
-// held-down button must not become a load generator pointed at the estate.
-const architectureRefreshLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Refresh rate limit reached — the hourly snapshot is still being served' },
-});
+// The Architecture page's manual "refresh now" limiter. Deliberately tighter
+// than anything above it; the reasoning lives with it in
+// lib/architectureService.js.
+const architectureRefreshLimiter = architectureService.createRefreshLimiter(rateLimit);
 
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
@@ -319,10 +309,6 @@ function postGalleryRejection(resolved) {
   return `Invalid gallery image URL${at}. Use an uploaded image, or an https:// address.`;
 }
 
-// The four endpoint settings the Architecture page adds. Defined in
-// lib/architectureService.js so the save handler, the admin form and the probe
-// layer all read one list; re-exported here for the PUT handler's loop.
-const ARCHITECTURE_ENDPOINT_KEYS = architectureService.ARCHITECTURE_ENDPOINT_KEYS;
 
 function defaultIntegrations(settings = {}) {
   return {
@@ -373,20 +359,10 @@ function defaultIntegrations(settings = {}) {
 
     // --- Architecture page probe endpoints. ---
     //
-    // Empty here, with the measured values living in
-    // lib/architectureService.js, matching localaiUrl/searxngUrl above. The
-    // pattern is deliberate: '' means "nothing stored", so that module's
-    // `stored || env || measured` chain can express "unset" and fall through,
-    // which a baked-in default at this layer could not.
-    //
-    // THE HUB IS ABSENT FROM THIS LIST ON PURPOSE. It would have been
-    // `mcpHubUrl` here, and that would have been a second address for a service
-    // that lib/mcpSettings.js already owns via `integrations.mcpServers`. The
-    // failure mode is not cosmetic: change the hub's address in the admin MCP
-    // panel, and this page would go on probing the old one and render a
-    // confident live/down dot for an endpoint nothing else still uses. A false
-    // green arriving through a stale duplicate is precisely what the rest of
-    // this feature is built to prevent.
+    // Empty here, matching localaiUrl/searxngUrl above: '' means "nothing
+    // stored", so the `stored || env || measured` chain in
+    // lib/architectureService.js can express "unset" and fall through. See
+    // ARCHITECTURE_ENDPOINT_KEYS there for why the MCP hub is not in this list.
     lokiUrl: process.env.LOKI_BASE_URL || '',
     grafanaUrl: process.env.GRAFANA_BASE_URL || '',
     alloyUrl: process.env.ALLOY_BASE_URL || '',
@@ -3270,19 +3246,9 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
 
   // Architecture page probe endpoints.
   //
-  // Same shape and same rejection rule as searxngUrl above: anything that is
-  // not an http(s) URL is stored as '' rather than kept, so a typo falls
-  // through to the env/literal default instead of being handed to fetch(). A
-  // stored junk value would present as a permanently `down` dot, which is the
-  // one outcome this whole feature exists to avoid -- a red light that means
-  // "someone mistyped a setting" is indistinguishable on screen from one that
-  // means "the service is dead".
-  for (const key of ARCHITECTURE_ENDPOINT_KEYS) {
-    if (key in body) {
-      const url = String(body[key] || '').slice(0, 300).trim();
-      updated[key] = url && /^https?:\/\//i.test(url) ? url : '';
-    }
-  }
+  // Same rejection rule as searxngUrl above; see applyEndpointUpdates in
+  // lib/architectureService.js for why a typo must not be stored.
+  architectureService.applyEndpointUpdates(body, updated);
 
   Object.assign(updated, applyGatewaySettings(updated, body));
 
