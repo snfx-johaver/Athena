@@ -1580,6 +1580,7 @@ snfx-online/
     dead-asset-removal.js     Unreachable files stay deleted; loaded means used
     settings-defaults-drop.js Settings keys are never discarded silently
     social-link-saves-first.js  Link saves credentials before redirecting
+    social-schedule-timezone.js  Scheduled posts keep their instant across the UTC boundary
     social-oauth-callback.js  Callback state handling, scoped per provider
     link-url-safety.js        Link schemes are allow-listed, bypasses included
     social-icon-choice.js     Contact icons come from one closed, shared set
