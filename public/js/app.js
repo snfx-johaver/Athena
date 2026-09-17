@@ -5258,8 +5258,29 @@
           '</div>' +
           '<div class="frost-input-row">' +
             '<div class="frost-search-wrap">' +
-              '<button class="frost-search-toggle" title="Web search">🔍</button>' +
-              '<span class="frost-search-label">web search</span>' +
+              // FOUR INDEPENDENT CUES, because colour alone was carrying it.
+              //
+              // This was a 32px round icon button whose only "on" signal was a
+              // colour shift, with a caption underneath that never changed. On
+              // dark glass that reads as a hover state, not a mode, so you
+              // could not tell whether the next message would be searched. And
+              // it was a plain <button title="Web search"> -- no pressed
+              // state, no checked state, nothing an assistive tech could read.
+              //
+              // Knob position, colour, the word, and aria-checked now say the
+              // same thing at once. Any one of them can be missed; they cannot
+              // all be missed, and no single one has to be sufficient.
+              //
+              // aria-checked ships as "false" to match isSearchEnabled above.
+              // The two are asserted to agree in tests/frost-search-toggle-state.js
+              // by parsing BOTH out of this file, so flipping either alone
+              // turns that suite red rather than shipping a control that lies.
+              '<button class="frost-search-toggle" type="button" role="switch" aria-checked="false" aria-label="Web search" title="Web search is off">' +
+                '<span class="frost-search-icon" aria-hidden="true">🔍</span>' +
+                '<span class="frost-search-text">Web search</span>' +
+                '<span class="frost-search-switch" aria-hidden="true"><span class="frost-search-knob"></span></span>' +
+                '<span class="frost-search-state">Off</span>' +
+              '</button>' +
             '</div>' +
             '<div class="frost-input-box">' +
               '<textarea class="frost-input" placeholder="Ask Frost..." rows="1"></textarea>' +
@@ -5957,9 +5978,21 @@
       })();
 
       // Search toggle
+      //
+      // ONE writer for all four cues. They are only redundant while they
+      // agree; the moment a later edit updates the class and forgets the word,
+      // the control is not merely less clear than before, it is actively
+      // wrong. So there is nowhere else to write them from.
+      function renderSearchToggle() {
+        searchToggle.classList.toggle('active', isSearchEnabled);
+        searchToggle.setAttribute('aria-checked', isSearchEnabled ? 'true' : 'false');
+        searchToggle.title = isSearchEnabled ? 'Web search is on' : 'Web search is off';
+        var stateEl = searchToggle.querySelector('.frost-search-state');
+        if (stateEl) stateEl.textContent = isSearchEnabled ? 'On' : 'Off';
+      }
       searchToggle.addEventListener('click', function() {
         isSearchEnabled = !isSearchEnabled;
-        searchToggle.classList.toggle('active', isSearchEnabled);
+        renderSearchToggle();
       });
 
       // Auto-resize textarea
@@ -6141,6 +6174,105 @@
           .replace(/\n/g, '<br>');
       }
 
+      // How long the search may take before the turn proceeds without it.
+      //
+      // The number has to sit ABOVE the real worst case, not near it. A
+      // deadline tightened until it fires on healthy searches does not bound a
+      // hang, it removes the feature -- and it removes it invisibly, because
+      // the turn still answers, just never with web context. There is also no
+      // upstream number to inherit: server.js:3533 issues its own SearXNG
+      // fetch with no timeout at all, so nothing further up is bounded either.
+      var SEARCH_DEADLINE_MS = 10000;
+
+      // A deadline error distinguishable from a transport failure.
+      //
+      // Named to match FrostTimeoutError in public/js/frost/errors.js so the
+      // two agree on the wire even though they cannot share a definition --
+      // see searchFetchWithDeadline below for why.
+      function searchTimeoutError(url, timeoutMs) {
+        var err = new Error('Frost deadline of ' + timeoutMs + 'ms expired: ' + url);
+        err.name = 'FrostTimeoutError';
+        err.url = url;
+        err.timeoutMs = timeoutMs;
+        return err;
+      }
+
+      // Wrap a fetch in a deadline whose expiry is reported as OUR timeout.
+      //
+      // THIS IS A DELIBERATE DUPLICATE of fetchWithDeadline in
+      // public/js/frost/errors.js, and the duplication is forced by the load
+      // model rather than chosen. errors.js is an ES module reached by
+      // `import`; this file is loaded as a classic <script> tag from
+      // index.html and cannot import anything. Republishing the helper on
+      // `window` from Frost.js would make the search path depend on module
+      // evaluation order, and a search can fire before the modules evaluate --
+      // so that route needs a local fallback anyway, which is this function
+      // plus a race. A copy with the reason written down is the smaller cost.
+      //
+      // Two independent mechanisms, on purpose, because they fail in opposite
+      // directions:
+      //
+      //   - `controller.abort(reason)` makes the browser reject with `reason`
+      //     verbatim. Precise, but the one-argument form of abort() is NEWER
+      //     than AbortController itself; an older engine ignores the argument
+      //     and rejects with a generic AbortError instead.
+      //   - `timedOut` is set before the abort and is therefore true on every
+      //     engine that can run this file at all.
+      //
+      // The translation is narrow on purpose: it fires only when the timer
+      // actually fired AND the rejection is still a generic AbortError, so a
+      // TypeError from a real network failure landing in the same tick passes
+      // through untouched rather than being relabelled a timeout. This never
+      // invents a timeout that did not happen.
+      function searchFetchWithDeadline(url, options, timeoutMs) {
+        if (typeof AbortController === 'undefined') return fetch(url, options);
+        var controller = new AbortController();
+        var timedOut = false;
+        var timer = setTimeout(function() {
+          timedOut = true;
+          controller.abort(searchTimeoutError(url, timeoutMs));
+        }, timeoutMs);
+        var withSignal = {};
+        for (var key in options) {
+          if (Object.prototype.hasOwnProperty.call(options, key)) withSignal[key] = options[key];
+        }
+        withSignal.signal = controller.signal;
+        // Cleared on BOTH arms. A timer left running past a settled request
+        // aborts nothing here, but it keeps the closure alive and would fire
+        // an abort on a controller whose request has already completed --
+        // harmless today, and exactly the kind of loose end that stops being
+        // harmless when this helper is reused.
+        return fetch(url, withSignal).then(function(response) {
+          clearTimeout(timer);
+          return response;
+        }, function(err) {
+          clearTimeout(timer);
+          if (timedOut && err && err.name === 'AbortError') throw searchTimeoutError(url, timeoutMs);
+          throw err;
+        });
+      }
+
+      // What the user is told when the search does not produce results.
+      //
+      // A TIMEOUT IS NOT EVIDENCE OF FAILURE. A REFUSED CONNECTION IS.
+      //
+      // Same rule public/js/frost/errors.js states for retries, applied to
+      // what the surface says. "Search failed" sends the owner to debug an
+      // unreachable SearXNG; the deadline expiring means SearXNG is probably
+      // reachable and merely slow, which is a different investigation with a
+      // different fix. Collapsing the two into one string is the same class of
+      // lie as reporting a rendering failure as a search failure.
+      //
+      // Separated from the handler so the distinction has its own seam: a
+      // mutation that collapses it is a one-line change here, and one that
+      // deletes the surface entirely is a one-line change at the call site.
+      function searchFailureSurface(err) {
+        var deadlineExpired = Boolean(err) && err.name === 'FrostTimeoutError';
+        return deadlineExpired
+          ? '🔍 Search timed out — answering without web context.'
+          : '🔍 Search failed — answering without web context.';
+      }
+
       // Web search + chat
       function doSearchThenChat(query) {
         isStreaming = true;
@@ -6188,11 +6320,26 @@
         // rendering failure, which is the right outcome: the user asked a
         // question, and a malformed third-party <title> is not a reason to lose
         // it.
-        fetch('/api/ai/search', {
+        // A HANG IS NOT A REJECTION, AND THE SHAPE BELOW ONLY HANDLES ONE.
+        //
+        // Everything argued above is about a promise that SETTLES the wrong
+        // way. A promise that never settles reaches no handler at all: not
+        // onOk, not onErr, and not the terminal .then that owns the dispatch.
+        // So a SearXNG hang meant doChat() never ran, endChatTurn() was never
+        // reached, and isStreaming / sendBtn.disabled stayed set -- a composer
+        // wedged for the rest of the page's life, with a "Searching the web…"
+        // bubble as the only clue. Measured before this line existed: zero
+        // AbortControllers and zero signals anywhere in this file.
+        //
+        // The deadline converts that hang into a rejection, which the care
+        // above then handles correctly. The turn still ends in exactly one
+        // doChat(), just without web context -- a search timeout degrades the
+        // answer, it must never lose the question.
+        searchFetchWithDeadline('/api/ai/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query: query }),
-        })
+        }, SEARCH_DEADLINE_MS)
         .then(function(r) { return r.json(); })
         .then(function(data) {
           var searchMs = performance.now() - searchStarted;
@@ -6227,9 +6374,9 @@
             // us into this handler came from a third party.
             searchDiv.textContent = '🔍 Couldn\'t read the web results — answering without web context.';
           }
-        }, function() {
+        }, function(err) {
           recordActivity('search', 'Search', query, performance.now() - searchStarted, false);
-          searchDiv.innerHTML = '🔍 Search failed — answering without web context.';
+          searchDiv.innerHTML = searchFailureSurface(err);
         })
         .then(function() { doChat(); });
       }
