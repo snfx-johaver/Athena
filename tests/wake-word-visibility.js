@@ -350,9 +350,20 @@ check('a healthy page and a dead wake word are STILL identical in the Mic meter'
 // not name it. A key added to one and not the other is a state that is right
 // during a turn and wrong the moment the turn ends.
 console.log('  -- both broadcasts carry it --');
-const setStateBody = bodyAfter(vcCode, '_setState(key, value)');
+// The snapshot literal moved out of `_setState` when the batch writer
+// `_setStates` was added: both write fields and then delegate to a single
+// `_emitState`. That is consolidation, not removal -- so follow the delegation
+// rather than asserting the literal is still inside `_setState` itself. The
+// property being protected is unchanged: the key must appear in the broadcast
+// that the single-field setter produces, and be derived live.
+const singleSetBody = bodyAfter(vcCode, '_setState(key, value)');
+const setStateBody = /this\._emitState\(\)/.test(singleSetBody || '')
+  ? bodyAfter(vcCode, '_emitState() {')
+  : singleSetBody;
 const resetBody = bodyAfter(vcCode, '_resetState()');
-check('CONTROL: _setState body located', setStateBody !== null);
+check('CONTROL: _setState body located', singleSetBody !== null);
+check('CONTROL: the broadcast the single-field setter produces was located',
+  setStateBody !== null && /onStateChange/.test(setStateBody));
 check('CONTROL: _resetState body located', resetBody !== null);
 check('_setState broadcasts wakeWord', /wakeWord:/.test(setStateBody || ''));
 check('_resetState broadcasts wakeWord', /wakeWord:/.test(resetBody || ''));

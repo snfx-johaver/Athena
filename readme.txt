@@ -1259,6 +1259,21 @@ snfx-online/
                             third panel-open path, saving under a key nothing reads -- and
                             requiring every one to go red; a pattern that fails to match
                             counts as a SURVIVOR, and the restore is asserted byte-for-byte
+   frost-transcribing-pill.js  The "transcribing…" pill must clear. Drives the REAL shipped
+                            VoiceController/PreListener/Frost modules rather than a
+                            reimplementation, and asserts what the browser actually
+                            observed: one snapshot per transition rather than one per field,
+                            so no emission can report a state already left; that the result
+                            is the last thing rendered for a cycle; that the pending pill is
+                            painted on the transition, not on every matching snapshot; and
+                            that a transcribe backend which never answers still ends the
+                            cycle rather than hanging the listener silently
+   frost-transcribing-pill.mutations.js  Proves the above suite is not vacuous by applying
+                            seven real regressions to the shipped sources -- restoring the
+                            per-field broadcast, reordering the two writes (the plausible
+                            but wrong fix), making the pill render level-triggered again,
+                            dropping the fetch deadline -- and requiring every one to go
+                            red; the restore is asserted byte-for-byte
     voice-audio-scheduling.js  _playAudioQueue schedules with a real lead and counts
                              underruns instead of swallowing them; _stopAudioPlayback
                              stops every already-scheduled BufferSource on barge-in,

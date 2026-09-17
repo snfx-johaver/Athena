@@ -67,6 +67,24 @@ export const VOICE_CONFIG = {
   PRE_LISTENER_MIN_INTERVAL_MS: 2000,
   PRE_LISTENER_MAX_PER_MINUTE: 10,
 
+  // Deadline on the pre-listener's transcribe request.
+  //
+  // A CEILING, NOT A TUNING, and the difference is the same one made for
+  // REPETITION_SEGMENT_FLOOR in lib/speechEvidence.js. Measured 2026-09-16:
+  // this endpoint answered 200 in 548-694 ms across the whole session. 10000
+  // is roughly fourteen times the slowest observation, so nothing resembling a
+  // measured request can be cut off by it; it is chosen to be obviously safe
+  // rather than tight, because there is no corpus of SLOW-but-healthy
+  // transcribes here against which a tight number could be justified.
+  //
+  // WHY NOT THE 30s HOUSE DEFAULT in VoiceController._fetchWithTimeout. That
+  // default is sized for a conversation turn the owner is waiting on. This
+  // request repeats every PRE_LISTENER_MIN_INTERVAL_MS while the room is live,
+  // and a bare fetch has no deadline at all -- so a hung backend froze the
+  // listener with no error and no recovery. Thirty seconds of that is still a
+  // frozen listener; the point is to have a bound and to report it.
+  PRE_LISTENER_TRANSCRIBE_TIMEOUT_MS: 10000,
+
   // End-of-utterance window, in ms.
   //
   // MUST equal SILENCE_AFTER_SPEECH_DEFAULT_MS in lib/voiceTuning.js. The two

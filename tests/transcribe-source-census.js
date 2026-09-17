@@ -75,6 +75,14 @@ check('CONTROL: the scan actually read the public tree', files.length > 5,
 const CALL_PATTERNS = [
   /(?:fetch|_fetchWithRetry)\(\s*['"`]\/api\/ai\/transcribe['"`]/g,
   /(?:fetch|_fetchWithRetry)\(\s*[\w.]*WHISPER_ENDPOINT/g,
+  // The deadline-wrapped form, which takes the fetch implementation as its
+  // FIRST argument and so does not match either pattern above. Added when
+  // PreListener moved onto fetchWithDeadline; without it the census silently
+  // stopped seeing that call site, and the only symptom would have been the
+  // "frost-pre-listener source is actually sent" check below going quiet --
+  // a census that reports zero callers is indistinguishable from a clean one.
+  /fetchWithDeadline\(\s*[\w.]+\s*,\s*['"`]\/api\/ai\/transcribe['"`]/g,
+  /fetchWithDeadline\(\s*[\w.]+\s*,\s*[\w.]*WHISPER_ENDPOINT/g,
 ];
 
 /**
@@ -84,7 +92,7 @@ const CALL_PATTERNS = [
  */
 function sourceForCallAt(text, index) {
   const rest = text.slice(index + 1);
-  const nextCall = rest.search(/(?:fetch|_fetchWithRetry)\(/);
+  const nextCall = rest.search(/(?:fetch|_fetchWithRetry|fetchWithDeadline)\(/);
   const window = nextCall === -1 ? rest : rest.slice(0, nextCall);
   const m = window.match(/\bsource:\s*['"`]([^'"`]*)['"`]/);
   return m ? m[1] : null;

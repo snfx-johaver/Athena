@@ -203,8 +203,8 @@ const mutants = [
   // --- the module graph --------------------------------------------------
   ['let two importers disagree about the config version',
     'vc',
-    "import { VOICE_CONFIG } from './config.js?v=7';",
-    "import { VOICE_CONFIG } from './config.js?v=6';"],
+    "import { VOICE_CONFIG } from './config.js?v=8';",
+    "import { VOICE_CONFIG } from './config.js?v=7';"],
 
   // --- the budget invariant ----------------------------------------------
   ['put the speculative consumer back on the committed pool',
@@ -261,8 +261,8 @@ const mutants = [
   // microphone is disarmed and `isListening` still reports true.
   ['alias the pre-listener instance with its own state key',
     'vc',
-    "this._setState('preListenerState', state);",
-    "this._setState('preListener', state);"],
+    "            preListenerState: state,",
+    "            preListener: state,"],
 
   // Survived the pre-assertion suite: 100 checks, 0 failed.
   // Resuming the pre-listener while the panel is engaged puts two consumers
