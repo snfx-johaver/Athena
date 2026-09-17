@@ -97,6 +97,7 @@ console.log('\n  the harness (anti-vacuity)');
 // really happened rather than inferring it from the status code.
 let queryLog = [];
 let accountRow = null;   // the social_accounts row the expiry lookup finds
+let accountThrows = false; // make the expiry lookup fail, the way a renamed column would
 
 function fakeDb() {
   return {
@@ -110,6 +111,7 @@ function fakeDb() {
         return { rows: [{ id: 7 }] };
       }
       if (/FROM social_accounts/.test(s)) {
+        if (accountThrows) throw new Error('column "token_expires_at" does not exist');
         return { rows: accountRow ? [accountRow] : [] };
       }
       if (/INSERT INTO social_posts/.test(s)) {
@@ -178,9 +180,10 @@ ok(postHandler && putHandler,
  * Invoke a real handler and capture what it sent.
  * Returns { statusCode, body, inserts, updates } -- never throws.
  */
-async function call(handler, { body, params = {}, account = null }) {
+async function call(handler, { body, params = {}, account = null, throws = false }) {
   queryLog = [];
   accountRow = account;
+  accountThrows = throws;
   let statusCode = 200;
   let payload;
   let sent = false;
@@ -189,11 +192,21 @@ async function call(handler, { body, params = {}, account = null }) {
     json(obj) { payload = obj; sent = true; return res; },
   };
   const req = { session: { username: 'joris' }, body, params, query: {} };
-  await handler(req, res);
+  // Captured rather than silenced: a test that hid the log could not tell the
+  // difference between a handler that logged and one that did not.
+  const logged = [];
+  const realError = console.error;
+  console.error = (...args) => { logged.push(args.map(a => String(a)).join(' ')); };
+  try {
+    await handler(req, res);
+  } finally {
+    console.error = realError;
+  }
   return {
     statusCode,
     sent,
     body: payload,
+    logged,
     inserts: queryLog.filter(q => /INSERT INTO social_posts/.test(q.sql)).length,
     updates: queryLog.filter(q => /UPDATE social_posts/.test(q.sql)).length,
   };
@@ -370,6 +383,49 @@ function payload(extra) {
     });
     ok(warningsOf(safe.body).length === 0,
       'rescheduling to before the expiry stays silent');
+  }
+
+  // -------------------------------------------------------------------------
+  // 5b. The lookup itself fails. Fail OPEN, but not in silence.
+  // -------------------------------------------------------------------------
+  console.log('\n  when the expiry lookup itself throws');
+  {
+    const r = await call(postHandler, {
+      body: payload({ scheduledAt: AFTER }),
+      account: { token_expires_at: REAL_EXPIRY },
+      throws: true,
+    });
+
+    ok(r.statusCode === 201 && r.inserts === 1,
+      'a broken lookup does not cost the author the post -- the write still succeeds',
+      `got status ${r.statusCode}, ${r.inserts} insert(s). The row is committed before this `
+      + 'runs; scheduling must not break because a WARNING lookup broke. This also guards the '
+      + 'fail-open property against a future edit that decides to rethrow.');
+    ok(warningsOf(r.body).length === 0,
+      'a broken lookup yields no warning rather than a fabricated one');
+    ok(r.logged.some(line => /\[Social\]/.test(line)),
+      'the failure is LOGGED with the [Social] prefix, not swallowed',
+      `console.error received ${JSON.stringify(r.logged)}. Failing open is right; failing `
+      + 'open invisibly is not. If this query stops working -- a renamed column, a migration, '
+      + 'a permissions change -- the warning silently stops firing and a dead check looks '
+      + 'exactly like a healthy token. That is the worst failure mode in this change, because '
+      + 'the LinkedIn re-authorisation is a manual browser round trip nobody may get to in time.');
+    ok(r.logged.some(line => /schedule/i.test(line) && /(fail|error)/i.test(line)),
+      'the log line names WHICH lookup failed',
+      `got ${JSON.stringify(r.logged)}. "[Social] error" in a file with five other [Social] `
+      + 'error paths sends the reader looking in the wrong place.');
+
+    // The honest silence and the error must not be the same event. An
+    // unparseable expiry is describeScheduleWarning declining to claim a
+    // verdict, and there is nothing broken to report.
+    const unreadable = await call(postHandler, {
+      body: payload({ scheduledAt: AFTER }),
+      account: { token_expires_at: 'not-a-date' },
+    });
+    ok(unreadable.logged.length === 0,
+      'an unreadable expiry logs NOTHING -- that silence is honest, not an error',
+      `got ${JSON.stringify(unreadable.logged)}. Logging it would put a routine CANNOT TELL `
+      + 'in the same channel as a genuine fault and make the channel useless.');
   }
 
   // -------------------------------------------------------------------------

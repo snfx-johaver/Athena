@@ -627,15 +627,30 @@ router.get('/api/posts', async (req, res) => {
  * describeScheduleWarning, which a unit suite can exercise; what stays here is
  * the query.
  *
- * --- WHY THE CATCH IS EMPTY, AND WHAT [] DOES NOT MEAN ---
+ * --- WHY THE CATCH RETURNS [], AND WHY IT NO LONGER RETURNS IT SILENTLY ---
  * The row is already committed by the time this runs. A throw from the lookup
- * must not turn a saved post into a 500, so it cannot propagate. The honest
- * reading of the return value is therefore "nothing to warn about" and NOT
- * "verified safe" — which is exactly why the response field is named `warnings`
- * rather than anything that asserts a clean bill of health. An unreadable expiry
- * reaches the same empty list through describeScheduleWarning, deliberately:
- * see the note there on why silence is the right treatment for CANNOT TELL
- * while warning on it would not be.
+ * must not turn a saved post into a 500, so it cannot propagate, and failing
+ * open is the right trade: scheduling must not break because a warning lookup
+ * broke.
+ *
+ * But failing open silently is a different thing, and a worse one. If this
+ * query ever stops working — a column rename, a migration, a permissions
+ * change — the warning simply stops firing, and a dead check is
+ * indistinguishable from a healthy token. That is the one failure mode here
+ * with real consequences, because the LinkedIn re-authorisation is a manual
+ * browser round trip nobody may get to in time. So the throw is LOGGED, with
+ * the same '[Social]' prefix the OAuth and cross-post handlers use.
+ *
+ * The log is deliberately server-side only. Nothing reaches the composer,
+ * because the two silences are not the same: an expiry we cannot parse is an
+ * HONEST silence and describeScheduleWarning is right to say nothing about it,
+ * whereas a query that threw is an ERROR currently wearing the same face. This
+ * separates them for whoever reads the logs without inventing a UI state for
+ * the case that does not need one.
+ *
+ * The honest reading of the return value is therefore "nothing to warn about"
+ * and NOT "verified safe" — which is why the response field is named `warnings`
+ * rather than anything that asserts a clean bill of health.
  */
 async function scheduleWarningsFor(db, username, platforms, scheduledAt) {
   try {
@@ -660,7 +675,8 @@ async function scheduleWarningsFor(db, username, platforms, scheduledAt) {
       'linkedin'
     );
     return warning ? [warning] : [];
-  } catch {
+  } catch (err) {
+    console.error('[Social] Schedule-expiry warning lookup failed:', err && err.message ? err.message : err);
     return [];
   }
 }
