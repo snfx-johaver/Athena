@@ -1068,6 +1068,9 @@ snfx-online/
     linkedin-embed-url.js     Only real LinkedIn ids become embed iframes
     linkedin-url-shared.js    One LinkedIn URL rule; URN->URL->embed round trip
     blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
+    scheduled-blog-goes-live.js  A scheduled cross-post's blog row is published
+                             when the worker publishes the social post; idempotent
+                             across retries and never re-dates an existing post
     blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
     admin-gallery-editor.js   The post editor's four gallery controls -- add, caption,
                              reorder, remove -- driven through their real listeners in
