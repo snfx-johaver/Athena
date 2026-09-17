@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.8](https://github.com/snfx-johaver/snfx-online/compare/v5.25.7...v5.25.8) (2026-09-17)
+
+
+### Fixed
+
+* **search:** bound the SearXNG request, the body read, and the search context ([#221](https://github.com/snfx-johaver/snfx-online/issues/221)) ([238fce9](https://github.com/snfx-johaver/snfx-online/commit/238fce982a9006e2cd15411582fb7905da8c2d50))
+
 ## [5.25.7](https://github.com/snfx-johaver/snfx-online/compare/v5.25.6...v5.25.7) (2026-09-17)
 
 
