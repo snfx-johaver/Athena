@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.26.4](https://github.com/snfx-johaver/snfx-online/compare/v5.26.3...v5.26.4) (2026-09-17)
+
+
+### Fixed
+
+* **tests:** make the mutation harnesses safe to cancel, and refuse to start on a dirty target ([#228](https://github.com/snfx-johaver/snfx-online/issues/228)) ([f1fcb48](https://github.com/snfx-johaver/snfx-online/commit/f1fcb48c4c8edcdd1acb7cc7e5974e1e58a84378))
+
 ## [5.26.3](https://github.com/snfx-johaver/snfx-online/compare/v5.26.2...v5.26.3) (2026-09-17)
 
 
