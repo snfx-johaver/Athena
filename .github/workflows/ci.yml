@@ -7,9 +7,36 @@ on:
   push:
     branches: [dev]
 
+# CANCELLABLE, and deliberately the OPPOSITE of release.yml. The two blocks look
+# alike and mean opposite things, so the difference is stated here rather than
+# left for someone to "harmonise" later.
+#
+# This workflow is a pure READ of a tree: it runs tests and reports a verdict. It
+# writes nothing, pushes nothing and tags nothing, so a run killed halfway leaves
+# no state behind -- only a verdict nobody needed, because a newer commit on the
+# same ref has already superseded the tree it was judging. Measured: 38 of the
+# last 300 CI runs (12.7%) were still executing when a newer push landed on their
+# own branch, at ~8.5 minutes each.
+#
+# release.yml must NEVER carry cancel-in-progress: true. It bumps package.json,
+# writes CHANGELOG.md, tags and pushes; cancelling it mid-push can interrupt
+# between the tag update and the branch update, which is the exact corruption
+# that caused the 2026-09-14 outage. Read the comment in that file before
+# touching its concurrency block.
+#
+# Keyed on github.ref, which is distinct per pull request (refs/pull/N/merge) and
+# per branch (refs/heads/dev), so one PR's runs never cancel another's.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    # A normal run is ~8.5 minutes. This is not a performance target, it is a
+    # ceiling on a HUNG run: without it a wedged job inherits the GitHub default
+    # of 360 minutes, which is 12% of the monthly quota burned by one incident.
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -43,6 +70,41 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      # Conventional Commits, formerly the separate `Commit Lint` workflow.
+      #
+      # WHY IT MOVED. It was a one-step workflow averaging 64 seconds, but a job
+      # is the unit of billing and runner minutes round UP to the whole minute,
+      # so a 64-second job billed two minutes and paid twice for checkout,
+      # setup-node and `npm ci` -- work this job has already done by this line.
+      # Folding it in as a STEP is the whole saving (~490 min/month); a separate
+      # `job:` here would have saved nothing, because it would be a separately
+      # billed runner again.
+      #
+      # WHY THE `if:` IS LOAD-BEARING. It is NOT tidiness. This workflow also
+      # triggers on `push: [dev]`, where there is no pull_request context at all,
+      # so both expressions below expand to the empty string and the command
+      # degrades to `npx commitlint --from --to --verbose`. The guard is what
+      # keeps every push to dev from failing on a lint that has no range to walk.
+      #
+      # WHAT THIS DOES NOT COVER, STATED PLAINLY. The old workflow ran on
+      # `pull_request: [main, dev]`; this one runs on `pull_request: [main]`, and
+      # no `if:` can widen that -- a step cannot run for an event that never
+      # reaches the workflow. So a PR targeting `dev` is no longer linted AT THAT
+      # PR. Those commits are not unlinted: the later dev -> main pull request
+      # walks `main..dev`, which contains every commit that entered dev, and it
+      # is gated by this same step. The lint is DEFERRED, not lost, and
+      # .husky/commit-msg still runs commitlint on every local commit. What is
+      # genuinely given up is latency -- a bad message now surfaces at the
+      # dev -> main PR rather than at the feature PR that introduced it.
+      #
+      # RANGE RESOLUTION. commitlint walks base..head, so it needs both commits
+      # present. The checkout above is `fetch-depth: 0` (required independently
+      # by the collision guard and the tag-ancestry tests), which is what makes
+      # the range resolvable -- verified against that step, not assumed.
+      - name: Validate commit messages (Conventional Commits)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: npx commitlint --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }} --verbose
 
       # ---------------------------------------------------------------------
       # PRE-MERGE: the ?v= cache-key collision guard.

@@ -688,7 +688,22 @@ check('control: the real Dockerfile passes tree verification', () => {
 check('every workflow in this repo is measurably incapable of building or deploying', () => {
   const dir = path.join(__dirname, '..', '.github', 'workflows');
   const files = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f));
-  assert.ok(files.length >= 3, `control: expected to actually read workflows, found ${files.length}`);
+  // NON-VACUITY. The loop below proves nothing if it iterates an empty list, so
+  // the read is pinned first. This used to be `files.length >= 3`, which was a
+  // bare count and rotted the moment the workflow set changed: commit-lint.yml
+  // was folded into ci.yml as a step (a one-step workflow is a separately
+  // billed runner, and billing rounds up to the minute), leaving two files and
+  // reddening this arm for a reason that had nothing to do with deploy
+  // capability.
+  //
+  // Naming the workflows is the stronger control anyway. A count only says "some
+  // files were read"; this says the two workflows whose capability is actually
+  // being judged were the ones read. A rename or a deletion now fails HERE, by
+  // name, instead of silently shrinking the set this assertion walks.
+  for (const required of ['ci.yml', 'release.yml']) {
+    assert.ok(files.includes(required),
+      `control: expected to read ${required}, found ${JSON.stringify(files)}`);
+  }
   for (const f of files) {
     const hits = workflowDeployCapability(fs.readFileSync(path.join(dir, f), 'utf8'));
     assert.deepStrictEqual(hits, [], `${f} can now build or deploy -- it is a build input, update the rule`);

@@ -65,6 +65,14 @@ jobs:
     # Only run if the commit was NOT made by this action (prevent loops)
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
     runs-on: ubuntu-latest
+    # Ceiling on a HUNG run, not a performance target: the default is 360
+    # minutes, 12% of the monthly quota. Measured runs are 66-347 seconds, so 15
+    # minutes cannot trip on a normal release -- including the slow tail.
+    #
+    # This is the ONLY change made to this file. The concurrency block above is
+    # untouched and `cancel-in-progress` remains FALSE by design; read its
+    # comment before altering it.
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
