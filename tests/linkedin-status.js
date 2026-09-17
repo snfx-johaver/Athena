@@ -249,7 +249,7 @@ function lift(re, label) {
   return hit ? hit[0] : null;
 }
 
-const RENDER_SRC = lift(/^  function renderLinkedInStatus\(el, li\)[^]*?^  \}$/m, 'renderLinkedInStatus');
+const RENDER_SRC = lift(/^  function renderLinkedInStatus\(el, li[^)]*\)[^]*?^  \}$/m, 'renderLinkedInStatus');
 const FORMAT_SRC = lift(/^  function formatTokenExpiry\(iso\)[^]*?^  \}$/m, 'formatTokenExpiry');
 const ESCAPE_SRC = lift(/^  function escapeHtml\(str\)[^]*?^  \}$/m, 'escapeHtml');
 

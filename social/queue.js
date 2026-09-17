@@ -11,10 +11,15 @@
  * - WebSocket event emission
  */
 
-const { Queue, Worker, QueueEvents } = require('bullmq');
+const { Queue, Worker, QueueEvents, UnrecoverableError } = require('bullmq');
 const { getPool } = require('./db');
 const { resolveRedisHost, resolveRedisPort } = require('../lib/redisDefaults');
 const { validateLinkedInUrl, linkedInUrlFromUrn } = require('../lib/linkedInUrl');
+const {
+  decidePublishToken,
+  describePublishFailure,
+  ACTIONS: TOKEN_ACTIONS,
+} = require('../lib/socialTokenPreflight');
 const fs = require('fs');
 const path = require('path');
 
@@ -293,13 +298,45 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
 
   const account = accountResult.rows[0];
 
-  // Check token expiry and refresh if needed
-  if (account.token_expires_at && new Date(account.token_expires_at) < new Date()) {
+  // --- TOKEN PREFLIGHT ---
+  //
+  // Decided from data already in hand, before any network call. See
+  // lib/socialTokenPreflight.js for the three untruths this replaced; the one
+  // worth repeating here is that the old condition let an UNPARSEABLE expiry
+  // through untouched, because `new Date('x') < new Date()` is false like every
+  // other NaN comparison. A corrupt date took the same branch as a healthy one.
+  //
+  // This sits AFTER the double-post guard, which lives in the caller. The order
+  // is load-bearing in that direction: asking "is the token alive?" before
+  // "has this already gone out?" would let a doomed-token refusal mask a leg
+  // that already published, turning a known duplicate into an unknown one.
+  const tokenCheck = decidePublishToken(account, Date.now(), platform);
+
+  if (tokenCheck.action === TOKEN_ACTIONS.REFUSE) {
+    // UnrecoverableError, not Error: an expired token does not un-expire over
+    // five retries and eight minutes of exponential backoff, and each doomed
+    // attempt pushes the honest verdict further from the moment the operator
+    // could act on it. Renewal is a manual browser round trip by a human; the
+    // queue cannot do it and must stop pretending it might.
+    throw Object.assign(new UnrecoverableError(tokenCheck.message), {
+      permanent: true,
+      tokenState: tokenCheck.state,
+      tokenReason: tokenCheck.reason,
+      platform,
+    });
+  }
+
+  if (tokenCheck.action === TOKEN_ACTIONS.REFRESH) {
     const refreshProvider = providers[platform];
     if (!refreshProvider) throw new Error(`Unknown provider: ${platform}`);
 
     try {
-      const refreshed = await refreshProvider.refreshToken(account.refresh_token || account.access_token);
+      // account.refresh_token ONLY. The old `|| account.access_token` fallback
+      // sent an expired ACCESS token to the token endpoint dressed as a refresh
+      // token, then reported "Token refresh failed" -- naming a mechanism this
+      // application does not have. This path is now only reached when a real
+      // refresh token exists, because decidePublishToken checks that first.
+      const refreshed = await refreshProvider.refreshToken(account.refresh_token);
       await db.query(
         `UPDATE social_accounts SET access_token = $1, refresh_token = COALESCE($2, refresh_token), 
          token_expires_at = NOW() + interval '1 second' * $3, updated_at = NOW() WHERE id = $4`,
@@ -328,7 +365,20 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
     }
   }
 
-  const result = await provider.publishPost(account, post, mediaBuffer);
+  let result;
+  try {
+    result = await provider.publishPost(account, post, mediaBuffer);
+  } catch (err) {
+    // A 401/403 from the provider is described but NOT marked permanent. The
+    // preflight refusal above is permanent because we know it from our own
+    // stored data before any call; a 401 against a stored expiry that said
+    // "alive" means one of the two is wrong and we cannot tell which. Retrying
+    // a dead token wastes five cheap attempts; refusing to retry a transient
+    // provider fault loses the post.
+    const described = describePublishFailure(err);
+    if (described) err.message = `${described} ${err.message}`;
+    throw err;
+  }
 
   // Log success
   await db.query(
@@ -512,10 +562,43 @@ function startWorker(providers) {
     // platform that failed rather than only whichever one happened to be first.
     if (failures.length > 0) {
       const detail = failures.map((f) => `${f.platform}: ${f.error.message}`).join('; ');
-      const err = new Error(
-        `Publish failed for ${failures.length} of ${platforms.length} platform(s) -- ${detail}`
-      );
-      err.platformFailures = failures.map((f) => ({ platform: f.platform, message: f.error.message }));
+
+      // PERMANENCE SURVIVES THE AGGREGATION, BUT ONLY UNANIMOUSLY.
+      //
+      // The per-platform containment above catches every leg's error and
+      // rebuilds one aggregate here. That is correct for reporting and it
+      // silently destroyed permanence: an UnrecoverableError thrown by the
+      // token preflight arrived here, was summarised into a plain Error, and
+      // BullMQ went back to retrying a refusal that can never change its mind.
+      // The containment and the refusal are both right; the aggregation between
+      // them is where the fact got dropped.
+      //
+      // Unanimous, not any: if even one leg failed for a reason that might
+      // clear, the retry is still worth having. The permanently-failed legs
+      // cost nothing on that retry -- the preflight refuses them before any
+      // network call, and the double-post guard covers the ones that succeeded.
+      const allPermanent = failures.every((f) => f.error && f.error.permanent === true);
+
+      const err = allPermanent
+        ? new UnrecoverableError(
+            `Publish failed for ${failures.length} of ${platforms.length} platform(s) -- ${detail}`
+          )
+        : new Error(
+            `Publish failed for ${failures.length} of ${platforms.length} platform(s) -- ${detail}`
+          );
+
+      if (allPermanent) {
+        err.permanent = true;
+        const first = failures[0].error;
+        if (first.tokenState) err.tokenState = first.tokenState;
+        if (first.tokenReason) err.tokenReason = first.tokenReason;
+      }
+
+      err.platformFailures = failures.map((f) => ({
+        platform: f.platform,
+        message: f.error.message,
+        permanent: Boolean(f.error && f.error.permanent === true),
+      }));
       throw err;
     }
 
@@ -538,6 +621,14 @@ function startWorker(providers) {
     const db = getPool();
     const diagnostics = serializeError(err);
 
+    // PERMANENCE IS CHECKED BEFORE THE ATTEMPT COUNT, AND THE ORDER MATTERS.
+    // UnrecoverableError makes BullMQ stop at attemptsMade = 1, so the count
+    // branch below would read 1 < 5 and emit 'retry_scheduled' for a retry that
+    // BullMQ has already cancelled -- telling the operator to wait for
+    // something that is never coming, which is the exact failure this change
+    // exists to remove.
+    const permanent = Boolean(err && err.permanent === true);
+
     // Log failure
     await db.query(
       `INSERT INTO publish_logs (post_id, platform, status, error_message, attempt_number)
@@ -553,13 +644,20 @@ function startWorker(providers) {
       [postId, JSON.stringify({ lastError: diagnostics })]
     );
 
-    if (job.attemptsMade >= (job.opts.attempts || 5)) {
+    if (permanent || job.attemptsMade >= (job.opts.attempts || 5)) {
       // Final failure
       await db.query(
         `UPDATE social_posts SET status = 'failed', updated_at = NOW() WHERE id = $1`,
         [postId]
       );
-      emitEvent(userId, 'post_failed', { postId, error: err.message, final: true });
+      emitEvent(userId, 'post_failed', {
+        postId,
+        error: err.message,
+        final: true,
+        permanent,
+        tokenState: (err && err.tokenState) || null,
+        tokenReason: (err && err.tokenReason) || null,
+      });
     } else {
       emitEvent(userId, 'retry_scheduled', {
         postId,
