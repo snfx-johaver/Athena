@@ -485,9 +485,83 @@ function architectureRegistrations(src) {
     const arrow = src.indexOf('=>', m.index);
     const eol = src.indexOf('\n', m.index);
     const candidates = [arrow, eol].filter((n) => n > -1);
-    found.push({ verb: m[1], path: m[2], args: src.slice(m.index, Math.min(...candidates)) });
+    found.push({
+      verb: m[1],
+      path: m[2],
+      // Where the path literal itself starts. The coverage check below uses
+      // this to decide which raw occurrences of the prefix this scan has
+      // actually accounted for.
+      pathIndex: src.indexOf(m[2], m.index),
+      args: src.slice(m.index, Math.min(...candidates)),
+    });
   }
   return found;
+}
+
+// ---------------------------------------------------------------------------
+// COVERAGE: no occurrence of the prefix may go unaccounted for.
+// ---------------------------------------------------------------------------
+//
+// WHY THIS IS NOT "a wider regex". The enumerator above understands exactly
+// one registration form: app.VERB('...'). On 2026-09-18 this file was gated by
+// planting an unguarded /api/architecture route in four other forms --
+//
+//   app.use('/api/architecture/extras', router)  + router.get('/secrets', ...)
+//   app.all('/api/architecture/probe', ...)
+//   app.get("/api/architecture/secrets", ...)     (double quotes)
+//   app.get(`/api/architecture/legacy`, ...)      (template literal)
+//
+// -- and all four were invisible: the suite stayed green at 28/0 and the
+// enumeration still reported 3. The first of those is not hypothetical, it is
+// this repo's own idiom for grouping routes; see the /tubeqr and /social mounts
+// in server.js.
+//
+// The floor above does not catch that and neither would an equality. The
+// regression this surface exists for -- a fourth route added later without a
+// guard -- leaves the original three in place, so the count stays at exactly
+// three and any comparison against three passes. The defect is in what gets
+// counted, not in what it is compared to.
+//
+// So the fix is not to teach the regex more syntax; there is no way to prove a
+// regex covers all of Express's registration forms, and a form nobody thought
+// of stays silent. Instead this inverts the question into a closed one. Every
+// one of those forms still puts the literal string '/api/architecture' in
+// server.js. So: find every occurrence, and require that each one is claimed by
+// a registration the enumerator matched. An unclaimed occurrence means a route
+// exists in a shape this scan does not understand, and that is red -- without
+// the scan needing to understand the shape.
+//
+// CANNOT TELL, and deliberately not papered over: a route reachable under this
+// prefix via a parent mount declared elsewhere -- app.use('/api', apiRouter) in
+// server.js with router.get('/architecture/x', ...) in another file -- puts no
+// such literal in server.js and is invisible to this check. That boundary was
+// planted and confirmed missed. This check is closed over registration FORM,
+// not over reachability. If the architecture surface is ever moved behind a
+// parent mount, this comment is the notice that these checks must be re-aimed.
+//
+// Comment lines are exempt because a commented-out line cannot register a
+// route, so exempting them removes false positives without opening a hole. The
+// count is printed rather than pinned, so drift stays visible without turning
+// red for prose.
+const ARCHITECTURE_PREFIX = '/api/architecture';
+
+function architectureOccurrences(src) {
+  const out = [];
+  let i = 0;
+  while ((i = src.indexOf(ARCHITECTURE_PREFIX, i)) !== -1) {
+    const lineStart = src.lastIndexOf('\n', i) + 1;
+    const nextEol = src.indexOf('\n', i);
+    const lineEnd = nextEol === -1 ? src.length : nextEol;
+    const text = src.slice(lineStart, lineEnd).trim();
+    out.push({
+      index: i,
+      line: src.slice(0, i).split('\n').length,
+      text,
+      isComment: text.startsWith('//') || text.startsWith('*'),
+    });
+    i += ARCHITECTURE_PREFIX.length;
+  }
+  return out;
 }
 
 // A floor, not an equality. Adding a guarded route must not turn this red --
@@ -505,6 +579,53 @@ check('the /api/architecture surface is discoverable, so the guard checks are no
     'and this regex no longer matches them, in which case every guard check ' +
     'below is passing over an empty list. Do not lower this floor to go green.');
   console.log(`    (enumerated ${regs.length}: ${regs.map((r) => r.verb.toUpperCase() + ' ' + r.path).join(', ')})`);
+});
+
+check('every /api/architecture occurrence in server.js is a registration this scan understands', () => {
+  const claimed = new Set(architectureRegistrations(serverJs).map((r) => r.pathIndex));
+  const occurrences = architectureOccurrences(serverJs);
+  const unclaimed = occurrences.filter((o) => !o.isComment && !claimed.has(o.index));
+  assert.deepStrictEqual(unclaimed.map((o) => `line ${o.line}: ${o.text}`), [],
+    'these occurrences of ' + ARCHITECTURE_PREFIX + ' in server.js are not ' +
+    'accounted for by any registration the enumerator above matched. Either a ' +
+    'route is registered in a form that enumerator does not parse -- in which ' +
+    'case the guard checks below are silently passing over it -- or the string ' +
+    'appears in code for some other reason and this check needs to learn about ' +
+    'it. Do NOT resolve this by deleting the occurrence from the scan.');
+  const commented = occurrences.filter((o) => o.isComment).length;
+  console.log(`    (${occurrences.length} occurrence(s) of ${ARCHITECTURE_PREFIX}: ` +
+    `${claimed.size} claimed by an enumerated registration, ${commented} in comments)`);
+});
+
+check('MUST-FAIL CONTROL: a route in a form the enumerator cannot parse IS reported as unaccounted', () => {
+  // The four forms that were invisible before this check existed. Each is
+  // planted into a copy of the source and must come back unaccounted for.
+  // This is what makes the check above closed rather than merely wider: none
+  // of these are parsed, and all of them are still caught.
+  const anchor = "app.get('/api/architecture/topology', requireAuth,";
+  const forms = [
+    ['a mounted router', "app.use('/api/architecture/extras', architectureExtras);\n"],
+    ['app.all', "app.all('/api/architecture/probe', (req, res) => {});\n"],
+    ['a double-quoted path', 'app.get("/api/architecture/secrets", (req, res) => {});\n'],
+    ['a template-literal path', 'app.get(`/api/architecture/legacy`, (req, res) => {});\n'],
+  ];
+  let exercised = 0;
+  for (const [label, injected] of forms) {
+    const mutated = serverJs.replace(anchor, injected + anchor);
+    assert.notStrictEqual(mutated, serverJs,
+      `the ${label} mutation did not apply -- the topology registration has ` +
+      'changed shape, so this control is not exercising anything');
+    exercised += 1;
+    const claimed = new Set(architectureRegistrations(mutated).map((r) => r.pathIndex));
+    const unclaimed = architectureOccurrences(mutated)
+      .filter((o) => !o.isComment && !claimed.has(o.index));
+    assert.ok(unclaimed.length > 0,
+      `a route added using ${label} was not reported as unaccounted for. That ` +
+      'is the exact defect this check exists to close: the enumerator does not ' +
+      'parse this form, so nothing below would have seen the route.');
+  }
+  assert.strictEqual(exercised, forms.length,
+    `only ${exercised} of ${forms.length} registration forms were exercised`);
 });
 
 check('EVERY /api/architecture route carries requireAuth', () => {
@@ -569,12 +690,37 @@ check('the architecture refresh route keeps its CSRF check and its rate limiter'
 });
 
 check('MUST-FAIL CONTROL: a dropped CSRF check and a dropped limiter are both detected', () => {
-  const args = architectureRegistrations(serverJs)
-    .find((r) => r.path === '/api/architecture/status/refresh').args;
-  assert.ok(!/verifyCsrf/.test(args.replace('verifyCsrf', 'x')),
-    'the CSRF assertion does not respond to the token being absent');
-  assert.ok(!/architectureRefreshLimiter/.test(args.replace('architectureRefreshLimiter', 'x')),
-    'the limiter assertion does not respond to the token being absent');
+  // This control previously mutated the already-extracted args string and
+  // re-tested the same inline regex against it, which answers a question about
+  // String.prototype.replace rather than about the guard. Gating on 2026-09-18
+  // measured it: verifyCsrf and the limiter were each genuinely deleted from
+  // server.js, the real check above went red both times, and this control
+  // stayed green both times. It is now built the way the topology control
+  // above is built -- mutate the source, re-run the real extractor, and
+  // require the real predicate to flip.
+  const intact = "app.post('/api/architecture/status/refresh', requireAuth, " +
+    'architectureRefreshLimiter, verifyCsrf,';
+  const refreshPath = '/api/architecture/status/refresh';
+
+  const noCsrf = serverJs.replace(intact,
+    "app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLimiter,");
+  assert.notStrictEqual(noCsrf, serverJs,
+    'the CSRF mutation did not apply -- the refresh registration has changed ' +
+    'shape, so this control is not exercising anything');
+  const withoutCsrf = architectureRegistrations(noCsrf).find((r) => r.path === refreshPath);
+  assert.ok(withoutCsrf, 'the refresh route vanished from the enumeration under mutation');
+  assert.ok(!/verifyCsrf/.test(withoutCsrf.args),
+    'deleting verifyCsrf from the source left the CSRF assertion still ' +
+    'passing, so that assertion is not measuring the token');
+
+  const noLimiter = serverJs.replace(intact,
+    "app.post('/api/architecture/status/refresh', requireAuth, verifyCsrf,");
+  assert.notStrictEqual(noLimiter, serverJs, 'the limiter mutation did not apply');
+  const withoutLimiter = architectureRegistrations(noLimiter).find((r) => r.path === refreshPath);
+  assert.ok(withoutLimiter, 'the refresh route vanished from the enumeration under mutation');
+  assert.ok(!/architectureRefreshLimiter/.test(withoutLimiter.args),
+    'deleting the rate limiter from the source left the limiter assertion ' +
+    'still passing, so that assertion is not measuring the limiter');
 });
 
 // ---------------------------------------------------------------------------
