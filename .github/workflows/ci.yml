@@ -49,9 +49,12 @@ jobs:
     # At 45 it costs 1.5% instead.
     #
     # MEASURED AFTERWARDS, once billing was restored (2026-09-17): this job runs
-    # in 589-599 seconds, about 10 minutes, with `Unit tests` alone accounting
-    # for roughly 8 of those. So 45 is about 4.5x headroom. The ceiling is kept
-    # as-is: one day of samples is a sample, not a distribution, and the cost of
+    # in roughly 450-600 seconds, about 7.5-10 minutes, with `Unit tests` alone
+    # accounting for the large majority of it. So 45 is somewhere between 4.5x
+    # and 6x headroom. The range is deliberately given as a range: successive
+    # green runs of the same tree came in at 454s and 589-599s, so anyone
+    # quoting a single figure here will be quoting noise. The ceiling is kept
+    # as-is: a few samples on one day are not a distribution, and the cost of
     # being wrong is asymmetric -- see below.
     #
     # MEASURE JOB DURATION, NOT RUN DURATION, if you ever revisit this.
