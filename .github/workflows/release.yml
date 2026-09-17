@@ -69,18 +69,35 @@ jobs:
     # minutes, 12% of the monthly quota. Measured runs are 66-347 seconds, so 15
     # minutes cannot trip on a normal release -- including the slow tail.
     #
-    # This is the ONLY change made to this file. The concurrency block above is
-    # untouched and `cancel-in-progress` remains FALSE by design; read its
-    # comment before altering it.
+    # The concurrency block above is untouched and `cancel-in-progress` remains
+    # FALSE by design; read its comment before altering it. The only other
+    # changes in this file are the three `uses:` version bumps below, which move
+    # the actions off the deprecated Node 20 runtime and change no input.
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      # v6, not v5 and not v7 -- see the matching comment in ci.yml. v4 is
+      # `runs.using: node20` and survives only on the runner's temporary forced
+      # upgrade. Every input below is unchanged across v4..v7: `fetch-depth: 0`
+      # keeps the same description and the same full-history semantics, and
+      # `token` keeps the same name and still accepts secrets.GITHUB_TOKEN.
+      #
+      # ONE THING THIS BUMP CANNOT PROVE FROM A PULL REQUEST. v6.0.0 changed how
+      # checkout persists git credentials (#2286, "persist creds to a separate
+      # file"). The `git push --atomic --follow-tags` below depends on those
+      # persisted credentials, and this workflow only ever runs on push to main
+      # -- so no PR check exercises it. Stated here rather than assumed: if a
+      # release ever fails at the push step with an auth error rather than the
+      # non-fast-forward this file is written around, this is the first suspect.
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-node@v4
+      # v6 for the reason given in ci.yml: v5 auto-enables caching from a
+      # `packageManager` field, v6 narrows it back to npm only, and this step
+      # asks for npm explicitly.
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -145,8 +162,25 @@ jobs:
           echo "$NOTES" > .release-notes.md
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # v2 -> v3 is not a choice: v2 is the last `node20` line (upstream says so
+      # explicitly -- "if you still need the last Node 20-compatible line, stay
+      # on v2.6.2") and v3 is `node24`. There is no intermediate major.
+      #
+      # A RENAMED INPUT HERE FAILS AT RELEASE TIME, which is the worst place to
+      # discover it -- after the tag and the branch have already been pushed by
+      # the step above, leaving a tag with no Release object. So this was checked
+      # by diffing the whole action.yml between the v2 and v3 tags rather than by
+      # reading release notes: both files are 4729 bytes and the complete diff is
+      # the single `using:` line. Not one input was renamed, removed, added or
+      # re-defaulted, so all four inputs below are byte-for-byte still correct.
+      #
+      # GITHUB_TOKEN stays an ENV var. v3 keeps the `env:` block in its
+      # action.yml, and its `token` input remains optional with
+      # `default: ${{ github.token }}` -- it is not promoted to required. The
+      # `permissions: contents: write` grant at the top of this file is still
+      # exactly what v3 documents as its requirement.
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.notes.outputs.version }}
           name: v${{ steps.notes.outputs.version }}
