@@ -82,6 +82,33 @@ function pageRoutesUnderApps(src) {
   return out;
 }
 
+// WHICH PAGE WAS SERVED: the marker has to be one the other candidate pages do
+// NOT carry, and that is a smaller set than it looks.
+//
+// The first draft of this file asserted on `tubeqr-app` and on the ABSENCE of
+// `fox.glb`, both lifted from tests/soft-404.js. A planted defect caught both:
+//
+//   - public/index.html ALSO contains "tubeqr-app" -- and "tubeqr-tab",
+//     "tubeqr.css" and "/apps/tubeqr/tubeqr.js". The homepage embeds the TubeQR
+//     markup. So "serves the TubeQR page" stayed GREEN with the route pointed
+//     at the homepage: the assertion passed on the exact soft 404 this file
+//     claims to detect.
+//   - "fox.glb" is not in public/index.html at all; it lives in
+//     public/js/scene.js. The "is not the homepage" assertion could therefore
+//     never fail, whatever was served.
+//
+// A plant that reddened only the source arm is what exposed that. The <title>
+// is the one thing the three candidate documents genuinely disagree about:
+//
+//     public/index.html             <title>SNFX — Home of Joris Haverkort</title>
+//     public/apps/tubeqr/index.html <title>TubeQR — SNFX</title>
+//     public/404.html               <title>404 — Page not found | SNFX</title>
+//
+// "TubeQR — SNFX" contains "SNFX", so the homepage marker carries its opening
+// tag: "<title>SNFX" matches the homepage and not the TubeQR page.
+const TUBEQR_MARKER = '<title>TubeQR';
+const HOME_MARKER = '<title>SNFX';
+
 // One server for the whole live arm. An earlier draft opened and closed a
 // listener per request; node aborted at exit with a libuv assertion
 // (!(handle->flags & UV_HANDLE_CLOSING)) AFTER printing 31 green lines. A
@@ -195,9 +222,26 @@ async function live() {
   const homeBytes = fs.statSync(HOME_PAGE).size;
   const pageBytes = fs.statSync(path.join(PUBLIC_DIR, 'apps', 'tubeqr', 'index.html')).size;
 
-  // Anti-vacuous: if the TubeQR page and the 404 page were the same size, a
-  // byte-count assertion would prove nothing. Content is asserted too, but say
-  // out loud that the three documents are distinguishable.
+  // ANTI-VACUOUS, and the most important check in this file. Every content
+  // assertion below is only as good as the markers discriminating, and the
+  // first draft's markers did not: one was present in BOTH pages and the other
+  // was present in NEITHER. Prove the discrimination against the real files
+  // before relying on it.
+  const homeSrc = fs.readFileSync(HOME_PAGE, 'utf8');
+  const tubeqrSrc = fs.readFileSync(path.join(PUBLIC_DIR, 'apps', 'tubeqr', 'index.html'), 'utf8');
+  const notFoundSrc = fs.readFileSync(NOT_FOUND_PAGE, 'utf8');
+  ok(tubeqrSrc.includes(TUBEQR_MARKER)
+    && !homeSrc.includes(TUBEQR_MARKER) && !notFoundSrc.includes(TUBEQR_MARKER),
+    `the TubeQR marker ${JSON.stringify(TUBEQR_MARKER)} is in the TubeQR page and in NEITHER other page`,
+    'this marker does not discriminate, so every "serves the TubeQR page" ' +
+    'assertion below would pass on the wrong document -- which is exactly the ' +
+    'soft 404 this file exists to detect');
+  ok(homeSrc.includes(HOME_MARKER)
+    && !tubeqrSrc.includes(HOME_MARKER) && !notFoundSrc.includes(HOME_MARKER),
+    `the homepage marker ${JSON.stringify(HOME_MARKER)} is in the homepage and in NEITHER other page`,
+    'this marker does not discriminate, so every "is not the homepage" ' +
+    'assertion below is vacuous');
+
   ok(pageBytes !== notFoundBytes && pageBytes !== homeBytes,
     `the TubeQR page is distinguishable by size from the 404 page and the homepage ` +
     `(${pageBytes} / ${notFoundBytes} / ${homeBytes} bytes)`);
@@ -208,25 +252,25 @@ async function live() {
     for (const url of ['/apps/tubeqr', '/apps/tubeqr/']) {
       const res = await get(url);
       eq(res.status, 200, `GET ${url} answers 200`);
-      ok(res.body.includes('tubeqr-app'), `GET ${url} serves the TubeQR page`,
-        'the body does not contain the TubeQR app container. A 200 alone does ' +
-        'not tell you WHICH page was served -- that is the soft-404 shape.');
-      ok(!res.body.includes('fox.glb'), `GET ${url} is not the homepage`,
+      ok(res.body.includes(TUBEQR_MARKER), `GET ${url} serves the TubeQR page`,
+        'the body is not the TubeQR document. A 200 alone does not tell you ' +
+        'WHICH page was served -- that is the soft-404 shape.');
+      ok(!res.body.includes(HOME_MARKER), `GET ${url} is not the homepage`,
         'the homepage was served under the TubeQR URL: a soft 404');
     }
 
     // Do not regress the one path that worked before the fix.
     const explicit = await get('/apps/tubeqr/index.html');
     eq(explicit.status, 200, 'GET /apps/tubeqr/index.html still answers 200');
-    ok(explicit.body.includes('tubeqr-app'), 'GET /apps/tubeqr/index.html still serves the TubeQR page');
+    ok(explicit.body.includes(TUBEQR_MARKER), 'GET /apps/tubeqr/index.html still serves the TubeQR page');
 
     // The soft-404 this app already fixed once must not come back under the new
     // prefix: an unknown path below /apps/ is a REAL 404, not a page.
     for (const url of ['/apps/nope/', '/apps/nope', '/apps/', '/apps/tubeqr/nope']) {
       const res = await get(url);
       eq(res.status, 404, `GET ${url} is a real 404`);
-      ok(!res.body.includes('tubeqr-app'), `GET ${url} does not serve the TubeQR page`);
-      ok(!res.body.includes('fox.glb'), `GET ${url} does not serve the homepage`);
+      ok(!res.body.includes(TUBEQR_MARKER), `GET ${url} does not serve the TubeQR page`);
+      ok(!res.body.includes(HOME_MARKER), `GET ${url} does not serve the homepage`);
     }
   });
 }
