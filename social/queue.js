@@ -90,6 +90,68 @@ async function recordLinkedInUrl(db, blogPostId, providerPostId) {
   }
 }
 
+/**
+ * Make the blog post a social post was cross-posted from visible, at the moment
+ * the social post actually goes out.
+ *
+ * THE DEFECT THIS REPAIRS. POST /api/posts writes the blog row with
+ * `published = !scheduledAt` and `published_at = scheduledAt ? null : new Date()`.
+ * For a publish-now post that is `published = true` and the row is live
+ * immediately, which is why this was never noticed. For a SCHEDULED post it is
+ * `published = false, published_at = NULL` -- deliberately deferred, on the
+ * evident intention that whatever publishes the social post also flips the blog
+ * row. Nothing did. Verified in production on 2026-09-17: social_posts
+ * 671ef6e0 reached status 'published' at 13:15:02+00 with a real
+ * urn:li:share:7506339933402365953, while blog_posts d9bb5177 still read
+ * published = f / published_at = NULL and was absent from GET /api/posts. The
+ * LinkedIn post was live and pointed at a page nobody could reach.
+ *
+ * WHY HERE. This is the first moment the deferral is resolvable: the worker is
+ * the only thing that knows the social post really went out, and
+ * social_posts.metadata.blogPostId is already in hand here for the LinkedIn
+ * write-back. A route cannot do it -- the routes only enqueue.
+ *
+ * PARTIAL SUCCESS: THE BLOG GOES LIVE ON THE FIRST SUCCESSFUL PLATFORM, not
+ * after all of them. A multi-platform post publishes platform by platform and
+ * throws on the first failure, so "LinkedIn published, Instagram failed" never
+ * reaches the end-of-loop status update. Deferring to there would mean the
+ * LinkedIn post -- already public, already permanent, already linking to the
+ * blog -- points at an unreachable page for the whole retry cycle (five
+ * attempts, exponential from 30s) and forever if Instagram never recovers. The
+ * harm being fixed exists the instant ANY platform publishes, so the repair
+ * happens there. The failure mode this chooses is a visible blog post for a
+ * cross-post that only partly went out, which the author can unpublish in one
+ * click; the failure mode it rejects is the measured one, which is invisible.
+ *
+ * FAILURE IS CONTAINED HERE, for the same reason recordLinkedInUrl contains
+ * its own: the platform post is already live. Throwing would fail the job and
+ * the retry would publish to LinkedIn a SECOND time -- a duplicate public post
+ * traded for a database visibility flag. A blog row left invisible is
+ * repairable by hand; a duplicate LinkedIn post is not.
+ *
+ * THE GUARD IS LOAD-BEARING. `AND published = false` means an already-published
+ * post is never rewritten, and `COALESCE(published_at, NOW())` means its
+ * original publication date is never moved. Retries re-run this whole path, so
+ * a repeat call is normal rather than an edge case.
+ *
+ * Returns true when it made a post visible, false when it did nothing.
+ */
+async function publishCrossPostedBlog(db, blogPostId) {
+  if (!db || !blogPostId) return false;
+  try {
+    const result = await db.query(
+      `UPDATE blog_posts
+       SET published = true, published_at = COALESCE(published_at, NOW()), updated_at = NOW()
+       WHERE id = $1 AND published = false`,
+      [blogPostId]
+    );
+    return Boolean(result && result.rowCount);
+  } catch (err) {
+    console.error('[Social] Blog cross-post publish failed:', err.message);
+    return false;
+  }
+}
+
 function getRedisConfig() {
   const saved = loadRedisSettings();
   return {
@@ -262,6 +324,12 @@ function startWorker(providers) {
       if (result && result.platform === 'linkedin') {
         await recordLinkedInUrl(db, post.metadata && post.metadata.blogPostId, result.postId);
       }
+
+      // A scheduled cross-post's blog row was created deliberately unpublished,
+      // waiting for this moment. Platform-agnostic and inside the loop on
+      // purpose: see publishCrossPostedBlog for why the first success is the
+      // right trigger rather than the end of the loop.
+      await publishCrossPostedBlog(db, post.metadata && post.metadata.blogPostId);
     }
 
     // Mark post as published
@@ -372,5 +440,6 @@ module.exports = {
   getQueueStats,
   getRedisConfig,
   recordLinkedInUrl,
+  publishCrossPostedBlog,
   close,
 };
