@@ -3051,6 +3051,8 @@
       document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
       document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
 
+      applyMcpToForm(data);
+
       // Status badges
       updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
       const microsoftConfigured = data.msClientId && data.msAllowedEmail;
@@ -3074,6 +3076,180 @@
   // Provider radio change handler
   document.querySelectorAll('input[name="cloudProvider"]').forEach(radio => {
     radio.addEventListener('change', (e) => toggleProviderSections(e.target.value));
+  });
+
+  // ---------------------------------------------------------------------------
+  // MCP
+  // ---------------------------------------------------------------------------
+  // The provider checkboxes and the server list are two halves of one grant:
+  // a ticked provider with no enabled server does nothing, and an enabled
+  // server with no ticked provider does nothing. Both are read straight off the
+  // DOM at save time so what the operator sees is what gets sent.
+
+  // Which providers the SERVER says cannot carry tools, and why. Read from the
+  // response rather than hardcoded here, so the panel can never claim support
+  // the backend does not have -- the reason string has exactly one author.
+  let mcpUnsupported = {};
+
+  function renderMcpProviderRow(cb) {
+    const provider = cb.dataset.provider;
+    const reason = mcpUnsupported[provider];
+    const label = cb.closest('.provider-mcp');
+    if (!label) return;
+    if (reason) {
+      cb.checked = false;
+      cb.disabled = true;
+      label.classList.add('is-unsupported');
+      label.title = reason;
+    } else {
+      cb.disabled = false;
+      label.classList.remove('is-unsupported');
+      label.title = 'Let this provider call tools on your MCP servers';
+    }
+  }
+
+  function applyMcpToForm(data) {
+    mcpUnsupported = data.mcpUnsupportedProviders || {};
+    const granted = data.mcpEnabledProviders || {};
+    document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
+      // `=== true` so an absent key loads as unticked. Anything short of an
+      // explicit true must not switch on a surface that can message people.
+      cb.checked = granted[cb.dataset.provider] === true;
+      renderMcpProviderRow(cb);
+    });
+    document.getElementById('int-mcp-timeout').value = data.mcpTimeoutMs || '';
+    renderMcpServers(Array.isArray(data.mcpServers) ? data.mcpServers : []);
+  }
+
+  function collectMcpProviders() {
+    const out = {};
+    document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
+      // Disabled boxes are still sent, as false. Omitting them would leave the
+      // stored value untouched, and the panel would be showing "off" for
+      // something that is on -- see the per-provider independence rule: an
+      // absent key means "do not change", which is the wrong claim here.
+      out[cb.dataset.provider] = cb.disabled ? false : cb.checked;
+    });
+    return out;
+  }
+
+  function renderMcpServers(servers) {
+    const list = document.getElementById('int-mcp-servers');
+    list.innerHTML = '';
+    if (!servers.length) {
+      const empty = document.createElement('div');
+      empty.className = 'mcp-servers-empty';
+      empty.textContent = 'No MCP servers yet. Add one to let the chat reach your tools.';
+      list.appendChild(empty);
+      return;
+    }
+    servers.forEach((server) => list.appendChild(buildMcpServerRow(server)));
+  }
+
+  function buildMcpServerRow(server) {
+    const row = document.createElement('div');
+    row.className = 'mcp-server-row';
+    row.dataset.id = server.id || '';
+
+    // Built with DOM calls, not an innerHTML template: name and url are
+    // operator-supplied strings and would otherwise be parsed as markup.
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.className = 'input mcp-server-name';
+    name.placeholder = 'NAS hub';
+    name.maxLength = 80;
+    name.value = server.name || '';
+
+    const url = document.createElement('input');
+    url.type = 'text';
+    url.className = 'input mcp-server-url';
+    url.placeholder = 'http://mcp-hub.example.com:10550/mcp';
+    url.maxLength = 300;
+    url.value = server.url || '';
+
+    const enableLabel = document.createElement('label');
+    enableLabel.className = 'mcp-server-enable';
+    const enable = document.createElement('input');
+    enable.type = 'checkbox';
+    enable.className = 'mcp-server-enabled';
+    enable.checked = server.enabled === true;
+    enableLabel.appendChild(enable);
+    enableLabel.appendChild(document.createTextNode('Enabled'));
+
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'btn btn-secondary';
+    testBtn.textContent = '🔍 Test';
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-danger';
+    removeBtn.textContent = '🗑️';
+    removeBtn.title = 'Remove this server';
+
+    const result = document.createElement('div');
+    result.className = 'mcp-server-result';
+
+    testBtn.addEventListener('click', () => testMcpServer(url.value.trim(), result, testBtn));
+    removeBtn.addEventListener('click', () => {
+      const list = document.getElementById('int-mcp-servers');
+      row.remove();
+      if (!list.querySelector('.mcp-server-row')) renderMcpServers([]);
+    });
+
+    row.append(name, url, enableLabel, testBtn, removeBtn, result);
+    return row;
+  }
+
+  function collectMcpServers() {
+    return Array.from(document.querySelectorAll('#int-mcp-servers .mcp-server-row')).map((row) => ({
+      id: row.dataset.id || '',
+      name: row.querySelector('.mcp-server-name').value.trim(),
+      url: row.querySelector('.mcp-server-url').value.trim(),
+      enabled: row.querySelector('.mcp-server-enabled').checked,
+    })).filter((s) => s.url);
+  }
+
+  async function testMcpServer(url, resultEl, btn) {
+    resultEl.className = 'mcp-server-result';
+    resultEl.textContent = 'Testing…';
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/admin/integrations/test-mcp', {
+        method: 'POST', headers: headers(), body: JSON.stringify({ url }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        resultEl.className = 'mcp-server-result is-ok';
+        // The tool COUNT, from a real tools/list. A green dot that nobody
+        // derived from an actual call tells the operator nothing.
+        const who = [data.serverName, data.serverVersion].filter(Boolean).join(' ');
+        const warn = (data.warnings || []).length ? `\n⚠️ ${data.warnings.join('\n⚠️ ')}` : '';
+        resultEl.textContent = `✓ ${data.toolCount} tool${data.toolCount === 1 ? '' : 's'} available`
+          + (who ? ` — ${who}` : '')
+          + (data.protocolVersion ? ` (protocol ${data.protocolVersion})` : '')
+          + warn;
+      } else {
+        resultEl.className = 'mcp-server-result is-error';
+        // The stage matters: a handshake that succeeds and a tools/list that
+        // fails is a different problem from a host that never answered.
+        resultEl.textContent = `✗ ${data.stage ? `${data.stage}: ` : ''}${data.error || 'Failed'}`;
+      }
+    } catch (e) {
+      resultEl.className = 'mcp-server-result is-error';
+      resultEl.textContent = `✗ ${e.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById('int-mcp-add-btn').addEventListener('click', () => {
+    const list = document.getElementById('int-mcp-servers');
+    const empty = list.querySelector('.mcp-servers-empty');
+    if (empty) empty.remove();
+    // New rows start DISABLED. An operator pasting a URL should not have the
+    // chat reach a half-typed host on the next turn.
+    list.appendChild(buildMcpServerRow({ id: '', name: '', url: '', enabled: false }));
   });
 
   async function connectLocalAI(savedData) {
@@ -3224,6 +3400,9 @@
       hermesUrl: document.getElementById('int-hermes-url').value.trim(),
       hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
       hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
+      mcpEnabledProviders: collectMcpProviders(),
+      mcpServers: collectMcpServers(),
+      mcpTimeoutMs: document.getElementById('int-mcp-timeout').value,
     };
 
     // Don't send empty keys (means keep current)
@@ -3247,6 +3426,10 @@
         updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
         updateRedisIntegrationStatus(refreshed.redis);
+        // Re-rendered from the SAVED state, not from the form. New rows get the
+        // id the server assigned, and anything the server rejected or trimmed
+        // disappears from the panel instead of sitting there looking accepted.
+        applyMcpToForm(refreshed);
       } else {
         const err = await res.json();
         statusEl.textContent = '✕ ' + (err.error || 'Failed');

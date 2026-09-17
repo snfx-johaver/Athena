@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=20" />
+  <link rel="stylesheet" href="/css/admin.css?v=21" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -552,13 +552,35 @@
             <p class="block-desc">Every provider below (Local, OpenAI, Anthropic, Hermes, OpenClaw) keeps its own configuration at all times, independently of which one is active — saving here never clears another provider's settings. This selector only sets the <strong>default</strong> provider for a new chat session. Joris's chat picker can switch providers on the fly from any of the ones configured below; this default is only what a browser uses before it has made its own choice.</p>
             <div class="form-group">
               <label>Default provider</label>
+              <!--
+                Each row is a <div>, not a single <label>. The MCP checkbox has to sit
+                OUTSIDE the radio's label element: a checkbox nested inside a label whose
+                control is the radio has its clicks forwarded to that radio, so ticking
+                "MCP tools" would silently switch the default provider instead.
+              -->
               <div class="provider-radio-group" id="int-cloud-provider-group">
-                <label class="provider-radio"><input type="radio" name="cloudProvider" value="local" checked /> <span class="provider-label">🏠 Local <small>(Ollama + Coqui + Whisper)</small></span></label>
-                <label class="provider-radio"><input type="radio" name="cloudProvider" value="openai" /> <span class="provider-label">🟢 OpenAI</span></label>
-                <label class="provider-radio"><input type="radio" name="cloudProvider" value="anthropic" /> <span class="provider-label">🟣 Anthropic</span></label>
-                <label class="provider-radio"><input type="radio" name="cloudProvider" value="hermes" /> <span class="provider-label">🪽 Hermes <small>(OpenAI-compatible)</small></span></label>
-                <label class="provider-radio"><input type="radio" name="cloudProvider" value="openclaw" /> <span class="provider-label">🧊 OpenClaw <small>(gateway)</small></span></label>
+                <div class="provider-row">
+                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="local" checked /> <span class="provider-label">🏠 Local <small>(Ollama + Coqui + Whisper)</small></span></label>
+                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="local" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
+                </div>
+                <div class="provider-row">
+                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="openai" /> <span class="provider-label">🟢 OpenAI</span></label>
+                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openai" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
+                </div>
+                <div class="provider-row">
+                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="anthropic" /> <span class="provider-label">🟣 Anthropic</span></label>
+                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="anthropic" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
+                </div>
+                <div class="provider-row">
+                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="hermes" /> <span class="provider-label">🪽 Hermes <small>(OpenAI-compatible)</small></span></label>
+                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="hermes" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
+                </div>
+                <div class="provider-row">
+                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="openclaw" /> <span class="provider-label">🧊 OpenClaw <small>(gateway)</small></span></label>
+                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openclaw" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
+                </div>
               </div>
+              <small class="form-hint">🔌 <strong>MCP tools</strong> lets that provider call the tools on your MCP servers (configured further down). It is granted per provider and stored per provider — ticking it for one never changes another. The chat still needs its own MCP toggle switched on for a given turn. Providers that cannot carry tools are disabled here with the reason shown.</small>
             </div>
             <div class="form-group">
               <label for="int-ai-provider-name">Display name</label>
@@ -845,6 +867,20 @@
               <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
             </div>
             <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
+          </div>
+
+          <!-- MCP Servers -->
+          <div class="content-block">
+            <h3>🔌 MCP Servers</h3>
+            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. <strong>Everything is off until you switch it on</strong> — with no enabled server, or with no provider ticked, chat behaves exactly as it does today.</p>
+            <p class="block-desc block-warn">⚠️ A hub exposes whatever its servers expose. That can include tools that send messages as you, change your network, or act on your home and cameras. Only add hubs you control. Every tool call the chat makes is written to the server log with its name and arguments.</p>
+            <div class="mcp-servers-list" id="int-mcp-servers"></div>
+            <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
+            <div class="form-group" style="margin-top:16px">
+              <label for="int-mcp-timeout">Hub timeout (ms)</label>
+              <input type="number" id="int-mcp-timeout" class="input" min="1000" max="60000" step="500" />
+              <small class="form-hint">Applies to every call to a hub — listing tools and running them. A hub that does not answer inside this window is skipped and the chat continues without its tools.</small>
+            </div>
           </div>
 
           <!-- Microsoft Auth -->
@@ -1435,7 +1471,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=56"></script>
+  <script src="/js/admin.js?v=57"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

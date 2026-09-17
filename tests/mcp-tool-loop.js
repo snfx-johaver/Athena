@@ -1,0 +1,299 @@
+'use strict';
+
+// Regression probe for the MCP tool loop.
+//
+// ---------------------------------------------------------------------------
+// WHAT THIS GUARDS, AND WHY IT IS A TEST RATHER THAN A CODE READ
+// ---------------------------------------------------------------------------
+// Four failure modes have to leave chat WORKING: the hub unreachable, the hub
+// slow, the hub returning garbage, and a tool returning an error. All four are
+// easy to get right by inspection and easy to get wrong in fact, because the
+// difference lives in control flow that only executes when something is broken
+// — which is precisely the path nobody exercises by using the feature.
+//
+// "I read the code and it looks right" is a different instrument from "I ran
+// it", and only one of them can fail. So the loop takes its transport by
+// injection and every branch below is driven by a fake: no hub, no model, no
+// network, deterministic.
+//
+// ---------------------------------------------------------------------------
+// THE CAP IS A SAFETY PROPERTY, NOT A TIDINESS ONE
+// ---------------------------------------------------------------------------
+// A model can loop — ask for the same tool forever, or ping-pong between two.
+// Unbounded, that is a request that never ends while repeatedly executing real
+// actions: this hub fronts 34 WhatsApp tools and 8 Signal tools that send
+// messages as the owner, 61 that reconfigure his network, and 18 that are his
+// cameras. So the bound is asserted as an exact count of upstream requests, not
+// as "it terminated".
+//
+// And it must be VISIBLE. A cap that silently truncates produces an answer that
+// just stops being about the question, with nothing on screen to say why.
+//
+// ---------------------------------------------------------------------------
+// SCOPE IS A SERVER-SIDE FACT
+// ---------------------------------------------------------------------------
+// The owner chose to expose every tool. That decides WHICH SERVERS are offered;
+// it does not mean the model may name anything it likes. A tool that was not in
+// the catalogue we sent is refused here, and the refusal is fed back as text so
+// the model has to account for it.
+//
+// Run: node tests/mcp-tool-loop.js
+
+const {
+  MCP_MAX_TOOL_ITERATIONS,
+  executeToolCalls,
+  runOpenAiToolLoop,
+} = require('../lib/mcpToolLoop');
+
+let pass = 0, fail = 0;
+function ok(cond, name, detail) {
+  if (cond) { pass++; console.log(`  \u2713 ${name}`); }
+  else { fail++; console.log(`  \u2717 ${name}${detail ? `\n      ${detail}` : ''}`); }
+}
+
+const silent = { log() {}, warn() {}, error() {} };
+
+console.log('\nMCP tool loop\n');
+
+// --- fixtures ---------------------------------------------------------------
+
+function toolCallStream(name, args, id) {
+  return [
+    `data: {"choices":[{"index":0,"delta":{"content":"","tool_calls":[{"id":"${id || 'call_1'}","index":0,"type":"function","function":{"name":"${name}","arguments":${JSON.stringify(args)}}}]},"finish_reason":null}]}\n\n`,
+    'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+  ].join('');
+}
+
+function textStream(text) {
+  return [
+    `data: {"choices":[{"index":0,"delta":{"content":${JSON.stringify(text)}},"finish_reason":null}]}\n\n`,
+    'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+    'data: [DONE]\n\n',
+  ].join('');
+}
+
+function upstreamOk(body) {
+  return { ok: true, status: 200, label: 'test', chunks: (async function* () { yield body; })() };
+}
+
+// A recorder for everything the loop writes to the client, plus the messages it
+// sent upstream on each pass.
+function harness(responses, options = {}) {
+  const written = [];
+  const sentMessages = [];
+  const sentTools = [];
+  let calls = 0;
+  const requestUpstream = async ({ messages, tools }) => {
+    sentMessages.push(messages);
+    sentTools.push(tools);
+    const response = responses[Math.min(calls, responses.length - 1)];
+    calls += 1;
+    return typeof response === 'function' ? response() : response;
+  };
+  return {
+    written,
+    sentMessages,
+    sentTools,
+    upstreamCalls: () => calls,
+    run: (extra = {}) => runOpenAiToolLoop({
+      messages: [{ role: 'user', content: 'go' }],
+      tools: options.tools !== undefined ? options.tools : [{ type: 'function', function: { name: 'homeassistant__get_version' } }],
+      routes: options.routes !== undefined ? options.routes : { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+      requestUpstream,
+      write: (t) => written.push(t),
+      callTool: options.callTool || (async () => ({ ok: true, isError: false, text: '2026.9.2' })),
+      logger: silent,
+      ...extra,
+    }),
+    text: () => written
+      .filter((w) => w.startsWith('data: ') && !w.includes('[DONE]'))
+      .map((w) => { try { return JSON.parse(w.slice(6)).choices[0].delta.content || ''; } catch (e) { return ''; } })
+      .join(''),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The happy path, matching the live end-to-end measurement
+// ---------------------------------------------------------------------------
+// Verified against the real hub and qwen3:8b while building this:
+// "Which version of Home Assistant am I running?" -> homeassistant__get_version
+// -> "2026.9.2" -> finish_reason stop -> a prose answer naming the version.
+(async () => {
+  const h = harness([
+    upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    upstreamOk(textStream('You are running Home Assistant 2026.9.2.')),
+  ]);
+  const result = await h.run();
+  ok(result.ok, 'a tool-using turn completes', JSON.stringify(result));
+  ok(h.upstreamCalls() === 2, 'one tool round trip costs exactly two upstream requests', String(h.upstreamCalls()));
+  ok(h.text().includes('2026.9.2'), 'the final answer reaches the client', h.text());
+  ok(h.written[h.written.length - 1] === 'data: [DONE]\n\n', 'the stream is terminated for the client parser');
+
+  // The second upstream request must carry the assistant's tool_calls AND the
+  // tool result. Dropping either leaves the model with a question it asked and
+  // no answer, which models fill by guessing.
+  const second = h.sentMessages[1];
+  const assistant = second.find((m) => m.role === 'assistant');
+  const toolMsg = second.find((m) => m.role === 'tool');
+  ok(assistant && Array.isArray(assistant.tool_calls) && assistant.tool_calls.length === 1,
+    'the assistant turn carrying tool_calls is appended', JSON.stringify(assistant));
+  ok(toolMsg && toolMsg.content === '2026.9.2', 'the tool result is appended as a role:tool message', JSON.stringify(toolMsg));
+  ok(toolMsg && assistant && toolMsg.tool_call_id === assistant.tool_calls[0].id,
+    'the tool result is correlated to its call by id');
+  ok(h.sentMessages[0].length === 1, 'the first request carries only the original conversation');
+
+  // ---------------------------------------------------------------------------
+  // A turn that needs no tools is not slowed down or altered
+  // ---------------------------------------------------------------------------
+  // Measured on qwen3:8b with all 175 tools attached: asked "Hoe laat is het?
+  // Geen tool nodig." the model correctly chose NO tool. That case must cost one
+  // upstream request, exactly like today.
+  const plain = harness([upstreamOk(textStream('Het is laat.'))]);
+  const plainResult = await plain.run();
+  ok(plainResult.ok && plain.upstreamCalls() === 1, 'a no-tool turn costs exactly one upstream request', String(plain.upstreamCalls()));
+  ok(plain.text() === 'Het is laat.', 'a no-tool answer passes through unchanged', plain.text());
+
+  // ---------------------------------------------------------------------------
+  // THE ITERATION CAP
+  // ---------------------------------------------------------------------------
+  // A model that asks for the same tool forever.
+  const looper = harness([() => upstreamOk(toolCallStream('homeassistant__get_version', '{}'))]);
+  const looped = await looper.run();
+  ok(looped.ok, 'a looping model still produces a completed response');
+  ok(looper.upstreamCalls() === MCP_MAX_TOOL_ITERATIONS,
+    `the loop stops at exactly ${MCP_MAX_TOOL_ITERATIONS} upstream requests`,
+    String(looper.upstreamCalls()));
+  ok(looped.reason === 'max_iterations', 'the cap is reported to the caller', looped.reason);
+  ok(/Stopped after \d+ rounds/.test(looper.text()),
+    'the cap is VISIBLE in the stream, not silent',
+    JSON.stringify(looper.text()));
+  ok(looper.written[looper.written.length - 1] === 'data: [DONE]\n\n', 'a capped stream is still terminated');
+
+  // The cap is configurable and honoured — proving the constant is actually
+  // read rather than the loop merely terminating for some other reason.
+  const capped = harness([() => upstreamOk(toolCallStream('homeassistant__get_version', '{}'))]);
+  await capped.run({ maxIterations: 2 });
+  ok(capped.upstreamCalls() === 2, 'an explicit lower cap is honoured', String(capped.upstreamCalls()));
+
+  ok(MCP_MAX_TOOL_ITERATIONS > 0 && MCP_MAX_TOOL_ITERATIONS <= 10,
+    'the shipped cap is a sane bound', String(MCP_MAX_TOOL_ITERATIONS));
+
+  // ---------------------------------------------------------------------------
+  // HUB DOWN: chat must still answer
+  // ---------------------------------------------------------------------------
+  // The server route omits `tools` entirely when the catalogue could not be
+  // fetched. The loop must behave exactly like the ordinary path in that case.
+  const hubDown = harness([upstreamOk(textStream('Answering without tools.'))], { tools: null, routes: {} });
+  const hubDownResult = await hubDown.run();
+  ok(hubDownResult.ok, 'a turn with NO tool catalogue still completes');
+  ok(hubDown.text() === 'Answering without tools.', 'a turn with no tools answers normally', hubDown.text());
+  ok(hubDown.sentTools[0] === null, 'no tools array is fabricated when the hub is down', JSON.stringify(hubDown.sentTools[0]));
+
+  // ---------------------------------------------------------------------------
+  // TOOL FAILURES ARE RENDERED, NOT SWALLOWED
+  // ---------------------------------------------------------------------------
+  const throwing = harness([
+    upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    upstreamOk(textStream('I could not reach Home Assistant.')),
+  ], {
+    callTool: async () => ({ ok: false, isError: true, reason: 'unreachable', text: 'Tool "homeassistant__get_version" failed: Cannot reach MCP hub' }),
+  });
+  const throwingResult = await throwing.run();
+  ok(throwingResult.ok, 'a failing tool does not fail the turn');
+  const failureMsg = throwing.sentMessages[1].find((m) => m.role === 'tool');
+  ok(failureMsg && failureMsg.content.includes('Cannot reach MCP hub'),
+    'the tool failure text is handed to the model verbatim', JSON.stringify(failureMsg));
+
+  // isError:true — a tool that ran and refused. Same treatment: it is a result.
+  const refusing = harness([
+    upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    upstreamOk(textStream('That is not permitted.')),
+  ], {
+    callTool: async () => ({ ok: true, isError: true, text: 'Entity not found' }),
+  });
+  await refusing.run();
+  const refusalMsg = refusing.sentMessages[1].find((m) => m.role === 'tool');
+  ok(refusalMsg && refusalMsg.content === 'Entity not found',
+    'an isError:true result is fed back rather than dropped', JSON.stringify(refusalMsg));
+
+  // ---------------------------------------------------------------------------
+  // OUT-OF-SET TOOL NAMES ARE REFUSED SERVER-SIDE
+  // ---------------------------------------------------------------------------
+  let executed = false;
+  const invented = harness([
+    upstreamOk(toolCallStream('whatsapp__send_message', '{"to":"+31600000000","body":"hi"}')),
+    upstreamOk(textStream('I cannot do that.')),
+  ], {
+    routes: { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+    callTool: async () => { executed = true; return { ok: true, isError: false, text: 'sent' }; },
+  });
+  await invented.run();
+  ok(executed === false,
+    'a tool outside the catalogue is NEVER executed',
+    'callTool was invoked for a name that was not in routes');
+  const refused = invented.sentMessages[1].find((m) => m.role === 'tool');
+  ok(refused && /not available/i.test(refused.content),
+    'the refusal is fed back to the model as text', JSON.stringify(refused));
+
+  // ---------------------------------------------------------------------------
+  // UPSTREAM FAILURE ON THE FIRST PASS
+  // ---------------------------------------------------------------------------
+  // Nothing has been streamed yet, so the caller must still be able to return an
+  // honest HTTP status. The loop reports that rather than writing a body.
+  const dead = harness([{ ok: false, status: 502 }]);
+  const deadResult = await dead.run();
+  ok(deadResult.ok === false, 'an upstream failure is reported, not papered over');
+  ok(deadResult.reason === 'upstream_error', 'the failure carries a reason', deadResult.reason);
+  ok(dead.written.length === 0,
+    'nothing is written to the client, so an honest status is still possible',
+    JSON.stringify(dead.written));
+
+  const thrown = harness([() => { throw new Error('socket hang up'); }]);
+  const thrownResult = await thrown.run();
+  ok(thrownResult.ok === false && thrownResult.reason === 'upstream_exception',
+    'a thrown upstream is caught and named', JSON.stringify(thrownResult));
+
+  // ---------------------------------------------------------------------------
+  // executeToolCalls in isolation
+  // ---------------------------------------------------------------------------
+  const logged = [];
+  const results = await executeToolCalls(
+    [
+      { id: 'a', name: 'homeassistant__get_version', arguments: '{}' },
+      { id: 'b', name: 'homeassistant__get_version', arguments: 'not json' },
+      { id: 'c', name: 'invented__tool', arguments: '{}' },
+    ],
+    {
+      routes: { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => ({ ok: true, isError: false, text: '2026.9.2' }),
+      logger: { log: (m) => logged.push(m) },
+    },
+  );
+  ok(results.length === 3, 'every call produces a message, including the failures', String(results.length));
+  ok(results.every((r) => r.role === 'tool'), 'every result is a role:tool message');
+  ok(results[0].content === '2026.9.2', 'a good call returns its text');
+  ok(/not valid JSON/i.test(results[1].content), 'unparseable arguments become a readable error', results[1].content);
+  ok(/not available/i.test(results[2].content), 'an unknown tool becomes a readable refusal', results[2].content);
+  ok(results.map((r) => r.tool_call_id).join(',') === 'a,b,c', 'ids are preserved in order');
+
+  // Every call is logged with its name and arguments, regardless of outcome.
+  // WhatsApp, Signal, the LAN and the cameras sit behind this hub; "which tool
+  // ran, with what, and did it work" has to exist somewhere durable.
+  ok(logged.length === 3, 'every call is logged, successes and failures alike', String(logged.length));
+  ok(logged.every((line) => line.startsWith('[MCP] call ')), 'log lines are tagged for grepping', JSON.stringify(logged[0]));
+  ok(logged[0].includes('homeassistant__get_version') && logged[0].includes('ok'), 'a success logs its name and outcome', logged[0]);
+  ok(logged[2].includes('invented__tool') && logged[2].includes('error'), 'a refusal logs as an error', logged[2]);
+
+  // A huge tool result is bounded before it becomes a message. The hub's
+  // tools/list alone is 254717 bytes; an unbounded result would be resent on
+  // every subsequent pass of the loop.
+  const big = await executeToolCalls([{ id: 'a', name: 't', arguments: '{}' }], {
+    routes: { t: { id: 'h', url: 'http://h/mcp' } },
+    callTool: async () => ({ ok: true, isError: false, text: 'x'.repeat(100000) }),
+    logger: silent,
+  });
+  ok(big[0].content.length <= 20000, 'a huge tool result is truncated', String(big[0].content.length));
+
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail === 0 ? 0 : 1);
+})();
