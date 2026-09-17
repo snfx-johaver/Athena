@@ -417,7 +417,7 @@
   // Templates whose body is produced by a loader from an API rather than stored
   // in content.json. renderSections must not paint their stored (empty) body
   // over the rendered UI. See the "Fill custom page content" pass below.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa']);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
 
   // Does a stored WYSIWYG value carry anything a reader would see?
   //
@@ -4111,11 +4111,18 @@
           if (typeof window.initSocialSection === 'function') window.initSocialSection();
           if (typeof window.loadFrostCommand === 'function') window.loadFrostCommand();
           if (typeof window.loadKometa === 'function') window.loadKometa();
+          if (typeof window.loadArchitecture === 'function') window.loadArchitecture();
         } else {
           // Drop private content so board bodies and the Kometa lists do not
           // linger in the DOM after logout.
           if (typeof window.resetFrostCommand === 'function') window.resetFrostCommand();
           if (typeof window.resetKometa === 'function') window.resetKometa();
+          // The Architecture section is the strictest case: its markup carries
+          // internal host addresses and port numbers. The server will not serve
+          // it to an anonymous caller, but anything already painted has to be
+          // torn out of the DOM here, because logging out does not reload the
+          // page.
+          if (typeof window.resetArchitecture === 'function') window.resetArchitecture();
         }
       };
       if (authed !== renderedAuthState) {

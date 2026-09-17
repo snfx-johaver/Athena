@@ -883,6 +883,33 @@
             </div>
           </div>
 
+          <!-- Architecture page probes -->
+          <div class="content-block">
+            <h3>🏗️ Architecture page probes</h3>
+            <p class="block-desc">Endpoints the <strong>Architecture</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
+            <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
+            <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
+            <div class="integration-status" id="int-arch-status"></div>
+            <div class="form-group">
+              <label for="int-arch-loki">Loki base URL</label>
+              <input type="text" id="int-arch-loki" class="input" placeholder="http://server-host:7010" />
+              <small class="form-hint">Container liveness comes from Loki's log labels. This is the only source that can see containers with no HTTP endpoint at all.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-arch-grafana">Grafana base URL</label>
+              <input type="text" id="int-arch-grafana" class="input" placeholder="http://server-host:7011" />
+            </div>
+            <div class="form-group">
+              <label for="int-arch-alloy">Alloy base URL</label>
+              <input type="text" id="int-arch-alloy" class="input" placeholder="http://server-host:7012" />
+            </div>
+            <div class="form-group">
+              <label for="int-arch-openclaw">OpenClaw HTTP URL</label>
+              <input type="text" id="int-arch-openclaw" class="input" placeholder="http://server-host:10003" />
+              <small class="form-hint">Probed for reachability only. It answers 200 with its app shell whether or not the gateway behind it is working, so this node is marked as a weak signal rather than proof of health.</small>
+            </div>
+          </div>
+
           <!-- Microsoft Auth -->
           <div class="content-block">
             <h3>🔐 Microsoft Authentication</h3>
@@ -1471,7 +1498,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=57"></script>
+  <script src="/js/admin.js?v=58"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1607,6 +1634,15 @@
           </div>
           <span class="template-name">Kometa</span>
           <span class="template-desc">Plex collection people &amp; run log</span>
+        </div>
+        <div class="template-card" data-template="architecture">
+          <div class="template-preview template-preview--cards">
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+            <div class="tp-card"></div>
+          </div>
+          <span class="template-name">Architecture</span>
+          <span class="template-desc">Live Frost topology — admin only</span>
         </div>
       </div>
     </div>
