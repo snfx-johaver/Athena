@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.1](https://github.com/snfx-johaver/snfx-online/compare/v5.25.0...v5.25.1) (2026-09-17)
+
+
+### Fixed
+
+* **frost:** bound the web search fetch, and make the toggle state legible ([#212](https://github.com/snfx-johaver/snfx-online/issues/212)) ([6037fff](https://github.com/snfx-johaver/snfx-online/commit/6037fffccfccb0b6ac28da08fda50338e3d58b5f))
+
 ## [5.25.0](https://github.com/snfx-johaver/snfx-online/compare/v5.24.13...v5.25.0) (2026-09-17)
 
 

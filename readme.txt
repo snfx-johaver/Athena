@@ -1169,6 +1169,38 @@ snfx-online/
                              test:unit rather than excluded: it points the suite at a
                              mutated copy in os.tmpdir() via SEARCH_DISPATCH_SRC and
                              never writes to tracked source
+    frost-search-deadline.js  A search that never answers must not cost the user their
+                             question. The fetch to /api/ai/search had no deadline, and
+                             the careful promise chain around it only ever handled a
+                             promise that SETTLED -- a hang reached no handler at all,
+                             so doChat() never ran and the composer stayed wedged until
+                             a reload. Also guards the distinction between a timeout and
+                             a failure (errors.js: a timeout is not evidence of failure)
+                             and, through the slow-but-in-time arm, that the deadline
+                             has not been tightened into a feature deletion
+    frost-search-deadline.mutations.js
+                             Mutation control for the suite above: 8/8 killed, including
+                             "tighten the deadline to 1ms" -- the defect that bounds
+                             every hang while cutting off every healthy search, with
+                             nothing looking broken because the turn still answers. That
+                             mutant was at first killed only by an assertion about the
+                             CONSTANT, because the slow arm advanced the fake clock by
+                             SEARCH_DEADLINE_MS - 1 and so could never observe the
+                             deadline changing; the arm now uses an absolute
+                             SLOW_RESPONSE_MS. A mutant killed for the wrong reason
+                             looks exactly like one killed for the right reason.
+                             Enrolled in test:unit: mutates a copy in os.tmpdir() via
+                             SEARCH_DEADLINE_SRC, never tracked source
+    frost-search-toggle-state.js
+                             The shipped aria-checked on the web-search switch cannot
+                             silently disagree with the shipped isSearchEnabled: both
+                             are parsed independently out of app.js and required to
+                             match, so flipping either alone turns the suite red. Also
+                             guards that all four cues (knob, colour, On/Off word,
+                             aria-checked) are written from one place so they cannot
+                             drift apart, and that .active is declared after :hover and
+                             has its own hover rule -- without it a hovered-off toggle
+                             outranked an unhovered-on one and the emphasis inverted
     shortlink-slug-safety.js  The short-link slug and destination-URL validators: the
                              reserved list is DERIVED from public/ plus the real root
                              route table (asserted non-vacuous before any membership
