@@ -31,20 +31,25 @@
 // below), so a concurrent reader can observe a DIFFERING file with no mutation
 // active at all. That looks like corruption and is not. Run it alone.
 //
-// BUDGET: this suite is slow and its cost depends heavily on what else is
-// running. Two completed runs were measured here: roughly 1700s on an
-// otherwise idle machine, and 6236s for the same suite sharing four cores
-// with three other node processes. So a fixed number is close to meaningless
-// on its own. If you must pick one, pick a CEILING generous enough that a
-// loaded machine cannot trip it -- 7200s -- and understand that this is a
-// ceiling, NOT a measured p95. There is no corpus behind it. Two observations
-// are not a distribution, and the spread between them is nearly 4x.
+// BUDGET: slow, and dominated by machine load rather than by anything
+// intrinsic. Observed completed runs of THIS suite: ~1700s on an idle
+// machine, 6236s sharing four cores with three other node processes, and
+// 7630s under the same contention. That is a 4.5x spread across three
+// observations, which is not a distribution and cannot support a tuned
+// figure.
 //
-// The reason to err high is asymmetric: a ceiling that is too high costs you
-// waiting, while a ceiling that is too low kills the run and invites the
-// killer to record the kill as a FAILURE. That misreading is exactly how this
-// repo once produced a false report that these suites corrupt their target.
-// A killed run is CANNOT TELL, never a failure.
+// Note what happened while this comment was being written: a ceiling of
+// 7200s was proposed here on the strength of the first two numbers, and the
+// very next run exceeded it. Three observations did not predict the fourth.
+// So the honest recommendation is NOT a number: prefer no timeout at all for
+// a manual run. If a runner insists on one, make it absurdly generous
+// (>=10800s) and treat it as a ceiling, NOT a p95. There is no corpus here.
+//
+// Erring high is the safe direction because the failure modes are
+// asymmetric: too high merely costs waiting, whereas too low kills the run
+// and tempts the killer to record the kill as a FAILURE. That misreading is
+// exactly how this repo once produced a false report that these suites
+// corrupt their target. A killed run is CANNOT TELL, never a failure.
 //
 // And note this paragraph binds nothing. No runner reads it. If a harness
 // imposes a timeout it must be set there; a comment in tests/ cannot reach it.

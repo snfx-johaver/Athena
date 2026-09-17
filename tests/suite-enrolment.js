@@ -154,8 +154,8 @@ const EXCLUDED = {
     'Run it when the front-door block changes: npm run test:deploy-script-mutations. ' +
     'Until recently it had no try/finally at all, so even a plain throw left a ' +
     'mutant on disk; it now restores on throw and on cancellation alike, and ' +
-    'exits 130 when cancelled. Slow: measured 5519s on a loaded machine, so ' +
-    'give it a generous ceiling rather than a tuned figure, and run it alone.',
+    'exits 130 when cancelled. Slow: completed runs measured 5519s and ' +
+    '6643s, so prefer no timeout over a tuned one, and run it alone.',
   'release-workflow-guard.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into .github/workflows/release.yml and reverts ' +
@@ -187,8 +187,8 @@ const EXCLUDED = {
     'Cancelling it is now safe: a Ctrl+C is detected through the graded ' +
     'suite\'s own death, the target is restored byte-for-byte and the harness ' +
     'exits 130, so a cancelled run can never be read as a pass. Slow: ' +
-    'measured 1700s idle and 6236s on a loaded machine, so give it a ' +
-    'generous ceiling rather than a tuned figure. Run it alone -- it mutates ' +
+    'completed runs measured 1700s, 6236s and 7630s -- a 4.5x spread, so ' +
+    'prefer no timeout over a tuned one. Run it alone -- it mutates ' +
     'a tracked file, so nothing ' +
     'else may run against the same tree while it does.',
   'timeout-error-attribution.mutations.js':

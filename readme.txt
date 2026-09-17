@@ -1384,9 +1384,10 @@ snfx-online/
                              throw, and on cancellation, which it detects via
                              the graded child's death and then exits 130, so a
                              cancelled run reads as cancelled and never as a
-                             pass. Slow: measured 1700s idle and 6236s on a
-                             loaded machine, so budget a generous ceiling
-                             (7200s) rather than a tuned figure. Run it alone
+                             pass. Slow, and dominated by machine load: three
+                             completed runs measured 1700s, 6236s and 7630s.
+                             Prefer no timeout; if one is required make it
+                             absurdly generous. Run it alone
                              -- it mutates a tracked file, so it is unsafe to
                              run in parallel against this tree
     deploy-corroborate.js     Corroborating declared exclusions against the box:
@@ -1505,9 +1506,9 @@ snfx-online/
                              this change it had no try/finally at all, so even
                              a plain exception left a mutant on disk -- a worse
                              starting point than its sibling above. Cancelling
-                             it now restores and exits 130. Slow: measured
-                             5519s on a loaded machine, so budget a generous
-                             ceiling (7200s) rather than a tuned figure, and
+                             it now restores and exits 130. Slow: completed
+                             runs measured 5519s and 6643s, so prefer no
+                             timeout over a tuned one, and
                              run it alone.
                              Separate from the one
                              above because that mutates pure functions, where a
