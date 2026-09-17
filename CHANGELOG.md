@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.26.0](https://github.com/snfx-johaver/snfx-online/compare/v5.25.9...v5.26.0) (2026-09-17)
+
+
+### Added
+
+* **frost:** one tile per Council role, WORK/PRIVATE split inside the role view ([#224](https://github.com/snfx-johaver/snfx-online/issues/224)) ([2aadfb0](https://github.com/snfx-johaver/snfx-online/commit/2aadfb00c592c4192b4fc3e4b0d9e5c2a561333c))
+
 ## [5.25.9](https://github.com/snfx-johaver/snfx-online/compare/v5.25.8...v5.25.9) (2026-09-17)
 
 
