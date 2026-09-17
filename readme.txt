@@ -894,6 +894,7 @@ snfx-online/
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
+    socialTokenPreflight.js   Expired-token refusal, schedule risk, honest publish errors
     gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
@@ -1602,6 +1603,7 @@ snfx-online/
                              bug shipped
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
+    linkedin-token-expiry.js  Expired tokens refuse, never fake a refresh; schedule risk
     microsoft-auth.js         Microsoft sign-in boundary
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely
