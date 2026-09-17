@@ -34,6 +34,8 @@ const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
 const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
+const architectureStatus = require('./lib/architectureStatus');
+const architectureTopology = require('./lib/architecture/topology');
 const {
   uploadExtension,
   sanitiseUploadFilename,
@@ -195,6 +197,21 @@ const frostIngestLimiter = rateLimit({
   message: { error: 'Ingest rate limit reached' },
 });
 
+// The Architecture page's manual "refresh now" button.
+//
+// Tighter than anything above it, because one press fans out into ten
+// concurrent requests against LAN infrastructure. The hourly cache is the
+// normal path; this exists for the moment someone restarts a container and
+// wants to watch it come back, which is a handful of presses, not a poll. A
+// held-down button must not become a load generator pointed at the estate.
+const architectureRefreshLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Refresh rate limit reached — the hourly snapshot is still being served' },
+});
+
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 
@@ -302,6 +319,21 @@ function postGalleryRejection(resolved) {
   return `Invalid gallery image URL${at}. Use an uploaded image, or an https:// address.`;
 }
 
+// The five endpoint settings the Architecture page adds, named once.
+//
+// A list rather than four hand-written branches in the PUT handler, because
+// four near-identical branches is four places to forget one. The admin form,
+// the save handler and the masking pass all read this.
+//
+// The MCP hub is NOT here. Its address is owned by `integrations.mcpServers`
+// (lib/mcpSettings.js, admin MCP panel) and read via resolveMcpHubBase().
+const ARCHITECTURE_ENDPOINT_KEYS = [
+  'lokiUrl',
+  'grafanaUrl',
+  'alloyUrl',
+  'openclawHttpUrl',
+];
+
 function defaultIntegrations(settings = {}) {
   return {
     localaiUrl: process.env.LOCALAI_BASE_URL || '',
@@ -348,6 +380,37 @@ function defaultIntegrations(settings = {}) {
     // path cannot activate until somebody ticks a box in the admin panel.
     // See lib/mcpSettings.js.
     ...defaultMcpSettings(),
+
+    // --- Architecture page probe endpoints. ---
+    //
+    // Empty here, with the measured values living in the getter below, matching
+    // localaiUrl/searxngUrl above. The pattern is deliberate: '' means "nothing
+    // stored", so the getter's `stored || env || literal` chain can express
+    // "unset" and fall through, which a baked-in default at this layer could
+    // not.
+    //
+    // NOT in docker-compose.yml. tests/compose-db-endpoint.js enforces that
+    // endpoints live in .env, so the compose file stays free of addresses.
+    //
+    // Ollama, SearXNG, Whisper and XTTS deliberately get NO new keys — they are
+    // the same hosts as localaiUrl, searxngUrl, sttUrl and coquiTtsUrl, and a
+    // second copy of an address is a second thing to change when it moves. The
+    // reuse is also self-documenting: the estate really does point
+    // LOCALAI_BASE_URL at Ollama, which is one of the facts the page explains.
+    //
+    // THE HUB IS ABSENT FROM THIS LIST ON PURPOSE. It would have been
+    // `mcpHubUrl` here, and that would have been a second address for a service
+    // that lib/mcpSettings.js already owns via `integrations.mcpServers`. The
+    // failure mode is not cosmetic: change the hub's address in the admin MCP
+    // panel, and this page would go on probing the old one and render a
+    // confident live/down dot for an endpoint nothing else still uses. A false
+    // green arriving through a stale duplicate is precisely what the rest of
+    // this feature is built to prevent. getArchitectureEndpoints() reads the
+    // hub out of mcpServers instead.
+    lokiUrl: process.env.LOKI_BASE_URL || '',
+    grafanaUrl: process.env.GRAFANA_BASE_URL || '',
+    alloyUrl: process.env.ALLOY_BASE_URL || '',
+    openclawHttpUrl: process.env.OPENCLAW_HTTP_URL || '',
   };
 }
 
@@ -1328,6 +1391,83 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({ load, queue, agents });
+});
+
+// ---- ARCHITECTURE PAGE ----
+//
+// Two routes, both requireAuth, and the auth is not negotiable on either.
+//
+// The section itself is FORCED authOnly in lib/contentSections.js — it cannot be
+// published from the Site Editor and cannot be published by a hand-made PUT.
+// These routes are the second, independent lock: even if that first rule were
+// ever weakened, the topology and the probe results still do not leave the
+// building without a session. Two mechanisms, deliberately, because this
+// payload is a complete map of the internal estate — host addresses, ports,
+// container names, the lot.
+//
+// WHY THE CONTENT COMES FROM AN API AT ALL, which is the part most likely to be
+// "simplified" back later: see the long note at the top of lib/architecture/
+// topology.js. Short version — tests/public-surface-static.js forbids private
+// addresses in anything under public/, and the parts of this content it would
+// NOT catch are the parts that make shipping it statically worse, not better.
+
+// The hourly snapshot.
+//
+// Module-level and process-local. Not Redis, not Postgres: it is ten HTTP
+// probes' worth of derived data with a one-hour life, it is cheap to rebuild,
+// and a cache that outlives the process would serve readings taken by a
+// container that no longer exists.
+let architectureSnapshot = null;
+
+// Serve the cache when it is fresh; re-probe and await when it is not.
+//
+// NO BACKGROUND TIMER, deliberately. An interval would probe the LAN every hour
+// forever, including the overwhelming majority of hours in which nobody has the
+// page open — permanent background traffic against the estate to save a first
+// visitor four seconds. The probes are concurrent and deadline-bounded, so the
+// worst case for that visitor is roughly one deadline, and they are told how
+// old the answer is either way.
+async function getArchitectureSnapshot(force) {
+  const now = Date.now();
+  const fresh = architectureSnapshot
+    && (now - architectureSnapshot.checkedAt) < architectureStatus.DEFAULT_TTL_MS;
+  if (fresh && !force) return architectureSnapshot;
+
+  try {
+    architectureSnapshot = await architectureStatus.probeAll({
+      endpoints: getArchitectureEndpoints(),
+      now,
+    });
+  } catch (err) {
+    // probeAll resolves rather than throwing for every expected failure, so
+    // reaching here means something structural broke. The PREVIOUS snapshot is
+    // kept and returned, still carrying its real age, rather than being
+    // replaced with a blank one: stale-but-labelled beats a screen of `unknown`
+    // that implies we just looked and saw nothing.
+    logger.error('app', 'Architecture probe sweep failed', { message: err.message });
+  }
+  return architectureSnapshot;
+}
+
+app.get('/api/architecture/topology', requireAuth, (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json(architectureTopology.getTopology());
+});
+
+app.get('/api/architecture/status', requireAuth, async (req, res) => {
+  const snapshot = await getArchitectureSnapshot(false);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json(architectureTopology.describeSnapshot(snapshot));
+});
+
+app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  const snapshot = await getArchitectureSnapshot(true);
+  dal.audit.log(req.session.username, 'architecture.refresh', null, req.ip);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json(architectureTopology.describeSnapshot(snapshot));
 });
 
 // Admin — flip visibility / remove a board.
@@ -3172,6 +3312,23 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const url = String(body.searxngUrl || '').slice(0, 300).trim();
     updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
   }
+
+  // Architecture page probe endpoints.
+  //
+  // Same shape and same rejection rule as searxngUrl above: anything that is
+  // not an http(s) URL is stored as '' rather than kept, so a typo falls
+  // through to the env/literal default instead of being handed to fetch(). A
+  // stored junk value would present as a permanently `down` dot, which is the
+  // one outcome this whole feature exists to avoid -- a red light that means
+  // "someone mistyped a setting" is indistinguishable on screen from one that
+  // means "the service is dead".
+  for (const key of ARCHITECTURE_ENDPOINT_KEYS) {
+    if (key in body) {
+      const url = String(body[key] || '').slice(0, 300).trim();
+      updated[key] = url && /^https?:\/\//i.test(url) ? url : '';
+    }
+  }
+
   Object.assign(updated, applyGatewaySettings(updated, body));
 
   // MCP hub. Per-provider flags are merged PER KEY inside applyMcpSettings so
@@ -3355,6 +3512,50 @@ function getSttBase() {
 function getCoquiTtsUrl() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.coquiTtsUrl) || 'http://192.168.1.5:10024';
+}
+// The endpoint map handed to lib/architectureStatus.js.
+//
+// Every value was verified by hand from INSIDE the running snfx-online
+// container on 2026-09-17 (`docker exec snfx-online wget ...`), so these
+// literals are observed reachable addresses rather than plausible ones. A
+// control probe against :10099 failed in the same sweep, which is what proves
+// the probes discriminate at all rather than reporting 200 for anything.
+//
+// Four of the nine reuse the getters above on purpose — see the note in
+// defaultIntegrations(). The remaining five are the observability and tool-plane
+// hosts, which nothing else in the app had a reason to know about until now.
+// The hub address for the architecture probe, taken from the admin MCP panel.
+//
+// Env is a fallback for the empty-array case ONLY, not an alternative source.
+// Once a hub is configured in the panel, that entry wins outright — otherwise a
+// stale MCP_HUB_URL left in a .env file could quietly override the value the
+// operator can actually see and edit, which is the two-sources-of-truth bug
+// wearing a disguise.
+//
+// No hub configured anywhere resolves to null, and lib/architectureStatus.js
+// turns a missing endpoint into `unknown` / `not-configured`. It does not fall
+// back to a literal address, because "nobody told us where the hub is" and
+// "the hub is at the address we always used to use" are different claims and
+// only the first one is true.
+function resolveMcpHubBase(integrations) {
+  const fromPanel = architectureStatus.hubBaseFromServers(resolveMcpServers(integrations));
+  if (fromPanel) return fromPanel;
+  return process.env.MCP_HUB_URL || '';
+}
+function getArchitectureEndpoints() {
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  return {
+    mcpHubUrl: resolveMcpHubBase(int),
+    lokiUrl: int.lokiUrl || process.env.LOKI_BASE_URL || 'http://192.168.1.5:7010',
+    grafanaUrl: int.grafanaUrl || process.env.GRAFANA_BASE_URL || 'http://192.168.1.5:7011',
+    alloyUrl: int.alloyUrl || process.env.ALLOY_BASE_URL || 'http://192.168.1.5:7012',
+    openclawHttpUrl: int.openclawHttpUrl || process.env.OPENCLAW_HTTP_URL || 'http://192.168.1.5:10003',
+    ollamaUrl: getLocalAIBase(),
+    searxngUrl: getSearxngBase(),
+    sttUrl: getSttBase(),
+    xttsUrl: getCoquiTtsUrl(),
+  };
 }
 // Kokoro is the health-first fallback for the Frost voices. It is a separate
 // service from LocalAI (:10000) and from the legacy ":5001" Kokoro the branch

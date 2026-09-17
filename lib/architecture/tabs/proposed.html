@@ -1,0 +1,122 @@
+<div class="bus">
+    <b>Design intent:</b> keep everything that already earns its place — the two-layer VAD, the single-flight TTS queue,
+    the per-upstream MCP isolation — and remove the remaining structural weaknesses: the <b>host-IP hairpin</b> and the
+    <b>cross-machine ingress</b>. The third weakness on the original list, the <b>missing tool path into snfx.nl</b>,
+    is <b>closed</b>: <span class="mono">lib/mcpClient.js</span> shipped in 5.28.0 and is live. What it changes is
+    listed in ◆2 — it removes a gap and sharpens an existing one. Nothing below requires new hardware.
+  </div>
+
+  <div class="zone violet">
+    <h2>◆ 1 — One internal network, real service names</h2>
+    <div class="hint">Measured on the running host: <b>19 of 40 containers sit alone</b> in a network of their own and meet their peers over the host IP.</div>
+    <div class="grid g3">
+      <div class="node v"><div class="t">frost_net <span class="tag new">NEW</span></div>
+        <div class="d">One user-defined bridge. Services address each other as <span class="mono">http://ollama:11434</span>, <span class="mono">http://whisper:8000</span> — no host hairpin, no published port needed for internal traffic.</div></div>
+      <div class="node v"><div class="t">Publish only what is public <span class="tag chg">CHANGE</span></div>
+        <div class="d">Drop host port bindings for purely internal services. Today anything on the LAN can reach Whisper, Ollama and Postgres directly.</div></div>
+      <div class="node v"><div class="t">Why it matters</div>
+        <div class="d">Removes a hard dependency on a <b>static host IP</b> inside 20+ config files, cuts one NAT traversal per call, and makes the estate portable.</div></div>
+    </div>
+  </div>
+
+  <div class="zone green">
+    <h2>◆ 2 — Make mcp-hub a policy layer, then give snfx.nl a tool plane</h2>
+    <div class="hint">Order matters. The hub aggregates but decides nothing; fix that first, then consolidate onto it.</div>
+    <div class="grid g4">
+      <div class="node g"><div class="t">Per-consumer scopes in the hub <span class="tag new">NEW · FIRST</span></div>
+        <div class="d">A token per client mapped to an allow-list. Today <span class="mono">/consumers</span> and <span class="mono">/scopes</span> are <b>404</b> — anything on the LAN that reaches <span class="mono">:10550</span> gets all 175 tools, including the 79 UniFi ones.</div></div>
+      <div class="node g"><div class="t">MCP client in server.js <span class="tag new">NEW</span></div>
+        <div class="d">One scoped client against the hub — not 9 proxies. This is the direct answer to "why can't I control Home Assistant from the chat".</div></div>
+      <div class="node g"><div class="t">Tools toggle <span class="tag new">NEW</span></div>
+        <div class="d">Stacked under the existing Search toggle, same state pattern: client flag → request field → server decision.</div></div>
+      <div class="node g"><div class="t">Tool-call loop <span class="tag new">NEW</span></div>
+        <div class="d">Ollama's native tool calling; bounded iterations and a per-turn deadline, mirroring the SearXNG deadline design.</div></div>
+    </div>
+    <div class="call bad">
+      <span class="cap">What NOT to do — repointing OpenClaw at the hub</span>
+      It looks like tidy consolidation: nine config entries become one. But OpenClaw is the <b>only</b> consumer that
+      enforces real policy today — each of its nine agents carries its own
+      <span class="mono">tools.allow</span>/<span class="mono">tools.deny</span>. Routing it through a hub that has no
+      concept of a consumer would <b>flatten nine scoped agents into one unscoped client</b>, and put a single container
+      in front of tools that currently survive its death. <b>Do it only after the row above ships</b> — then OpenClaw
+      moves to the hub and keeps its scoping, because the hub finally has some.
+    </div>
+    <div class="call good">
+      <span class="cap">Why the rest is small</span>
+      The hub already runs, namespaces tools as <span class="mono">&lt;upstream&gt;__&lt;tool&gt;</span> — the same
+      convention OpenClaw already uses — health-polls upstreams and exposes <span class="mono">/clusters</span>. The app
+      needs a client and a UI switch: the same shape as the Search toggle you already shipped. And the deny rules can be
+      lifted verbatim from OpenClaw's config, which already keeps <span class="mono">whatsapp__*</span> and
+      <span class="mono">signal__*</span> away from the agents that should not have them.
+    </div>
+  </div>
+
+  <div class="zone cyan">
+    <h2>◆ 3 — Voice: cut the first-audio latency, sharpen the endpoint</h2>
+    <div class="grid g4">
+      <div class="node c"><div class="t">Silero VAD in the browser <span class="tag new">NEW</span></div>
+        <div class="d">ONNX-WASM in the existing worklet. Replaces the amplitude gate, which fires on a door slam and misses a quiet voice. Keeps the same hang-over contract.</div></div>
+      <div class="node c"><div class="t">Streaming TTS <span class="tag chg">CHANGE</span></div>
+        <div class="d">Synthesise the <b>first sentence</b> while the LLM is still generating. The chunker already produces sentence boundaries — the pipeline just doesn't start early.</div></div>
+      <div class="node c"><div class="t">Kokoro on GPU <span class="tag chg">CHANGE</span></div>
+        <div class="d">The fallback runs a <b>CPU image</b> today, so degrading to it is audible. A GPU image makes fallback cheap.</div></div>
+      <div class="node c"><div class="t">Warm XTTS <span class="tag chg">CHANGE</span></div>
+        <div class="d">Keep the model resident and pre-roll a silent utterance after idle, so the first reply is not the slow one.</div></div>
+    </div>
+    <div class="call">
+      <span class="cap">Keep, do not touch</span>
+      The single-flight XTTS queue and the "browser keeps sending silence" rule are both <b>correct</b> and hard-won.
+      They stay exactly as they are.
+    </div>
+  </div>
+
+  <div class="zone amber">
+    <h2>◆ 4 — Ingress on the compute host, and unload the Synology</h2>
+    <div class="hint">The .2 is currently ingress <i>and</i> storage <i>and</i> media control <i>and</i> hypervisor. Only one of those is a storage job.</div>
+    <div class="grid g4">
+      <div class="node a"><div class="t">Caddy/Traefik on .1.5 <span class="tag new">NEW</span></div>
+        <div class="d">Terminate TLS where the app runs. Removes the cross-NAS hop for every request and every WebSocket frame of all 12 vhosts.</div></div>
+      <div class="node a"><div class="t">Fixes port 80 properly <span class="tag chg">CHANGE</span></div>
+        <div class="d">A real 301 for both apex and www, with <span class="mono">/.well-known/acme-challenge</span> preserved — the defect the deploy script reports on every run.</div></div>
+      <div class="node a"><div class="t">Synology keeps storage <span class="tag del">SCOPE</span></div>
+        <div class="d">117 TB and the file services stay. It stops being in the request path for a service it does not run.</div></div>
+      <div class="node r"><div class="t">Move HA off the .2 <span class="tag chg">CONSIDER</span></div>
+        <div class="d">A Home Assistant tool call is Unraid → proxy → Synology VM: <b>three hops for a light switch</b>. Worse, one Synology reboot takes down ingress, media, files <i>and</i> the home automation at once.</div></div>
+    </div>
+  </div>
+
+  <div class="zone rose">
+    <h2>◆ 5 — Resilience &amp; observability</h2>
+    <div class="grid g4">
+      <div class="node r"><div class="t">Voice spans to Loki <span class="tag new">NEW</span></div>
+        <div class="d">You already run Alloy→Loki→Grafana. Emit per-phase timings (endpoint → STT → LLM → first audio) so latency is measurable, not felt.</div></div>
+      <div class="node r"><div class="t">Postgres PITR <span class="tag chg">CHANGE</span></div>
+        <div class="d">One instance holds the site, the vectors and the memory. Deploy-time dumps exist; continuous archiving does not.</div></div>
+      <div class="node r"><div class="t">Model gateway <span class="tag new">OPTIONAL</span></div>
+        <div class="d">A single OpenAI-shaped endpoint in front of Ollama/OpenAI/Anthropic/Hermes collapses <b>all five</b> provider branches into one — and gives the OpenClaw branch the same fallback ladder the others lack.</div></div>
+      <div class="node r"><div class="t">Secrets out of .env <span class="tag chg">CHANGE</span></div>
+        <div class="d">Plain-text tokens sit in appdata today. SOPS-encrypted files keep the same workflow with far less exposure.</div></div>
+    </div>
+    <div class="call bad">
+      <span class="cap">The work side has no fallback at all</span>
+      Scout runs entirely on cloud inference and Azure Speech, with no local GPU behind it — while the home side has a
+      27B model, a whisper instance and a cloned voice sitting idle on the same LAN. A lost internet connection stops
+      Scout dead. The boundary is deliberate and should stay, but a <b>read-only, approval-gated fallback path</b> to
+      local inference would remove a single point of failure that currently has no mitigation.
+    </div>
+  </div>
+
+  <div class="zone">
+    <h2>Sequencing</h2>
+    <table>
+      <tr><th>#</th><th>Step</th><th>Effort</th><th>Unlocks</th></tr>
+      <tr><td class="mono">1</td><td>MCP client + Tools toggle in snfx.nl</td><td>Small</td><td>The thing you actually asked for — Home Assistant from the chat</td></tr>
+      <tr><td class="mono">2</td><td>Ingress onto .1.5</td><td>Small</td><td>Closes the port-80 defect, removes a hop for all 12 vhosts</td></tr>
+      <tr><td class="mono">3</td><td>Streaming TTS + warm XTTS</td><td>Medium</td><td>Biggest perceived latency win</td></tr>
+      <tr><td class="mono">4</td><td>Silero VAD in browser</td><td>Medium</td><td>Reliable endpointing in a noisy room</td></tr>
+      <tr><td class="mono">5</td><td>Per-consumer scopes in mcp-hub</td><td>Medium</td><td>Makes the hub a policy layer — <b>precondition</b> for step 6</td></tr>
+      <tr><td class="mono">6</td><td>Repoint OpenClaw at the hub</td><td>Small</td><td>Only worth doing <b>after</b> step 5; before it, this is a downgrade</td></tr>
+      <tr><td class="mono">7</td><td>frost_net consolidation</td><td>Medium</td><td>Portability; removes static-IP coupling from 20+ configs</td></tr>
+      <tr><td class="mono">8</td><td>Voice spans + PITR + SOPS</td><td>Medium</td><td>Operability and recoverability</td></tr>
+    </table>
+  </div>
