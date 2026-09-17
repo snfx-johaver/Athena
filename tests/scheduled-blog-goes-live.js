@@ -453,7 +453,8 @@ async function main() {
     'without it every retry rewrites a post that is already out');
   ok(/published_at = COALESCE\(published_at, NOW\(\)\)/.test(flat),
     'published_at is COALESCEd rather than assigned',
-    'a bare NOW() would move the publication date of an already-dated post');
+    'defence in depth behind the WHERE clause: while that clause stands this can never fire, '
+    + 'so no behavioural check can isolate it -- remove BOTH and a retry re-dates a live post');
   ok(!/metadata\s*=/.test(flat),
     'the UPDATE does not touch metadata',
     'a bare assignment would take position and gallery with it');

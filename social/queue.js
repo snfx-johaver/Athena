@@ -129,10 +129,19 @@ async function recordLinkedInUrl(db, blogPostId, providerPostId) {
  * traded for a database visibility flag. A blog row left invisible is
  * repairable by hand; a duplicate LinkedIn post is not.
  *
- * THE GUARD IS LOAD-BEARING. `AND published = false` means an already-published
- * post is never rewritten, and `COALESCE(published_at, NOW())` means its
- * original publication date is never moved. Retries re-run this whole path, so
- * a repeat call is normal rather than an edge case.
+ * THE WHERE CLAUSE IS THE LOAD-BEARING GUARD. `AND published = false` means an
+ * already-published post is never rewritten -- not un-published, not re-dated.
+ * Retries re-run this whole path, so a repeat call is normal rather than an
+ * edge case.
+ *
+ * `COALESCE(published_at, NOW())` is DEFENCE IN DEPTH BEHIND IT, not a second
+ * guard. While the WHERE clause stands the statement never reaches a published
+ * row, so the COALESCE can never fire and no behavioural test can isolate it --
+ * the two are mutually redundant, and a test suite that claimed otherwise would
+ * be lying. It is pinned as source text in tests/scheduled-blog-goes-live.js
+ * for exactly that reason. It earns its place if the WHERE clause is ever
+ * weakened: remove both and a retry re-dates a live post, which is the shape
+ * the pair exists to make impossible.
  *
  * Returns true when it made a post visible, false when it did nothing.
  */
