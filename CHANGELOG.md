@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.27.0](https://github.com/snfx-johaver/snfx-online/compare/v5.26.4...v5.27.0) (2026-09-17)
+
+
+### Added
+
+* **social:** warn when a post is scheduled past the LinkedIn token expiry ([#227](https://github.com/snfx-johaver/snfx-online/issues/227)) ([bede6c1](https://github.com/snfx-johaver/snfx-online/commit/bede6c167e9dc5539e5e3d45a8369798ecc5a46b))
+
 ## [5.26.4](https://github.com/snfx-johaver/snfx-online/compare/v5.26.3...v5.26.4) (2026-09-17)
 
 
