@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.2](https://github.com/snfx-johaver/snfx-online/compare/v5.29.1...v5.29.2) (2026-09-17)
+
+
+### Fixed
+
+* **css:** stop style.css :root overrides from defeating the light theme ([#235](https://github.com/snfx-johaver/snfx-online/issues/235)) ([7369c41](https://github.com/snfx-johaver/snfx-online/commit/7369c41fd353c80635419902cfbb1808b9b82131)), closes [#1a1a2](https://github.com/snfx-johaver/snfx-online/issues/1a1a2) [#233](https://github.com/snfx-johaver/snfx-online/issues/233)
+
 ## [5.29.1](https://github.com/snfx-johaver/snfx-online/compare/v5.29.0...v5.29.1) (2026-09-17)
 
 ## [5.29.0](https://github.com/snfx-johaver/snfx-online/compare/v5.28.1...v5.29.0) (2026-09-17)
