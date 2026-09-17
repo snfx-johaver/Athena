@@ -23,7 +23,7 @@ const {
 } = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
 const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
-const { countAtRiskSchedules } = require('../lib/socialTokenPreflight');
+const { countAtRiskSchedules, describeScheduleWarning } = require('../lib/socialTokenPreflight');
 const { describeTokenError } = require('../lib/oauthTokenError');
 const postOrder = require('../lib/postOrder');
 const { encrypt, decrypt } = require('./crypto');
@@ -607,6 +607,80 @@ router.get('/api/posts', async (req, res) => {
   }
 });
 
+/**
+ * Warnings to attach to a SUCCESSFUL create/update of a scheduled post.
+ *
+ * --- THE SILENCE THIS REPLACES ---
+ * A post scheduled for a date after the access token dies is a failure that is
+ * already certain and entirely invisible. Both numbers — the token's expiry and
+ * the post's due date — are in hand right here, at the one moment when the
+ * person who chose the date is present and can still choose another. Nothing
+ * compared them. /api/status does compare them, for the admin badge, but a badge
+ * is passive: it waits to be looked at, and by the time anyone looks the post
+ * has usually already failed.
+ *
+ * --- WARN, NEVER REFUSE ---
+ * This is called AFTER the row is written and its result rides alongside the
+ * success. Scheduling a November post today and reconnecting before then is a
+ * legitimate plan; rejecting it would invent an outage to prevent a hypothetical
+ * one. Every decision about whether there is anything to say belongs to
+ * describeScheduleWarning, which a unit suite can exercise; what stays here is
+ * the query.
+ *
+ * --- WHY THE CATCH RETURNS [], AND WHY IT NO LONGER RETURNS IT SILENTLY ---
+ * The row is already committed by the time this runs. A throw from the lookup
+ * must not turn a saved post into a 500, so it cannot propagate, and failing
+ * open is the right trade: scheduling must not break because a warning lookup
+ * broke.
+ *
+ * But failing open silently is a different thing, and a worse one. If this
+ * query ever stops working — a column rename, a migration, a permissions
+ * change — the warning simply stops firing, and a dead check is
+ * indistinguishable from a healthy token. That is the one failure mode here
+ * with real consequences, because the LinkedIn re-authorisation is a manual
+ * browser round trip nobody may get to in time. So the throw is LOGGED, with
+ * the same '[Social]' prefix the OAuth and cross-post handlers use.
+ *
+ * The log is deliberately server-side only. Nothing reaches the composer,
+ * because the two silences are not the same: an expiry we cannot parse is an
+ * HONEST silence and describeScheduleWarning is right to say nothing about it,
+ * whereas a query that threw is an ERROR currently wearing the same face. This
+ * separates them for whoever reads the logs without inventing a UI state for
+ * the case that does not need one.
+ *
+ * The honest reading of the return value is therefore "nothing to warn about"
+ * and NOT "verified safe" — which is why the response field is named `warnings`
+ * rather than anything that asserts a clean bill of health.
+ */
+async function scheduleWarningsFor(db, username, platforms, scheduledAt) {
+  try {
+    if (!scheduledAt) return [];
+    if (!Array.isArray(platforms) || !platforms.includes('linkedin')) return [];
+    // --- SECURITY: token_expires_at ONLY. access_token and refresh_token live
+    // in this table and must never leave the server. Scoped through
+    // social_users so this describes THIS admin's account. ---
+    const account = await db.query(
+      `SELECT a.token_expires_at
+         FROM social_accounts a
+         JOIN social_users u ON u.id = a.user_id
+        WHERE u.session_username = $1
+          AND a.provider = 'linkedin'
+        ORDER BY a.token_expires_at DESC NULLS LAST
+        LIMIT 1`,
+      [username]
+    );
+    const warning = describeScheduleWarning(
+      account.rows.length ? account.rows[0].token_expires_at : null,
+      scheduledAt,
+      'linkedin'
+    );
+    return warning ? [warning] : [];
+  } catch (err) {
+    console.error('[Social] Schedule-expiry warning lookup failed:', err && err.message ? err.message : err);
+    return [];
+  }
+}
+
 router.post('/api/posts', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
@@ -695,7 +769,12 @@ router.post('/api/posts', async (req, res) => {
       }
     }
 
-    res.status(201).json(post || { success: true, blog: true });
+    // Computed after the write, so a warning can never cost the author the
+    // post they just composed. It rides ALONGSIDE the success, not instead of
+    // it: the row below is returned whole so the composer can still read its id.
+    const warnings = await scheduleWarningsFor(db, req.session && req.session.username, socialPlatforms, scheduledAt);
+
+    res.status(201).json(post ? { ...post, warnings } : { success: true, blog: true, warnings });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -763,7 +842,14 @@ router.put('/api/posts/:id', async (req, res) => {
       await schedulePost(post.id, scheduledAt, user.id);
     }
 
-    res.json(result.rows[0]);
+    // Same reasoning as the create route, and here for the same reason it is
+    // there: rescheduling an existing post past the expiry is the identical
+    // certain failure arriving through the other door.
+    const warnings = await scheduleWarningsFor(
+      db, req.session && req.session.username, platforms || post.platforms, scheduledAt
+    );
+
+    res.json({ ...result.rows[0], warnings });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

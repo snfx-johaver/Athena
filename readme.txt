@@ -1658,6 +1658,7 @@ snfx-online/
     social-link-saves-first.js  Link saves credentials before redirecting
     social-schedule-timezone.js  Scheduled posts keep their instant across the UTC boundary
     social-calendar-local-day.js  Calendar dots land on the author's local day, not the UTC one
+    social-schedule-expiry-warning.js  Scheduling past the token expiry warns, and still saves
     social-oauth-callback.js  Callback state handling, scoped per provider
     link-url-safety.js        Link schemes are allow-listed, bypasses included
     social-icon-choice.js     Contact icons come from one closed, shared set

@@ -5318,6 +5318,7 @@
       };
 
       btn.disabled = true;
+      var scheduleWarnings = [];
       statusEl.textContent = editingPostId ? 'Saving...' : 'Publishing...';
       statusEl.className = 'social-composer-status';
 
@@ -5337,6 +5338,9 @@
         if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Save failed'); });
         return r.json();
       }).then(function(post) {
+        // Captured out here because the publish-now hop below replaces the
+        // value flowing down the chain, and the warning belongs to the SAVE.
+        if (post && Array.isArray(post.warnings)) scheduleWarnings = post.warnings;
         if (!scheduledAt && post.id && platforms.length > 0) {
           return fetch('/social/api/posts/' + post.id + '/publish-now', { method: 'POST', headers: socialHeaders() }).then(function(r) {
             if (!r.ok) return r.json().then(function(data) { throw new Error(data.error || 'Publish failed'); });
@@ -5345,13 +5349,23 @@
         }
         return post;
       }).then(function() {
-        statusEl.textContent = '✓ ' + (scheduledAt ? 'Scheduled!' : (editingPostId ? 'Updated!' : 'Published!'));
-        statusEl.className = 'social-composer-status success';
+        var done = '\u2713 ' + (scheduledAt ? 'Scheduled!' : (editingPostId ? 'Updated!' : 'Published!'));
+        // --- THE POST THAT OUTLIVES ITS TOKEN ---
+        // The save SUCCEEDED, so the confirmation is kept and the warning is
+        // added to it. Replacing it would read as a failed write, and its own
+        // amber state exists because this is neither a success message nor an
+        // error: the post is saved, and it is also going to fail unless the
+        // account is reconnected first. Left on screen rather than cleared
+        // after three seconds -- a warning that times out is a warning that
+        // was not read.
+        var warning = scheduleWarnings.length && scheduleWarnings[0] ? scheduleWarnings[0].message : '';
+        statusEl.textContent = warning ? done + ' \u26a0 ' + warning : done;
+        statusEl.className = 'social-composer-status ' + (warning ? 'warn' : 'success');
         resetComposer();
         btn.disabled = false;
         loadStats();
         renderCalendar();
-        setTimeout(function() { statusEl.textContent = ''; }, 3000);
+        if (!warning) setTimeout(function() { statusEl.textContent = ''; }, 3000);
       }).catch(function(err) {
         statusEl.textContent = '✕ ' + (err.message || 'Failed');
         statusEl.className = 'social-composer-status error';
