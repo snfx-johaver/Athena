@@ -931,6 +931,14 @@
   const builtinPages = new Set(['about']);  // Only 'about' is truly undeletable (hero+about are core)
   const pageIcons = { about: '👤', blog: '📰', shop: '🛒', tubeqr: '▶️', contact: '📬', infra: '🖥️', social: '📱' };
 
+  // pageIcons above is keyed by section id, which works only for the builtins
+  // that have a fixed id. Template cards without a data-builtin-id produce a
+  // generated `page-<timestamp>` id, so no id-keyed entry can ever reach them —
+  // the template is the only stable thing about such a section. Architecture is
+  // one of those, and a map of one is still the honest place to put it rather
+  // than an id that will never match.
+  const pageTemplateIcons = { architecture: '🏗️' };
+
   // Which editor fields the public site actually renders for a section.
   //
   // KEYED BY SECTION ID, NOT BY TEMPLATE. blog, infra, social and tubeqr all
@@ -962,7 +970,22 @@
   // is painted (app.js: SELF_RENDERING_TEMPLATES). They cannot be listed above:
   // their template cards carry no data-builtin-id, so they are created with a
   // generated `page-<timestamp>` id and template is the only way to spot them.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa']);
+  // architecture is the same shape: its body is served from /api/architecture.
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
+
+  // Templates that may never be made public from this editor.
+  //
+  // This is stronger than the authOnly default applied when a section is
+  // created. Architecture renders the internal topology: host addresses, port
+  // numbers, container names and the live tool plane. There is no version of
+  // that page which is safe to serve anonymously, so the lock is not a default
+  // that an admin can reconsider — it is a property of the template.
+  //
+  // The real enforcement is server-side in lib/contentSections.js, which clamps
+  // authOnly to true for this template on the way in. What happens here is only
+  // that the editor stops offering a switch it would refuse to honour anyway;
+  // a disabled button on its own protects nothing.
+  const AUTH_LOCKED_TEMPLATES = new Set(['architecture']);
 
   function sectionFields(id, template) {
     if (SELF_RENDERING_TEMPLATES.has(template)) return { title: false, body: false };
@@ -1028,6 +1051,10 @@
       title: '<p>Kometa</p>',
       body: '<p>This section renders itself from the Kometa API — this body is not displayed.</p>',
     },
+    architecture: {
+      title: '<p>Architecture</p>',
+      body: '<p>This section renders itself from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
+    },
   };
 
   let currentCustomPages = {};  // content.customPages
@@ -1057,7 +1084,7 @@
       <div class="page-row${p.visible ? '' : ' page-hidden'}" data-page-id="${escapeHtml(p.id)}" data-page-template="${escapeHtml(p.template || '')}" data-page-authonly="${p.authOnly ? '1' : ''}" data-page-idx="${i}" draggable="true">
         <div class="page-row-left">
           <span class="page-drag-handle" title="Drag to reorder">⠿</span>
-          <span class="page-icon">${pageIcons[p.id] || '📄'}</span>
+          <span class="page-icon">${pageIcons[p.id] || pageTemplateIcons[p.template] || '📄'}</span>
           <span class="page-label">${escapeHtml(p.label)}</span>
           ${p.template ? `<span class="page-template-badge">${escapeHtml(p.template)}</span>` : ''}
         </div>
@@ -1074,7 +1101,7 @@
             </button>
           </div>
           <div class="page-col-auth">
-            <button class="btn-icon-toggle btn-lock${p.authOnly ? ' active' : ''}" title="${p.authOnly ? 'Admin only — click to make public' : 'Public — click to restrict to admin'}" onclick="togglePageAuthOnly(${i})">
+            <button class="btn-icon-toggle btn-lock${p.authOnly ? ' active' : ''}" title="${AUTH_LOCKED_TEMPLATES.has(p.template) ? 'Admin only — this template exposes internal topology and cannot be made public' : (p.authOnly ? 'Admin only — click to make public' : 'Public — click to restrict to admin')}" onclick="togglePageAuthOnly(${i})"${AUTH_LOCKED_TEMPLATES.has(p.template) ? ' disabled' : ''}>
               ${p.authOnly
                 ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'
                 : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>'}
@@ -1219,6 +1246,14 @@
 
   window.togglePageAuthOnly = function(idx) {
     const pages = getPageData();
+    // `disabled` on the button is a UI affordance; this is the check that
+    // actually holds. The handler is reachable from the console, and a page row
+    // can be re-rendered from data at any time, so the refusal has to live
+    // where the mutation happens rather than only where the button is drawn.
+    // The server clamps this template to authOnly regardless — see
+    // sanitizeSection in lib/contentSections.js — so flipping it here would
+    // only produce an editor that disagrees with what gets saved.
+    if (AUTH_LOCKED_TEMPLATES.has(pages[idx] && pages[idx].template)) return;
     pages[idx].authOnly = !pages[idx].authOnly;
     renderPageManager(pages);
   };
@@ -1271,7 +1306,8 @@
       // ever default to public. Kometa exposes a Plex library editor and a run
       // log, so a section created here without authOnly would be served to
       // anonymous visitors by publicContentView() until someone noticed.
-      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa']);
+      // Architecture goes further than a default: see AUTH_LOCKED_TEMPLATES.
+      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture']);
 
       let id, name;
       if (builtinId) {
@@ -3053,8 +3089,16 @@
 
       applyMcpToForm(data);
 
+      // Architecture probe endpoints. Blank means "use the .env default", which
+      // is the normal state — these are only filled in when a host moves.
+      document.getElementById('int-arch-loki').value = data.lokiUrl || '';
+      document.getElementById('int-arch-grafana').value = data.grafanaUrl || '';
+      document.getElementById('int-arch-alloy').value = data.alloyUrl || '';
+      document.getElementById('int-arch-openclaw').value = data.openclawHttpUrl || '';
+
       // Status badges
       updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+      updateArchIntegrationStatus(data);
       const microsoftConfigured = data.msClientId && data.msAllowedEmail;
       updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
       updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
@@ -3067,8 +3111,20 @@
     }
   }
 
-  function toggleProviderSections(provider) {
-    document.getElementById('int-section-local').style.display = provider === 'local' ? '' : 'none';
+  // The badge deliberately does not say "connected" or "OK". Nothing here has
+  // been probed at the moment this renders — these are configuration fields, and
+  // the only honest thing they can report is how many of them are set. Whether
+  // the endpoints actually answer is what the Architecture page itself measures.
+  function updateArchIntegrationStatus(data) {
+    const set = ['lokiUrl', 'grafanaUrl', 'alloyUrl', 'openclawHttpUrl'].filter(k => data[k]).length;
+    updateIntegrationStatus(
+      'int-arch-status',
+      set ? 'configured' : 'not-configured',
+      set ? `${set} of 4 overridden here, the rest from .env` : 'All four using .env defaults'
+    );
+  }
+
+  function toggleProviderSections(provider) {    document.getElementById('int-section-local').style.display = provider === 'local' ? '' : 'none';
     document.getElementById('int-section-openai').style.display = provider === 'openai' ? '' : 'none';
     document.getElementById('int-section-anthropic').style.display = provider === 'anthropic' ? '' : 'none';
   }
@@ -3403,6 +3459,10 @@
       mcpEnabledProviders: collectMcpProviders(),
       mcpServers: collectMcpServers(),
       mcpTimeoutMs: document.getElementById('int-mcp-timeout').value,
+      lokiUrl: document.getElementById('int-arch-loki').value.trim(),
+      grafanaUrl: document.getElementById('int-arch-grafana').value.trim(),
+      alloyUrl: document.getElementById('int-arch-alloy').value.trim(),
+      openclawHttpUrl: document.getElementById('int-arch-openclaw').value.trim(),
     };
 
     // Don't send empty keys (means keep current)
@@ -3426,6 +3486,7 @@
         updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
         updateRedisIntegrationStatus(refreshed.redis);
+        updateArchIntegrationStatus(refreshed);
         // Re-rendered from the SAVED state, not from the form. New rows get the
         // id the server assigned, and anything the server rejected or trimmed
         // disappears from the panel instead of sitting there looking accepted.

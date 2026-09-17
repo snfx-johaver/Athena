@@ -888,6 +888,9 @@ snfx-online/
 
   lib/                        Shared modules (COPYed into the image)
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
+    architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
+    architectureService.js    Architecture page hourly snapshot cache, cross-sweep MCP hub pin and endpoint resolution (stored -> env -> measured default)
+    architecture/topology.js  Architecture page content model, 32-node binding table and the captured-vs-live figures; kept out of public/ because the markup carries internal addresses
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
@@ -1175,6 +1178,7 @@ snfx-online/
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
+    architecture-status-honesty.js  Architecture dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     speech-evidence.mutations.js  Breaks the decoder-loop rule six ways and names the
                              checks that catch each one

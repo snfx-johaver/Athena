@@ -34,6 +34,8 @@ const { isPrivateAddr, createProxyIdentityProbe } = require('./lib/proxyIdentity
 const { validateLinkedInUrl } = require('./lib/linkedInUrl');
 const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
+const architectureService = require('./lib/architectureService');
+const architectureTopology = require('./lib/architecture/topology');
 const {
   uploadExtension,
   sanitiseUploadFilename,
@@ -195,6 +197,11 @@ const frostIngestLimiter = rateLimit({
   message: { error: 'Ingest rate limit reached' },
 });
 
+// The Architecture page's manual "refresh now" limiter. Deliberately tighter
+// than anything above it; the reasoning lives with it in
+// lib/architectureService.js.
+const architectureRefreshLimiter = architectureService.createRefreshLimiter(rateLimit);
+
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 
@@ -302,6 +309,7 @@ function postGalleryRejection(resolved) {
   return `Invalid gallery image URL${at}. Use an uploaded image, or an https:// address.`;
 }
 
+
 function defaultIntegrations(settings = {}) {
   return {
     localaiUrl: process.env.LOCALAI_BASE_URL || '',
@@ -348,6 +356,17 @@ function defaultIntegrations(settings = {}) {
     // path cannot activate until somebody ticks a box in the admin panel.
     // See lib/mcpSettings.js.
     ...defaultMcpSettings(),
+
+    // --- Architecture page probe endpoints. ---
+    //
+    // Empty here, matching localaiUrl/searxngUrl above: '' means "nothing
+    // stored", so the `stored || env || measured` chain in
+    // lib/architectureService.js can express "unset" and fall through. See
+    // ARCHITECTURE_ENDPOINT_KEYS there for why the MCP hub is not in this list.
+    lokiUrl: process.env.LOKI_BASE_URL || '',
+    grafanaUrl: process.env.GRAFANA_BASE_URL || '',
+    alloyUrl: process.env.ALLOY_BASE_URL || '',
+    openclawHttpUrl: process.env.OPENCLAW_HTTP_URL || '',
   };
 }
 
@@ -1328,6 +1347,58 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({ load, queue, agents });
+});
+
+// ---- ARCHITECTURE PAGE ----
+//
+// Three routes, all requireAuth, and the auth is not negotiable on any of them.
+//
+// The section itself is FORCED authOnly in lib/contentSections.js — it cannot be
+// published from the Site Editor and cannot be published by a hand-made PUT.
+// These routes are the second, independent lock: even if that first rule were
+// ever weakened, the topology and the probe results still do not leave the
+// building without a session. Two mechanisms, deliberately, because this
+// payload is a complete map of the internal estate.
+//
+// Everything with reasoning behind it — the cache, the hub pin, endpoint
+// resolution — lives in lib/architectureService.js. See that file, and the long
+// note at the top of lib/architecture/topology.js for why this content is
+// served from an API rather than shipped as a static page.
+const architecture = architectureService.createArchitectureService({
+  readSettings: () => readJSON('settings.json'),
+  resolveMcpServers,
+  endpointsFromApp: () => ({
+    ollamaUrl: getLocalAIBase(),
+    searxngUrl: getSearxngBase(),
+    sttUrl: getSttBase(),
+    xttsUrl: getCoquiTtsUrl(),
+  }),
+  logError: (message, meta) => logger.error('app', message, meta),
+});
+
+// Every response here is per-session private data. No shared cache may hold it
+// and no proxy may serve one user's copy to the next caller.
+function architectureHeaders(res) {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+}
+
+app.get('/api/architecture/topology', requireAuth, (req, res) => {
+  architectureHeaders(res);
+  res.json(architectureTopology.getTopology());
+});
+
+app.get('/api/architecture/status', requireAuth, async (req, res) => {
+  const snapshot = await architecture.getSnapshot(false);
+  architectureHeaders(res);
+  res.json(architectureTopology.describeSnapshot(snapshot));
+});
+
+app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  const snapshot = await architecture.getSnapshot(true);
+  dal.audit.log(req.session.username, 'architecture.refresh', null, req.ip);
+  architectureHeaders(res);
+  res.json(architectureTopology.describeSnapshot(snapshot));
 });
 
 // Admin — flip visibility / remove a board.
@@ -3172,6 +3243,13 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const url = String(body.searxngUrl || '').slice(0, 300).trim();
     updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
   }
+
+  // Architecture page probe endpoints.
+  //
+  // Same rejection rule as searxngUrl above; see applyEndpointUpdates in
+  // lib/architectureService.js for why a typo must not be stored.
+  architectureService.applyEndpointUpdates(body, updated);
+
   Object.assign(updated, applyGatewaySettings(updated, body));
 
   // MCP hub. Per-provider flags are merged PER KEY inside applyMcpSettings so

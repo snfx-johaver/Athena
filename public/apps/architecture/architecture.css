@@ -1,0 +1,677 @@
+/* ============================================
+   Architecture — section styling
+   ============================================
+
+   A complete restyle of the standalone artefact, not an import of it. The
+   artefact shipped a light "Clawpilot" theme (cream #f7f4ef canvas, crimson
+   accent, `color-scheme: light`); none of that survives here. Structure and
+   geometry are kept, every colour and type decision is re-expressed in the
+   site's tokens from /ui/styles/tokens.css.
+
+   Everything is scoped under .arch-root and every colour resolves through a
+   token, which is what makes the section work in light mode too — tokens.css
+   redefines --bg/--bg2/--bg3/--text/--border under [data-theme="light"], so a
+   hardcoded hex here would be a section that looks correct exactly half the
+   time.
+
+   The artefact's class names are short and generic — .node, .grid, .step, .t,
+   .d. Measured before writing this: none of them currently collide with
+   style.css, base.css, components.css or frost-command-center.css. That is a
+   fact about today, not a guarantee, so every rule below is scoped under
+   .arch-root rather than trusting the global namespace to stay clear.
+   ============================================ */
+
+.arch-root {
+  /* The artefact's palette, re-pointed at site tokens. Keeping the --f-* names
+     means the ported markup's inline `style="background:var(--f-cyan)"`
+     attributes keep working unchanged, so the port did not have to rewrite
+     content in order to restyle it. */
+  --f-deep: var(--bg2);
+  --f-panel: var(--bg3);
+  --f-edge: var(--border);
+  --f-ink: var(--text);
+  --f-dim: color-mix(in srgb, var(--text) 55%, transparent);
+  --f-faint: color-mix(in srgb, var(--text) 38%, transparent);
+
+  --f-cyan: var(--accent2);
+  --f-blue: var(--accent);
+  --f-rose: var(--accent3);
+  --f-violet: #a98eff;
+  --f-amber: #f0a830;
+  --f-green: #3ddc84;
+
+  --f-live: #3ddc84;
+  --f-down: var(--danger);
+  --f-unknown: color-mix(in srgb, var(--text) 45%, transparent);
+
+  color: var(--f-ink);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* color-mix is well supported, but a browser without it would fall back to an
+   invalid value and inherit — which reads as "no colour set" rather than as a
+   broken layout. Named fallbacks keep the dim tiers legible there. */
+@supports not (color: color-mix(in srgb, red 50%, transparent)) {
+  .arch-root {
+    --f-dim: var(--muted);
+    --f-faint: var(--muted);
+    --f-unknown: var(--muted);
+  }
+}
+
+.arch-root .mono,
+.arch-root code,
+.arch-root .port,
+.arch-root .num {
+  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  font-size: 0.92em;
+}
+
+/* ---- status bar ---------------------------------------------------------- */
+
+.arch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+}
+
+.arch-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.arch-meta-text { font-size: 12px; color: var(--f-dim); }
+.arch-age { color: var(--f-ink); font-weight: 600; }
+
+/* Stale and unreachable are called out in colour as well as words. The age line
+   is the one thing on the page that says whether anything below can be
+   trusted. */
+.arch-age.is-stale { color: var(--f-amber); }
+.arch-warn { color: var(--f-amber); }
+
+.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--f-dim); }
+.arch-count { display: inline-flex; align-items: center; gap: 6px; }
+
+.arch-refresh {
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.arch-refresh:hover:not(:disabled) { background: rgba(108, 99, 255, 0.12); box-shadow: var(--glow); }
+.arch-refresh:disabled { opacity: 0.55; cursor: default; }
+
+.arch-error {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  color: var(--f-dim);
+}
+
+/* ---- live vs captured ---------------------------------------------------- */
+
+.arch-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.arch-fig {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent2);
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+  padding: 10px 12px;
+}
+/* A figure with no live reading is visibly a gap, not a value. It must never
+   look like a measurement that happens to be low. */
+.arch-fig.is-missing { border-left-color: var(--f-unknown); }
+.arch-fig-k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); }
+.arch-fig-v { font-family: var(--font); font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--f-ink); }
+.arch-fig.is-missing .arch-fig-v { color: var(--f-unknown); }
+.arch-fig-c { font-size: 10.5px; color: var(--f-dim); }
+.arch-fig-nores { color: var(--f-amber); font-weight: 600; }
+.arch-fig-n { font-size: 10.5px; color: var(--f-faint); margin-top: 5px; font-style: italic; }
+
+.arch-lists { display: grid; gap: 8px; margin-bottom: 16px; }
+.arch-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+  padding: 9px 12px;
+}
+.arch-list-k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); margin-bottom: 6px; }
+.arch-list-v { display: flex; flex-wrap: wrap; gap: 5px; }
+.arch-list-v.is-missing { color: var(--f-unknown); font-size: 12px; }
+.arch-list-c { font-size: 10.5px; color: var(--f-dim); margin-top: 6px; }
+
+.arch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  font-size: 11px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg3);
+  color: var(--f-dim);
+}
+.arch-pill em { font-style: normal; color: var(--f-faint); font-size: 10px; }
+.arch-pill.is-key { border-color: var(--accent2); color: var(--accent2); }
+.arch-pill.is-live { border-color: var(--f-live); color: var(--f-live); }
+.arch-pill.is-down { border-color: var(--f-down); color: var(--f-down); }
+
+/* ---- tabs ---------------------------------------------------------------- */
+
+.arch-tabstrip {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.arch-tab {
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--f-dim);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 9px 14px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.arch-tab:hover { color: var(--f-ink); }
+.arch-tab.is-active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* ---- zones and nodes ----------------------------------------------------- */
+
+.arch-root .zone {
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius-lg);
+  background: var(--f-panel);
+  padding: 14px;
+  margin-bottom: 16px;
+}
+.arch-root .zone > h2 {
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 3px;
+  color: var(--f-ink);
+  letter-spacing: -0.01em;
+}
+.arch-root .zone > .hint { font-size: 11.5px; color: var(--f-dim); margin-bottom: 11px; }
+
+.arch-root .zone.cyan   { border-top: 2px solid var(--f-cyan); }
+.arch-root .zone.blue   { border-top: 2px solid var(--f-blue); }
+.arch-root .zone.amber  { border-top: 2px solid var(--f-amber); }
+.arch-root .zone.rose   { border-top: 2px solid var(--f-rose); }
+.arch-root .zone.green  { border-top: 2px solid var(--f-green); }
+.arch-root .zone.violet { border-top: 2px solid var(--f-violet); }
+
+.arch-root .grid { display: grid; gap: 10px; }
+.arch-root .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.arch-root .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.arch-root .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.arch-root .g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+.arch-root .node {
+  border: 1px solid var(--f-edge);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--f-deep);
+  padding: 9px 11px;
+  position: relative;
+  min-height: 62px;
+}
+.arch-root .node .t { font-weight: 700; font-size: 12px; margin-bottom: 3px; padding-right: 18px; color: var(--f-ink); }
+.arch-root .node .port { color: var(--f-dim); font-weight: 500; }
+.arch-root .node .d { font-size: 11px; color: var(--f-dim); }
+.arch-root .node .d b { color: var(--f-ink); font-weight: 600; }
+
+.arch-root .node.c { border-left-color: var(--f-cyan); }
+.arch-root .node.b { border-left-color: var(--f-blue); }
+.arch-root .node.a { border-left-color: var(--f-amber); }
+.arch-root .node.r { border-left-color: var(--f-rose); }
+.arch-root .node.g { border-left-color: var(--f-green); }
+.arch-root .node.v { border-left-color: var(--f-violet); }
+
+/* ---- the status dot -----------------------------------------------------
+   Three states, and they differ in SHAPE as well as colour:
+
+     live    filled, green, faint halo
+     down    filled, red, ring
+     unknown HOLLOW — transparent centre, dashed border
+
+   Shape-coding matters here. Red/green is the single most common colour-vision
+   confusion, and "unknown" distinguished from "live" by hue alone would be
+   invisible to a portion of readers on a page whose entire purpose is to be
+   honest about what it does and does not know. Every dot also carries a
+   title/aria-label with the state spelled out.
+   ------------------------------------------------------------------------- */
+
+.arch-root .dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--f-unknown);
+}
+.arch-root .dot.is-live {
+  background: var(--f-live);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--f-live) 22%, transparent);
+}
+.arch-root .dot.is-down {
+  background: var(--f-down);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--f-down) 28%, transparent);
+}
+.arch-root .dot.is-unknown {
+  background: transparent;
+  border: 1.5px dashed var(--f-unknown);
+  box-shadow: none;
+}
+/* A weak signal is a live reading that does not prove much — a 200 from an SPA
+   shell. Hollowed centre: present, but not solid evidence. */
+.arch-root .dot.is-live.is-weak {
+  background: transparent;
+  border: 2px solid var(--f-live);
+  box-shadow: none;
+}
+/* An authored caveat, independent of live status. It marks nodes the text has
+   something to warn about, which is a permanent editorial fact and must not be
+   confused with a health reading. */
+.arch-root .dot[data-arch-caveat]::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  bottom: -4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--f-amber);
+}
+
+.arch-count .arch-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.arch-count .arch-dot.is-live { background: var(--f-live); }
+.arch-count .arch-dot.is-down { background: var(--f-down); }
+.arch-count .arch-dot.is-unknown { background: transparent; border: 1.5px dashed var(--f-unknown); }
+
+/* ---- voice pipeline lanes ------------------------------------------------ */
+
+/* Deliberately div.lane, not .lane. The class is used twice in the ported
+   markup for two unrelated things: three <div class="lane"> pipeline rows here,
+   and eleven <text class="lane"> swim-lane captions inside the wiring SVGs.
+   An unqualified .lane would put `display: grid` on those eleven SVG text
+   nodes. Same story for .lbl, .dash and .hl further down — the artefact relied
+   on `svg.wire` scoping to keep the two namespaces apart, so this port has to
+   preserve that separation rather than flatten it. */
+.arch-root div.lane { display: grid; grid-template-columns: 126px 1fr; gap: 10px; margin-bottom: 9px; }
+.arch-root div.lane .lbl {
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: var(--f-deep);
+  border: 1px solid var(--f-edge);
+  border-left-width: 3px;
+}
+.arch-root div.lane .lbl b { display: block; font-family: var(--font); font-size: 11px; letter-spacing: 0.06em; color: var(--f-ink); }
+.arch-root div.lane .lbl span { font-size: 10px; color: var(--f-dim); }
+.arch-root div.lane.browser .lbl { border-left-color: var(--f-cyan); }
+.arch-root div.lane.node .lbl { border-left-color: var(--f-green); }
+.arch-root div.lane.gpu .lbl { border-left-color: var(--f-rose); }
+
+.arch-root .flow { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding-bottom: 3px; }
+.arch-root .step {
+  flex: 1 1 0;
+  min-width: 138px;
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius-sm);
+  background: var(--f-deep);
+  padding: 8px 9px;
+  position: relative;
+}
+.arch-root .step .n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  margin-right: 5px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.arch-root .step .h { font-weight: 700; font-size: 11.5px; margin-bottom: 3px; color: var(--f-ink); }
+.arch-root .step .s { font-size: 10.5px; color: var(--f-dim); }
+.arch-root .step .k {
+  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  font-size: 9.5px;
+  color: var(--f-faint);
+  margin-top: 5px;
+}
+
+/* ---- prose blocks -------------------------------------------------------- */
+
+.arch-root .bus {
+  border: 1px solid var(--f-edge);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--f-deep);
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  font-size: 11.5px;
+  color: var(--f-dim);
+}
+.arch-root .bus b { color: var(--f-ink); }
+
+.arch-root .call {
+  border: 1px solid var(--f-edge);
+  border-left: 3px solid var(--f-amber);
+  border-radius: var(--radius-sm);
+  background: var(--f-deep);
+  padding: 10px 13px;
+  margin: 10px 0;
+  font-size: 11.5px;
+  color: var(--f-dim);
+}
+.arch-root .call b { color: var(--f-ink); }
+.arch-root .call.good { border-left-color: var(--f-green); }
+.arch-root .call.bad { border-left-color: var(--f-down); }
+.arch-root .call .cap {
+  display: inline-block;
+  font-family: var(--font);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--f-amber);
+  margin-bottom: 3px;
+}
+.arch-root .call.good .cap { color: var(--f-green); }
+.arch-root .call.bad .cap { color: var(--f-down); }
+
+/* The three verdict cells in the Home Assistant Assist-pipeline table. Ported
+   from the artefact's --f-* versions onto the same status palette the dots use,
+   so "good" here and "live" there are the same green rather than two greens. */
+.arch-root .vgood { color: var(--f-live); font-weight: 600; }
+.arch-root .vwarn { color: var(--f-amber); font-weight: 600; }
+.arch-root .vbad { color: var(--f-down); font-weight: 600; }
+
+.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11px; color: var(--f-dim); margin-bottom: 14px; }
+.arch-root .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+
+.arch-root .hint { font-size: 11.5px; color: var(--f-dim); }
+.arch-root .sec { font-size: 11.5px; color: var(--f-dim); }
+.arch-root .foot { font-size: 11px; color: var(--f-faint); margin-top: 14px; }
+
+/* ---- chips --------------------------------------------------------------- */
+
+.arch-root .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.arch-root .chip {
+  border: 1px solid var(--f-edge);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--f-panel);
+  padding: 5px 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: 11px;
+}
+.arch-root .chip b { display: block; font-size: 11px; color: var(--f-ink); }
+.arch-root .chip span { font-size: 10px; color: var(--f-dim); }
+.arch-root .chip .p { color: var(--accent2); }
+.arch-root .chip.c { border-left-color: var(--f-cyan); }
+.arch-root .chip.b { border-left-color: var(--f-blue); }
+.arch-root .chip.a { border-left-color: var(--f-amber); }
+.arch-root .chip.r { border-left-color: var(--f-rose); }
+.arch-root .chip.g { border-left-color: var(--f-green); }
+.arch-root .chip.v { border-left-color: var(--f-violet); }
+.arch-root .chip.ghost { opacity: 0.55; border-left-style: dashed; }
+
+/* ---- layered framework --------------------------------------------------- */
+
+.arch-root .fw { display: grid; gap: 10px; }
+.arch-root .fwrow { display: grid; grid-template-columns: 158px 1fr; gap: 12px; align-items: stretch; }
+.arch-root .fwlbl {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--f-edge);
+  border-left-width: 3px;
+  background: var(--f-deep);
+  padding: 10px 11px;
+}
+.arch-root .fwlbl b { display: block; font-family: var(--font); font-size: 11.5px; color: var(--f-ink); }
+.arch-root .fwlbl span { font-size: 10px; color: var(--f-dim); }
+.arch-root .fwlbl .cnt { font-size: 9.5px; color: var(--f-faint); margin-top: 4px; }
+.arch-root .L0 { border-left-color: var(--f-violet); }
+.arch-root .L1 { border-left-color: var(--f-cyan); }
+.arch-root .L2 { border-left-color: var(--f-blue); }
+.arch-root .L3 { border-left-color: var(--f-green); }
+.arch-root .L4 { border-left-color: var(--f-amber); }
+.arch-root .L5 { border-left-color: var(--f-rose); }
+.arch-root .L6 { border-left-color: var(--accent); }
+.arch-root .L7 { border-left-color: var(--f-violet); }
+
+.arch-root .fwbody {
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius);
+  background: var(--f-panel);
+  padding: 11px;
+  display: grid;
+  gap: 9px;
+}
+.arch-root .fwgrp { min-width: 0; }
+.arch-root .fwgrp > .gt { font-size: 10.5px; color: var(--f-dim); margin-bottom: 6px; }
+.arch-root .fwtie { display: grid; gap: 6px; }
+.arch-root .fwtie .tx { font-size: 10.5px; color: var(--f-dim); }
+.arch-root .fwtie .tx .ar { color: var(--accent); margin: 0 4px; }
+.arch-root .fwtie .tx b { color: var(--f-ink); }
+
+/* ---- agent portraits ----------------------------------------------------- */
+
+.arch-root .agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.arch-root .agent {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--f-edge);
+  border-left: 4px solid var(--ac, var(--accent));
+  border-radius: var(--radius-sm);
+  background: var(--f-panel);
+  padding: 8px 10px;
+  min-width: 0;
+}
+/* The portraits are the ones from frost_agents and the --ac accent on each row
+   is that agent's own colour, carried over from the artefact as data. */
+.arch-root .agent img {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: 0 0 auto;
+  border: 1px solid var(--f-edge);
+}
+.arch-root .agent .am { min-width: 0; }
+.arch-root .agent .an { font-family: var(--font); font-weight: 700; font-size: 11.5px; color: var(--ac, var(--f-ink)); }
+.arch-root .agent .ad { font-size: 10px; color: var(--f-dim); }
+.arch-root .agent .sc {
+  display: inline-block;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--f-edge);
+  color: var(--f-faint);
+  margin-top: 3px;
+}
+.arch-root .sc.priv { border-color: var(--f-green); color: var(--f-green); }
+.arch-root .sc.both { border-color: var(--f-amber); color: var(--f-amber); }
+.arch-root .sc.work { border-color: var(--f-blue); color: var(--f-blue); }
+
+/* ---- split panels -------------------------------------------------------- */
+
+.arch-root .split { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.arch-root .split3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.arch-root .side {
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  background: var(--f-deep);
+  min-width: 0;
+}
+.arch-root .side > .st {
+  font-family: var(--font);
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+  color: var(--f-faint);
+}
+.arch-root .side.priv { border-top: 2px solid var(--f-green); }
+.arch-root .side.both { border-top: 2px solid var(--f-amber); }
+.arch-root .side.work { border-top: 2px solid var(--f-blue); }
+.arch-root .side.priv > .st { color: var(--f-green); }
+.arch-root .side.both > .st { color: var(--f-amber); }
+.arch-root .side.work > .st { color: var(--f-blue); }
+
+/* ---- change tags --------------------------------------------------------- */
+
+.arch-root .tag {
+  display: inline-block;
+  font-family: var(--font);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.arch-root .tag.new { background: color-mix(in srgb, var(--f-green) 20%, transparent); color: var(--f-green); }
+.arch-root .tag.chg { background: color-mix(in srgb, var(--f-amber) 20%, transparent); color: var(--f-amber); }
+.arch-root .tag.del { background: color-mix(in srgb, var(--f-down) 20%, transparent); color: var(--f-down); }
+
+/* ---- tables -------------------------------------------------------------- */
+
+.arch-root table { width: 100%; border-collapse: collapse; font-size: 11px; margin: 8px 0; }
+.arch-root th,
+.arch-root td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
+.arch-root th {
+  font-family: var(--font);
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--f-faint);
+  font-weight: 700;
+}
+.arch-root td { color: var(--f-dim); }
+.arch-root td b { color: var(--f-ink); }
+
+/* ---- wiring diagrams ----------------------------------------------------- */
+
+/* The two hand-authored SVGs are entirely class-driven, so they restyle from
+   here rather than needing their markup rewritten. Every rule is scoped
+   `svg.wire` exactly as the artefact scoped it, because several of these class
+   names (.lane, .lbl, .dash, .hl, .b, .s, .v) are also HTML class names in the
+   tabs above and the two namespaces must not bleed into each other.
+
+   Mapped off the artefact's light palette: --cp-surface -> --f-deep,
+   --cp-border -> --f-edge, --cp-text-muted/-soft -> --f-dim,
+   --cp-accent -> --accent, --cp-danger -> --f-down. The stroke widths,
+   dash arrays and font weights are the artefact's own, kept as-is: they encode
+   meaning in the diagram (dashed = optional path, 2.6px = the tool path,
+   red dashes = a connection that does not exist). */
+.arch-root svg.wire { width: 100%; height: auto; display: block; margin-top: 6px; overflow: visible; }
+
+.arch-root svg.wire .nb { fill: var(--f-deep); stroke: var(--f-edge); stroke-width: 1.5; }
+.arch-root svg.wire .nb.hl { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--accent); }
+.arch-root svg.wire .nb.acc-b { stroke: var(--accent); stroke-width: 2.2; }
+.arch-root svg.wire .nb.wd { stroke: var(--f-down); stroke-dasharray: 4 3; }
+.arch-root svg.wire .nb.sys { fill: var(--f-panel); }
+.arch-root svg.wire .nb.voc { stroke: var(--f-green); stroke-width: 2.2; }
+.arch-root svg.wire .nb.v { stroke: var(--f-violet); stroke-width: 2; }
+.arch-root svg.wire .nb.mdl { stroke: var(--f-blue); stroke-width: 2; }
+.arch-root svg.wire .grp { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--f-edge); stroke-dasharray: 6 4; }
+
+.arch-root svg.wire .nt { fill: var(--f-ink); font: 600 14px var(--font-body); }
+.arch-root svg.wire .nt.s { font-size: 12.5px; }
+.arch-root svg.wire .ns { fill: var(--f-dim); font: 400 11px 'JetBrains Mono', Consolas, monospace; }
+.arch-root svg.wire .ns.b { fill: var(--f-ink); font-weight: 700; font-family: var(--font-body); font-size: 11.5px; }
+.arch-root svg.wire .ns.acc { fill: var(--accent); font-weight: 700; }
+.arch-root svg.wire .lane { fill: var(--f-faint); font: 700 10.5px var(--font); letter-spacing: 0.1em; }
+.arch-root svg.wire .lbl { fill: var(--f-dim); font: 500 11px var(--font-body); }
+.arch-root svg.wire .lbl.acc { fill: var(--accent); font-weight: 700; }
+.arch-root svg.wire .lbl.end { fill: var(--f-down); font-weight: 600; }
+.arch-root svg.wire .lbl.grn { fill: var(--f-green); font-weight: 700; }
+.arch-root svg.wire .lbl.blu { fill: var(--f-blue); font-weight: 700; }
+.arch-root svg.wire .bndt { fill: var(--accent); font: 700 11px var(--font); letter-spacing: 0.06em; }
+.arch-root svg.wire .xg { fill: var(--f-down); font: 800 19px var(--font); }
+
+.arch-root svg.wire .ln { stroke: color-mix(in srgb, var(--text) 45%, transparent); stroke-width: 1.6; fill: none; }
+.arch-root svg.wire .ln.tool { stroke: var(--accent); stroke-width: 2.6; }
+.arch-root svg.wire .ln.dash { stroke-dasharray: 5 4; opacity: 0.75; }
+.arch-root svg.wire .ln.no { stroke: var(--f-down); stroke-width: 1.6; stroke-dasharray: 3 4; opacity: 0.85; }
+.arch-root svg.wire .ln.back { stroke: var(--accent); stroke-width: 2.6; opacity: 0.4; }
+.arch-root svg.wire .ln.voice { stroke: var(--f-green); stroke-width: 2.6; fill: none; }
+.arch-root svg.wire .ln.model { stroke: var(--f-blue); stroke-width: 2.2; fill: none; }
+.arch-root svg.wire .bnd { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 8 5; opacity: 0.7; }
+
+@supports not (color: color-mix(in srgb, red 50%, transparent)) {
+  .arch-root svg.wire .ln { stroke: var(--muted); }
+  .arch-root svg.wire .nb.hl { fill: var(--f-panel); }
+  .arch-root svg.wire .grp { fill: none; }
+}
+
+/* ---- responsive ---------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .arch-root .g3,
+  .arch-root .g4,
+  .arch-root .g5,
+  .arch-root .agents,
+  .arch-root .split3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .arch-root .fwrow { grid-template-columns: 1fr; }
+  .arch-root div.lane { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  .arch-root .g2,
+  .arch-root .g3,
+  .arch-root .g4,
+  .arch-root .g5,
+  .arch-root .agents,
+  .arch-root .split,
+  .arch-root .split3 { grid-template-columns: 1fr; }
+  .arch-bar { flex-direction: column; align-items: stretch; }
+  .arch-refresh { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arch-refresh { transition: none; }
+}
