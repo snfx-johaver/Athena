@@ -65,6 +65,62 @@ const SERVER_PATH = path.join(ROOT, 'server.js');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PAGE_PATH = path.join(PUBLIC_DIR, '404.html');
 const INDEX_PATH = path.join(PUBLIC_DIR, 'index.html');
+const SCENE_PATH = path.join(PUBLIC_DIR, 'js', 'scene.js');
+
+// Read for comparison, degrading to '' rather than throwing. This mirrors the
+// `: 0` fallback on indexBytes below, and it is safe for the same reason: '' is
+// a value the assertion underneath REFUSES, because ''.includes(anything) is
+// false, so a missing file turns the presence half red. Degrading rather than
+// throwing also keeps the assertion count intact -- a throw would abort the run
+// and a shrunken count reads as a different kind of failure.
+//
+// Note carefully that '' makes every ABSENCE assertion pass. That is precisely
+// why the presence half below is not optional and has no skip path.
+function readOrEmpty(p) {
+  return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+}
+
+// Literal markers for the heavy homepage payload. Cheap second layer behind the
+// allow-list further down, and still NOT the load-bearing check.
+//
+// WHY EACH MARKER NOW CARRIES THE FILE IT CHARACTERISES. This was a flat array,
+// and two of its five entries were 'fox.glb' and 'fox.png'. Neither string
+// occurs anywhere in the homepage payload: the only 'fox.glb' under public/ is
+// a prose comment inside js/scene.js, and 'fox.png' is not referenced at all.
+// The assets are real -- public/models/fox.glb is 8,914,300 bytes and
+// public/images/fox.png is 3,424,858 bytes -- but nothing links to them, so
+// "the 404 page does not mention them" was true of every possible 404 page,
+// including the homepage itself. Two green ticks per run that could not go red.
+//
+// An absence assertion is evidence only if the marker is present in the thing
+// the 404 page is supposed to be distinguishable FROM. So each entry names its
+// source file, and the loop asserts presence-there before absence-here: a
+// marker that stops discriminating fails loudly instead of passing quietly.
+//
+// The list is written down, not derived from the files it is checked against.
+// Deriving it would make the presence half a tautology that no repo state could
+// falsify, which is the same "the enumeration returns clean for the form you
+// did not think of" failure this file already fixed once, one level up.
+const HEAVY_MARKERS = [
+  ['/js/app.js', 'public/index.html', INDEX_PATH],
+  ['three', 'public/index.html', INDEX_PATH],
+  ['scene.js', 'public/index.html', INDEX_PATH],
+  // The heavy 3D payload, named the way the homepage actually names it:
+  // index.html loads /js/scene.js, and scene.js builds the model URL as
+  // `/models/${filename || 'helmet.glb'}`. These two replace fox.glb and
+  // fox.png, which name assets that no source file ever emits.
+  ['/models/', 'public/js/scene.js', SCENE_PATH],
+  ['helmet.glb', 'public/js/scene.js', SCENE_PATH],
+];
+
+// Written down, not computed from HEAVY_MARKERS.length alone. If this integer
+// and the table ever disagree, a comparison went missing.
+const HEAVY_COMPARISONS = 10;
+
+// The marker the live section asserts absent from 404 bodies. Held to the same
+// standard as the table above, but measured in-band: see the guard at the call
+// site, which requires it in a real 200 homepage body from the same app.
+const LIVE_MARKER = '/js/app.js';
 
 // The catch-all's whole purpose is to be cheap. This ceiling is generous
 // against the ~2.3 KB the page actually is, so ordinary copy edits do not trip
@@ -156,10 +212,35 @@ function checkPage() {
   // the heavy 3D assets, to every bot on the internet. Cheap literal checks,
   // kept as a second layer -- but NOT the load-bearing ones, for the reason
   // spelled out below.
-  for (const heavy of ['fox.glb', 'fox.png', '/js/app.js', 'three', 'scene.js']) {
-    ok(!page.includes(heavy), `the page does not reference ${heavy}`,
+  let comparisons = 0;
+  for (const [marker, label, sourcePath] of HEAVY_MARKERS) {
+    const source = readOrEmpty(sourcePath);
+
+    // DISCRIMINATION GUARD. Unconditional and first: no continue, no early
+    // return, no filter, no skip-when-the-source-is-missing. A marker absent
+    // from both files is not a passing test, it is a broken instrument, and it
+    // has to say so.
+    comparisons++;
+    ok(source.includes(marker),
+      `${label} still contains ${marker}, so asserting its absence discriminates`,
+      `${marker} does not occur in ${label}, so "the 404 page does not reference ` +
+      `it" is true of every possible page and proves nothing. Either the homepage ` +
+      `payload changed and this marker needs replacing, or ${label} is missing.`);
+
+    comparisons++;
+    ok(!page.includes(marker), `the page does not reference ${marker}`,
       'the point of a dedicated 404 page is that it does not drag in the homepage payload');
   }
+
+  // PINNED COUNT. A tautological guard, a marker silently skipped inside the
+  // loop, and an unreadable source all change how many real comparisons
+  // happened, so one integer catches all three. Both halves carry weight: the
+  // product catches a skip, the literal catches an entry being quietly deleted
+  // from the table.
+  ok(comparisons === HEAVY_MARKERS.length * 2 && comparisons === HEAVY_COMPARISONS,
+    `performed all ${HEAVY_COMPARISONS} heavy-marker comparisons (${comparisons})`,
+    `expected ${HEAVY_COMPARISONS}, being ${HEAVY_MARKERS.length} markers x 2 -- ` +
+    'a marker was dropped from the table, or skipped inside the loop');
 
   // ZERO SUBRESOURCES -- matched generically, not by enumerating tags.
   //
@@ -353,7 +434,21 @@ async function checkLive(src) {
   // Same options as server.js, because dotfiles:'deny' is exactly the setting
   // one would assume already handles /.env. It does not -- asserted below.
   app.use(express.static(PUBLIC_DIR, { dotfiles: 'deny', index: false, redirect: false }));
-  for (const route of routes) app.get(route, (req, res) => res.type('html').send('<!DOCTYPE html>page'));
+  // '/' answers with the real homepage body, exactly as server.js does --
+  // app.get('/') there is sendNoStoreHtml(.../public/index.html). The other page
+  // routes stay stubs because their bodies are irrelevant here, but the
+  // homepage's body is the whole point: the must-fail assertions below claim a
+  // 404 body is not the homepage, and that claim needs a real homepage body in
+  // the same run to be measured against.
+  //
+  // Sent from memory rather than via res.sendFile purely to avoid adding
+  // another file stream to a harness that tears servers down eagerly; the bytes
+  // are identical either way.
+  const indexHtml = readOrEmpty(INDEX_PATH);
+  for (const route of routes) {
+    if (route === '/') app.get(route, (req, res) => res.type('html').send(indexHtml));
+    else app.get(route, (req, res) => res.type('html').send('<!DOCTYPE html>page'));
+  }
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -369,9 +464,12 @@ async function checkLive(src) {
   });
 
   console.log('\n  must-pass: a fix that 404s these is worse than the bug');
+  let homeBody = null;
   for (const p of ['/', '/sitemap.xml', '/robots.txt', '/myspace', '/admin', '/myspace/some-sub-path']) {
     const res = await request(app, 'GET', p);
     eq(res.status, 200, `GET ${p} still answers 200`);
+    // Kept for the discrimination guard below, rather than re-requesting '/'.
+    if (p === '/') homeBody = res.body;
   }
   for (const p of ['/images/fox.png', '/css/style.css']) {
     const res = await request(app, 'GET', p);
@@ -384,12 +482,30 @@ async function checkLive(src) {
 
   console.log('\n  must-fail: unmatched paths are 404, and cheap');
   const pageBytes = Buffer.byteLength(fs.readFileSync(PAGE_PATH));
+
+  // DISCRIMINATION GUARD for the marker used below. Same principle as the
+  // marker table in section 1, but measured in-band: the marker has to be
+  // present in a real 200 homepage body served by THIS app, not merely in a
+  // file on disk. 'fox.glb' was the marker here, and it occurs in neither the
+  // homepage nor the 404 page, so the five assertions it backed were true of
+  // any body whatsoever -- including the homepage they were meant to exclude.
+  //
+  // homeBody is the response from the must-pass GET '/' above, deliberately
+  // reused rather than re-requested: `null` if that loop ever stops fetching
+  // '/', and null?.includes is not a thing, so this goes red rather than quiet.
+  ok(homeBody !== null && homeBody.includes(LIVE_MARKER),
+    `the live homepage body really contains ${LIVE_MARKER} ` +
+    `(${homeBody === null ? 'not captured' : Buffer.byteLength(homeBody) + ' bytes'}), ` +
+    'so asserting its absence from a 404 body discriminates',
+    `GET / did not yield a body containing ${LIVE_MARKER}; the must-fail ` +
+    'assertions below would then pass against any body at all');
+
   for (const p of ['/zzz-no-such-path-9182', '/wp-admin', '/.env', '/a/b/c/d/e', '/admin-does-not-exist']) {
     const res = await request(app, 'GET', p);
     eq(res.status, 404, `GET ${p} is a 404`);
     eq(res.type, 'text/html', `GET ${p} answers HTML`);
     eq(res.bytes, pageBytes, `GET ${p} returns the small 404 page, not the homepage`);
-    ok(!res.body.includes('fox.glb'), `GET ${p} does not drag in fox.glb`);
+    ok(!res.body.includes(LIVE_MARKER), `GET ${p} does not drag in ${LIVE_MARKER}`);
   }
 
   // Stated separately because it is the assumption most likely to be made and
