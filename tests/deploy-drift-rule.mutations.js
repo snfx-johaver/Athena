@@ -24,16 +24,134 @@
 //   as the closing backtick, so the broken scanner still ends in 'code' and
 //   still reports safe. Only correct template tracking gives the right answer.
 //
+// CANNOT RUN IN PARALLEL WITH ANYTHING ELSE AGAINST THIS TREE. It mutates a
+// tracked file in the shared worktree, so a concurrent reader sees a file that
+// differs from HEAD. Worse, the intermediate state is misleading: between
+// mutants the target is an LF-normalised copy of the original (see `matchable`
+// below), so a concurrent reader can observe a DIFFERING file with no mutation
+// active at all. That looks like corruption and is not. Run it alone.
+//
+// BUDGET: slow, and dominated by machine load rather than by anything
+// intrinsic. Observed completed runs of THIS suite: ~1700s on an idle
+// machine, 6236s sharing four cores with three other node processes, and
+// 7630s under the same contention. That is a 4.5x spread across three
+// observations, which is not a distribution and cannot support a tuned
+// figure.
+//
+// Note what happened while this comment was being written: a ceiling of
+// 7200s was proposed here on the strength of the first two numbers, and the
+// very next run exceeded it. Three observations did not predict the fourth.
+// So the honest recommendation is NOT a number: prefer no timeout at all for
+// a manual run. If a runner insists on one, make it absurdly generous
+// (>=10800s) and treat it as a ceiling, NOT a p95. There is no corpus here.
+//
+// Erring high is the safe direction because the failure modes are
+// asymmetric: too high merely costs waiting, whereas too low kills the run
+// and tempts the killer to record the kill as a FAILURE. That misreading is
+// exactly how this repo once produced a false report that these suites
+// corrupt their target. A killed run is CANNOT TELL, never a failure.
+//
+// And note this paragraph binds nothing. No runner reads it. If a harness
+// imposes a timeout it must be set there; a comment in tests/ cannot reach it.
+//
 // Run: npm run test:drift-mutations
 'use strict';
 
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const TARGET = path.join(ROOT, 'scripts', 'deploy-drift.js');
 const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
+// --- REFUSE TO START IF THE TARGET IS ALREADY DIRTY ------------------------
+// This runs BEFORE `original` is read and before any restore handler is
+// registered, so nothing can write to the target on this path.
+//
+// THE MEASURED FAILURE IT CLOSES, stated narrowly, because the first version
+// of this comment claimed more than the evidence supported. If an earlier run
+// was killed between mutate and restore, its mutant is still on disk, and this
+// harness reads that file to take its baseline.
+//
+// What is ALREADY handled: if the graded suite can SEE the leftover, the
+// pre-existing baseline check below catches it and exits 2. Measured -- a real
+// leftover mutant 475AC6DD... produced exit 2.
+//
+// What is NOT handled, and is why this check exists: a leftover the graded
+// suite CANNOT see. A benign or cosmetic edit, a mutant that survives, or
+// damage to some other file. There the baseline stays green, so the harness
+// adopts the mutant as `original` and mutates onward from it. Measured: a
+// target poisoned to 556D053F... by a benign append was restored to
+// 556D053F... and reported RESTORED_BYTE_FOR_BYTE. The restore-verification
+// below cannot catch that, because it compares against the poisoned baseline
+// and agrees with it.
+//
+// Labelled honestly: adoption and restore-to-poison were MEASURED. That a
+// completed poisoned run then prints `reverted cleanly : true` and exits 0 is
+// read from the code below, not observed. It is an inference, not a result.
+//
+// Note the asymmetry with the cancellation handling further down. That keeps a
+// cancelled run from CREATING this state; this keeps a run from CONSUMING it.
+// Neither alone is sufficient, because the state can also arrive from a hard
+// kill, which no in-process handler can intercept.
+//
+// EXIT 3 IS DISTINCT ON PURPOSE. 1 means mutants survived, 2 means the graded
+// suite was not green before mutating, 130 means the run was cancelled, and 3
+// means the run never started at all. A refusal must not be readable as any
+// kind of measurement.
+//
+// TWO LIMITS, both measured, both deliberate. State them here so this check is
+// not mistaken for a general one -- a guard that looks broader than it is gets
+// trusted for work it cannot do.
+//   1. It is scoped to THIS harness's target. Damage to any other file is
+//      invisible to it, including the file the sibling harness mutates
+//      (measured: corrupting deploy-snfx-5.0.sh produced no output here). It
+//      protects this baseline, not your worktree. A whole-tree check would
+//      refuse on any branch with work in progress and would be commented out
+//      within the week.
+//   2. Being git-based, it is blind by construction to anything gitignored.
+//      node_modules is ignored at .gitignore:2, and creating a file under it
+//      produces no porcelain output at all. Damage there is undetectable here.
+const REFUSED_DIRTY_EXIT = 3;
+refuseIfTargetDirty(TARGET);
+
+function refuseIfTargetDirty(target) {
+  const rel = path.relative(ROOT, target).replace(/\\/g, '/');
+  // `git status --porcelain` rather than `git diff --quiet`: it also reports a
+  // STAGED mutation and an untracked file, both of which `git diff` against the
+  // worktree would call clean.
+  const probe = spawnSync('git', ['status', '--porcelain', '--', rel], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+
+  // Cannot verify is treated as refusal, not as permission. An unverifiable
+  // baseline is the exact state that produced the corruption above, and this
+  // repo's rule is that "cannot tell" is never scored as a pass.
+  if (probe.error || probe.status !== 0) {
+    const why = probe.error ? probe.error.message : `git exited ${probe.status}`;
+    console.error('\ndeploy-drift mutations: REFUSING TO START\n');
+    console.error(`  Could not verify that ${rel} is clean: ${why}`);
+    console.error('  The baseline is read from disk, so an unverified baseline');
+    console.error('  cannot be trusted. Nothing was written.\n');
+    process.exit(REFUSED_DIRTY_EXIT);
+  }
+
+  if (probe.stdout.trim() !== '') {
+    console.error('\ndeploy-drift mutations: REFUSING TO START\n');
+    console.error(`  ${rel} already differs from git:`);
+    probe.stdout.replace(/\s+$/, '').split('\n').forEach((l) => console.error(`      ${l}`));
+    console.error('');
+    console.error('  This harness takes its baseline by reading that file. If the');
+    console.error('  difference is a mutant left by a killed run, continuing would');
+    console.error('  adopt it as the original, restore to it, and report success.');
+    console.error('');
+    console.error('  Restore it first (git checkout -- <path>) or commit the change');
+    console.error('  deliberately, then re-run. Nothing was written.\n');
+    process.exit(REFUSED_DIRTY_EXIT);
+  }
+}
+
 const original = fs.readFileSync(TARGET, 'utf8');
 // Anchors are written with \n, but this repo is checked out with
 // core.autocrlf=true so the target is CRLF on disk. A multi-line anchor then
@@ -42,6 +160,116 @@ const original = fs.readFileSync(TARGET, 'utf8');
 // distinct victims in this codebase. Match against a normalised copy; revert
 // from `original`, so the file is restored byte-for-byte either way.
 const matchable = original.replace(/\r\n/g, '\n');
+
+// --- RESTORATION MUST SURVIVE A KILL, NOT ONLY A THROW ---------------------
+//
+// The `finally` at the bottom covers a throw. It does NOT cover SIGINT,
+// SIGTERM, or any external termination, so this harness was safe to RUN and
+// unsafe to CANCEL. A Ctrl+C inside a mutation window left the mutant on disk,
+// and every later suite in a sequential run then measured the mutant instead
+// of the real file -- silently, because nothing errors.
+//
+// MEASURED, not theorised. Before this guard existed, a real console Ctrl+C
+// mid-run (child exit 0xC000013A, STATUS_CONTROL_C_EXIT) left
+// `M scripts/deploy-drift.js` behind, holding a live mutant. That is the true
+// origin of every "leftDirty" observation in this repo's history: a KILLED
+// run, never a completed one. A completed run has always restored
+// byte-for-byte, and a hash check now proves it rather than asserting it.
+//
+// THE EXIT CODE IS PRESERVED ON PURPOSE. Swallowing the signal and exiting 0
+// would convert a cancelled run into a false PASS, which is strictly worse
+// than the old behaviour -- a dirty file is at least visible in `git status`,
+// whereas a green tick over an un-run suite is invisible.
+//
+// A NOTE ON SCOPE, because a comment binds nothing: this guard protects the
+// file. It cannot protect against a hard kill (TerminateProcess on Windows,
+// SIGKILL on POSIX), which no handler can intercept. That case still leaves a
+// mutant, and `git status` remains the backstop.
+//
+// AND A MEASURED LIMIT ON THE HANDLERS THEMSELVES. This harness is
+// straight-line synchronous code built on execFileSync, so it never yields to
+// the event loop, and Node can only invoke a JS signal handler when the loop
+// turns. Probed directly on Windows: a real console Ctrl+C during a blocking
+// child produced `status: 3221225786` (0xC000013A, STATUS_CONTROL_C_EXIT) on
+// the CHILD and the parent's SIGINT handler never ran at all. So the handlers
+// below are real but they are NOT the mechanism that saves this harness; they
+// cover a signal delivered to this process at a moment it can act on it, such
+// as a SIGTERM on POSIX. The mechanism that actually covers cancellation is
+// the child-death check in runSuite(), which is why that check exists.
+const STATUS_CONTROL_C_EXIT = 3221225786; // 0xC000013A
+const SIGNAL_EXIT = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143, SIGBREAK: 149 };
+let restoreDone = false;
+let restoreWrites = 0;
+function restoreOriginal() {
+  // Idempotent. A second signal, or the exit handler firing after a signal
+  // handler has already restored, must not open a second write window on the
+  // target -- a write is exactly the state this guard exists to close.
+  if (restoreDone) return;
+  restoreDone = true;
+  try {
+    fs.writeFileSync(TARGET, original, 'utf8');
+    restoreWrites += 1;
+  } catch (err) {
+    // Nothing left to try. Say so loudly rather than exiting quietly clean.
+    console.error(`\n  FAILED TO RESTORE ${TARGET}: ${err.message}`);
+    console.error('  The working tree is DIRTY. Run: git checkout -- scripts/deploy-drift.js\n');
+  }
+}
+
+// Synchronous backstop. writeFileSync is legal here; anything async is not.
+// On the normal path this is a no-op, because the `finally` below has already
+// set the flag -- so a completed run performs no extra write.
+process.on('exit', restoreOriginal);
+
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  process.on(sig, () => {
+    restoreOriginal();
+    // Re-raise so the caller still sees a kill as a kill. Dropping our own
+    // listener first is what makes the second delivery fatal rather than
+    // re-entering this handler.
+    process.removeAllListeners(sig);
+    try { process.kill(process.pid, sig); } catch (_) { /* fall through */ }
+    // Windows does not honour re-raising for every signal, so fall back to the
+    // conventional 128+signo. Either way the exit code reports termination.
+    process.exit(SIGNAL_EXIT[sig] || 1);
+  });
+}
+
+process.on('uncaughtException', (err) => {
+  restoreOriginal();
+  console.error('\n  uncaught exception -- target restored, exiting non-zero\n', err);
+  process.exit(1);
+});
+process.on('unhandledRejection', (err) => {
+  restoreOriginal();
+  console.error('\n  unhandled rejection -- target restored, exiting non-zero\n', err);
+  process.exit(1);
+});
+
+// A run that was CANCELLED measured nothing, and must never be scored.
+//
+// This is the check that actually covers Ctrl+C here, for the reason set out
+// above: the console event reaches every process sharing the console, so the
+// spawned suite dies first and execFileSync throws in this parent while this
+// parent's own handler is still waiting for an event loop turn that never
+// comes. Without this, the catch in runSuite() swallows the cancellation as
+// "suite crashed", the loop walks on through the remaining mutants, and the
+// harness can exit 0 -- reporting a cancelled run as a PASS. That is strictly
+// worse than leaving a dirty file, because a dirty file is visible.
+function cancellationFrom(e) {
+  if (!e) return null;
+  if (e.signal) return `signal ${e.signal}`;
+  if (e.status === STATUS_CONTROL_C_EXIT) return 'console Ctrl+C (0xC000013A)';
+  return null;
+}
+
+function abortCancelled(how) {
+  restoreOriginal();
+  console.error(`\n  RUN CANCELLED -- ${how}.`);
+  console.error('  Target restored byte-for-byte. Exiting 130: a cancelled run is');
+  console.error('  CANNOT TELL, never a pass and never a failure.\n');
+  process.exit(130);
+}
 
 const MUTATIONS = [
   // M1 must keep reproducing the ORIGINAL bug -- a lockfile change classified
@@ -367,6 +595,11 @@ function runSuite() {
     execFileSync(process.execPath, [SUITE], { encoding: 'utf8', cwd: ROOT, stdio: 'pipe' });
     return { failed: 0 };
   } catch (e) {
+    // Cancellation is not a mutation result. Checked before the output is
+    // parsed, because a killed child produces no "N passed, M failed" line and
+    // would otherwise be scored as failed: -1, i.e. "suite crashed".
+    const cancelled = cancellationFrom(e);
+    if (cancelled) abortCancelled(`the graded suite was terminated by ${cancelled}`);
     const out = (e.stdout || '') + (e.stderr || '');
     const m = out.match(/(\d+) passed, (\d+) failed/);
     return { failed: m ? Number(m[2]) : -1, raw: out.slice(-300) };
@@ -411,11 +644,14 @@ try {
   }
 } finally {
   // Unconditional. An earlier harness in this repo was aborted by a stray
-  // stderr write and left the target mutated on disk.
-  fs.writeFileSync(TARGET, original, 'utf8');
+  // stderr write and left the target mutated on disk. Routed through
+  // restoreOriginal so the normal path performs exactly one restoring write
+  // and the process-exit backstop above then finds nothing left to do.
+  restoreOriginal();
 }
 
 const clean = fs.readFileSync(TARGET, 'utf8') === original;
 console.log(`\n  reverted cleanly : ${clean}`);
+console.log(`  restoring writes : ${restoreWrites} (the exit backstop must not add another)`);
 console.log(`  ${caught}/${applied} applied mutations caught (${MUTATIONS.length} defined)\n`);
 process.exit(clean && caught === applied && applied === MUTATIONS.length ? 0 : 1);

@@ -1483,7 +1483,36 @@ snfx-online/
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
-    deploy-drift-rule.mutations.js  Mutation harness for the above; 45 defects, all caught
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 51 defects, all caught.
+                             Restores the target however the run ends -- on a
+                             throw, and on cancellation, which it detects via
+                             the graded child's death and then exits 130, so a
+                             cancelled run reads as cancelled and never as a
+                             pass. REFUSES TO START (exit 3) if the target is
+                             already modified, staged or unverifiable, because
+                             it takes its baseline by reading that file: a
+                             mutant left by a killed run would otherwise be
+                             adopted as the original, restored to, and
+                             certified as a clean revert. Exit codes: 0 every
+                             mutant caught, 1 a mutant survived, 2 the baseline
+                             was not green before mutating, 3 refused because
+                             the target was dirty, 130 cancelled and restored.
+                             TWO LIMITS, both measured, both deliberate. The
+                             refusal is scoped to this harness's own target, so
+                             it is blind to damage anywhere else in the tree,
+                             including the sibling harness's target; it guards
+                             its baseline, not your worktree. And being
+                             git-based it is blind by construction to anything
+                             gitignored -- node_modules damage produces no
+                             porcelain output at all (.gitignore:2). A guard
+                             that looks general is worse than a narrow one that
+                             says so. Slow, and dominated
+                             by machine load: three
+                             completed runs measured 1700s, 6236s and 7630s.
+                             Prefer no timeout; if one is required make it
+                             absurdly generous. Run it alone
+                             -- it mutates a tracked file, so it is unsafe to
+                             run in parallel against this tree
     deploy-corroborate.js     Corroborating declared exclusions against the box:
                              parses `docker diff`, scopes it to one declared
                              tree without letting public/models swallow
@@ -1594,8 +1623,21 @@ snfx-online/
                              no report behind it is an instrument failure, not a
                              clean audit
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door,
-                             backup-retention and wake-word checks; 33 defects,
+                             backup-retention and wake-word checks; 39 defects,
                              all caught.
+                             Restores the target however the run ends. Until
+                             this change it had no try/finally at all, so even
+                             a plain exception left a mutant on disk -- a worse
+                             starting point than its sibling above. Cancelling
+                             it now restores and exits 130, and it REFUSES TO
+                             START (exit 3) on an already-dirty target for the
+                             reason given above, and shares that entry's exit
+                             codes and its two stated limits: the check is
+                             scoped to this target only, and is blind to
+                             gitignored paths such as node_modules. Slow: completed
+                             runs measured 5519s and 6643s, so prefer no
+                             timeout over a tuned one, and
+                             run it alone.
                              Separate from the one
                              above because that mutates pure functions, where a
                              dead function and a dead call site look identical;

@@ -175,7 +175,13 @@ const EXCLUDED = {
     'caller. M-e is that bug, kept alive. Its first run earned its keep by ' +
     'MISSING M-f -- passing /dev/null instead of the response body left every ' +
     'function correct, every fixture green, and the DSM finding invisible. ' +
-    'Run it when the front-door block changes: npm run test:deploy-script-mutations',
+    'Run it when the front-door block changes: npm run test:deploy-script-mutations. ' +
+    'Until recently it had no try/finally at all, so even a plain throw left a ' +
+    'mutant on disk; it now restores on throw and on cancellation alike, and ' +
+    'exits 130 when cancelled, and refuses to start (exit 3) if the target ' +
+    'is already dirty, so a mutant left by an earlier killed run cannot be ' +
+    'adopted as the baseline. Slow: completed runs measured 5519s and ' +
+    '6643s, so prefer no timeout over a tuned one, and run it alone.',
   'release-workflow-guard.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into .github/workflows/release.yml and reverts ' +
@@ -203,7 +209,18 @@ const EXCLUDED = {
     'defect desynchronised the scanner and the lost-sync guard returned the ' +
     'right verdict for an unrelated reason. Two mechanisms could answer and ' +
     'the wrong one did, so the assertion that looked load-bearing was not. ' +
-    'Run it by hand when the classifier changes: npm run test:drift-mutations',
+    'Run it by hand when the classifier changes: npm run test:drift-mutations. ' +
+    'Cancelling it is now safe: a Ctrl+C is detected through the graded ' +
+    'suite\'s own death, the target is restored byte-for-byte and the harness ' +
+    'exits 130, so a cancelled run can never be read as a pass. It also ' +
+    'refuses to start (exit 3) when the target is already modified, staged ' +
+    'or unverifiable: the baseline is read from disk, so a leftover mutant ' +
+    'would otherwise be adopted as the original and then certified as a ' +
+    'clean revert. Slow: ' +
+    'completed runs measured 1700s, 6236s and 7630s -- a 4.5x spread, so ' +
+    'prefer no timeout over a tuned one. Run it alone -- it mutates ' +
+    'a tracked file, so nothing ' +
+    'else may run against the same tree while it does.',
   'timeout-error-attribution.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'three above: it writes defects into errors.js AND VoiceController.js and ' +
