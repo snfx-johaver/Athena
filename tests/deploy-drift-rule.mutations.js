@@ -68,14 +68,27 @@ const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
 // This runs BEFORE `original` is read and before any restore handler is
 // registered, so nothing can write to the target on this path.
 //
-// THE MEASURED FAILURE IT CLOSES. If an earlier run was killed between mutate
-// and restore, its mutant is still on disk. This harness would then read that
-// mutant as `original`, mutate onward from it, restore to it faithfully, print
-// `reverted cleanly : true` and exit 0 -- adopting the corruption as the
-// baseline and then certifying it. That is not a hypothetical: a target
-// poisoned to 556D053F... was restored to 556D053F... and reported as a clean
-// revert. The restore-verification below cannot catch this, because it
-// compares against the poisoned baseline and agrees with it.
+// THE MEASURED FAILURE IT CLOSES, stated narrowly, because the first version
+// of this comment claimed more than the evidence supported. If an earlier run
+// was killed between mutate and restore, its mutant is still on disk, and this
+// harness reads that file to take its baseline.
+//
+// What is ALREADY handled: if the graded suite can SEE the leftover, the
+// pre-existing baseline check below catches it and exits 2. Measured -- a real
+// leftover mutant 475AC6DD... produced exit 2.
+//
+// What is NOT handled, and is why this check exists: a leftover the graded
+// suite CANNOT see. A benign or cosmetic edit, a mutant that survives, or
+// damage to some other file. There the baseline stays green, so the harness
+// adopts the mutant as `original` and mutates onward from it. Measured: a
+// target poisoned to 556D053F... by a benign append was restored to
+// 556D053F... and reported RESTORED_BYTE_FOR_BYTE. The restore-verification
+// below cannot catch that, because it compares against the poisoned baseline
+// and agrees with it.
+//
+// Labelled honestly: adoption and restore-to-poison were MEASURED. That a
+// completed poisoned run then prints `reverted cleanly : true` and exits 0 is
+// read from the code below, not observed. It is an inference, not a result.
 //
 // Note the asymmetry with the cancellation handling further down. That keeps a
 // cancelled run from CREATING this state; this keeps a run from CONSUMING it.
@@ -86,6 +99,19 @@ const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
 // suite was not green before mutating, 130 means the run was cancelled, and 3
 // means the run never started at all. A refusal must not be readable as any
 // kind of measurement.
+//
+// TWO LIMITS, both measured, both deliberate. State them here so this check is
+// not mistaken for a general one -- a guard that looks broader than it is gets
+// trusted for work it cannot do.
+//   1. It is scoped to THIS harness's target. Damage to any other file is
+//      invisible to it, including the file the sibling harness mutates
+//      (measured: corrupting deploy-snfx-5.0.sh produced no output here). It
+//      protects this baseline, not your worktree. A whole-tree check would
+//      refuse on any branch with work in progress and would be commented out
+//      within the week.
+//   2. Being git-based, it is blind by construction to anything gitignored.
+//      node_modules is ignored at .gitignore:2, and creating a file under it
+//      produces no porcelain output at all. Damage there is undetectable here.
 const REFUSED_DIRTY_EXIT = 3;
 refuseIfTargetDirty(TARGET);
 

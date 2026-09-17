@@ -1493,7 +1493,20 @@ snfx-online/
                              it takes its baseline by reading that file: a
                              mutant left by a killed run would otherwise be
                              adopted as the original, restored to, and
-                             certified as a clean revert. Slow, and dominated
+                             certified as a clean revert. Exit codes: 0 every
+                             mutant caught, 1 a mutant survived, 2 the baseline
+                             was not green before mutating, 3 refused because
+                             the target was dirty, 130 cancelled and restored.
+                             TWO LIMITS, both measured, both deliberate. The
+                             refusal is scoped to this harness's own target, so
+                             it is blind to damage anywhere else in the tree,
+                             including the sibling harness's target; it guards
+                             its baseline, not your worktree. And being
+                             git-based it is blind by construction to anything
+                             gitignored -- node_modules damage produces no
+                             porcelain output at all (.gitignore:2). A guard
+                             that looks general is worse than a narrow one that
+                             says so. Slow, and dominated
                              by machine load: three
                              completed runs measured 1700s, 6236s and 7630s.
                              Prefer no timeout; if one is required make it
@@ -1618,7 +1631,10 @@ snfx-online/
                              starting point than its sibling above. Cancelling
                              it now restores and exits 130, and it REFUSES TO
                              START (exit 3) on an already-dirty target for the
-                             reason given above. Slow: completed
+                             reason given above, and shares that entry's exit
+                             codes and its two stated limits: the check is
+                             scoped to this target only, and is blind to
+                             gitignored paths such as node_modules. Slow: completed
                              runs measured 5519s and 6643s, so prefer no
                              timeout over a tuned one, and
                              run it alone.

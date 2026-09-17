@@ -66,10 +66,12 @@ if (bashProbe.status !== 0) {
 // THE MEASURED FAILURE IT CLOSES. If an earlier run was killed between mutate
 // and restore, its mutant is still on disk. This harness would read that mutant
 // as `original`, restore to it faithfully, report a clean revert and exit 0 --
-// adopting the corruption as the baseline and certifying it. The
-// restore-verification below cannot catch that, because it compares against the
-// poisoned baseline and agrees with it. See the head of
-// deploy-drift-rule.mutations.js for the measurement that established this.
+// adopting the corruption as the baseline and certifying it. Narrowly: this
+// only bites when the graded suite CANNOT see the leftover, because a visible
+// one already fails the baseline check. A benign edit, a surviving mutant, or
+// damage elsewhere are the cases that get through. See the head of
+// deploy-drift-rule.mutations.js for the measurement, and for the note on
+// which half of it was measured and which half is read from the code.
 //
 // This file had a second, worse route into the same state: until recently it
 // had no try/finally at all, so an ordinary throw left a mutant behind without
@@ -78,6 +80,12 @@ if (bashProbe.status !== 0) {
 // EXIT 3 IS DISTINCT ON PURPOSE. 1 means mutants survived, 130 means the run
 // was cancelled, and 3 means the run never started. A refusal must not be
 // readable as a measurement.
+//
+// TWO LIMITS, same as the sibling harness and stated here so this check is not
+// mistaken for a general one. It is scoped to THIS target, so damage to any
+// other file -- including scripts/deploy-drift.js -- is invisible to it. And
+// being git-based it is blind by construction to gitignored paths, so
+// node_modules damage produces no porcelain output and cannot be seen here.
 const REFUSED_DIRTY_EXIT = 3;
 refuseIfTargetDirty(TARGET);
 
