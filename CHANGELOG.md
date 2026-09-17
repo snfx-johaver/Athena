@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.7](https://github.com/snfx-johaver/snfx-online/compare/v5.25.6...v5.25.7) (2026-09-17)
+
+
+### Documentation
+
+* **release:** record that the timeout evidence is wall-clock, not job time ([#220](https://github.com/snfx-johaver/snfx-online/issues/220)) ([60ab480](https://github.com/snfx-johaver/snfx-online/commit/60ab48067651e352c87be73da1df4fde960decce))
+
 ## [5.25.6](https://github.com/snfx-johaver/snfx-online/compare/v5.25.5...v5.25.6) (2026-09-17)
 
 
