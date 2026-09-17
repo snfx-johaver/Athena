@@ -1424,6 +1424,17 @@ snfx-online/
     wake-word-visibility.mutations.js  Mutation harness for the above; 21 defects, all caught
     frost-empty-tabs.js       A registered tab with zero boards is a dead end;
                              suppressed by data, so it returns on first push
+    frost-role-grouping.js    A split Council role is two agent rows sharing one
+                             banner, so the overview rendered two pixel-identical
+                             tiles; they collapse to one tile per role_key and the
+                             role view splits WORK (Scout) from PRIVATE (OpenClaw).
+                             Executes the real renderers: asserts 13 rows give 9
+                             tiles, that the count and the status dot are read from
+                             one list so they cannot disagree, that a twin with no
+                             boards shows an explicit empty state while a role with
+                             no twin shows no second section at all, that a '-life'
+                             key resolves to its role instead of a blank pane, and
+                             that no agent row is merged and no board repointed
     frost-orb-state.js        The orb shows Frost's state, not the microphone level;
                              level and state are different signals
     frost-staleness-and-boundaries.js  A board whose producer died must not look
