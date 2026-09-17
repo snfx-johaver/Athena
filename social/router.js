@@ -23,6 +23,7 @@ const {
 } = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
 const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
+const { countAtRiskSchedules } = require('../lib/socialTokenPreflight');
 const { describeTokenError } = require('../lib/oauthTokenError');
 const postOrder = require('../lib/postOrder');
 const { encrypt, decrypt } = require('./crypto');
@@ -1117,6 +1118,7 @@ router.get('/api/status', async (req, res) => {
     postgres: false, redis: false, redisError: '', redisConfig: null,
     tables: false, counts: {},
     linkedin: summariseOAuthAccount(null),
+    linkedinScheduledAtRisk: null,
   };
   try {
     const db = getPool();
@@ -1163,6 +1165,37 @@ router.get('/api/status', async (req, res) => {
           [req.session && req.session.username]
         );
         status.linkedin = summariseOAuthAccount(linkedin.rows[0] || null);
+
+        // --- THE SCHEDULED POST THAT OUTLIVES ITS TOKEN ---
+        //
+        // A post enqueued today for a date after the token dies is a failure
+        // that is ALREADY CERTAIN and completely invisible: scheduling
+        // succeeds, the badge is green because the token is live today, and
+        // the first symptom is a publish error weeks later. Both numbers are
+        // sitting in this database and nothing compared them.
+        //
+        // null means CANNOT TELL and is the only value assigned outside the
+        // helper. Every decision — including "the expiry itself is unreadable,
+        // so no count is possible" — belongs to countAtRiskSchedules, which a
+        // unit suite can actually exercise. A query that throws leaves the
+        // initialised null in place. 0 is a claim that nothing is at risk, and
+        // a failed count has not earned it; the badge renders null as silence.
+        try {
+          const due = await db.query(
+            `SELECT p.scheduled_at
+               FROM social_posts p
+               JOIN social_users u ON u.id = p.user_id
+              WHERE u.session_username = $1
+                AND p.status = 'scheduled'
+                AND p.scheduled_at IS NOT NULL
+                AND 'linkedin' = ANY(p.platforms)`,
+            [req.session && req.session.username]
+          );
+          status.linkedinScheduledAtRisk = countAtRiskSchedules(
+            status.linkedin.expiresAt,
+            due.rows.map(r => r.scheduled_at)
+          );
+        } catch {}
       } catch {}
     }
   } catch {}

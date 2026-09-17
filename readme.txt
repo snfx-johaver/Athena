@@ -894,6 +894,7 @@ snfx-online/
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
+    socialTokenPreflight.js   Expired-token refusal, schedule risk, honest publish errors
     gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
@@ -1075,6 +1076,27 @@ snfx-online/
     scheduled-blog-goes-live.js  A scheduled cross-post's blog row is published
                              when the worker publishes the social post; idempotent
                              across retries and never re-dates an existing post
+    social-no-double-post.js  A platform that already published is never published
+                             to again -- the guard is read back from publish_logs,
+                             so it survives a worker crash and a Redis flush; a
+                             'published' row for a named platform is the proof, with
+                             or without a provider id, because LinkedIn can accept a
+                             post and return none; one failing platform no longer
+                             aborts the others
+    social-no-double-post.mutations.js  Mutation harness for the above; 14 defects,
+                             all caught. Records which checks die BY NAME and verifies
+                             every restore by SHA-256. It earned its keep twice. First
+                             run: M8 reported CRASH rather than KILLED, because a check
+                             indexed into an array the mutation had emptied -- a
+                             non-zero exit with no red set says nothing. Second: the
+                             original guard required a provider-issued id to suppress
+                             a re-send, and M3/M13/M14 showed that rule was THREE
+                             mutually-masking layers deep, so no single mutation could
+                             kill it behaviourally. That masking was hiding a real
+                             duplicate, since LinkedIn issues no id when both header
+                             candidates are absent. The rule is now one layer and each
+                             of M3/M13/M14 kills on its own.
+                             Run: npm run test:no-double-post-mutations
     blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
     admin-gallery-editor.js   The post editor's four gallery controls -- add, caption,
                              reorder, remove -- driven through their real listeners in
@@ -1607,6 +1629,7 @@ snfx-online/
                              bug shipped
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
+    linkedin-token-expiry.js  Expired tokens refuse, never fake a refresh; schedule risk
     microsoft-auth.js         Microsoft sign-in boundary
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely
@@ -1618,6 +1641,7 @@ snfx-online/
     settings-defaults-drop.js Settings keys are never discarded silently
     social-link-saves-first.js  Link saves credentials before redirecting
     social-schedule-timezone.js  Scheduled posts keep their instant across the UTC boundary
+    social-calendar-local-day.js  Calendar dots land on the author's local day, not the UTC one
     social-oauth-callback.js  Callback state handling, scoped per provider
     link-url-safety.js        Link schemes are allow-listed, bypasses included
     social-icon-choice.js     Contact icons come from one closed, shared set

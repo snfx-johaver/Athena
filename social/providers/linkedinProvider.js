@@ -182,7 +182,16 @@ class LinkedInProvider {
 
     if (!resp.ok) {
       const err = await resp.text();
-      throw new Error(`LinkedIn post failed: ${err}`);
+      // Structure, not prose — the same marker pattern exchangeCode uses and
+      // for the same reason: lib/socialTokenPreflight.js has to distinguish a
+      // real 401 FROM LINKEDIN from a DNS failure, a proxy 502 or one of our
+      // own TypeErrors, all of which reach the same catch block. Recovering
+      // that by matching `err.message` would mean trusting provider-supplied
+      // text to identify itself.
+      throw Object.assign(new Error(`LinkedIn post failed: ${err}`), {
+        httpStatus: resp.status,
+        responseBody: err,
+      });
     }
 
     const location = resp.headers.get('x-restli-id') || resp.headers.get('location');
@@ -216,7 +225,12 @@ class LinkedInProvider {
 
     if (!registerResp.ok) {
       const err = await registerResp.text();
-      throw new Error(`LinkedIn image register failed: ${err}`);
+      // An image post authenticates at the REGISTER step, so a dead token fails
+      // here rather than at the post below. Marked for the same reason.
+      throw Object.assign(new Error(`LinkedIn image register failed: ${err}`), {
+        httpStatus: registerResp.status,
+        responseBody: err,
+      });
     }
 
     const registerData = await registerResp.json();
@@ -268,7 +282,10 @@ class LinkedInProvider {
 
     if (!postResp.ok) {
       const err = await postResp.text();
-      throw new Error(`LinkedIn image post failed: ${err}`);
+      throw Object.assign(new Error(`LinkedIn image post failed: ${err}`), {
+        httpStatus: postResp.status,
+        responseBody: err,
+      });
     }
 
     const location = postResp.headers.get('x-restli-id') || postResp.headers.get('location');

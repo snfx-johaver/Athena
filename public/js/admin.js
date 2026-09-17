@@ -3450,24 +3450,32 @@
   // expires while the credentials that fetched it sit there looking healthy.
   // Colours are borrowed from the PostgreSQL/Redis badges above deliberately:
   // green live, yellow needs attention but still works, red broken.
-  function renderLinkedInStatus(el, li) {
+  function renderLinkedInStatus(el, li, atRisk) {
     if (!el) return;
     const info = li || { state: 'not_linked' };
     const who = info.accountName ? ` as ${escapeHtml(info.accountName)}` : '';
     const expiry = info.expiresAt ? formatTokenExpiry(info.expiresAt) : '';
+    // A scheduled post due AFTER the token dies is a certain failure that is
+    // knowable now. Rendered only for a real number: `null` means the count
+    // could not be taken, and silence is the honest rendering of that —
+    // printing "0 at risk" from a failed query would be the same lie this
+    // badge was built to stop telling.
+    const risk = (typeof atRisk === 'number' && atRisk > 0)
+      ? ` <strong>${atRisk === 1 ? '1 scheduled post is' : `${atRisk} scheduled posts are`} due after it expires and will fail.</strong>`
+      : '';
 
     if (info.state === 'connected') {
-      el.innerHTML = `<span class="status-dot green"></span> Connected${who}${expiry ? ` — token valid until ${escapeHtml(expiry)}` : ''}`;
-      el.className = 'integration-status connected';
+      el.innerHTML = `<span class="status-dot green"></span> Connected${who}${expiry ? ` — token valid until ${escapeHtml(expiry)}` : ''}${risk}`;
+      el.className = risk ? 'integration-status warning' : 'integration-status connected';
     } else if (info.state === 'expiring') {
       const days = info.expiresInDays === 1 ? '1 day' : `${info.expiresInDays} days`;
-      el.innerHTML = `<span class="status-dot yellow"></span> Connected${who} — token expires in ${escapeHtml(days)} (${escapeHtml(expiry)}), reconnect soon`;
+      el.innerHTML = `<span class="status-dot yellow"></span> Connected${who} — token expires in ${escapeHtml(days)} (${escapeHtml(expiry)}), reconnect soon${risk}`;
       el.className = 'integration-status warning';
     } else if (info.state === 'unknown_expiry') {
       el.innerHTML = `<span class="status-dot yellow"></span> Connected${who} — no expiry recorded`;
       el.className = 'integration-status warning';
     } else if (info.state === 'expired') {
-      el.innerHTML = `<span class="status-dot red"></span> Token expired${expiry ? ` on ${escapeHtml(expiry)}` : ''} — reconnect to resume posting`;
+      el.innerHTML = `<span class="status-dot red"></span> Token expired${expiry ? ` on ${escapeHtml(expiry)}` : ''} — reconnect to resume posting${risk}`;
       el.className = 'integration-status error';
     } else {
       el.innerHTML = '<span class="status-dot yellow"></span> Not connected — authorise LinkedIn to enable posting';
@@ -3514,7 +3522,7 @@
         error: status.redisError || '',
       });
 
-      renderLinkedInStatus(liStatus, status.linkedin);
+      renderLinkedInStatus(liStatus, status.linkedin, status.linkedinScheduledAtRisk);
     } catch {
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
       pgStatus.className = 'integration-status error';
