@@ -1186,7 +1186,7 @@ snfx-online/
                              and, through the slow-but-in-time arm, that the deadline
                              has not been tightened into a feature deletion
     frost-search-deadline.mutations.js
-                             Mutation control for the suite above: 8/8 killed, including
+                             Mutation control for the suite above: 9/9 killed, including
                              "tighten the deadline to 1ms" -- the defect that bounds
                              every hang while cutting off every healthy search, with
                              nothing looking broken because the turn still answers. That
