@@ -161,6 +161,47 @@ async function migrate() {
   await db.query(`CREATE INDEX IF NOT EXISTS idx_social_posts_user_status ON social_posts(user_id, status)`);
   await db.query(`CREATE INDEX IF NOT EXISTS idx_social_posts_scheduled ON social_posts(scheduled_at) WHERE status = 'scheduled'`);
   await db.query(`CREATE INDEX IF NOT EXISTS idx_publish_logs_post ON publish_logs(post_id)`);
+
+  // THE DOUBLE-POST BACKSTOP. social/queue.js's worker reads this table back
+  // before publishing and skips any platform that already issued a provider id
+  // (see publishedPlatforms). That read is the guard. This index is what stops
+  // the EVIDENCE the guard depends on from ever being ambiguous: one proven
+  // publish per (post, platform), enforced by Postgres rather than by the
+  // worker being careful. If two workers ever raced past the read -- or a
+  // future caller inserted a success row by hand -- the second INSERT raises
+  // instead of quietly creating a second "proof" for the same leg.
+  //
+  // It matches the read's predicate exactly. A row without a provider id is
+  // not evidence of anything and is deliberately left unconstrained, so failure
+  // rows (which the worker writes with platform 'unknown' and no id) and any
+  // partial record can still accumulate as the audit trail they are.
+  //
+  // NON-FATAL ON PURPOSE, and this is a real limitation rather than caution for
+  // its own sake. migrate() runs on EVERY server boot. A database that already
+  // contains duplicate success rows -- which the pre-guard worker could produce,
+  // and which is precisely the damage this ships to prevent -- would make this
+  // statement raise, and an uncaught raise here would brick the boot of a site
+  // whose only fault is that it was already bitten. The read-back guard works
+  // with or without this index, so refusing to start in order to install a
+  // backstop would trade a working site for a stricter one. The warning names
+  // the remedy instead.
+  try {
+    await db.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS uniq_publish_logs_published_platform
+       ON publish_logs(post_id, platform)
+       WHERE status = 'published' AND provider_post_id IS NOT NULL AND provider_post_id <> ''`
+    );
+  } catch (err) {
+    console.warn(
+      '[Social DB] uniq_publish_logs_published_platform not created:', err.message,
+      '\n  The worker\'s read-back guard is unaffected. This usually means the table already',
+      '\n  holds duplicate published rows for one (post_id, platform) -- i.e. a post that went',
+      '\n  out twice before the guard shipped. Inspect with:',
+      '\n    SELECT post_id, platform, count(*) FROM publish_logs',
+      '\n     WHERE status = \'published\' AND provider_post_id <> \'\'',
+      '\n     GROUP BY 1,2 HAVING count(*) > 1;'
+    );
+  }
   if (pgvectorAvailable) {
     await db.query(`CREATE INDEX IF NOT EXISTS idx_embeddings_source ON embeddings(source_type, source_id)`);
   }

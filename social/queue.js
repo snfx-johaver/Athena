@@ -161,6 +161,160 @@ async function publishCrossPostedBlog(db, blogPostId) {
   }
 }
 
+/**
+ * Read back, from Postgres, which platforms this post has ALREADY been
+ * published to -- and the provider-issued id that proves it.
+ *
+ * THE DEFECT THIS REPAIRS. The worker publishes platform by platform. Any
+ * platform that throws fails the whole job, BullMQ retries it (attempts: 5,
+ * exponential from 30s, see defaultJobOptions), and the retry re-runs the loop
+ * FROM THE START. Nothing anywhere skipped a platform that had already gone
+ * out. A post targeting [linkedin, instagram] whose Instagram leg fails
+ * therefore publishes to LinkedIn again on every attempt: measured at five
+ * duplicate, public, permanent posts across one retry cycle. This has never
+ * fired only because every post so far has targeted a single platform. It is
+ * one checkbox away.
+ *
+ * WHY THE STATE MUST BE IN POSTGRES, AND NOWHERE ELSE. The obvious cheap
+ * guards are all the same bug in different clothing:
+ *
+ *   - An in-memory Set in the worker dies with the process. A crash mid-job is
+ *     precisely the scenario the guard exists for, so it would be absent at the
+ *     only moment it mattered.
+ *   - job.data / job.updateData lives in Redis. Redis here is a cache: the
+ *     compose file mounts no volume for it and `removeOnComplete`/`removeOnFail`
+ *     already prune, so a restart or a FLUSHALL silently empties the guard while
+ *     leaving it looking present.
+ *   - social_posts.status is per-POST, not per-PLATFORM. It cannot express
+ *     "LinkedIn is out, Instagram is not", which is exactly the state that
+ *     produces the duplicate.
+ *
+ * publish_logs is already written on the success path, already carries the
+ * platform and the provider id, and lives in the same durable store as
+ * everything else. It was write-only: there are two INSERTs in this file and,
+ * before this function, the codebase's ONLY read of the table was
+ * social/router.js rendering an admin view. The data needed to prevent the
+ * duplicate was being recorded and thrown away.
+ *
+ * WHAT COUNTS AS EVIDENCE. `status = 'published'` alone is not enough, and the
+ * distinction is the whole point: a row saying "we attempted LinkedIn" is a
+ * different fact from "LinkedIn issued us a URN". Only the provider-issued id
+ * is proof that a post exists on the network, so the id must be present AND
+ * non-empty. A row with a NULL or blank provider_post_id is treated as no
+ * evidence at all, and the platform is published to -- because the alternative,
+ * suppressing a publish on the strength of a log line that cannot name what it
+ * published, means a post the author scheduled silently never goes out.
+ *
+ * THIS DELIBERATELY DOES NOT CATCH. Every other write-back in this file
+ * swallows its errors, because there the post is already live and failing the
+ * job would cause the duplicate. Here the reasoning inverts: if the guard
+ * cannot be read, we do not know what has already been published, and
+ * publishing blind is the one outcome that is not recoverable. A thrown error
+ * fails the job before anything is sent, and the retry re-reads. Unavailable
+ * must mean "do not publish", never "publish unguarded".
+ *
+ * Returns a Map of platform -> provider post id. Empty when nothing is proven.
+ */
+async function publishedPlatforms(db, postId) {
+  const seen = new Map();
+  if (!db || !postId) return seen;
+
+  const result = await db.query(
+    `SELECT platform, provider_post_id FROM publish_logs
+     WHERE post_id = $1 AND status = 'published'
+       AND provider_post_id IS NOT NULL AND provider_post_id <> ''`,
+    [postId]
+  );
+
+  for (const row of (result && result.rows) || []) {
+    if (row && row.platform && row.provider_post_id) {
+      seen.set(row.platform, row.provider_post_id);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Publish one post to one platform, and record the provider-issued id.
+ *
+ * Lifted out of the worker loop so the loop can wrap it in a single
+ * per-platform try/catch without a forty-line try block, and so the success
+ * INSERT sits in one place. Everything here is unchanged in substance from the
+ * inline version it replaces: account lookup, token refresh, media load,
+ * publish, log.
+ *
+ * THE INSERT IS THE EVIDENCE publishedPlatforms reads back, so it must stay
+ * immediately after the publish and must carry result.postId. A publish that
+ * succeeded but was not logged is indistinguishable, on the next attempt, from
+ * a publish that never happened -- and will be sent again. That window (the
+ * provider has accepted; the INSERT has not yet landed) is the one duplicate
+ * this design cannot close, because closing it needs an idempotency key the
+ * provider honours, which the LinkedIn share call used here does not give us.
+ * It is narrow -- a single statement against the database the job is already
+ * connected to -- and it is stated rather than hidden.
+ *
+ * Returns the provider's result: { platform, postId }.
+ */
+async function publishToPlatform(db, providers, post, platform, userId, postId, attemptNumber) {
+  // Get the connected account for this platform
+  const accountResult = await db.query(
+    `SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2 LIMIT 1`,
+    [userId, platform]
+  );
+
+  if (accountResult.rows.length === 0) {
+    throw new Error(`No connected ${platform} account`);
+  }
+
+  const account = accountResult.rows[0];
+
+  // Check token expiry and refresh if needed
+  if (account.token_expires_at && new Date(account.token_expires_at) < new Date()) {
+    const refreshProvider = providers[platform];
+    if (!refreshProvider) throw new Error(`Unknown provider: ${platform}`);
+
+    try {
+      const refreshed = await refreshProvider.refreshToken(account.refresh_token || account.access_token);
+      await db.query(
+        `UPDATE social_accounts SET access_token = $1, refresh_token = COALESCE($2, refresh_token), 
+         token_expires_at = NOW() + interval '1 second' * $3, updated_at = NOW() WHERE id = $4`,
+        [refreshed.accessToken, refreshed.refreshToken, refreshed.expiresIn, account.id]
+      );
+      account.access_token = refreshed.accessToken;
+    } catch (refreshErr) {
+      throw new Error(`Token refresh failed for ${platform}: ${refreshErr.message}`);
+    }
+  }
+
+  // Publish
+  const provider = providers[platform];
+  if (!provider) throw new Error(`Unknown provider: ${platform}`);
+
+  // Load media buffer if needed (for LinkedIn image posts)
+  let mediaBuffer = null;
+  if (post.media_urls && post.media_urls.length > 0 && platform === 'linkedin') {
+    const mediaPath = post.media_urls[0];
+    // If it's a local upload path, read the file
+    if (mediaPath.startsWith('/uploads/')) {
+      const fullPath = path.join(__dirname, '..', 'public', mediaPath);
+      if (fs.existsSync(fullPath)) {
+        mediaBuffer = fs.readFileSync(fullPath);
+      }
+    }
+  }
+
+  const result = await provider.publishPost(account, post, mediaBuffer);
+
+  // Log success
+  await db.query(
+    `INSERT INTO publish_logs (post_id, platform, status, provider_post_id, attempt_number)
+     VALUES ($1, $2, 'published', $3, $4)`,
+    [postId, platform, result && result.postId, attemptNumber]
+  );
+
+  return result;
+}
+
 function getRedisConfig() {
   const saved = loadRedisSettings();
   return {
@@ -266,66 +420,45 @@ function startWorker(providers) {
     // Publish to each platform
     const platforms = post.platforms || [];
     const results = [];
+    const failures = [];
+
+    // THE DOUBLE-POST GUARD, READ ONCE BEFORE ANYTHING IS SENT. See
+    // publishedPlatforms for why this fact has to come out of Postgres and why
+    // this read is allowed to throw. One query rather than one per platform:
+    // the answer cannot change under us mid-loop, because this job is the only
+    // thing publishing this post (BullMQ pins jobId to `publish-${postId}`).
+    const alreadyPublished = await publishedPlatforms(db, postId);
 
     for (const platform of platforms) {
-      // Get the connected account for this platform
-      const accountResult = await db.query(
-        `SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2 LIMIT 1`,
-        [userId, platform]
-      );
+      let result = null;
 
-      if (accountResult.rows.length === 0) {
-        throw new Error(`No connected ${platform} account`);
-      }
-
-      const account = accountResult.rows[0];
-
-      // Check token expiry and refresh if needed
-      if (account.token_expires_at && new Date(account.token_expires_at) < new Date()) {
-        const provider = providers[platform];
-        if (!provider) throw new Error(`Unknown provider: ${platform}`);
-
+      const provenPostId = alreadyPublished.get(platform);
+      if (provenPostId) {
+        // This platform already issued us an id on an earlier attempt. Sending
+        // again is the defect. Note that the account lookup, the token refresh
+        // and the media read are all skipped with it: a revoked token or a
+        // deleted upload must not be able to fail a leg that is already out.
+        console.log(`[Social] ${platform} already published for post ${postId} (${provenPostId}) -- skipping`);
+        result = { platform, postId: provenPostId, alreadyPublished: true };
+      } else {
         try {
-          const refreshed = await provider.refreshToken(account.refresh_token || account.access_token);
-          await db.query(
-            `UPDATE social_accounts SET access_token = $1, refresh_token = COALESCE($2, refresh_token), 
-             token_expires_at = NOW() + interval '1 second' * $3, updated_at = NOW() WHERE id = $4`,
-            [refreshed.accessToken, refreshed.refreshToken, refreshed.expiresIn, account.id]
-          );
-          account.access_token = refreshed.accessToken;
-        } catch (refreshErr) {
-          throw new Error(`Token refresh failed for ${platform}: ${refreshErr.message}`);
+          result = await publishToPlatform(db, providers, post, platform, userId, postId, job.attemptsMade + 1);
+        } catch (err) {
+          // PER-PLATFORM CONTAINMENT. Without this the first failing platform
+          // aborts the loop, so a post to [instagram, linkedin] with a revoked
+          // Instagram token never reaches LinkedIn on ANY of the five attempts
+          // -- a working platform held hostage by a broken one, silently and
+          // order-dependently. The job still fails below, so the retry and the
+          // 'failed' status are unchanged; what changes is that every platform
+          // now gets its own chance, and the guard above stops the ones that
+          // took it from being asked twice.
+          console.error(`[Social] ${platform} publish failed for post ${postId}: ${err.message}`);
+          failures.push({ platform, error: err });
         }
       }
 
-      // Publish
-      const provider = providers[platform];
-      if (!provider) throw new Error(`Unknown provider: ${platform}`);
-
-      // Load media buffer if needed (for LinkedIn image posts)
-      let mediaBuffer = null;
-      if (post.media_urls && post.media_urls.length > 0 && platform === 'linkedin') {
-        const fs = require('fs');
-        const path = require('path');
-        const mediaPath = post.media_urls[0];
-        // If it's a local upload path, read the file
-        if (mediaPath.startsWith('/uploads/')) {
-          const fullPath = path.join(__dirname, '..', 'public', mediaPath);
-          if (fs.existsSync(fullPath)) {
-            mediaBuffer = fs.readFileSync(fullPath);
-          }
-        }
-      }
-
-      const result = await provider.publishPost(account, post, mediaBuffer);
+      if (!result) continue;
       results.push(result);
-
-      // Log success
-      await db.query(
-        `INSERT INTO publish_logs (post_id, platform, status, provider_post_id, attempt_number)
-         VALUES ($1, $2, 'published', $3, $4)`,
-        [postId, platform, result.postId, job.attemptsMade + 1]
-      );
 
       // ...and link the LinkedIn post back to the blog post it came from. The
       // id was recorded in metadata when the pair was created; see
@@ -337,8 +470,25 @@ function startWorker(providers) {
       // A scheduled cross-post's blog row was created deliberately unpublished,
       // waiting for this moment. Platform-agnostic and inside the loop on
       // purpose: see publishCrossPostedBlog for why the first success is the
-      // right trigger rather than the end of the loop.
+      // right trigger rather than the end of the loop. Reached on the skip path
+      // too, deliberately: if an earlier attempt published the platform but died
+      // before the blog row was flipped, skipping the write-back here would
+      // strand it invisible forever -- the 2026-09-17 defect reintroduced by
+      // its own fix. Both write-backs are idempotent and guarded in SQL, so
+      // running them against an already-published leg changes nothing.
       await publishCrossPostedBlog(db, post.metadata && post.metadata.blogPostId);
+    }
+
+    // The job still fails if any platform did, so BullMQ retries and the
+    // 'failed' bookkeeping is untouched -- but the message now names every
+    // platform that failed rather than only whichever one happened to be first.
+    if (failures.length > 0) {
+      const detail = failures.map((f) => `${f.platform}: ${f.error.message}`).join('; ');
+      const err = new Error(
+        `Publish failed for ${failures.length} of ${platforms.length} platform(s) -- ${detail}`
+      );
+      err.platformFailures = failures.map((f) => ({ platform: f.platform, message: f.error.message }));
+      throw err;
     }
 
     // Mark post as published
@@ -450,5 +600,7 @@ module.exports = {
   getRedisConfig,
   recordLinkedInUrl,
   publishCrossPostedBlog,
+  publishedPlatforms,
+  publishToPlatform,
   close,
 };

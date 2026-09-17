@@ -73,6 +73,27 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
+  'social-no-double-post.mutations.js':
+    'A mutation harness, not a suite, excluded for the same reason as the ' +
+    'others: it writes defects into social/queue.js and social/db.js and ' +
+    'reverts them, which CI must not do to tracked source on every push -- and ' +
+    'least of all to the worker that publishes to a real LinkedIn profile. It ' +
+    'grades social-no-double-post.js (14/14 killed) and verifies every restore ' +
+    'by SHA-256 rather than by length. Two findings earned its keep. Its first ' +
+    'run reported M8 -- dropping provider_post_id from the success INSERT -- as ' +
+    'CRASH rather than KILLED, because the graded suite indexed [0] into an ' +
+    'array the mutation had emptied; a non-zero exit with no red set is ' +
+    'indistinguishable from a guard that noticed nothing, so that check now ' +
+    'reads defensively and M8 dies by name. The second is structural: the ' +
+    'evidence rule that only a provider-issued id may suppress a publish is ' +
+    'THREE redundant layers deep -- the SQL predicate, the JS-side filter in ' +
+    'publishedPlatforms, and the truthiness test at the use site -- and M3 and ' +
+    'M13 prove that removing one or two of them changes NO behaviour, so the ' +
+    'behavioural assertions only fire for M14, which removes all three. ' +
+    'Redundancy is what makes a suite lie, so each layer is broken separately ' +
+    'and the source pin is what holds the other two. Run it by hand when the ' +
+    'guard, the read predicate or the unique index changes: ' +
+    'npm run test:no-double-post-mutations',
   'xtts-concurrency-regression.js':
     'Not a unit test: it fires two real syntheses at a NAS host and needs ' +
     'XTTS_REGRESSION_URL to be set, skipping (exit 0) otherwise. A unit suite ' +
