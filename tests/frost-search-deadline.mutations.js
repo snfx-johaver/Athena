@@ -30,6 +30,10 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+// The writes below land on a COPY under a temp dir, never on the tracked
+// source, so they use writeMutation (verify + retry, throw on failure) rather
+// than restoreFile (verify + retry, then print `git checkout --` and exit).
+const { writeMutation } = require('./helpers/restoreFile');
 
 const SUITE = path.join(__dirname, 'frost-search-deadline.js');
 const TARGET = path.join(__dirname, '..', 'public', 'js', 'app.js');
@@ -144,7 +148,7 @@ for (const m of MUTANTS) {
 
   const mutated = ORIGINAL.slice(0, idx) + m.to + ORIGINAL.slice(idx + m.from.length);
   const file = path.join(tmpDir, 'app.js');
-  fs.writeFileSync(file, mutated);
+  writeMutation(file, mutated);
 
   const run = spawnSync(process.execPath, [SUITE], {
     env: Object.assign({}, process.env, { SEARCH_DEADLINE_SRC: file }),
@@ -168,7 +172,7 @@ ok(killed === MUTANTS.length,
 // ---------------------------------------------------------------------------
 {
   const file = path.join(tmpDir, 'app.js');
-  fs.writeFileSync(file, ORIGINAL);
+  writeMutation(file, ORIGINAL);
   const run = spawnSync(process.execPath, [SUITE], {
     env: Object.assign({}, process.env, { SEARCH_DEADLINE_SRC: file }),
     encoding: 'utf8',

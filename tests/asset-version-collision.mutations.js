@@ -28,7 +28,14 @@
 //      copy can be CRLF while the stored blob is LF. Every pattern here
 //      tolerates \r?\n.
 //
-// Restores the engine unconditionally, including on throw.
+// Restores the engine through tests/helpers/restoreFile.js: the restore write
+// is retried and read back before it is believed. The old claim here --
+// "restores the engine unconditionally, including on throw" -- was wrong, and
+// this very file proved it. On a OneDrive-synced Windows checkout the restore
+// write threw `UNKNOWN errno -4094` out of the `finally` below and stranded
+// `const backward = [];` (FLOOR 4) in scripts/asset-version-collision-guard.js.
+// The guard did not go quiet: it kept printing "(N forward, 0 backward)" with
+// the backward detector switched off.
 //
 // Run: node tests/asset-version-collision.mutations.js
 'use strict';
@@ -37,6 +44,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const ENGINE = path.join(ROOT, 'scripts', 'asset-version-collision-guard.js');
@@ -240,17 +248,21 @@ try {
       continue;
     }
     applied += 1;
-    fs.writeFileSync(ENGINE, mutated, 'utf8');
+    writeMutation(ENGINE, mutated, { restoreTo: original });
     const rc = runGuard();
     if (rc !== 0) { caught += 1; console.log(`  \u2713 CAUGHT  ${label} (rc=${rc})`); } else {
       console.log(`  \u2717 MISSED  ${label} -- guard stayed green`);
       bad += 1;
     }
-    fs.writeFileSync(ENGINE, original, 'utf8');
+    restoreFile(ENGINE, original);
   }
 } finally {
-  // Unconditional: an aborted run must never leave the engine edited.
-  fs.writeFileSync(ENGINE, original, 'utf8');
+  // Retried and verified, not merely attempted. `finally` was already here the
+  // afternoon this file stranded a mutated FLOOR 4 on disk -- because the
+  // restore write is the statement that throws, so the exception walked
+  // straight out of this block. restoreFile() retries the transient lock and,
+  // if it still cannot land, prints the repair command and exits non-zero.
+  restoreFile(ENGINE, original);
 }
 
 const clean = engineSha() === ORIGINAL_SHA;

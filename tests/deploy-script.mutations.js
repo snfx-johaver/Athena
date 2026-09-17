@@ -40,6 +40,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -170,13 +171,13 @@ function restoreOriginal() {
   // handler already restored, must not open another write window on the target.
   if (restoreDone) return;
   restoreDone = true;
-  try {
-    fs.writeFileSync(TARGET, original, 'utf8');
-    restoreWrites += 1;
-  } catch (err) {
-    console.error(`\n  FAILED TO RESTORE ${TARGET}: ${err.message}`);
-    console.error('  The working tree is DIRTY. Run: git checkout -- scripts/deploy-snfx-5.0.sh\n');
-  }
+  // Retried and read back before it is believed. A bare writeFileSync here can
+  // throw `UNKNOWN errno -4094` on a OneDrive-synced Windows checkout, and the
+  // old catch logged the failure while the run still exited clean. Failure now
+  // exits non-zero -- via process.exitCode, because this also runs from the
+  // 'exit' backstop where process.exit() is not safe to call again.
+  const result = restoreFile(TARGET, original, { exit: (code) => { process.exitCode = code; } });
+  restoreWrites += result.attempts;
 }
 
 // Synchronous backstop. On the normal path this is a no-op, because the
@@ -574,12 +575,12 @@ try {
     }
     applied += 1;
 
-    fs.writeFileSync(TARGET, matchable.replace(from, to), 'utf8');
+    writeMutation(TARGET, matchable.replace(from, to), { restoreTo: original });
     const syntax = spawnSync('bash', ['-n', TARGET], { encoding: 'utf8' });
     const syntaxCancelled = cancellationFrom(syntax);
     if (syntaxCancelled) abortCancelled(`the bash syntax check was terminated by ${syntaxCancelled}`);
     const r = run();
-    fs.writeFileSync(TARGET, original, 'utf8');
+    restoreFile(TARGET, original);
 
     // A mutation that breaks the shell grammar would turn the suite red for a
     // reason unrelated to the check being tested, and would be credited anyway.

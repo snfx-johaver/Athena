@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const P = (...p) => path.join(ROOT, ...p);
@@ -175,12 +176,15 @@ for (const m of MUTATIONS) {
     continue;
   }
 
-  fs.writeFileSync(m.file, mutated);
+  writeMutation(m.file, mutated, { restoreTo: original });
   let passed;
   try {
     passed = runSuite();
   } finally {
-    fs.writeFileSync(m.file, original);
+    // `finally` only guarantees the restore is ATTEMPTED. restoreFile retries
+    // the write, reads it back, and exits non-zero with the repair command if
+    // the original still is not on disk.
+    restoreFile(m.file, original);
   }
 
   if (passed) {

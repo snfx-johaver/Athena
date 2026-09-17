@@ -22,7 +22,11 @@
 // so a first-match replace could silently edit documentation and report a false
 // MISSED.
 //
-// Restores the guard unconditionally, including on throw.
+// Restores the guard through tests/helpers/restoreFile.js, which retries the
+// write and reads it back before believing it. The old claim -- "restores the
+// guard unconditionally, including on throw" -- was disproved here: on a
+// OneDrive-synced Windows checkout the restore write threw out of the
+// `finally` and left the mutated guard in the working tree.
 //
 // Run: node tests/release-tag-ancestry.mutations.js
 'use strict';
@@ -30,6 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const GUARD = path.join(__dirname, 'release-tag-ancestry.js');
@@ -210,16 +215,20 @@ try {
       continue;
     }
     applied += 1;
-    fs.writeFileSync(GUARD, mutated, 'utf8');
+    writeMutation(GUARD, mutated, { restoreTo: original });
     const rc = runGuard();
     if (rc !== 0) { caught += 1; console.log(`  \u2713 CAUGHT  ${label} (rc=${rc})`); } else {
       console.log(`  \u2717 MISSED  ${label} -- guard stayed green`);
       bad += 1;
     }
-    fs.writeFileSync(GUARD, original, 'utf8');
+    restoreFile(GUARD, original);
   }
 } finally {
-  fs.writeFileSync(GUARD, original, 'utf8');
+  // Retried and verified, not merely attempted. This harness already had a
+  // `finally` on the afternoon it stranded a mutated guard on disk: the
+  // restore write is the statement that throws, so the exception walked
+  // straight out of this block.
+  restoreFile(GUARD, original);
 }
 
 const clean = fs.readFileSync(GUARD, 'utf8') === original;

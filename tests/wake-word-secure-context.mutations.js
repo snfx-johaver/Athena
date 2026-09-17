@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const WWD = path.join(__dirname, '..', 'public', 'js', 'frost', 'WakeWordDetector.js');
 const TEST = path.join(__dirname, 'wake-word-secure-context.js');
@@ -58,9 +59,11 @@ for (const [name, fn] of mutants) {
     console.log('  NO-OP (counts as SURVIVOR — the mutation did not apply):', name);
     survivors++; continue;
   }
-  fs.writeFileSync(WWD, mutated);
+  writeMutation(WWD, mutated, { restoreTo: orig });
   const r = runSuite();
-  fs.writeFileSync(WWD, orig);
+  // Retried and read back: a restore write that throws on a transient
+  // OneDrive lock would leave this mutant in the working tree.
+  restoreFile(WWD, orig);
   const m = r.out.match(/(\d+) checks, (\d+) failed/);
   const killed = r.code !== 0;
   const how = r.code === 'CRASH' ? 'CRASHED (weak kill)' : m ? m[2] + ' failed' : 'exit ' + r.code + ', NO SUMMARY';

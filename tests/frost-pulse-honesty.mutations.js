@@ -20,6 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const FROST = path.join(ROOT, 'public', 'js', 'frost', 'Frost.js');
@@ -182,9 +183,11 @@ for (const [file, name, fn] of mutants) {
     survivors++;
     continue;
   }
-  fs.writeFileSync(file, mutated);
+  writeMutation(file, mutated, { restoreTo: orig });
   const r = runSuite();
-  fs.writeFileSync(file, orig);
+  // Retried and read back. A bare writeFileSync here can throw on a transient
+  // OneDrive lock and leave the mutant in the working tree.
+  restoreFile(file, orig);
   const killed = r.code !== 0;
   const how = r.code === 'CRASH' ? 'CRASHED (weak kill)' : 'exit ' + r.code;
   console.log('  ' + (killed ? 'KILLED  ' : 'SURVIVED') + '  ' + name + '  [' + how + ']');

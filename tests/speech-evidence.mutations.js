@@ -75,6 +75,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const LIB = path.join(__dirname, '..', 'lib', 'speechEvidence.js');
 const SUITE = path.join(__dirname, 'speech-evidence.js');
@@ -175,7 +176,7 @@ function buildDriver() {
     '}',
   ].join(eol);
 
-  fs.writeFileSync(DRIVER, src
+  writeMutation(DRIVER, src
     .split(helper).join(patched)
     // The copy runs from the temp directory, so every path the suite resolves
     // against its own location has to be re-pointed at the real tests/ dir --
@@ -255,10 +256,10 @@ console.log('  exit 0 — suite green, and the FAIL detector sees a planted '
 
 function runDriverWithPlantedFailure() {
   const before = fs.readFileSync(DRIVER, 'utf8');
-  fs.writeFileSync(DRIVER, before + eol
+  writeMutation(DRIVER, before + eol
     + 'check(\'PLANTED CONTROL\', function () { throw new Error(\'planted\'); });' + eol);
   const out = runDriver();
-  fs.writeFileSync(DRIVER, before);
+  writeMutation(DRIVER, before);
   return failedChecks(out);
 }
 
@@ -278,9 +279,11 @@ for (const m of MUTANTS) {
     continue;
   }
 
-  fs.writeFileSync(LIB, original.replace(from, to));
+  writeMutation(LIB, original.replace(from, to), { restoreTo: original });
   const out = runDriver();
-  fs.writeFileSync(LIB, original);
+  // Retried and read back: LIB is tracked source, and a restore write that
+  // throws on a transient OneDrive lock would strand the mutant on disk.
+  restoreFile(LIB, original);
 
   const dead = failedChecks(out);
   console.log('\n  ' + m.name);
@@ -297,7 +300,7 @@ for (const m of MUTANTS) {
 
 // Restoration is part of the measurement.
 const restored = fs.readFileSync(LIB, 'utf8') === original;
-if (!restored) fs.writeFileSync(LIB, original);
+if (!restored) restoreFile(LIB, original);
 fs.unlinkSync(DRIVER);
 
 console.log('\nsource restored byte-for-byte: ' + restored);

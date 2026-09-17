@@ -24,13 +24,17 @@
 //    passes -- which is the correct failure, but only because uniqueness is
 //    checked. Every pattern here tolerates \r?\n.
 //
-// Restores the workflow unconditionally, including on throw.
+// Restores the workflow through tests/helpers/restoreFile.js, which retries
+// the write and reads it back before believing it. "Unconditionally, including
+// on throw" was the old claim and it was not true on a OneDrive-synced Windows
+// checkout, where the restore write itself can throw out of the `finally`.
 //
 // Run: node tests/release-workflow-guard.mutations.js
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows', 'release.yml');
@@ -154,17 +158,20 @@ try {
       continue;
     }
     applied += 1;
-    fs.writeFileSync(WF, mutated, 'utf8');
+    writeMutation(WF, mutated, { restoreTo: original });
     const rc = runGuard();
     if (rc !== 0) { caught += 1; console.log(`  \u2713 CAUGHT  ${label} (rc=${rc})`); } else {
       console.log(`  \u2717 MISSED  ${label} -- guard stayed green`);
       bad += 1;
     }
-    fs.writeFileSync(WF, original, 'utf8');
+    restoreFile(WF, original);
   }
 } finally {
-  // Unconditional: an aborted run must never leave the release workflow edited.
-  fs.writeFileSync(WF, original, 'utf8');
+  // Retried and verified, not merely attempted: `finally` guarantees only that
+  // the restore is ATTEMPTED, and on a OneDrive-synced Windows checkout the
+  // restore write is itself what throws. A restore that cannot land exits
+  // non-zero naming the `git checkout --` that repairs the workflow.
+  restoreFile(WF, original);
 }
 
 const clean = fs.readFileSync(WF, 'utf8') === original;

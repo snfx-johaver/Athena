@@ -60,6 +60,7 @@
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const TARGET = path.join(ROOT, 'scripts', 'deploy-drift.js');
@@ -206,17 +207,20 @@ function restoreOriginal() {
   // target -- a write is exactly the state this guard exists to close.
   if (restoreDone) return;
   restoreDone = true;
-  try {
-    fs.writeFileSync(TARGET, original, 'utf8');
-    restoreWrites += 1;
-  } catch (err) {
-    // Nothing left to try. Say so loudly rather than exiting quietly clean.
-    console.error(`\n  FAILED TO RESTORE ${TARGET}: ${err.message}`);
-    console.error('  The working tree is DIRTY. Run: git checkout -- scripts/deploy-drift.js\n');
-  }
+  // The write is retried and read back before it is believed. A single
+  // writeFileSync here was not enough: on a OneDrive-synced Windows checkout it
+  // can throw `UNKNOWN errno -4094` on a transient sync lock, and a restore
+  // that merely logged and carried on reported the run as a pass with the
+  // target still mutated. On failure restoreFile() prints the exact
+  // `git checkout --` and exits non-zero -- routed through process.exitCode
+  // here because this also runs from the 'exit' backstop, where calling
+  // process.exit() again is not safe.
+  const result = restoreFile(TARGET, original, { exit: (code) => { process.exitCode = code; } });
+  restoreWrites += result.attempts;
 }
 
-// Synchronous backstop. writeFileSync is legal here; anything async is not.
+// Synchronous backstop. A verified, retrying write is legal here; anything
+// async is not.
 // On the normal path this is a no-op, because the `finally` below has already
 // set the flag -- so a completed run performs no extra write.
 process.on('exit', restoreOriginal);
@@ -630,7 +634,7 @@ try {
       continue;
     }
     applied += 1;
-    fs.writeFileSync(TARGET, matchable.replace(from, to), 'utf8');
+    writeMutation(TARGET, matchable.replace(from, to), { restoreTo: original });
     const r = runSuite();
     if (r.failed > 0) {
       caught += 1;
@@ -640,7 +644,7 @@ try {
     } else {
       console.log(`  \u2717 ERROR   ${label}  -- suite crashed: ${r.raw}`);
     }
-    fs.writeFileSync(TARGET, original, 'utf8');
+    restoreFile(TARGET, original);
   }
 } finally {
   // Unconditional. An earlier harness in this repo was aborted by a stray

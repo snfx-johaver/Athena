@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const TARGET = path.join(__dirname, 'kometa-galaxy.js');
@@ -391,10 +392,14 @@ for (const m of MUTATIONS) {
 
   let result;
   try {
-    fs.writeFileSync(file, text.replace(m.from, m.to), 'utf8');
+    writeMutation(file, text.replace(m.from, m.to), { restoreTo: original });
     result = runGuard();
   } finally {
-    fs.writeFileSync(file, original);
+    // `finally` only guarantees the restore is ATTEMPTED. restoreFile retries
+    // the write, reads it back, and exits non-zero naming the repair command
+    // if the bytes still are not on disk -- because on a OneDrive-synced
+    // Windows checkout this write is itself what throws.
+    restoreFile(file, original);
   }
 
   ok(result.status !== 0, `the guard goes RED when: ${m.name}`,

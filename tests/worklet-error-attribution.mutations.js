@@ -20,6 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const WWD = path.join(__dirname, '..', 'public', 'js', 'frost', 'WakeWordDetector.js');
 const SUITE = path.join(__dirname, 'worklet-error-attribution.js');
@@ -147,9 +148,11 @@ for (const m of MUTANTS) {
     continue;
   }
 
-  fs.writeFileSync(target, after);
+  writeMutation(target, after, { restoreTo: before });
   const res = runSuite();
-  fs.writeFileSync(target, before);
+  // Retried and read back: a restore write that throws on a transient
+  // OneDrive lock would leave this mutant in the working tree.
+  restoreFile(target, before);
 
   if (res.code === 0) {
     console.log('  SURVIVOR ' + m.name);
@@ -166,7 +169,7 @@ for (const m of MUTANTS) {
 let restored = true;
 for (const [file, content] of backups) {
   const now = fs.readFileSync(file, 'utf8');
-  if (now !== content) { restored = false; fs.writeFileSync(file, content); }
+  if (now !== content) { restored = false; restoreFile(file, content); }
 }
 console.log('\nsource restored byte-for-byte: ' + restored);
 console.log(survivors === 0
