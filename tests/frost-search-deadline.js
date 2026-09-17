@@ -118,6 +118,17 @@ ok(DEADLINE_DECL !== null, 'SEARCH_DEADLINE_MS is declared in app.js',
   'without a named constant the deadline is a magic number at the call site');
 const SEARCH_DEADLINE_MS = DEADLINE_DECL ? Number(DEADLINE_DECL[1]) : 0;
 
+// How long a slow-but-healthy SearXNG takes to answer, in fake milliseconds.
+//
+// Deliberately a FIXED number rather than something derived from
+// SEARCH_DEADLINE_MS. The slow-but-in-time arm is the positive control against
+// a deadline tightened until nothing gets through; if the simulated response
+// time moves whenever the deadline moves, the control can never notice the
+// deadline moving, and it degrades into a restatement of the shipped value.
+// The floor assertion near the end of this file requires the shipped deadline
+// to sit above this, so the two are ordered on purpose and not by luck.
+const SLOW_RESPONSE_MS = 2500;
+
 // ---------------------------------------------------------------------------
 // A controllable clock and a controllable AbortController
 // ---------------------------------------------------------------------------
@@ -260,9 +271,21 @@ function run(opts) {
     .then(() => {
       if (o.mode === 'hang') clock.advance(SEARCH_DEADLINE_MS);
       if (o.mode === 'slow') {
-        // Arrives comfortably inside the deadline. If the shipped constant
-        // were tightened to nothing, the timer would already have fired.
-        clock.advance(SEARCH_DEADLINE_MS - 1);
+        // A slow-but-healthy SearXNG, expressed as an ABSOLUTE duration.
+        //
+        // This previously advanced by SEARCH_DEADLINE_MS - 1, which made the
+        // arm scale-invariant: tighten the shipped constant to 1ms and the
+        // clock advanced by 0, the timer never fired, and the arm stayed
+        // green -- the exact positive control it claims to be, passing
+        // against the exact defect it exists to catch. Measured: with the
+        // relative form, the 1ms mutant was killed ONLY by the
+        // SEARCH_DEADLINE_MS >= 3000 floor below, and that floor is a
+        // statement about a literal, not about behaviour.
+        //
+        // Absolute, so the response time does not move when the deadline
+        // does. Any deadline at or under SLOW_RESPONSE_MS now fires first,
+        // aborts the search, and this arm goes red.
+        clock.advance(SLOW_RESPONSE_MS);
         if (releaseSlow) releaseSlow();
       }
     })
@@ -407,10 +430,12 @@ const FAILED = 'Search failed';
     ok(/SEARCH_DEADLINE_MS/.test(SRC_SEARCH),
       'the call site passes the named constant, not a literal');
 
-    ok(SEARCH_DEADLINE_MS >= 3000,
+    ok(SEARCH_DEADLINE_MS > SLOW_RESPONSE_MS,
       'the deadline is long enough to be a deadline and not a cap',
-      'measured at ' + SEARCH_DEADLINE_MS + 'ms. Below a few seconds this\n      '
-      + 'stops bounding a hang and starts cutting off working searches');
+      'measured at ' + SEARCH_DEADLINE_MS + 'ms, against a simulated slow\n      '
+      + 'search of ' + SLOW_RESPONSE_MS + 'ms. Below that this stops bounding\n      '
+      + 'a hang and starts cutting off working searches -- and the slow arm\n      '
+      + 'above will have gone red too, which is the assertion that matters');
 
     ok(/timedOut/.test(SRC_DEADLINE) && /abort\(/.test(SRC_DEADLINE),
       'the helper keeps BOTH mechanisms: the flag and abort(reason)',
