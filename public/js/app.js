@@ -5047,10 +5047,19 @@
       fetch('/social/api/calendar?start=' + startStr + '&end=' + endStr)
         .then(function(r) { return r.json(); })
         .then(function(posts) {
+          // scheduled_at is TIMESTAMPTZ, so what arrives here is a UTC
+          // INSTANT, not a day. The grid below is keyed by the LOCAL calendar
+          // day, so the dots must be too: slicing the date off the ISO string
+          // keys them by the UTC day and draws the dot a day early for
+          // anything scheduled before the offset -- 00:00-01:59 in CEST.
+          // toDateFieldValue is the same helper the window above uses, so
+          // there is one notion of a day in this function, not two.
           var postDays = {};
           (posts || []).forEach(function(p) {
-            var d = (p.scheduled_at || '').split('T')[0];
-            postDays[d] = true;
+            if (!p.scheduled_at) return;
+            var when = new Date(p.scheduled_at);
+            if (isNaN(when.getTime())) return;
+            postDays[toDateFieldValue(when)] = true;
           });
           buildCalGrid(year, month, firstDay, daysInMonth, today, postDays);
         })
@@ -6454,7 +6463,7 @@
       //
       // Named to match FrostTimeoutError in public/js/frost/errors.js so the
       // two agree on the wire even though they cannot share a definition --
-      // see searchFetchWithDeadline below for why.
+      // see searchJsonWithDeadline below for why.
       function searchTimeoutError(url, timeoutMs) {
         var err = new Error('Frost deadline of ' + timeoutMs + 'ms expired: ' + url);
         err.name = 'FrostTimeoutError';
