@@ -1772,7 +1772,19 @@ snfx-online/
                               should do
     fixtures/                 Byte-identical excerpts of real Kometa output
     helpers/                  Shared parsing scaffolding (string-aware CSS
-                              comment stripper)
+                              comment stripper) and restoreFile.js, the
+                              retrying, read-back-verified write that every
+                              mutation harness restores its target through
+    mutation-restore-helper.js  Proves helpers/restoreFile.js under injected
+                              write failures: a transient failure still ends
+                              with the original on disk, a permanent one exits
+                              non-zero naming the `git checkout --` that
+                              repairs the file, and a write that returns
+                              cleanly without landing is caught by the
+                              read-back. Every assertion is paired with a
+                              control that must fail, because CI runs on Linux
+                              where the OneDrive lock that caused issue #232
+                              cannot reproduce
 
   wakeword/
     frost-collect.js          Data collection script

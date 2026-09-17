@@ -46,7 +46,12 @@
 //    it the mutation would no-op and the control would report MISSED against a
 //    guard that is fine. Every pattern here tolerates \r?\n.
 //
-// Restores admin.js unconditionally, including on throw.
+// Restores admin.js through tests/helpers/restoreFile.js, which retries the
+// write and reads it back to confirm it landed. "Unconditional" was the old
+// claim here and it was not true: on a OneDrive-synced Windows checkout the
+// restore write itself can throw, straight out of a `finally`, leaving the
+// mutant on disk. A restore that cannot land now exits non-zero and names the
+// `git checkout --` that repairs it.
 //
 // Run: node tests/admin-gallery-editor.mutations.js
 
@@ -55,6 +60,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const TARGET = path.join(ROOT, 'public', 'js', 'admin.js');
@@ -229,9 +235,9 @@ try {
       continue;
     }
 
-    fs.writeFileSync(TARGET, original.replace(anchor, replacement), 'utf8');
+    writeMutation(TARGET, original.replace(anchor, replacement), { restoreTo: original });
     const { status, red } = runGuard();
-    fs.writeFileSync(TARGET, original, 'utf8');
+    restoreFile(TARGET, original);
 
     const got = sortSet(red);
     const want = sortSet(expected);
@@ -256,7 +262,7 @@ try {
     console.log(`      red: ${red.join(',')}`);
   }
 } finally {
-  fs.writeFileSync(TARGET, original, 'utf8');
+  restoreFile(TARGET, original);
 }
 
 const restored = fs.readFileSync(TARGET, 'utf8') === original;

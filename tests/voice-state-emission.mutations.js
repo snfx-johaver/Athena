@@ -36,6 +36,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const root = path.resolve(__dirname, '..');
 const SUITE = path.join(__dirname, 'voice-state-emission.js');
@@ -161,7 +162,10 @@ if (nCrlf > 0 && nLf > 0) {
 const EOL = nCrlf > 0 ? '\r\n' : '\n';
 console.log(`  source sha256 ${ORIGINAL_SHA}`);
 
-const restore = () => fs.writeFileSync(VC, ORIGINAL);
+// Retried and read back, then exits non-zero naming the repair command if the
+// original still is not on disk. A single writeFileSync here can throw on a
+// transient OneDrive lock and strand the mutant in the working tree.
+const restore = () => restoreFile(VC, ORIGINAL);
 
 // ---------------------------------------------------------------------------
 // Baseline, then a planted failure. A clean run means nothing until the runner
@@ -177,9 +181,10 @@ if (base.code !== 0) {
 console.log('  exit 0 -- suite green');
 
 console.log('positive control (a deliberately broken source) ...');
-fs.writeFileSync(VC, ORIGINAL.replace(
+writeMutation(VC, ORIGINAL.replace(
   `  _setStates(patch) {${EOL}    Object.assign(this, patch);${EOL}    this._emitState();${EOL}  }`,
-  `  _setStates(patch) {${EOL}    for (const k of Object.keys(patch)) { this[k] = patch[k]; this._emitState(); }${EOL}  }`));
+  `  _setStates(patch) {${EOL}    for (const k of Object.keys(patch)) { this[k] = patch[k]; this._emitState(); }${EOL}  }`),
+  { restoreTo: ORIGINAL });
 const planted = runSuite();
 restore();
 if (planted.code === 0) {
@@ -220,7 +225,7 @@ for (const m of MUTANTS) {
     continue;
   }
 
-  fs.writeFileSync(VC, ORIGINAL.replace(from, to));
+  writeMutation(VC, ORIGINAL.replace(from, to), { restoreTo: ORIGINAL });
   const r = runSuite();
   restore();
 

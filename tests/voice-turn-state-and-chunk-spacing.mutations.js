@@ -20,6 +20,10 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { execFileSync } = require('child_process');
+// The mutant is written to a COPY under a temp dir, never to the tracked
+// source, so this uses writeMutation (verify + retry, throw on failure) rather
+// than restoreFile (verify + retry, then print `git checkout --` and exit).
+const { writeMutation } = require('./helpers/restoreFile');
 
 const SUITE = path.join(__dirname, 'voice-turn-state-and-chunk-spacing.js');
 const SRC = path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js');
@@ -55,7 +59,7 @@ function mutant(name, mutate) {
   }
 
   const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vc-mut-')), 'VoiceController.js');
-  fs.writeFileSync(tmp, mutated);
+  writeMutation(tmp, mutated);
 
   let survived = false;
   try {

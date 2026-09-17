@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const TEST = path.join(__dirname, 'pre-listener-trigger.js');
@@ -57,7 +58,11 @@ function runSuite() {
 }
 
 function restoreAll() {
-  Object.keys(FILES).forEach((k) => fs.writeFileSync(FILES[k], ORIGINALS[k]));
+  // Each restore is retried and read back. This harness is one of the three
+  // that stranded a mutated source on a OneDrive-synced Windows checkout when
+  // the restore write itself threw; a failure here now exits non-zero and
+  // prints the `git checkout --` that repairs the file.
+  Object.keys(FILES).forEach((k) => restoreFile(FILES[k], ORIGINALS[k]));
 }
 
 // Each mutant names the file it edits, so a find string that stops matching
@@ -413,7 +418,7 @@ for (const [name, fileKey, findRaw, replaceRaw] of mutants) {
   const idx = orig.indexOf(find);
   const mutated = orig.slice(0, idx) + replace + orig.slice(idx + find.length);
 
-  fs.writeFileSync(FILES[fileKey], mutated);
+  writeMutation(FILES[fileKey], mutated, { restoreTo: ORIGINALS[fileKey] });
   const r = runSuite();
   restoreAll();
 

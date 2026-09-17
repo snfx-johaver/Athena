@@ -39,6 +39,10 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+// Every write below lands in the SANDBOX copy, never on tracked source, so it
+// uses writeMutation (verify + retry, throw on failure) rather than restoreFile
+// (verify + retry, then print `git checkout --` and exit).
+const { writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const REAL_LIB = path.join(ROOT, 'lib', 'shortLinks.js');
@@ -77,7 +81,7 @@ const publicEntries = fs.readdirSync(REAL_PUBLIC, { withFileTypes: true });
 for (const e of publicEntries) {
   const target = path.join(SB_PUBLIC, e.name);
   if (e.isDirectory()) fs.mkdirSync(target, { recursive: true });
-  else fs.writeFileSync(target, '');
+  else writeMutation(target, '');
 }
 
 console.log('\nshortlink-guard.mutations');
@@ -211,7 +215,7 @@ for (const m of MUTATIONS) {
   const original = m.target === 'lib' ? LIB_ORIGINAL : SERVER_ORIGINAL;
 
   // Restore the sandbox to pristine before each mutation.
-  fs.writeFileSync(file, original);
+  writeMutation(file, original);
 
   const occurrences = original.split(m.find).length - 1;
   if (occurrences !== 1) {
@@ -228,7 +232,7 @@ for (const m of MUTATIONS) {
     fail(`SURVIVOR (substitution produced identical text): ${m.name}`);
     continue;
   }
-  fs.writeFileSync(file, mutated);
+  writeMutation(file, mutated);
 
   // Confirm on disk that the file actually changed, by hash.
   if (sha256(file) === (m.target === 'lib' ? LIB_SHA_BEFORE : SERVER_SHA_BEFORE)) {
@@ -251,7 +255,7 @@ for (const m of MUTATIONS) {
     console.log('      The defect was applied and the suite stayed GREEN. The guard does not cover it.');
   }
 
-  fs.writeFileSync(file, original);
+  writeMutation(file, original);
 }
 
 // --- Tracked source must be untouched. Asserted by hash, not by hope. ---

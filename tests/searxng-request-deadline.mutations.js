@@ -22,6 +22,10 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+// These writes land on COPIES under a temp dir, never on the tracked sources,
+// so they use writeMutation (verify + retry, throw on failure) rather than
+// restoreFile (verify + retry, then print `git checkout --` and exit).
+const { writeMutation } = require('./helpers/restoreFile');
 
 const SUITE = path.join(__dirname, 'searxng-request-deadline.js');
 const LIB = path.join(__dirname, '..', 'lib', 'searxngSearch.js');
@@ -167,8 +171,8 @@ for (const m of MUTANTS) {
   }
 
   const mutated = original.slice(0, idx) + m.to + original.slice(idx + m.from.length);
-  fs.writeFileSync(libCopy, m.target === 'lib' ? mutated : LIB_ORIGINAL);
-  fs.writeFileSync(serverCopy, m.target === 'server' ? mutated : SERVER_ORIGINAL);
+  writeMutation(libCopy, m.target === 'lib' ? mutated : LIB_ORIGINAL);
+  writeMutation(serverCopy, m.target === 'server' ? mutated : SERVER_ORIGINAL);
 
   const run = runSuite();
   const died = run.status !== 0;
@@ -188,8 +192,8 @@ ok(killed === MUTANTS.length,
   `${MUTANTS.length - killed} survived`);
 
 {
-  fs.writeFileSync(libCopy, LIB_ORIGINAL);
-  fs.writeFileSync(serverCopy, SERVER_ORIGINAL);
+  writeMutation(libCopy, LIB_ORIGINAL);
+  writeMutation(serverCopy, SERVER_ORIGINAL);
   const run = runSuite();
   ok(run.status === 0,
     'control: the suite PASSES against the unmutated copies',

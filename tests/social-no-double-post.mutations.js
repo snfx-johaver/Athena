@@ -36,6 +36,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const ROOT = path.join(__dirname, '..');
 const QUEUE = path.join(ROOT, 'social/queue.js');
@@ -209,12 +210,15 @@ function apply(file, find, replace) {
   if (count !== 1) {
     throw new Error(`anchor matched ${count} times (expected exactly 1) in ${path.basename(file)}:\n    ${JSON.stringify(find.slice(0, 90))}`);
   }
-  fs.writeFileSync(file, text.replace(find, replace));
+  writeMutation(file, text.replace(find, replace), { restoreTo: text });
 }
 
 function restoreAll() {
   for (const [file, { text, hash }] of Object.entries(ORIGINAL)) {
-    fs.writeFileSync(file, text);
+    // Retried and read back inside restoreFile; a restore that cannot land
+    // prints the `git checkout --` for this exact file and exits non-zero
+    // rather than throwing a second exception out of a cleanup path.
+    restoreFile(file, text);
     const now = sha(file);
     if (now !== hash) {
       throw new Error(`RESTORE FAILED for ${file}\n  expected ${hash}\n  got      ${now}`);

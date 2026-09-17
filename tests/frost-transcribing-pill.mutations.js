@@ -24,6 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { restoreFile, writeMutation } = require('./helpers/restoreFile');
 
 const root = path.resolve(__dirname, '..');
 const SUITE = path.join(__dirname, 'frost-transcribing-pill.js');
@@ -146,7 +147,10 @@ for (const [key, file] of Object.entries(FILES)) {
 
 function restoreAll() {
   for (const [key, file] of Object.entries(FILES)) {
-    fs.writeFileSync(file, originals[key].src);
+    // Verified and retried. "writeFileSync did not throw" is not the same
+    // claim as "the original bytes are on disk", and only the second one keeps
+    // a mutant out of the working tree.
+    restoreFile(file, originals[key].src);
   }
 }
 
@@ -164,8 +168,9 @@ if (base.code !== 0) {
 console.log('  exit 0 -- suite green');
 
 console.log('positive control (a deliberately broken source) ...');
-fs.writeFileSync(FILES.frost, originals.frost.src.replace(
-  'renderHeard({ pending: true })', 'renderHeard({ pending: 1 })'));
+writeMutation(FILES.frost, originals.frost.src.replace(
+  'renderHeard({ pending: true })', 'renderHeard({ pending: 1 })'),
+  { restoreTo: originals.frost.src });
 const planted = runSuite();
 restoreAll();
 if (planted.code === 0) {
@@ -194,7 +199,7 @@ for (const m of MUTANTS) {
     continue;
   }
 
-  fs.writeFileSync(FILES[m.file], src.replace(from, to));
+  writeMutation(FILES[m.file], src.replace(from, to), { restoreTo: originals[m.file].src });
   const r = runSuite();
   restoreAll();
 
@@ -216,7 +221,7 @@ let restored = true;
 for (const [key, file] of Object.entries(FILES)) {
   if (fs.readFileSync(file, 'utf8') !== originals[key].src) {
     restored = false;
-    fs.writeFileSync(file, originals[key].src);
+    restoreFile(file, originals[key].src);
   }
 }
 
