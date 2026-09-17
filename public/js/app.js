@@ -5452,6 +5452,16 @@
       var chatHistory = [{ role: 'system', content: systemPrompt }];
       var currentModel = 'dolphin-2.6-mistral-7b';
       var isSearchEnabled = false;
+      // Per-turn tool grant, session-local exactly like isSearchEnabled --
+      // never persisted, so a reload cannot leave tools armed.
+      var isMcpEnabled = false;
+      // Which providers the ADMIN granted MCP to, from /api/ai/config. The
+      // server decides this; the browser only asks per turn.
+      var mcpProviderGrants = {};
+      // Assigned once the panel exists. The /api/ai/config fetch below is
+      // started earlier and may resolve on either side of that, so both paths
+      // render and neither assumes it ran second.
+      var frostRenderMcpToggle = null;
       var isStreaming = false;
 
       // ---- Runtime chat provider switch ----
@@ -5508,6 +5518,11 @@
             providerSelect.appendChild(opt);
           });
         }
+        // Server-decided, per provider. An absent map leaves every grant
+        // false, so a server that does not know about MCP hides the toggle
+        // rather than offering one that cannot work.
+        mcpProviderGrants = (cfg && cfg.mcpProviders) || {};
+        if (frostRenderMcpToggle) frostRenderMcpToggle();
       }).catch(function() {});
 
       // Build DOM
@@ -5566,6 +5581,29 @@
                 '<span class="frost-search-text">Web search</span>' +
                 '<span class="frost-search-switch" aria-hidden="true"><span class="frost-search-knob"></span></span>' +
                 '<span class="frost-search-state">Off</span>' +
+              '</button>' +
+              // The MCP toggle mirrors the search toggle deliberately: same
+              // four cues, same single-writer rule, its own class set.
+              //
+              // Its own classes and not a modifier on .frost-search-toggle,
+              // because sharing them would make panel.querySelector() for
+              // either toggle depend on which one happens to appear first in
+              // this string -- a coupling nothing in the file states.
+              //
+              // Ships hidden. Visibility is a SERVER fact: it appears only
+              // once /api/ai/config says the selected provider was granted MCP
+              // in the admin panel. An always-visible toggle that quietly does
+              // nothing is the failure mode this avoids -- the user would have
+              // switched it on and believed tools were running.
+              //
+              // aria-checked="false" matches isMcpEnabled below; both are
+              // parsed out of this file and required to agree in
+              // tests/frost-mcp-toggle-state.js.
+              '<button class="frost-mcp-toggle" type="button" role="switch" aria-checked="false" aria-label="MCP tools" title="MCP tools are off" style="display:none">' +
+                '<span class="frost-mcp-icon" aria-hidden="true">🔌</span>' +
+                '<span class="frost-mcp-text">Tools</span>' +
+                '<span class="frost-mcp-switch" aria-hidden="true"><span class="frost-mcp-knob"></span></span>' +
+                '<span class="frost-mcp-state">Off</span>' +
               '</button>' +
             '</div>' +
             '<div class="frost-input-box">' +
@@ -6031,6 +6069,7 @@
       var inputEl = panel.querySelector('.frost-input');
       var sendBtn = panel.querySelector('.frost-send-btn');
       var searchToggle = panel.querySelector('.frost-search-toggle');
+      var mcpToggle = panel.querySelector('.frost-mcp-toggle');
       var modelSelect = panel.querySelector('.frost-model-select');
       var providerSelect = panel.querySelector('.frost-provider-select');
       var closeBtn = panel.querySelector('.frost-close-btn');
@@ -6068,6 +6107,9 @@
           // overwrites the browser's real preference.
           currentProvider = providerSelect.value;
           frostWriteStoredProvider(currentProvider);
+          // The grant is per provider, so the toggle has to be re-derived --
+          // and switching away from a granted provider disarms it.
+          if (frostRenderMcpToggle) frostRenderMcpToggle();
         });
       }
 
@@ -6280,6 +6322,34 @@
         isSearchEnabled = !isSearchEnabled;
         renderSearchToggle();
       });
+
+      // ONE writer for the MCP toggle too -- including its visibility, which
+      // is a fifth cue and the one most likely to be written from somewhere
+      // else later (a provider-change handler is the obvious temptation).
+      //
+      // It also OWNS the flag when the grant is gone: switching to a provider
+      // without MCP does not merely hide the control, it turns the request off.
+      // Hiding alone would leave isMcpEnabled true and keep sending mcp:true
+      // for a provider the server will refuse -- a toggle the user cannot see,
+      // still on, is exactly the lying control the search toggle was fixed for.
+      function renderMcpToggle() {
+        var granted = mcpProviderGrants[currentProvider] === true;
+        if (!granted) isMcpEnabled = false;
+        mcpToggle.style.display = granted ? '' : 'none';
+        mcpToggle.classList.toggle('active', isMcpEnabled);
+        mcpToggle.setAttribute('aria-checked', isMcpEnabled ? 'true' : 'false');
+        mcpToggle.title = isMcpEnabled ? 'MCP tools are on' : 'MCP tools are off';
+        var mcpStateEl = mcpToggle.querySelector('.frost-mcp-state');
+        if (mcpStateEl) mcpStateEl.textContent = isMcpEnabled ? 'On' : 'Off';
+      }
+      mcpToggle.addEventListener('click', function() {
+        isMcpEnabled = !isMcpEnabled;
+        renderMcpToggle();
+      });
+      frostRenderMcpToggle = renderMcpToggle;
+      // The config fetch starts before this DOM exists and may already have
+      // resolved, so render once from whatever grants are known by now.
+      renderMcpToggle();
 
       // Auto-resize textarea
       inputEl.addEventListener('input', function() {
@@ -6874,7 +6944,7 @@
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: chatModel, messages: chatHistory, provider: currentProvider }),
+          body: JSON.stringify({ model: chatModel, messages: chatHistory, provider: currentProvider, mcp: isMcpEnabled }),
         })
         .then(function(response) {
           hideTyping();

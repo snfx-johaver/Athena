@@ -92,6 +92,28 @@ const {
   maskGatewaySecrets,
 } = require('./lib/gatewayIntegrationSettings');
 const {
+  applyMcpSettings,
+  defaultMcpSettings,
+  isMcpEnabledFor,
+  MCP_PROVIDERS,
+  MCP_UNSUPPORTED_PROVIDERS,
+  resolveServers: resolveMcpServers,
+  resolveTimeoutMs: resolveMcpTimeoutMs,
+} = require('./lib/mcpSettings');
+const {
+  callTool: callMcpTool,
+  clearCatalogueCache: clearMcpCatalogueCache,
+  initialize: mcpInitialize,
+  listTools: listMcpTools,
+  listToolsCached: listMcpToolsCached,
+  toOpenAiTool: toOpenAiMcpTool,
+} = require('./lib/mcpClient');
+const {
+  contentChunk: mcpContentChunk,
+  MCP_MAX_TOOL_ITERATIONS,
+  runOpenAiToolLoop,
+} = require('./lib/mcpToolLoop');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -321,6 +343,11 @@ function defaultIntegrations(settings = {}) {
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
+    // MCP hub. Every flag off and no servers configured, so a deployment that
+    // upgrades into this build behaves exactly as it did before -- the tool
+    // path cannot activate until somebody ticks a box in the admin panel.
+    // See lib/mcpSettings.js.
+    ...defaultMcpSettings(),
   };
 }
 
@@ -2946,6 +2973,12 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       : '••••';
   }
   Object.assign(masked, maskGatewaySecrets(integrations));
+  // Which providers CANNOT carry MCP tools, and why, served from the one place
+  // that knows. The admin UI renders these reasons rather than holding its own
+  // copy -- a hard-coded duplicate in the browser is how a checkbox ends up
+  // claiming something the server stopped doing three releases ago.
+  masked.mcpUnsupportedProviders = MCP_UNSUPPORTED_PROVIDERS;
+  masked.mcpProviders = MCP_PROVIDERS;
   masked.redis = {
     host: resolveRedisHost(redisConfig.host),
     port: resolveRedisPort(redisConfig.port),
@@ -3115,6 +3148,12 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   }
   Object.assign(updated, applyGatewaySettings(updated, body));
 
+  // MCP hub. Per-provider flags are merged PER KEY inside applyMcpSettings so
+  // that saving one provider's checkbox cannot clear another's -- the
+  // independence the admin screen promises in its own copy. Pinned by
+  // tests/mcp-settings-independence.js.
+  Object.assign(updated, applyMcpSettings(updated, body));
+
   // Microsoft Auth
   Object.assign(updated, sanitizeMicrosoftAuth(updated, body));
 
@@ -3139,6 +3178,13 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
 
   settings.integrations = updated;
   writeJSON('settings.json', settings);
+
+  // The tool catalogue is cached by enabled-server URL set, so most edits
+  // invalidate themselves. A rename or a re-enable of the same URL does not,
+  // and an operator who just fixed their config should not have to wait out a
+  // TTL to see it. Cheap, and it removes a class of "I changed it and nothing
+  // happened" that is indistinguishable from the feature being broken.
+  clearMcpCatalogueCache();
 
   // Update runtime variables so changes take effect without restart
   if (updated.localaiUrl) process.env.LOCALAI_BASE_URL = updated.localaiUrl;
@@ -3185,6 +3231,61 @@ app.post('/api/admin/integrations/test-searxng', requireAuth, async (req, res) =
   } catch (e) {
     res.json({ ok: false, error: e.message || 'Connection failed' });
   }
+});
+
+// Test MCP hub connection
+//
+// Reports the TOOL COUNT it actually received, not a green dot. A status
+// indicator nobody derived from a real call is worthless -- it reports the
+// existence of the indicator. Both legs are reported separately because
+// "initialize worked, tools/list did not" is a different diagnosis from "the
+// host is down", and one badge cannot say which happened.
+//
+// Accepts a URL in the body so an operator can test a server BEFORE saving it.
+// Falls back to the saved entry when only an id is given.
+app.post('/api/admin/integrations/test-mcp', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  let url = String(body.url || '').slice(0, 300).trim();
+  if (!url && body.id) {
+    const saved = resolveMcpServers(int).find((s) => s.id === String(body.id));
+    url = saved ? saved.url : '';
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    return res.json({ ok: false, error: 'Enter an http:// or https:// MCP endpoint' });
+  }
+
+  const timeoutMs = resolveMcpTimeoutMs(int);
+  const handshake = await mcpInitialize(url, { timeoutMs, clientVersion: pkg.version });
+  if (!handshake.ok) {
+    return res.json({ ok: false, stage: 'initialize', reason: handshake.reason, error: handshake.error });
+  }
+  const serverInfo = (handshake.result && handshake.result.serverInfo) || {};
+
+  // Probed as a single ad-hoc server rather than through the cache, so a test
+  // always measures the host instead of replaying an earlier answer.
+  const catalogue = await listMcpTools([{ id: 'test', name: url, url, enabled: true }], { timeoutMs });
+  if (!catalogue.ok) {
+    const first = catalogue.errors[0] || {};
+    return res.json({
+      ok: false,
+      stage: 'tools/list',
+      reason: first.reason || 'empty',
+      error: first.error || 'The hub completed a handshake but offered no tools',
+      serverName: serverInfo.name || '',
+      serverVersion: serverInfo.version || '',
+    });
+  }
+
+  res.json({
+    ok: true,
+    toolCount: catalogue.tools.length,
+    serverName: serverInfo.name || '',
+    serverVersion: serverInfo.version || '',
+    protocolVersion: (handshake.result && handshake.result.protocolVersion) || '',
+    warnings: catalogue.warnings,
+  });
 });
 
 // Test Redis connection
@@ -3502,6 +3603,15 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // above remains "the default for a browser that has never chosen" — the
     // picker's own choice (persisted client-side) takes over from there.
     configuredProviders: CHAT_PROVIDERS.filter((p) => isChatProviderUsable(p, int)),
+    // Which providers have MCP tools live RIGHT NOW -- flag ticked, provider
+    // capable, and at least one server enabled. A map rather than a single
+    // boolean because the chat picker switches provider client-side, and the
+    // toggle has to appear or disappear with it. Carries no URLs and no
+    // credentials, only whether tools are available, matching the discipline
+    // `configuredProviders` above already follows.
+    mcpProviders: Object.fromEntries(
+      CHAT_PROVIDERS.map((p) => [p, isMcpEnabledFor(p, int)]),
+    ),
   });
 });
 
@@ -3543,6 +3653,109 @@ app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
   }
   return res.status(502).json({ error: 'Cannot reach SearXNG' });
 });
+
+/**
+ * Adapt a fetch Response's SSE body to the async-iterable-of-strings that
+ * runOpenAiToolLoop consumes.
+ *
+ * The loop is deliberately ignorant of fetch, Response and Node streams so that
+ * every one of its branches -- including the iteration cap and each failure
+ * mode -- can be driven by a fake transport in tests without a network. This
+ * function is the only place the two meet.
+ */
+function mcpUpstreamChunks(resp) {
+  return (async function* stream() {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        yield decoder.decode(value, { stream: true });
+      }
+    } finally {
+      try { reader.cancel(); } catch (e) { /* already closed */ }
+    }
+  })();
+}
+
+/**
+ * One upstream chat request carrying an MCP tool catalogue, for the three
+ * providers that speak the OpenAI function-calling protocol.
+ *
+ * Anthropic and OpenClaw are absent by construction, not by omission — see
+ * MCP_UNSUPPORTED_PROVIDERS in lib/mcpSettings.js. isMcpEnabledFor() refuses
+ * them before anything reaches here, so this function is never asked to invent
+ * a translation it does not have.
+ *
+ * `tools` is omitted entirely when null. An empty array is NOT the same thing:
+ * some backends treat `tools: []` as "you may call tools, here are none", which
+ * is a strictly worse prompt than not mentioning tools at all.
+ */
+async function mcpUpstreamRequest(provider, options) {
+  const { messages, tools, model, int, signal } = options;
+  const withTools = (body) => (tools && tools.length ? { ...body, tools } : body);
+
+  if (provider === 'openai') {
+    const openaiModel = model || int.openaiModel || 'gpt-4o';
+    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${getOpenAIKey()}`,
+      },
+      body: JSON.stringify(withTools({ model: openaiModel, messages, stream: true })),
+      signal,
+    });
+    return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: `OpenAI / ${openaiModel}` };
+  }
+
+  if (provider === 'hermes') {
+    const cfg = getHermesChatConfig();
+    const hermesModel = model || 'hermes-agent';
+    const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + cfg.apiKey,
+      },
+      body: JSON.stringify(withTools({ model: hermesModel, messages, stream: true })),
+      signal,
+    });
+    return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: `Hermes / ${hermesModel}` };
+  }
+
+  // Local: Ollama.
+  const LOCALAI_BASE = getLocalAIBase();
+  const LOCALAI_API_KEY = getLocalAIKey();
+  const localModel = model || 'qwen3:8b';
+  const chatBody = withTools(buildLocalChatBody({
+    model: localModel,
+    messages,
+    stream: true,
+    reasoningEffort: getReasoningEffort(),
+  }));
+  const init = {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
+    },
+    body: JSON.stringify(chatBody),
+    signal,
+  };
+  let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', init);
+  // Same single retry the non-MCP local branch performs: an Ollama build older
+  // than 0.33 may reject `reasoning_effort` outright, and losing the whole turn
+  // over a latency optimisation is the wrong trade.
+  if (resp.status === 400) {
+    resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+      ...init,
+      body: JSON.stringify(stripReasoningEffort(chatBody)),
+    });
+  }
+  return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: localModel };
+}
 
 // Chat completions — streaming proxy (multi-provider)
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
@@ -3626,6 +3839,103 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     provider = requested;
   } else {
     provider = getCloudProvider();
+  }
+
+  // ---- MCP TOOL PATH ----
+  //
+  // TWO independent conditions, both required. The admin checkbox grants the
+  // CAPABILITY for this provider; the chat toggle asks for it on THIS turn.
+  // Either alone is not enough, which is the same shape as web search and is
+  // deliberate: the hub fronts tools that can message people as the owner and
+  // reconfigure his network, so "I did not ask for tools this turn" has to be
+  // an answer the server honours.
+  //
+  // When this branch is not taken, every line below it is exactly the code
+  // that shipped before — the blind pump included. There is no shared path to
+  // regress.
+  const mcpRequested = req.body.mcp === true;
+  if (mcpRequested) {
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    if (isMcpEnabledFor(provider, int)) {
+      const timeoutMs = resolveMcpTimeoutMs(int);
+      const servers = resolveMcpServers(int);
+
+      // A hub that is down, slow or garbled must not take chat down with it.
+      // Failure here means the turn runs with NO tools and SAYS SO, rather
+      // than answering as though it had them — an answer that silently did
+      // not use the tool it implies is indistinguishable from a correct one.
+      const catalogue = await listMcpToolsCached(servers, { timeoutMs });
+      const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
+      if (!catalogue.ok) {
+        console.error('[MCP] tool catalogue unavailable:', JSON.stringify(catalogue.errors).slice(0, 300));
+      }
+      for (const warning of catalogue.warnings || []) console.warn('[MCP]', warning);
+
+      const abort = new AbortController();
+      req.on('close', () => abort.abort());
+
+      // Headers are written on the FIRST byte, not up front. An upstream that
+      // fails on iteration 1 must still be able to return an honest 502 with a
+      // JSON body; once anything has been streamed that option is gone, so the
+      // commitment is deferred until there is something real to send.
+      let started = false;
+      const write = (text) => {
+        if (res.writableEnded) return;
+        if (!started) {
+          started = true;
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+        }
+        res.write(text);
+      };
+
+      let prefaced = false;
+      const requestUpstream = async ({ messages: turnMessages, tools: turnTools }) => {
+        const upstream = await mcpUpstreamRequest(provider, {
+          messages: turnMessages, tools: turnTools, model, int, signal: abort.signal,
+        });
+        if (upstream.ok && !prefaced) {
+          prefaced = true;
+          res.setHeader('X-SNFX-AI-Label', upstream.label);
+          if (!catalogue.ok) {
+            write(mcpContentChunk('_MCP tools are unavailable right now — answering without them._\n\n'));
+          }
+        }
+        return upstream;
+      };
+
+      let result;
+      try {
+        result = await runOpenAiToolLoop({
+          messages: clean,
+          tools,
+          routes: catalogue.routes,
+          requestUpstream,
+          write,
+          callTool: callMcpTool,
+          timeoutMs,
+          maxIterations: MCP_MAX_TOOL_ITERATIONS,
+        });
+      } catch (e) {
+        result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };
+      }
+
+      if (result.ok) return res.end();
+      // Nothing was streamed, so an honest status is still available. Same
+      // contract the other provider branches use: name the provider, never
+      // silently fall back to a different one.
+      if (!started && !res.writableEnded) {
+        return res.status(502).json({ error: 'AI service temporarily unavailable', provider, reason: result.reason || 'upstream_error' });
+      }
+      if (!res.writableEnded) {
+        write(mcpContentChunk('\n\n_The connection to the AI service was lost._'));
+        write('data: [DONE]\n\n');
+        return res.end();
+      }
+      return;
+    }
   }
 
   try {

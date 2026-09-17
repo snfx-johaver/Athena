@@ -2852,6 +2852,119 @@ input:checked + .toggle-slider--auth {
   color: var(--muted);
   font-weight: 400;
 }
+
+/* Provider row = the radio card plus its own MCP grant.
+   The radio label keeps flex:1 so the card still looks full-width; the MCP
+   label is a SIBLING, never a child, because a checkbox inside the radio's
+   label would forward its clicks to the radio and change the default provider. */
+.provider-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.provider-row .provider-radio {
+  flex: 1;
+  min-width: 0;
+}
+.provider-mcp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+.provider-mcp:hover {
+  background: rgba(0, 212, 170, 0.08);
+  border-color: rgba(0, 212, 170, 0.28);
+}
+.provider-mcp input[type="checkbox"] {
+  accent-color: #00d4aa;
+  width: 16px;
+  height: 16px;
+}
+.provider-mcp-text {
+  font-size: 13px;
+  color: var(--muted);
+}
+.provider-mcp input[type="checkbox"]:checked + .provider-mcp-text {
+  color: #00d4aa;
+  font-weight: 500;
+}
+/* A provider that cannot carry tools is shown, dimmed, with its reason in the
+   title — rather than hidden, which would read as "not built yet". */
+.provider-mcp.is-unsupported,
+.provider-mcp.is-unsupported:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* MCP server rows */
+.mcp-servers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.mcp-server-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+.mcp-server-row .mcp-server-name {
+  flex: 0 1 180px;
+  min-width: 140px;
+}
+.mcp-server-row .mcp-server-url {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+.mcp-server-enable {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mcp-server-enable input[type="checkbox"] {
+  accent-color: #00d4aa;
+}
+.mcp-server-result {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.mcp-server-result.is-ok {
+  color: #00d4aa;
+}
+.mcp-server-result.is-error {
+  color: #ff6b6b;
+}
+.mcp-servers-empty {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+}
+.block-desc.block-warn {
+  color: #ffb347;
+}
 .int-models-header {
   display: flex;
   justify-content: space-between;

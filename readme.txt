@@ -898,6 +898,21 @@ snfx-online/
     gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
+    mcpClient.js              The only path to an MCP hub: JSON-RPC over Streamable HTTP
+                              with every fetch on a deadline, the SSE framing a POST comes
+                              back in stripped before parsing, a bounded body, and a
+                              catalogue read that can never reject -- a hub that is down,
+                              slow, garbled or angry resolves to "no tools" with a named
+                              reason so chat carries on without them
+    mcpSettings.js            Per-provider MCP grants and the server list. The merge is
+                              per key, so saving one provider's checkbox cannot clear
+                              another's, and the providers that have no tools channel are
+                              refused at the storage layer rather than only in the UI
+    mcpToolLoop.js            The tool loop, run INSIDE the open stream: content deltas
+                              are forwarded live while tool-call deltas accumulate, tools
+                              run against the hub, and upstream is re-issued into the same
+                              response. Bounded to MCP_MAX_TOOL_ITERATIONS rounds, and
+                              every refusal or failure is rendered rather than swallowed
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
@@ -1294,6 +1309,44 @@ snfx-online/
                              drift apart, and that .active is declared after :hover and
                              has its own hover rule -- without it a hovered-off toggle
                              outranked an unhovered-on one and the emphasis inverted
+    frost-mcp-toggle-state.js
+                             The MCP tools switch, and the one failure the search toggle
+                             cannot have: the grant is PER PROVIDER, so switching the
+                             picker to a provider without it must turn the FLAG off, not
+                             just hide the button. Hiding alone leaves mcp:true on every
+                             later turn with no visible control to correct it. Also pins
+                             the shipped default OFF -- behind this switch are tools that
+                             message people as him and act on his home -- and that the
+                             renderer is the only thing that ever writes the element
+    mcp-client-framing.js     The hub answers a POST with an SSE-framed body, so parsing
+                             it as plain JSON always fails. Pins the three parsers that
+                             look right and are not: splitting on "data: " breaks on tool
+                             descriptions that contain it, parsing from the first "{"
+                             breaks on multi-event bodies, and returning {} on garbage
+                             turns a broken hub into a silently empty one
+    mcp-settings-independence.js
+                             The promise the admin screen makes in words: every provider
+                             keeps its own configuration, and saving one never clears
+                             another. Asserted key by key across every provider, plus the
+                             provider list is parsed out of server.js so adding a sixth
+                             CHAT_PROVIDER without deciding its MCP stance turns it red
+    mcp-stream-tool-calls.js  Tool calls arrive differently on each backend: Ollama emits
+                             one whole call in a single delta, OpenAI fragments the
+                             arguments across many. Both must accumulate to the same call.
+                             Splits a recorded stream at every one of its byte offsets,
+                             because a network chunk boundary falls wherever it likes
+    mcp-tool-loop.js          The loop terminates, and says so: the iteration cap is
+                             reached visibly in-stream rather than silently, a hub that
+                             dies mid-turn leaves the answer readable, a tool error is
+                             rendered back to the model instead of thrown, and a tool the
+                             model invented is refused by name
+    mcp-provider-gating.js    Tools attach only where BOTH gates agree -- the admin flag
+                             for the ACTIVE provider and an explicit mcp:true for this
+                             turn -- asserted out of server.js, because a missing
+                             condition is invisible to a behavioural test on a correctly
+                             configured machine. Plus: one dead hub never takes a working
+                             one with it, and a duplicate tool name is dropped and
+                             reported rather than silently routed to whichever came first
     shortlink-slug-safety.js  The short-link slug and destination-URL validators: the
                              reserved list is DERIVED from public/ plus the real root
                              route table (asserted non-vacuous before any membership
