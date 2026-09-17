@@ -54,7 +54,21 @@ jobs:
           --health-retries=5
 
     steps:
-      - uses: actions/checkout@v4
+      # v6, not v5 and not v7. v4 declares `runs.using: node20` and only still
+      # works because the runner force-upgrades it; v5 is the LOWEST major that
+      # declares node24, but it is not the lowest that preserves BEHAVIOUR. The
+      # v5 line still carries actions/checkout#290, where annotated tags are
+      # fetched by commit hash and arrive LIGHTWEIGHT. tests/deploy-drift-rule.js
+      # asserts the opposite by name ("every release tag is annotated, so the
+      # rev-parse hazard is uniform") and would go red. v6.0.2 (#2356, "preserve
+      # annotations and explicit fetch-tags") is the fix, so v6 is the floor
+      # here. v7 is an ESM rewrite whose one behavioural change -- blocking fork
+      # checkouts for pull_request_target/workflow_run -- is already backported
+      # to v6.1.0, so it buys new code paths and no input we use behaves
+      # differently. `fetch-depth` is unchanged across v4..v7: same description,
+      # same default of 1, same full-history branch, and `fetch-tags` still
+      # defaults to false.
+      - uses: actions/checkout@v6
         with:
           # tests/static-asset-versioning.js diffs the PR against its merge
           # base to check that changed files under public/ bumped their ?v=
@@ -64,7 +78,22 @@ jobs:
           # very failure it exists to catch.
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      # v6 for the same reason as the checkout above: v5 clears node20 but does
+      # not preserve behaviour. v5's release notes carry a "Breaking Changes"
+      # section that auto-enables caching whenever package.json declares a
+      # `packageManager` field; v6 (#1374) narrows that back to npm only. This
+      # job sets `cache: npm` explicitly, so v6 is the tighter, more predictable
+      # of the two rather than merely the newer.
+      #
+      # The cache key is the thing that would fail QUIETLY here -- a changed
+      # derivation shows up as slower runs, not as a red run -- so it was read
+      # from src/cache-restore.ts at each tag rather than from release notes. It
+      # is character-identical in v4, v5, v6 and v7:
+      #   node-cache-${platform}-${arch}-${packageManager}-${fileHash}
+      # restoring against the same `node-cache-...` prefix. v7 only ADDS an
+      # output exporting the value it already computed. Existing caches stay
+      # addressable across this bump.
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
