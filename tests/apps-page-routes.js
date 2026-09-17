@@ -1,10 +1,28 @@
 // Regression probe for the static page routes under /apps/.
 //
-// THE BUG. Measured against production 5.28.0:
+// THE BUG. Observed against production 5.28.0:
 //
-//     GET /apps/tubeqr/            404   2343 bytes (the real 404 page)
-//     GET /apps/tubeqr             404   2343 bytes
-//     GET /apps/tubeqr/index.html  200   8212 bytes
+//     GET /apps/tubeqr/            404   the real 404 page
+//     GET /apps/tubeqr             404   the real 404 page
+//     GET /apps/tubeqr/index.html  200   the TubeQR page
+//
+// WHICH document each status carried is the load-bearing part, and it is
+// asserted below rather than quoted here. The live arm discriminates on the
+// <title> marker, and the size check in section 2 reads all three documents
+// with fs.statSync().size and prints the real figures in the run output.
+//
+// This header used to carry a byte column here, presented as wire bytes from
+// an HTTP probe. All three figures were false, and the instrument is known:
+// `git show <ref> > file.html` in PowerShell redirects through Out-File, which
+// rewrites LF to CRLF, and the result was then re-measured with .NET string
+// .Length -- a UTF-16 CODE UNIT count. That is neither a byte count nor a
+// character count: it under-counts every character whose UTF-8 encoding is
+// wider than its UTF-16 one, and astral characters such as emoji are two
+// UTF-16 units apiece, so it does not agree with a codepoint count either.
+// The two errors push in opposite directions and very nearly cancel, landing
+// ~3% off, which is why they read as plausible for weeks. The suite's own
+// correct output disagreed with the header six lines above it the whole time.
+// A comment cannot assert, so the numbers now live where they can go red.
 //
 // The TubeQR page loaded only if you typed "index.html" yourself. Every normal
 // link to the directory 404d. It was not a regression from a recent deploy --
