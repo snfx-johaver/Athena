@@ -223,22 +223,40 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_order
 -- updated to match so a rebuild reproduces the same state.
 -- It is deliberately not DO UPDATE: a redeploy must never silently stomp
 -- hand-tuned tab ordering.
+--
+-- SPLIT ROLES AND THE KEY RULE
+-- Four Council roles run as two agents in two trust domains: a work-side agent
+-- on Scout and a home-side agent on OpenClaw. KEEPER split first; NEXUS,
+-- SENTINEL and FORGE followed on 2026-09-17. The rule is the same for all four
+-- and is not KEEPER-specific:
+--
+--   the work side KEEPS its original bare key ('nexus', 'sentinel', 'forge',
+--   'keeper') and is renamed for DISPLAY only; the home side gets a new
+--   '-life' key.
+--
+-- That is not cosmetic. frost_boards.agent_key is a plain text column with no
+-- foreign key, so changing a work-side key would silently orphan every board
+-- already published under it and nothing in the schema would object. The
+-- '-life' keys match the OpenClaw agent ids exactly, so Scout's publisher and
+-- the OpenClaw runtime agree on one spelling.
+--
+-- Each pair shares the accent colour and tab image of its role, and sits side
+-- by side in sort_order, so a split role still reads as one role in two
+-- contexts.
 INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order) VALUES
-  ('nexus',    'NEXUS',    'Daily executive operations',              '#6c63ff', '/images/frost/nexus-tab.png',    1),
-  ('hub',      'HUB',      'Team leadership and MSX business context','#00d4aa', '/images/frost/hub-tab.png',      2),
-  ('atlas',    'ATLAS',    'Strategic thinking',                      '#4a9eff', '/images/frost/atlas-tab.png',    3),
-  ('sentinel', 'SENTINEL', 'Systems, secrets and boundaries',         '#ff4757', '/images/frost/sentinel-tab.png', 4),
-  ('forge',    'FORGE',    'Design, creation and innovation',         '#ff9f43', '/images/frost/forge-tab.png',    5),
-  -- The memory-curator role runs as two agents in two trust domains: the work
-  -- side on Scout and the home side on OpenClaw. The work side KEEPS the
-  -- original 'keeper' key and is only renamed for display, so boards already
-  -- published under agent_key 'keeper' stay where they are and Scout's
-  -- publisher needs no change. 'keeper-life' is the new home-side key.
-  ('keeper',      'KEEPER WORK', 'Memory and knowledge - work side (Scout)',    '#a55eea', '/images/frost/keeper-tab.png', 6),
-  ('keeper-life', 'KEEPER LIFE', 'Memory and knowledge - home side (OpenClaw)', '#a55eea', '/images/frost/keeper-tab.png', 7),
-  ('curator',  'CURATOR',  'Home, media and entertainment',           '#ff6b9d', '/images/frost/curator-tab.png',  8),
-  ('grid',     'GRID',     'Infrastructure and home lab',             '#26de81', '/images/frost/grid-tab.png',     9),
-  ('hearth',   'HEARTH',   'Family and personal life',                '#fd79a8', '/images/frost/hearth-tab.png',  10)
+  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Scout)',                                                      '#6c63ff', '/images/frost/nexus-tab.png',     1),
+  ('nexus-life',    'NEXUS LIFE',    'Personal mail and calendar - home side (OpenClaw). No tools yet: no private M365 connector exists.',  '#6c63ff', '/images/frost/nexus-tab.png',     2),
+  ('hub',           'HUB',           'Team leadership and MSX business context',                                                            '#00d4aa', '/images/frost/hub-tab.png',       3),
+  ('atlas',         'ATLAS',         'Strategic thinking',                                                                                  '#4a9eff', '/images/frost/atlas-tab.png',     4),
+  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Scout)',                                                 '#ff4757', '/images/frost/sentinel-tab.png',  5),
+  ('sentinel-life', 'SENTINEL LIFE', 'Systems, secrets and boundaries - home side (OpenClaw)',                                              '#ff4757', '/images/frost/sentinel-tab.png',  6),
+  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Scout)',                                                 '#ff9f43', '/images/frost/forge-tab.png',     7),
+  ('forge-life',    'FORGE LIFE',    'Personal projects and home-lab engineering - home side (OpenClaw)',                                   '#ff9f43', '/images/frost/forge-tab.png',     8),
+  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Scout)',                                                            '#a55eea', '/images/frost/keeper-tab.png',    9),
+  ('keeper-life',   'KEEPER LIFE',   'Memory and knowledge - home side (OpenClaw)',                                                         '#a55eea', '/images/frost/keeper-tab.png',   10),
+  ('curator',       'CURATOR',       'Home, media and entertainment',                                                                       '#ff6b9d', '/images/frost/curator-tab.png',  11),
+  ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12),
+  ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13)
 ON CONFLICT (key) DO NOTHING;
 -- <<< FROST COMMAND CENTER END
 
