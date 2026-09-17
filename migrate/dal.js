@@ -421,8 +421,13 @@ const audit = {
 const frost = {
   async agents({ includeHidden = false } = {}) {
     const where = includeHidden ? '' : 'WHERE visible = TRUE';
+    // COALESCE, not a bare select: a row that somehow missed the role_key
+    // backfill degrades to being its own role, which renders as an ungrouped
+    // agent. A NULL reaching the client would instead collapse every such row
+    // into one bogus shared group -- a wrong answer dressed as a confident one.
     const { rows } = await getPool().query(
-      `SELECT key, name, tagline, accent_color, image_url, sort_order, visible
+      `SELECT key, name, tagline, accent_color, image_url, sort_order, visible,
+              COALESCE(role_key, key) AS role_key
        FROM frost_agents ${where} ORDER BY sort_order ASC, key ASC`
     );
     return rows;

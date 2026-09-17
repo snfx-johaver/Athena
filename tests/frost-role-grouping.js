@@ -1,0 +1,779 @@
+'use strict';
+
+// A split Council role is TWO agent rows that must present as ONE role.
+//
+// THE DEFECT. Four roles (nexus, sentinel, forge, keeper) run as a work-side
+// agent on Scout and a home-side '-life' agent on OpenClaw. The overview grid
+// rendered one tile per ROW, and a tile renders its banner art only -- the art
+// has the agent's name and tagline painted into it, and each pair SHARES one
+// image. So the two tiles of a pair were pixel-identical. Thirteen rows, four
+// of which were indistinguishable duplicates, at exactly the surface whose job
+// is to tell them apart. The name text in the markup is a fallback used only
+// when there is no image, so it never rendered for any of them.
+//
+// WHAT IS NOT ALLOWED AS A FIX. frost_boards.agent_key is plain text with no
+// foreign key, the '-life' keys match OpenClaw agent ids exactly, and the
+// ingest upsert rewrites agent_key on every push. Merging the rows or
+// repointing the boards would orphan published content and break the next push.
+// So the grouping is presentation-only and this suite pins that.
+//
+// WHY THIS SUITE EXECUTES RATHER THAN GREPS. Every claim here is about what the
+// renderer RETURNS -- how many tiles, what number is printed on one, whether a
+// section exists. "The source mentions role_key" is satisfied by code that
+// mentions it and ignores it. So the real functions are sliced out of the
+// shipped app.js and run. If the extraction ever stops finding them that is a
+// hard failure, not a silent skip.
+//
+// THE BUG SHAPE THIS IS AIMED AT. The count, the worst-status dot and the
+// staleness caption used to come from two different lookups -- a per-key
+// `counts` map for the number, the board list for the rest. Making one
+// group-aware and not the other produces a tile whose count and status
+// disagree: "0 boards" beside a red dot. Several checks below assert the two
+// AGREE on the same fixture, which is a claim no single-value check can make.
+//
+// Run: node tests/frost-role-grouping.js
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const root = path.join(__dirname, '..');
+const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+const dalJs = fs.readFileSync(path.join(root, 'migrate/dal.js'), 'utf8');
+const schemaSql = fs.readFileSync(path.join(root, 'migrate/schema.sql'), 'utf8');
+const styleCss = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
+const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+
+let passed = 0;
+let failed = 0;
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${err.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Extraction
+// ---------------------------------------------------------------------------
+
+// escapeHtml is the real one, not a stand-in. Several checks below feed hostile
+// agent and board text through the renderers, and a test-local escaper would be
+// testing the test rather than the shipped gate.
+function extractFn(src, header) {
+  const start = src.indexOf(header);
+  assert.ok(start > -1, `could not find ${header} in the source -- this suite ` +
+    'cannot run, which is a failure and not a pass');
+  let depth = 0;
+  let i = src.indexOf('{', start);
+  assert.ok(i > -1, `no body for ${header}`);
+  for (let j = i; j < src.length; j += 1) {
+    if (src[j] === '{') depth += 1;
+    else if (src[j] === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(start, j + 1);
+    }
+  }
+  throw new Error(`unbalanced body for ${header}`);
+}
+
+const FROST_START = 'function frostTabOf(board) {';
+const FROST_END = 'function frostRenderCockpit(container, data) {';
+
+function frostRegion(src) {
+  const a = src.indexOf(FROST_START);
+  const b = src.indexOf(FROST_END);
+  assert.ok(a > -1 && b > a,
+    'the Frost command-center region could not be located in app.js -- the ' +
+    'extraction is dead and every check below would be meaningless');
+  return src.slice(a, b);
+}
+
+const REGION = frostRegion(appJs);
+
+// `//` must be preceded by whitespace or start the line, so a `https://` inside
+// a string literal is not mistaken for a comment and does not swallow the rest
+// of the line along with any code the scan is supposed to see.
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map(line => line.replace(/(^|\s)\/\/.*$/, '$1'))
+    .join('\n');
+}
+const ESCAPE_HTML = extractFn(appJs, 'function escapeHtml(str) {');
+const STATE_LINE = (appJs.match(/let frostState = \{[^\n]*\n/) || [''])[0];
+assert.ok(STATE_LINE, 'frostState declaration not found');
+
+// A DOM stub just real enough for escapeHtml. textContent in, escaped markup
+// out -- the same substitution a browser performs, so the assertions about
+// hostile input mean what they say.
+function fakeDocument() {
+  return {
+    createElement() {
+      const node = { _text: '' };
+      Object.defineProperty(node, 'textContent', {
+        get() { return this._text; },
+        set(value) { this._text = String(value); },
+      });
+      Object.defineProperty(node, 'innerHTML', {
+        get() {
+          return this._text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        },
+      });
+      return node;
+    },
+  };
+}
+
+const EXPORTS = [
+  'frostTabOf', 'frostBoardsFor', 'frostRoleOf', 'frostAgentTabs',
+  'frostRoleMembers', 'frostRoleTabs', 'frostBoardsForRole', 'frostResolveTab',
+  'frostRoleLabel', 'frostCountLabel', 'frostRoleSection', 'frostCardGroups',
+  'frostRenderIndex', 'frostRenderRoleIndex', 'frostRenderDetail',
+  'frostRenderOverview', 'frostWorstStatus',
+];
+
+// `mutate` lets the must-fail controls rebuild the SAME sandbox from deliberately
+// broken source, which is the only way to show a check can go red.
+function buildSandbox(mutate) {
+  const region = mutate ? mutate(REGION) : REGION;
+  const src = `${ESCAPE_HTML}\n${STATE_LINE}\n${region}\n` +
+    `return { ${EXPORTS.join(', ')} };`;
+  // eslint-disable-next-line no-new-func
+  return new Function('document', 'window', src)(fakeDocument(), {});
+}
+
+const F = buildSandbox();
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+// Mirrors the live frost_agents table: four split roles, five unsplit. Written
+// out in full rather than generated, so the '-life' spelling is data here and
+// not a rule the fixture shares with the code under test.
+const AGENT_ROWS = [
+  ['nexus', 'NEXUS WORK', 'nexus', 'nexus-tab.png'],
+  ['nexus-life', 'NEXUS LIFE', 'nexus', 'nexus-tab.png'],
+  ['hub', 'HUB', 'hub', 'hub-tab.png'],
+  ['atlas', 'ATLAS', 'atlas', 'atlas-tab.png'],
+  ['sentinel', 'SENTINEL WORK', 'sentinel', 'sentinel-tab.png'],
+  ['sentinel-life', 'SENTINEL LIFE', 'sentinel', 'sentinel-tab.png'],
+  ['forge', 'FORGE WORK', 'forge', 'forge-tab.png'],
+  ['forge-life', 'FORGE LIFE', 'forge', 'forge-tab.png'],
+  ['keeper', 'KEEPER WORK', 'keeper', 'keeper-tab.png'],
+  ['keeper-life', 'KEEPER LIFE', 'keeper', 'keeper-tab.png'],
+  ['curator', 'CURATOR', 'curator', 'curator-tab.png'],
+  ['grid', 'GRID', 'grid', 'grid-tab.png'],
+  ['hearth', 'HEARTH', 'hearth', 'hearth-tab.png'],
+];
+
+// Board counts as measured on production.
+const BOARD_COUNTS = {
+  nexus: 4, 'nexus-life': 0, hub: 4, atlas: 3,
+  sentinel: 1, 'sentinel-life': 0, forge: 1, 'forge-life': 0,
+  keeper: 1, 'keeper-life': 1, curator: 1, grid: 1, hearth: 1,
+};
+
+function agentTab(row, i) {
+  return {
+    key: row[0], name: row[1], role_key: row[2],
+    image_url: `/images/frost/${row[3]}`, tagline: `${row[1]} tagline`,
+    accent_color: '#6c63ff', sort_order: i + 1, static: false,
+  };
+}
+
+function makeData(overrides) {
+  const o = overrides || {};
+  const tabs = [
+    { key: 'overview', name: 'Overview', image_url: '', static: true },
+    ...AGENT_ROWS.map(agentTab),
+    { key: 'mcp', name: 'MCP', image_url: '', static: true },
+    { key: 'governance', name: 'Governance', image_url: '', static: true },
+  ];
+  const counts = Object.assign({}, BOARD_COUNTS, o.counts || {});
+  const boards = [];
+  Object.keys(counts).forEach(key => {
+    for (let i = 0; i < counts[key]; i += 1) {
+      boards.push({
+        slug: `${key}-${i}`, agent_key: key, title: `${key} board ${i}`,
+        summary: '', category: '', visibility: 'private',
+        published_at: new Date(Date.now() - 3600000).toISOString(),
+        synopsis: (o.status && o.status[key]) ? { status: o.status[key] } : {},
+      });
+    }
+  });
+  return { tabs, boards, ingestConfigured: true };
+}
+
+const DATA = makeData();
+
+const tileKeys = html =>
+  (html.match(/class="fcc-agent-tile[^"]*"[^>]*?data-fcc-tab="([a-z-]+)"/g) || [])
+    .map(m => m.match(/data-fcc-tab="([a-z-]+)"/)[1]);
+
+const OVERVIEW = F.frostRenderOverview(DATA);
+
+console.log('\nfrost role grouping (WORK / PRIVATE)\n');
+
+// ---------------------------------------------------------------------------
+// The defect: one tile per role
+// ---------------------------------------------------------------------------
+
+check('THE DEFECT: 13 agent rows render 9 tiles, not 13', () => {
+  const keys = tileKeys(OVERVIEW);
+  assert.strictEqual(keys.length, 9,
+    `expected 9 role tiles, got ${keys.length}: ${keys.join(', ')}`);
+});
+
+check('each of the four pairs collapses to exactly one tile', () => {
+  const keys = tileKeys(OVERVIEW);
+  ['nexus', 'sentinel', 'forge', 'keeper'].forEach(role => {
+    assert.strictEqual(keys.filter(k => k === role).length, 1,
+      `${role} should have exactly one tile`);
+    assert.ok(!keys.includes(`${role}-life`),
+      `${role}-life still has a tile of its own -- the pair did not collapse`);
+  });
+});
+
+check('the five unsplit agents are untouched', () => {
+  // The other half of the claim. A rule that collapsed everything would satisfy
+  // the count check above and would be a far worse defect than the original.
+  const keys = tileKeys(OVERVIEW);
+  ['hub', 'atlas', 'curator', 'grid', 'hearth'].forEach(k => {
+    assert.ok(keys.includes(k), `${k} lost its tile`);
+  });
+});
+
+check('a merged tile selects the BARE work key', () => {
+  // The ingest key space and every existing link depend on this. Selecting a
+  // synthesised "role id" would be a new key space nothing else knows about.
+  const keys = tileKeys(OVERVIEW);
+  assert.ok(keys.includes('keeper') && !keys.includes('keeper-life'),
+    'the merged tile does not select the bare work key');
+});
+
+// ---------------------------------------------------------------------------
+// The rollups agree with each other
+// ---------------------------------------------------------------------------
+
+function tileFor(html, key) {
+  const re = new RegExp(`<button class="fcc-agent-tile[\\s\\S]*?data-fcc-tab="${key}"[\\s\\S]*?</button>`);
+  const m = html.match(re);
+  assert.ok(m, `no tile rendered for ${key}`);
+  return m[0];
+}
+
+check('a merged tile prints the COMBINED board count', () => {
+  // keeper = 1 work + 1 private. Either member's count alone is 1, so this
+  // number can only read 2 if both halves were counted.
+  assert.ok(/2 boards/.test(tileFor(OVERVIEW, 'keeper')),
+    `keeper tile did not print the combined count: ${tileFor(OVERVIEW, 'keeper')}`);
+  assert.ok(/4 boards/.test(tileFor(OVERVIEW, 'nexus')),
+    'nexus tile should read 4 boards (4 work + 0 private)');
+  assert.ok(/1 board</.test(tileFor(OVERVIEW, 'sentinel')),
+    'sentinel tile should read 1 board (1 work + 0 private)');
+});
+
+check('a merged tile rolls status up across BOTH members', () => {
+  // A quiet work side must not make the role "OK" when its private side is
+  // critical -- the reason to look at the overview at all.
+  const data = makeData({ status: { 'keeper-life': 'red' } });
+  const tile = tileFor(F.frostRenderOverview(data), 'keeper');
+  assert.ok(/fcc-agent-dot is-red/.test(tile),
+    'a red board on the PRIVATE side did not reach the role tile');
+});
+
+check('THE DISAGREEMENT: count and status are read from one list', () => {
+  // The exact bug shape being guarded. A work side with nothing and a private
+  // side with one critical board must produce a tile that says "1 board" AND
+  // carries the red dot. A per-key count map beside a group-aware status yields
+  // "0 boards" next to a red dot -- each half individually plausible.
+  const data = makeData({
+    counts: { sentinel: 0, 'sentinel-life': 1 },
+    status: { 'sentinel-life': 'red' },
+  });
+  const tile = tileFor(F.frostRenderOverview(data), 'sentinel');
+  assert.ok(/fcc-agent-dot is-red/.test(tile),
+    'the private side is critical and the tile shows no status');
+  assert.ok(/1 board</.test(tile),
+    `the tile claims a different number of boards than it has a status for: ${tile}`);
+  assert.ok(!/0 board/.test(tile),
+    'the tile says 0 boards while showing a status rolled up from one');
+});
+
+check('the Council stat still counts AGENTS, not tiles', () => {
+  // Printing 9 here would make the merge look like four agents were deleted.
+  // The council really does have thirteen members; nine is how many roles they
+  // occupy, and that number is already carried by the grid itself.
+  const m = OVERVIEW.match(/<span class="fcc-stat-num">(\d+)<\/span><span class="fcc-stat-label">Council/);
+  assert.ok(m, 'the Council stat is gone');
+  assert.strictEqual(m[1], '13',
+    `Council reads ${m[1]}; merging tiles must not delete agents from the census`);
+});
+
+// ---------------------------------------------------------------------------
+// The split, and the two kinds of nothing
+// ---------------------------------------------------------------------------
+
+check('a split role renders both labelled halves', () => {
+  const html = F.frostRenderIndex('keeper', DATA);
+  assert.ok(html.includes('WORK (Scout)'), 'the WORK half is missing');
+  assert.ok(html.includes('PRIVATE (OpenClaw)'), 'the PRIVATE half is missing');
+  assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'),
+    'the private half leads; API order puts the work side first');
+});
+
+check('each half names its own agent, so the split is legible', () => {
+  const html = F.frostRenderIndex('keeper', DATA);
+  assert.ok(html.includes('KEEPER WORK') && html.includes('KEEPER LIFE'),
+    'neither member name appears -- the halves are unlabelled');
+});
+
+check('"NOTHING HERE YET": a zero-board twin renders an explicit empty state', () => {
+  // sentinel-life exists and has published nothing. Three of the four private
+  // agents are in this state, so it is the common case.
+  const html = F.frostRenderIndex('sentinel', DATA);
+  assert.ok(html.includes('PRIVATE (OpenClaw)'),
+    'the empty private half vanished instead of reporting that it is empty');
+  assert.ok(/fcc-role-empty/.test(html),
+    'the empty half has no empty state -- it renders as a blank gap');
+  assert.ok(html.includes('SENTINEL LIFE'),
+    'the empty half does not even name the agent it stands for');
+});
+
+check('"NO SUCH THING": a role with no twin renders NO second section', () => {
+  // The distinction this whole view exists for. An empty second half here would
+  // claim HUB has a private side that is quiet, which is a different and false
+  // statement. Same rule the server applies to empty static tabs.
+  ['hub', 'atlas', 'curator', 'grid', 'hearth'].forEach(key => {
+    const html = F.frostRenderIndex(key, DATA);
+    assert.ok(!html.includes('PRIVATE (OpenClaw)'),
+      `${key} has no twin but rendered a PRIVATE section`);
+    assert.ok(!html.includes('WORK (Scout)'),
+      `${key} has no twin but was split anyway`);
+    assert.ok(!/fcc-role-section/.test(html),
+      `${key} rendered a role section despite being a role of one`);
+  });
+});
+
+check('the two nothings do not render identically', () => {
+  // Stated directly, because it is the property rather than either instance.
+  const twinEmpty = F.frostRenderIndex('sentinel', DATA);
+  const noTwin = F.frostRenderIndex('hub', DATA);
+  assert.notStrictEqual(
+    /fcc-role-empty/.test(twinEmpty), /fcc-role-empty/.test(noTwin),
+    '"its private side published nothing" and "it has no private side" produce ' +
+    'the same markup, which is the confusion this view was built to remove');
+});
+
+check('an unsplit role keeps its original single-list rendering', () => {
+  const html = F.frostRenderIndex('hub', DATA);
+  assert.ok(/fcc-index-head/.test(html) && /fcc-cards/.test(html),
+    'the plain index lost its normal shape');
+});
+
+check('the role header count is the combined total', () => {
+  const html = F.frostRenderIndex('keeper', DATA);
+  const m = html.match(/<span class="fcc-index-count">([^<]+)<\/span>/);
+  assert.ok(m, 'the header count is gone');
+  assert.strictEqual(m[1], '2 boards',
+    `role header reads "${m[1]}"; it must agree with the merged tile`);
+});
+
+check('an empty unsplit tab still uses the original empty state', () => {
+  const data = makeData({ counts: { hub: 0 } });
+  const html = F.frostRenderIndex('hub', data);
+  assert.ok(html.includes('No boards published here yet.'),
+    'the pre-existing empty state for an unsplit agent was lost');
+});
+
+// ---------------------------------------------------------------------------
+// Key resolution -- no blank panes
+// ---------------------------------------------------------------------------
+
+check('a -life key resolves to its role, not to Overview', () => {
+  ['nexus', 'sentinel', 'forge', 'keeper'].forEach(role => {
+    assert.strictEqual(F.frostResolveTab(`${role}-life`, DATA), role,
+      `${role}-life did not resolve to ${role}; a deep link to it would land ` +
+      'on Overview or on a blank pane');
+  });
+});
+
+check('a work key resolves to itself', () => {
+  assert.strictEqual(F.frostResolveTab('keeper', DATA), 'keeper');
+  assert.strictEqual(F.frostResolveTab('hub', DATA), 'hub');
+});
+
+check('static tabs resolve to themselves and are never grouped', () => {
+  // mcp and governance are owned by the site, are not agents, and carry no
+  // role_key. Pulling them into a group would be a category error.
+  ['overview', 'mcp', 'governance'].forEach(k => {
+    assert.strictEqual(F.frostResolveTab(k, DATA), k, `${k} was rewritten`);
+  });
+  const agentKeys = F.frostAgentTabs(DATA).map(t => t.key);
+  ['overview', 'mcp', 'governance'].forEach(k => {
+    assert.ok(!agentKeys.includes(k), `${k} is being treated as an agent`);
+  });
+});
+
+check('an unknown key resolves to nothing, so the caller can fall back', () => {
+  // Returning the key unchanged would let a bad key select a tab that does not
+  // exist; returning '' hands the decision back to frostSetTab, which already
+  // falls back to Overview.
+  assert.strictEqual(F.frostResolveTab('not-an-agent', DATA), '');
+  assert.strictEqual(F.frostResolveTab('', DATA), '');
+});
+
+check('frostSetTab resolves the key before it looks the tab up', () => {
+  // Behavioural checks above prove the resolver. This pins that the resolver is
+  // actually WIRED, and wired BEFORE the membership test -- calling it after
+  // would be dead code, and the deep link would still blank.
+  const src = extractFn(appJs, 'function frostSetTab(key, boardSlug) {');
+  const resolve = src.indexOf('frostResolveTab(');
+  const guard = src.indexOf('tabs.some(t => t.key === key)');
+  assert.ok(resolve > -1, 'frostSetTab does not resolve the key at all');
+  assert.ok(guard > -1, 'the tab-membership fallback is gone');
+  assert.ok(resolve < guard,
+    'the key is resolved AFTER the membership test, so a -life key still falls ' +
+    'through to Overview');
+});
+
+check('a board on the private side is reachable through the role', () => {
+  // The end-to-end path a recent-activity row takes: key resolves to the role,
+  // and the role detail must then FIND the private board rather than falling
+  // back to an index because it was looking in the wrong list.
+  const slug = 'keeper-life-0';
+  const key = F.frostResolveTab('keeper-life', DATA);
+  const html = F.frostRenderDetail(key, DATA, slug);
+  assert.ok(/fcc-detail/.test(html),
+    'the private board was not found from its role and fell back to the index');
+  assert.ok(html.includes('keeper-life board 0'), 'the wrong board was opened');
+});
+
+check('the detail pager spans the whole role, not one half', () => {
+  // Paging that stops dead at the seam is how a reader concludes the private
+  // side has nothing in it.
+  const html = F.frostRenderDetail('keeper', DATA, 'keeper-0');
+  assert.ok(/data-fcc-board="keeper-life-0"/.test(html),
+    'the pager cannot reach the private half from the work half');
+});
+
+// ---------------------------------------------------------------------------
+// The grouping key is CARRIED, not derived
+// ---------------------------------------------------------------------------
+
+check('THE RULE: grouping never performs surgery on the "-life" suffix', () => {
+  // The suffix is part of an OpenClaw agent id. Deriving the group by stripping
+  // it is string surgery on an identifier that means something elsewhere, and
+  // it fails silently -- in the direction of showing two identical tiles again.
+  //
+  // Comments are stripped first. The prose in this region legitimately DISCUSSES
+  // the '-life' spelling at length -- explaining why it is not stripped is the
+  // point -- and scanning raw text turns that explanation into five phantom
+  // hits. A guard that fires on its own rationale is a guard that gets deleted.
+  const surgery = stripComments(REGION)
+    .match(/['"`/][^'"`\n]*-life[^'"`\n]*['"`/]/g) || [];
+  assert.deepStrictEqual(surgery, [],
+    `the grouping region derives from the '-life' spelling: ${surgery.join(' | ')}`);
+});
+
+check('a differently-spelled role still groups, because role_key is read', () => {
+  // The check above is negative; this is the positive one. A pair whose member
+  // key does NOT end in '-life' must still collapse. Suffix-stripping passes
+  // the negative check by accident and fails this.
+  const data = makeData();
+  data.tabs.push(
+    { key: 'echo', name: 'ECHO WORK', role_key: 'echo', image_url: '/i/e.png', static: false },
+    { key: 'echo-home', name: 'ECHO HOME', role_key: 'echo', image_url: '/i/e.png', static: false }
+  );
+  const members = F.frostRoleMembers('echo', data).map(m => m.key);
+  assert.deepStrictEqual(members, ['echo', 'echo-home'],
+    'a role declared by role_key did not group');
+  assert.strictEqual(tileKeys(F.frostRenderOverview(data)).length, 10,
+    'the extra role did not collapse into a single tile');
+});
+
+check('a tab with no role_key is its own role, not a null group', () => {
+  // The degradation path if the backfill ever misses a row. Falling into a
+  // shared null group would merge unrelated agents into one tile -- a wrong
+  // answer that looks confident.
+  const data = makeData();
+  data.tabs.push({ key: 'lone', name: 'LONE', image_url: '', static: false });
+  assert.strictEqual(F.frostRoleOf({ key: 'lone' }), 'lone');
+  assert.deepStrictEqual(F.frostRoleMembers('lone', data).map(m => m.key), ['lone']);
+});
+
+// ---------------------------------------------------------------------------
+// Nothing was merged or repointed
+// ---------------------------------------------------------------------------
+
+check('no board agent_key is rewritten anywhere in the grouping', () => {
+  assert.ok(!/agent_key\s*=/.test(REGION),
+    'the client assigns to agent_key -- boards must never be repointed');
+  const keys = new Set();
+  DATA.boards.forEach(b => keys.add(b.agent_key));
+  F.frostRoleTabs(DATA).forEach(t => F.frostBoardsForRole(F.frostRoleOf(t), DATA)
+    .forEach(b => assert.ok(keys.has(b.agent_key), 'a board key changed in flight')));
+  assert.strictEqual(keys.size, 10,
+    `expected the 10 agent keys that own boards, got ${[...keys].join(', ')}`);
+});
+
+check('all 13 agent rows are still seeded, so ingest keys stay valid', () => {
+  // server.js builds knownTabKeys from every agent row; a key that stopped
+  // existing would make ingest drop pushes to it, silently, to NULL.
+  ['nexus-life', 'sentinel-life', 'forge-life', 'keeper-life'].forEach(k => {
+    assert.ok(schemaSql.includes(`'${k}'`), `${k} is no longer seeded`);
+  });
+  assert.ok(/knownTabKeys = new Set\(\[\s*\.\.\.agents\.map\(a => a\.key\)/.test(serverJs),
+    'ingest no longer derives its key space from every agent row');
+});
+
+// ---------------------------------------------------------------------------
+// Schema and DAL
+// ---------------------------------------------------------------------------
+
+const frostBlock = schemaSql
+  .split('-- >>> FROST COMMAND CENTER BEGIN')[1]
+  .split('-- <<< FROST COMMAND CENTER END')[0];
+
+check('CONTROL: the Frost schema block was actually located', () => {
+  assert.ok(frostBlock && frostBlock.length > 500 &&
+    frostBlock.includes('CREATE TABLE IF NOT EXISTS frost_agents'),
+  'the block extraction is inert, so the schema checks below prove nothing');
+});
+
+check('role_key is added idempotently', () => {
+  assert.ok(/ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key/.test(frostBlock),
+    'role_key is not added, or not idempotently -- server.js re-applies this ' +
+    'block on every boot');
+});
+
+check('both backfills are guarded, so a restart cannot stomp a hand edit', () => {
+  const updates = frostBlock.match(/UPDATE frost_agents SET role_key[\s\S]*?;/g) || [];
+  assert.strictEqual(updates.length, 2,
+    `expected exactly two role_key backfills, found ${updates.length}`);
+  updates.forEach(u => assert.ok(/role_key IS NULL/.test(u),
+    `an unguarded backfill would overwrite a hand-tuned role_key on every ` +
+    `restart:\n${u}`));
+});
+
+check('the pair mapping runs BEFORE the default-to-own-key', () => {
+  // Order is load-bearing. The generic default would claim the four '-life'
+  // rows as their own roles, and the IS NULL guard would then stop the pair
+  // mapping from ever correcting them -- permanently, and silently.
+  const pair = frostBlock.indexOf("('nexus-life',    'nexus')");
+  const fallback = frostBlock.indexOf('SET role_key = key WHERE role_key IS NULL');
+  assert.ok(pair > -1, 'the explicit pair mapping is gone');
+  assert.ok(fallback > -1, 'the default-to-own-key backfill is gone');
+  assert.ok(pair < fallback,
+    'the default runs first and permanently ungroups every split role');
+});
+
+check('all four pairs are mapped', () => {
+  [['nexus-life', 'nexus'], ['sentinel-life', 'sentinel'],
+    ['forge-life', 'forge'], ['keeper-life', 'keeper']].forEach(([m, r]) => {
+    assert.ok(new RegExp(`\\('${m}',\\s*'${r}'\\)`).test(frostBlock),
+      `${m} is not mapped to ${r}`);
+  });
+});
+
+check('no statement touches frost_boards or renames an agent key', () => {
+  assert.ok(!/UPDATE frost_boards/.test(frostBlock),
+    'the schema block rewrites boards');
+  assert.ok(!/SET key\s*=/.test(frostBlock), 'an agent key is being renamed');
+  assert.ok(/ON CONFLICT \(key\) DO NOTHING/.test(frostBlock),
+    'the seed is no longer DO NOTHING; a redeploy could stomp live rows');
+});
+
+check('the seed carries role_key, so a fresh deploy is born grouped', () => {
+  assert.ok(/INSERT INTO frost_agents \(key, name, tagline, accent_color, image_url, sort_order, role_key\)/
+    .test(frostBlock), 'the seed does not set role_key');
+  assert.ok(/'keeper-life',[^\n]*'keeper'\)/.test(frostBlock),
+    'the seeded -life rows do not carry their work role');
+});
+
+check('the DAL degrades a missing role_key to the row own key', () => {
+  assert.ok(/COALESCE\(role_key, key\) AS role_key/.test(dalJs),
+    'a NULL role_key would reach the client and collapse unrelated agents into ' +
+    'one bogus shared group');
+});
+
+// ---------------------------------------------------------------------------
+// Escaping and legibility
+// ---------------------------------------------------------------------------
+
+check('hostile agent and board text cannot reach the DOM live', () => {
+  // name, tagline, title, summary and category all come from the database and
+  // from an ingest endpoint that accepts pushed content. New markup built here
+  // is a real injection path, not a theoretical one.
+  //
+  // Note what is NOT asserted: "the output contains no <img>". A tile's whole
+  // body is a legitimate <img> of the agent's banner, so that blunt form fires
+  // on correct code. The claim is that every <img> present is the tile art and
+  // none of them carries an injected handler.
+  const payload = '<img src=x onerror=alert(1)>';
+  const escaped = '&lt;img src=x onerror=alert(1)&gt;';
+  const data = makeData();
+  data.tabs.forEach(t => { if (t.key === 'keeper-life') { t.name = payload; t.tagline = payload; } });
+  data.boards.forEach(b => { b.title = payload; b.summary = payload; b.category = payload; });
+  [F.frostRenderOverview(data), F.frostRenderIndex('keeper', data)].forEach(html => {
+    assert.ok(!html.includes(payload),
+      `the payload appears verbatim in the output: ${html.slice(0, 400)}`);
+    assert.ok(!/<img(?! class="fcc-agent-img")/i.test(html),
+      'an <img> other than the agent banner was emitted, so markup is being ' +
+      'built from remote text');
+    assert.ok(html.includes(escaped),
+      'the payload was dropped rather than escaped -- silently discarding ' +
+      'content is its own failure');
+  });
+});
+
+check('MUST-FAIL CONTROL: an unescaped field really does get through', () => {
+  // Without this the escaping check could be passing because the payload never
+  // reached the renderer at all, which reads exactly like a clean result.
+  const broken = buildSandbox(src => {
+    const out = src.replace('escapeHtml(member.name)', 'String(member.name)');
+    assert.notStrictEqual(out, src, 'the mutation did not apply');
+    return out;
+  });
+  const payload = '<img src=x onerror=alert(1)>';
+  const data = makeData();
+  data.tabs.forEach(t => { if (t.key === 'keeper-life') t.name = payload; });
+  const html = broken.frostRenderIndex('keeper', data);
+  assert.ok(html.includes(payload),
+    'removing escapeHtml did NOT put live markup in the output, so the field ' +
+    'never reaches the renderer and the escaping check proves nothing');
+});
+
+check('the section label is legible without colour', () => {
+  // ~8% of male readers have a colour deficiency and this dashboard gets
+  // projected. A distinction carried only by hue is not a distinction.
+  const rule = styleCss.match(/\.fcc-role-label\s*\{[^}]*\}/);
+  assert.ok(rule, '.fcc-role-label has no rule -- the class is inert');
+  assert.ok(/text-transform|letter-spacing|font-family/.test(rule[0]),
+    'the label carries no non-colour signal');
+});
+
+check('the empty state and the section are both styled', () => {
+  // Boundary-matched, not substring-matched: '.fcc-role-empty' is a substring of
+  // '.fcc-role-empty-anything', so a plain includes() would stay green against a
+  // renamed selector -- a rule the markup no longer reaches. The selector must
+  // be followed by a declaration block, a comma, or an attribute qualifier.
+  ['.fcc-role-section', '.fcc-role-empty', '.fcc-role-count', '.fcc-role-agent']
+    .forEach(cls => {
+      const re = new RegExp('\\' + cls + '\\s*[,{:\\[]');
+      assert.ok(re.test(styleCss), `${cls} has no rule of its own`);
+    });
+});
+
+check('an empty half is hidden only while a filter is active', () => {
+  // Collapsing it at rest would put the vanishing behaviour back, which is the
+  // defect. The filter is DOM-wiring, so this one claim is pinned by source.
+  const src = extractFn(appJs, 'function frostWireFilter(panel) {');
+  const m = src.match(/fcc-role-section[\s\S]*?\}\);/);
+  assert.ok(m, 'the filter does not collapse role sections at all');
+  assert.ok(/!!q &&/.test(m[0]),
+    'an empty half is hidden unconditionally, so it disappears at rest');
+});
+
+// ---------------------------------------------------------------------------
+// Must-fail controls
+//
+// Every check above is worth exactly as much as the evidence that it CAN go
+// red. Each control rebuilds the sandbox from deliberately broken source and
+// asserts the corresponding check flips.
+// ---------------------------------------------------------------------------
+
+check('MUST-FAIL CONTROL: keying tiles by agent key brings 13 back', () => {
+  const broken = buildSandbox(src => {
+    const out = src.replace('const tiles = roles.map(a => {', 'const tiles = agents.map(a => {');
+    assert.notStrictEqual(out, src, 'the mutation did not apply');
+    return out;
+  });
+  assert.strictEqual(tileKeys(broken.frostRenderOverview(DATA)).length, 13,
+    'rendering per agent row did NOT produce 13 tiles, so the 9-tile check is ' +
+    'passing for some other reason');
+});
+
+check('MUST-FAIL CONTROL: a per-member count makes count and status disagree', () => {
+  const broken = buildSandbox(src => {
+    const out = src.replace('const count = mine.length;', 'const count = frostBoardsFor(a.key, data).length;');
+    assert.notStrictEqual(out, src, 'the mutation did not apply');
+    return out;
+  });
+  const data = makeData({
+    counts: { sentinel: 0, 'sentinel-life': 1 },
+    status: { 'sentinel-life': 'red' },
+  });
+  const tile = tileFor(broken.frostRenderOverview(data), 'sentinel');
+  assert.ok(/fcc-agent-dot is-red/.test(tile) && /0 boards/.test(tile),
+    'the split lookup did not reproduce the "0 boards beside a red dot" tile, ' +
+    'so the disagreement check cannot be detecting it');
+});
+
+check('MUST-FAIL CONTROL: dropping an empty half makes it vanish', () => {
+  const broken = buildSandbox(src => {
+    const out = src.replace(
+      ': \'<p class="fcc-role-empty">Nothing published here yet.</p>\')',
+      ': \'\')');
+    assert.notStrictEqual(out, src, 'the mutation did not apply');
+    return out;
+  });
+  const html = broken.frostRenderIndex('sentinel', DATA);
+  assert.ok(!/fcc-role-empty/.test(html),
+    'removing the empty state left one behind, so the empty-state check is ' +
+    'not measuring what it claims');
+});
+
+check('MUST-FAIL CONTROL: suffix-stripping fails the spelling check', () => {
+  // Proves the negative "no -life surgery" check is not vacuous: the thing it
+  // forbids really does trip it.
+  const mutated = REGION.replace(
+    'return (tab && (tab.role_key || tab.key)) || \'\';',
+    'return (tab && String(tab.key || \'\').replace(/-life$/, \'\')) || \'\';');
+  assert.notStrictEqual(mutated, REGION, 'the mutation did not apply');
+  const surgery = stripComments(mutated)
+    .match(/['"`/][^'"`\n]*-life[^'"`\n]*['"`/]/g) || [];
+  assert.ok(surgery.length > 0,
+    'the spelling check does not notice a -life regex, so it is inert');
+  // And it must also fail the positive check, on a role spelled differently.
+  const broken = buildSandbox(() => mutated);
+  const data = makeData();
+  data.tabs.push(
+    { key: 'echo', name: 'ECHO WORK', role_key: 'echo', image_url: '/i/e.png', static: false },
+    { key: 'echo-home', name: 'ECHO HOME', role_key: 'echo', image_url: '/i/e.png', static: false }
+  );
+  assert.strictEqual(broken.frostRoleMembers('echo', data).length, 1,
+    'suffix-stripping grouped a differently-spelled role, so the positive ' +
+    'check could not tell the two implementations apart');
+});
+
+check('MUST-FAIL CONTROL: the extraction really is executing app.js', () => {
+  // Guards the failure that would make every behavioural check meaningless: if
+  // the slice stopped containing the renderers, the sandbox must throw rather
+  // than quietly agreeing with us.
+  assert.ok(REGION.includes('function frostRenderOverview'),
+    'the extracted region no longer contains the overview renderer');
+  assert.ok(REGION.length > 4000,
+    `the extracted region is only ${REGION.length} chars -- it is not the ` +
+    'command-center code');
+  assert.throws(() => {
+    // eslint-disable-next-line no-new-func
+    new Function('return frostRenderOverview;')();
+  }, 'the renderer resolves without the extracted source, so the extraction is ' +
+     'not what is under test');
+});
+
+console.log(`\n  passed ${passed}  failed ${failed}\n`);
+process.exit(failed ? 1 : 0);
