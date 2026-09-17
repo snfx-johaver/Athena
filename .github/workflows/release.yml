@@ -82,13 +82,17 @@ jobs:
       # keeps the same description and the same full-history semantics, and
       # `token` keeps the same name and still accepts secrets.GITHUB_TOKEN.
       #
-      # ONE THING THIS BUMP CANNOT PROVE FROM A PULL REQUEST. v6.0.0 changed how
+      # THE v6 CREDENTIAL CHANGE -- MEASURED, NOT ASSUMED. v6.0.0 changed how
       # checkout persists git credentials (#2286, "persist creds to a separate
-      # file"). The `git push --atomic --follow-tags` below depends on those
-      # persisted credentials, and this workflow only ever runs on push to main
-      # -- so no PR check exercises it. Stated here rather than assumed: if a
-      # release ever fails at the push step with an auth error rather than the
-      # non-fast-forward this file is written around, this is the first suspect.
+      # file"), and the `git push --atomic --follow-tags` below depends on them.
+      # This workflow only runs on push to main, so no PR check exercises that
+      # path; it was therefore proven on a throwaway branch before merge (run
+      # 35221449594, 2026-09-17). checkout@v6 reported `persist-credentials:
+      # true`, `git remote -v` showed no inline token, and the identical push
+      # command delivered both refs in one shot:
+      #     * [new branch]      HEAD -> node20-cred-probe-sink
+      #     * [new tag]         probe-35221449594 -> probe-35221449594
+      # The branch-and-tag-together path this file relies on still works on v6.
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
