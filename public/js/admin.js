@@ -3163,7 +3163,7 @@
     const url = document.createElement('input');
     url.type = 'text';
     url.className = 'input mcp-server-url';
-    url.placeholder = 'http://192.168.1.5:10550/mcp';
+    url.placeholder = 'http://mcp-hub.example.com:10550/mcp';
     url.maxLength = 300;
     url.value = server.url || '';
 
