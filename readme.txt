@@ -1379,12 +1379,16 @@ snfx-online/
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
-    deploy-drift-rule.mutations.js  Mutation harness for the above; 45 defects, all caught.
-                             Restores the target on SIGINT/SIGTERM/SIGHUP/
-                             SIGBREAK as well as on a throw, so cancelling it
-                             cannot leave a mutant behind. Budget >=1800s and
-                             run it alone -- it mutates a tracked file, so it
-                             is unsafe to run in parallel against this tree
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 51 defects, all caught.
+                             Restores the target however the run ends -- on a
+                             throw, and on cancellation, which it detects via
+                             the graded child's death and then exits 130, so a
+                             cancelled run reads as cancelled and never as a
+                             pass. Slow: measured 1700s idle and 6236s on a
+                             loaded machine, so budget a generous ceiling
+                             (7200s) rather than a tuned figure. Run it alone
+                             -- it mutates a tracked file, so it is unsafe to
+                             run in parallel against this tree
     deploy-corroborate.js     Corroborating declared exclusions against the box:
                              parses `docker diff`, scopes it to one declared
                              tree without letting public/models swallow
@@ -1495,12 +1499,16 @@ snfx-online/
                              no report behind it is an instrument failure, not a
                              clean audit
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door,
-                             backup-retention and wake-word checks; 33 defects,
+                             backup-retention and wake-word checks; 39 defects,
                              all caught.
-                             Restores the target on signal as well as on a
-                             throw; until then it had no try/finally at all, so
-                             even a plain exception left a mutant. Budget
-                             >=1800s and run it alone.
+                             Restores the target however the run ends. Until
+                             this change it had no try/finally at all, so even
+                             a plain exception left a mutant on disk -- a worse
+                             starting point than its sibling above. Cancelling
+                             it now restores and exits 130. Slow: measured
+                             5519s on a loaded machine, so budget a generous
+                             ceiling (7200s) rather than a tuned figure, and
+                             run it alone.
                              Separate from the one
                              above because that mutates pure functions, where a
                              dead function and a dead call site look identical;

@@ -31,11 +31,21 @@
 // below), so a concurrent reader can observe a DIFFERING file with no mutation
 // active at all. That looks like corruption and is not. Run it alone.
 //
-// BUDGET: allow at least 1800s. One completed run was measured at roughly
-// 1700s on a clean non-OneDrive path, so anything lower risks killing the run
-// and recording the kill as a failure -- which is exactly how this repo once
-// produced a false corruption report. Treat 1800s as a CEILING, not a tuned
-// p95: there is no corpus behind it, only that single measurement plus margin.
+// BUDGET: this suite is slow and its cost depends heavily on what else is
+// running. Two completed runs were measured here: roughly 1700s on an
+// otherwise idle machine, and 6236s for the same suite sharing four cores
+// with three other node processes. So a fixed number is close to meaningless
+// on its own. If you must pick one, pick a CEILING generous enough that a
+// loaded machine cannot trip it -- 7200s -- and understand that this is a
+// ceiling, NOT a measured p95. There is no corpus behind it. Two observations
+// are not a distribution, and the spread between them is nearly 4x.
+//
+// The reason to err high is asymmetric: a ceiling that is too high costs you
+// waiting, while a ceiling that is too low kills the run and invites the
+// killer to record the kill as a FAILURE. That misreading is exactly how this
+// repo once produced a false report that these suites corrupt their target.
+// A killed run is CANNOT TELL, never a failure.
+//
 // And note this paragraph binds nothing. No runner reads it. If a harness
 // imposes a timeout it must be set there; a comment in tests/ cannot reach it.
 //

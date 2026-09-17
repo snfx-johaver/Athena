@@ -25,10 +25,14 @@
 // below), so a concurrent reader can observe a DIFFERING file with no mutation
 // active at all. That looks like corruption and is not. Run it alone.
 //
-// BUDGET: allow at least 1800s, for the same reasons set out at the head of
-// deploy-drift-rule.mutations.js. It is a CEILING with one measurement behind
-// it, not a tuned p95 -- and this comment binds nothing, because no runner
-// reads it.
+// BUDGET: slow, and the cost depends on machine load rather than on anything
+// intrinsic. Measured here at 5519s while sharing four cores with three other
+// node processes; an idle machine is far quicker. Use a CEILING high enough
+// that a loaded machine cannot trip it -- 7200s -- and treat it as a ceiling,
+// NOT a tuned p95, because there is no corpus behind it. See the head of
+// deploy-drift-rule.mutations.js for why erring high matters: too low a
+// ceiling kills the run, and a killed run is CANNOT TELL, never a failure.
+// This comment binds nothing, because no runner reads it.
 //
 // Run: npm run test:deploy-script-mutations
 
