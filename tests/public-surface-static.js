@@ -450,6 +450,134 @@ check('MUST-FAIL CONTROL: a dropped /social guard is detected', () => {
 });
 
 // ---------------------------------------------------------------------------
+// The /api/architecture/* surface.
+// ---------------------------------------------------------------------------
+//
+// WHY THIS EXISTS. On 2026-09-18, while gating the release that introduced
+// these routes, requireAuth was deliberately deleted from
+// /api/architecture/topology to find out what would notice. Nothing did. The
+// full unit suite passed, and `grep -r 'api/architecture' tests/` returned no
+// matches at all: the routes shipped correctly guarded and entirely untested.
+// The guard was right by authorship, not by anything that would stay right.
+//
+// This is an INVARIANT and not an observation, which is the opposite call from
+// the one made for the admin SPA shell above, so the distinction is worth
+// stating. The shell is unguarded for a reason that is a live judgement --
+// it collects the credential, so it cannot require it. These three answer with
+// container names, image digests, host addresses and probe results for the
+// machine the site runs on. There is no reading under which that is public,
+// and no owner decision this test would be pre-empting by saying so.
+//
+// ENUMERATED, NOT LISTED BY NAME. A pinned list of three route names would go
+// stale in the one direction that matters: a fourth route added later without
+// a guard is exactly the regression this is for, and a pinned list would pass
+// while missing it. So the surface is discovered from the source and every
+// member must carry a guard. The floor below is what stops that from degrading
+// into a vacuous pass when the regex stops matching.
+function architectureRegistrations(src) {
+  const re = /app\.(get|post|put|patch|delete)\(\s*'(\/api\/architecture[^']*)'/g;
+  const found = [];
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    // Same attribution window as registrationArgs(), and for the same reason:
+    // the span ends at this registration's own argument list, so a neighbour's
+    // middleware cannot be read as this route's guard.
+    const arrow = src.indexOf('=>', m.index);
+    const eol = src.indexOf('\n', m.index);
+    const candidates = [arrow, eol].filter((n) => n > -1);
+    found.push({ verb: m[1], path: m[2], args: src.slice(m.index, Math.min(...candidates)) });
+  }
+  return found;
+}
+
+// A floor, not an equality. Adding a guarded route must not turn this red --
+// the per-route check below already covers anything new. What this refuses is
+// the case where the enumeration silently finds nothing and every assertion
+// built on it passes by having no work to do.
+const ARCHITECTURE_ROUTE_FLOOR = 3;
+
+check('the /api/architecture surface is discoverable, so the guard checks are not vacuous', () => {
+  const regs = architectureRegistrations(serverJs);
+  assert.ok(regs.length >= ARCHITECTURE_ROUTE_FLOOR,
+    `found ${regs.length} /api/architecture registrations, expected at least ` +
+    `${ARCHITECTURE_ROUTE_FLOOR}. Either the routes have been removed -- in ` +
+    'which case delete these checks deliberately -- or they have changed shape ' +
+    'and this regex no longer matches them, in which case every guard check ' +
+    'below is passing over an empty list. Do not lower this floor to go green.');
+  console.log(`    (enumerated ${regs.length}: ${regs.map((r) => r.verb.toUpperCase() + ' ' + r.path).join(', ')})`);
+});
+
+check('EVERY /api/architecture route carries requireAuth', () => {
+  const regs = architectureRegistrations(serverJs);
+  const naked = regs.filter((r) => !/requireAuth/.test(r.args));
+  assert.deepStrictEqual(naked.map((r) => r.verb.toUpperCase() + ' ' + r.path), [],
+    'these /api/architecture routes have no auth guard in their own argument ' +
+    'list. They answer with container names, image digests and host addresses ' +
+    'for the machine serving this site. Registrations read:\n      ' +
+    naked.map((r) => r.args).join('\n      '));
+});
+
+check('MUST-FAIL CONTROL: a guard dropped from /api/architecture/topology IS detected', () => {
+  // The check above asserts an ABSENCE of unguarded routes, which an empty
+  // list satisfies just as well as a correct one. This reproduces the exact
+  // 2026-09-18 plant and requires it to be seen.
+  const mutated = serverJs.replace(
+    "app.get('/api/architecture/topology', requireAuth,",
+    "app.get('/api/architecture/topology',"
+  );
+  assert.notStrictEqual(mutated, serverJs,
+    'the mutation did not apply -- the topology registration has changed ' +
+    'shape, so this control is not exercising anything and the check it ' +
+    'stands behind is unproven');
+  const naked = architectureRegistrations(mutated).filter((r) => !/requireAuth/.test(r.args));
+  assert.deepStrictEqual(naked.map((r) => r.path), ['/api/architecture/topology'],
+    'removing requireAuth from the topology route left the scan reporting no ' +
+    'unguarded routes, so the scan is not measuring the guard');
+});
+
+check('MUST-FAIL CONTROL: a NEW unguarded /api/architecture route IS detected', () => {
+  // The regression the enumeration exists for, as opposed to the one the plant
+  // covered. A pinned three-name list would pass this; the enumeration must not.
+  const mutated = serverJs.replace(
+    "app.get('/api/architecture/topology', requireAuth,",
+    "app.get('/api/architecture/planted', (req, res) => {});\n" +
+    "app.get('/api/architecture/topology', requireAuth,"
+  );
+  assert.notStrictEqual(mutated, serverJs, 'the mutation did not apply');
+  const regs = architectureRegistrations(mutated);
+  assert.ok(regs.some((r) => r.path === '/api/architecture/planted'),
+    'a newly added architecture route was not enumerated at all, so new ' +
+    'routes are outside this check and the surface is not actually covered');
+  const naked = regs.filter((r) => !/requireAuth/.test(r.args));
+  assert.deepStrictEqual(naked.map((r) => r.path), ['/api/architecture/planted'],
+    'a newly added unguarded architecture route was not reported');
+});
+
+check('the architecture refresh route keeps its CSRF check and its rate limiter', () => {
+  // The only state-changing member of the surface: it re-runs the outbound
+  // probes. requireAuth alone leaves it reachable cross-origin with a live
+  // session, and unthrottled it is an amplifier pointed at the NAS.
+  const refresh = architectureRegistrations(serverJs)
+    .find((r) => r.path === '/api/architecture/status/refresh');
+  assert.ok(refresh, 'the refresh route has moved or been removed -- re-aim this check');
+  assert.ok(/verifyCsrf/.test(refresh.args),
+    `the refresh route lost its CSRF check. Registration read: ${refresh.args}`);
+  assert.ok(/architectureRefreshLimiter/.test(refresh.args),
+    `the refresh route lost its rate limiter. It triggers outbound probes, so ` +
+    `unthrottled it amplifies a single session into repeated NAS traffic. ` +
+    `Registration read: ${refresh.args}`);
+});
+
+check('MUST-FAIL CONTROL: a dropped CSRF check and a dropped limiter are both detected', () => {
+  const args = architectureRegistrations(serverJs)
+    .find((r) => r.path === '/api/architecture/status/refresh').args;
+  assert.ok(!/verifyCsrf/.test(args.replace('verifyCsrf', 'x')),
+    'the CSRF assertion does not respond to the token being absent');
+  assert.ok(!/architectureRefreshLimiter/.test(args.replace('architectureRefreshLimiter', 'x')),
+    'the limiter assertion does not respond to the token being absent');
+});
+
+// ---------------------------------------------------------------------------
 // CHECK 1a -- the composition, over real HTTP.
 // ---------------------------------------------------------------------------
 
