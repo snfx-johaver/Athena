@@ -1357,7 +1357,12 @@ snfx-online/
     snfx-5.0-release-gates.js  The four 5.0 gates: flag off, flag on, rollback, security
     deploy-drift-rule.js      Whether the production gap can execute; the lockfile is
                              never inert, a version bump always is
-    deploy-drift-rule.mutations.js  Mutation harness for the above; 45 defects, all caught
+    deploy-drift-rule.mutations.js  Mutation harness for the above; 45 defects, all caught.
+                             Restores the target on SIGINT/SIGTERM/SIGHUP/
+                             SIGBREAK as well as on a throw, so cancelling it
+                             cannot leave a mutant behind. Budget >=1800s and
+                             run it alone -- it mutates a tracked file, so it
+                             is unsafe to run in parallel against this tree
     deploy-corroborate.js     Corroborating declared exclusions against the box:
                              parses `docker diff`, scopes it to one declared
                              tree without letting public/models swallow
@@ -1470,6 +1475,10 @@ snfx-online/
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door,
                              backup-retention and wake-word checks; 33 defects,
                              all caught.
+                             Restores the target on signal as well as on a
+                             throw; until then it had no try/finally at all, so
+                             even a plain exception left a mutant. Budget
+                             >=1800s and run it alone.
                              Separate from the one
                              above because that mutates pure functions, where a
                              dead function and a dead call site look identical;

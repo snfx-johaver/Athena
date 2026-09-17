@@ -18,6 +18,18 @@
 // quietly, and it is the one mutation here that leaves every function in the
 // script perfectly correct.
 //
+// CANNOT RUN IN PARALLEL WITH ANYTHING ELSE AGAINST THIS TREE. It mutates a
+// tracked file in the shared worktree, so a concurrent reader sees a file that
+// differs from HEAD. The intermediate state is actively misleading: between
+// mutants the target is an LF-normalised copy of the original (see `matchable`
+// below), so a concurrent reader can observe a DIFFERING file with no mutation
+// active at all. That looks like corruption and is not. Run it alone.
+//
+// BUDGET: allow at least 1800s, for the same reasons set out at the head of
+// deploy-drift-rule.mutations.js. It is a CEILING with one measurement behind
+// it, not a tuned p95 -- and this comment binds nothing, because no runner
+// reads it.
+//
 // Run: npm run test:deploy-script-mutations
 
 const fs = require('fs');
@@ -48,6 +60,99 @@ const original = fs.readFileSync(TARGET, 'utf8');
 // file goes back byte-for-byte regardless of which form matched.
 const matchable = original.replace(/\r\n/g, '\n');
 const isCRLF = matchable !== original;
+
+// --- RESTORATION MUST SURVIVE A KILL, AND HERE ALSO A PLAIN THROW ----------
+//
+// This harness started from a WORSE position than its sibling, which is worth
+// stating plainly rather than tidying away. deploy-drift-rule.mutations.js at
+// least wrapped its loop in `try/finally`, so a throw restored the target.
+// This file had no `try/finally` at all: its only restore was the inline write
+// at the end of each iteration, so an ordinary exception between the mutating
+// write and that line left the mutant on disk. No signal was required. Both
+// failures are closed below -- the `finally` this file never had, and the
+// signal handling neither file had.
+//
+// MEASURED, not theorised. Before this guard existed, a real console Ctrl+C
+// mid-run (child exit 0xC000013A, STATUS_CONTROL_C_EXIT) left
+// `M scripts/deploy-snfx-5.0.sh` behind, holding a live mutant.
+//
+// THE EXIT CODE IS PRESERVED ON PURPOSE. Swallowing a signal and exiting 0
+// would turn a cancelled run into a false PASS -- strictly worse than a dirty
+// file, which `git status` at least shows you.
+//
+// SCOPE: this protects the file, not the machine. A hard kill
+// (TerminateProcess on Windows, SIGKILL on POSIX) cannot be intercepted by any
+// handler and still leaves a mutant. `git status` remains the backstop.
+//
+// AND A MEASURED LIMIT ON THE HANDLERS. This harness is straight-line
+// synchronous code built on spawnSync, so it never yields to the event loop,
+// and Node can only invoke a JS signal handler when the loop turns. Probed on
+// Windows: a real console Ctrl+C during a blocking child killed the CHILD with
+// status 3221225786 (0xC000013A, STATUS_CONTROL_C_EXIT) while this parent's
+// SIGINT handler never ran. The handlers below are real but they are not the
+// mechanism that covers cancellation here; the child-death check in run() is.
+const STATUS_CONTROL_C_EXIT = 3221225786; // 0xC000013A
+const SIGNAL_EXIT = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143, SIGBREAK: 149 };
+let restoreDone = false;
+let restoreWrites = 0;
+function restoreOriginal() {
+  // Idempotent: a second signal, or the exit backstop firing after a signal
+  // handler already restored, must not open another write window on the target.
+  if (restoreDone) return;
+  restoreDone = true;
+  try {
+    fs.writeFileSync(TARGET, original, 'utf8');
+    restoreWrites += 1;
+  } catch (err) {
+    console.error(`\n  FAILED TO RESTORE ${TARGET}: ${err.message}`);
+    console.error('  The working tree is DIRTY. Run: git checkout -- scripts/deploy-snfx-5.0.sh\n');
+  }
+}
+
+// Synchronous backstop. On the normal path this is a no-op, because the
+// `finally` around the mutation loop has already set the flag.
+process.on('exit', restoreOriginal);
+
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  process.on(sig, () => {
+    restoreOriginal();
+    process.removeAllListeners(sig);
+    try { process.kill(process.pid, sig); } catch (_) { /* fall through */ }
+    process.exit(SIGNAL_EXIT[sig] || 1);
+  });
+}
+
+process.on('uncaughtException', (err) => {
+  restoreOriginal();
+  console.error('\n  uncaught exception -- target restored, exiting non-zero\n', err);
+  process.exit(1);
+});
+process.on('unhandledRejection', (err) => {
+  restoreOriginal();
+  console.error('\n  unhandled rejection -- target restored, exiting non-zero\n', err);
+  process.exit(1);
+});
+
+// A run that was CANCELLED measured nothing, and must never be scored. See the
+// note above for why this, and not the signal handlers, is what covers Ctrl+C.
+// Without it a killed child yields passed=-1/failed=-1, which compares as
+// `r.failed > base.failed` being false and is therefore recorded as MISSED --
+// a cancelled run would accuse the graded suite of missing every remaining
+// mutant. Scoring a cancellation is worse than not scoring at all.
+function cancellationFrom(r) {
+  if (!r) return null;
+  if (r.signal) return `signal ${r.signal}`;
+  if (r.status === STATUS_CONTROL_C_EXIT) return 'console Ctrl+C (0xC000013A)';
+  return null;
+}
+
+function abortCancelled(how) {
+  restoreOriginal();
+  console.error(`\n  RUN CANCELLED -- ${how}.`);
+  console.error('  Target restored byte-for-byte. Exiting 130: a cancelled run is');
+  console.error('  CANNOT TELL, never a pass and never a failure.\n');
+  process.exit(130);
+}
 
 const MUTATIONS = [
   // --- the classifier ---
@@ -348,6 +453,11 @@ const MUTATIONS = [
 
 function run() {
   const r = spawnSync(process.execPath, [SUITE], { cwd: ROOT, encoding: 'utf8' });
+  // Cancellation is checked before the output is parsed: a killed child emits
+  // no "passed N failed M" line, so every later judgement would be made on
+  // sentinel -1 values that happen to compare as a clean MISSED.
+  const cancelled = cancellationFrom(r);
+  if (cancelled) abortCancelled(`the graded suite was terminated by ${cancelled}`);
   const out = `${r.stdout || ''}${r.stderr || ''}`;
   const m = out.match(/passed (\d+)\s+failed (\d+)/);
   return {
@@ -381,42 +491,52 @@ console.log('');
 let applied = 0;
 let caught = 0;
 
-for (const [label, from, to] of MUTATIONS) {
-  const occurrences = matchable.split(from).length - 1;
-  if (occurrences !== 1) {
-    // A mutation that never applied is not a passed mutation. It is an anchor
-    // that has rotted away from the code it claims to be an assertion about --
-    // reported as an error, never counted as caught.
-    console.log(`  \u2717 ANCHOR  ${label}`);
-    console.log(`              occurs ${occurrences}x, mutation never applied`);
-    continue;
-  }
-  applied += 1;
+try {
+  for (const [label, from, to] of MUTATIONS) {
+    const occurrences = matchable.split(from).length - 1;
+    if (occurrences !== 1) {
+      // A mutation that never applied is not a passed mutation. It is an anchor
+      // that has rotted away from the code it claims to be an assertion about --
+      // reported as an error, never counted as caught.
+      console.log(`  \u2717 ANCHOR  ${label}`);
+      console.log(`              occurs ${occurrences}x, mutation never applied`);
+      continue;
+    }
+    applied += 1;
 
-  fs.writeFileSync(TARGET, matchable.replace(from, to), 'utf8');
-  const syntax = spawnSync('bash', ['-n', TARGET], { encoding: 'utf8' });
-  const r = run();
-  fs.writeFileSync(TARGET, original, 'utf8');
+    fs.writeFileSync(TARGET, matchable.replace(from, to), 'utf8');
+    const syntax = spawnSync('bash', ['-n', TARGET], { encoding: 'utf8' });
+    const syntaxCancelled = cancellationFrom(syntax);
+    if (syntaxCancelled) abortCancelled(`the bash syntax check was terminated by ${syntaxCancelled}`);
+    const r = run();
+    fs.writeFileSync(TARGET, original, 'utf8');
 
-  // A mutation that breaks the shell grammar would turn the suite red for a
-  // reason unrelated to the check being tested, and would be credited anyway.
-  if (syntax.status !== 0) {
-    console.log(`  \u2717 SYNTAX  ${label}  -- mutant does not parse, verdict discarded`);
-    continue;
+    // A mutation that breaks the shell grammar would turn the suite red for a
+    // reason unrelated to the check being tested, and would be credited anyway.
+    if (syntax.status !== 0) {
+      console.log(`  \u2717 SYNTAX  ${label}  -- mutant does not parse, verdict discarded`);
+      continue;
+    }
+    if (r.failed > base.failed) {
+      caught += 1;
+      console.log(`  \u2713 CAUGHT  ${label}  (${r.failed} failed)`);
+      console.log(`              by: ${r.names.join(' | ')}`);
+    } else {
+      console.log(`  \u2717 MISSED  ${label}  -- suite stayed green against a broken script`);
+    }
   }
-  if (r.failed > base.failed) {
-    caught += 1;
-    console.log(`  \u2713 CAUGHT  ${label}  (${r.failed} failed)`);
-    console.log(`              by: ${r.names.join(' | ')}`);
-  } else {
-    console.log(`  \u2717 MISSED  ${label}  -- suite stayed green against a broken script`);
-  }
+} finally {
+  // The `finally` this file never had. Until now the only restore was the
+  // inline write inside the loop, so any throw between the mutating write and
+  // that line left the mutant on disk -- no signal needed.
+  restoreOriginal();
 }
 
 const restored = fs.readFileSync(TARGET, 'utf8') === original;
 const after = run();
 console.log('');
 console.log(`  restored byte-identical        ${restored}`);
+console.log(`  restoring writes               ${restoreWrites} (the exit backstop must not add another)`);
 console.log(`  after restore                  passed=${after.passed} failed=${after.failed}`);
 // Denominator is DEFINED, not APPLIED. Computed over applied, this line read
 // `22/22 applied mutations caught (23 defined)` while an anchor had rotted --
