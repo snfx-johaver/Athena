@@ -84,16 +84,19 @@ const EXCLUDED = {
     'CRASH rather than KILLED, because the graded suite indexed [0] into an ' +
     'array the mutation had emptied; a non-zero exit with no red set is ' +
     'indistinguishable from a guard that noticed nothing, so that check now ' +
-    'reads defensively and M8 dies by name. The second is structural: the ' +
-    'evidence rule that only a provider-issued id may suppress a publish is ' +
-    'THREE redundant layers deep -- the SQL predicate, the JS-side filter in ' +
-    'publishedPlatforms, and the truthiness test at the use site -- and M3 and ' +
-    'M13 prove that removing one or two of them changes NO behaviour, so the ' +
-    'behavioural assertions only fire for M14, which removes all three. ' +
-    'Redundancy is what makes a suite lie, so each layer is broken separately ' +
-    'and the source pin is what holds the other two. Run it by hand when the ' +
-    'guard, the read predicate or the unique index changes: ' +
-    'npm run test:no-double-post-mutations',
+    'reads defensively and M8 dies by name. The second finding was a live bug. ' +
+    'The guard originally required a provider-issued id before it would ' +
+    'suppress a re-send, and M3/M13/M14 showed that rule was THREE ' +
+    'mutually-masking layers -- the SQL predicate, the JS-side filter and the ' +
+    'truthiness test at the use site -- so no single mutation changed ' +
+    'behaviour and only a source pin held it. The masking was hiding a real ' +
+    'duplicate: LinkedIn returns the id in x-restli-id or location, Headers.get ' +
+    'yields null when both are absent, and the post is live anyway, so the ' +
+    'strict read discarded our own success row and the retry posted again. A ' +
+    'redundancy that nothing can kill is not depth, it is a place for a bug to ' +
+    'sit. The rule is now one layer and each of M3/M13/M14 kills on its own. ' +
+    'Run it by hand when the guard, the read predicate or the unique index ' +
+    'changes: npm run test:no-double-post-mutations',
   'xtts-concurrency-regression.js':
     'Not a unit test: it fires two real syntheses at a NAS host and needs ' +
     'XTTS_REGRESSION_URL to be set, skipping (exit 0) otherwise. A unit suite ' +

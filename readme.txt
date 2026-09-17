@@ -1077,17 +1077,25 @@ snfx-online/
                              across retries and never re-dates an existing post
     social-no-double-post.js  A platform that already published is never published
                              to again -- the guard is read back from publish_logs,
-                             so it survives a worker crash and a Redis flush; only
-                             a provider-issued id counts as proof; one failing
-                             platform no longer aborts the others
+                             so it survives a worker crash and a Redis flush; a
+                             'published' row for a named platform is the proof, with
+                             or without a provider id, because LinkedIn can accept a
+                             post and return none; one failing platform no longer
+                             aborts the others
     social-no-double-post.mutations.js  Mutation harness for the above; 14 defects,
                              all caught. Records which checks die BY NAME and verifies
-                             every restore by SHA-256. Its finding: the evidence rule
-                             (only a provider-issued id suppresses a publish) is THREE
-                             layers deep -- the SQL predicate, the JS-side filter and
-                             the truthiness test at the use site -- and removing any
-                             one or two of them changes no behaviour at all, so only
-                             M14 kills it behaviourally. Run: npm run test:no-double-post-mutations
+                             every restore by SHA-256. It earned its keep twice. First
+                             run: M8 reported CRASH rather than KILLED, because a check
+                             indexed into an array the mutation had emptied -- a
+                             non-zero exit with no red set says nothing. Second: the
+                             original guard required a provider-issued id to suppress
+                             a re-send, and M3/M13/M14 showed that rule was THREE
+                             mutually-masking layers deep, so no single mutation could
+                             kill it behaviourally. That masking was hiding a real
+                             duplicate, since LinkedIn issues no id when both header
+                             candidates are absent. The rule is now one layer and each
+                             of M3/M13/M14 kills on its own.
+                             Run: npm run test:no-double-post-mutations
     blog-gallery.js           Inline gallery is site-only; LinkedIn output unchanged
     admin-gallery-editor.js   The post editor's four gallery controls -- add, caption,
                              reorder, remove -- driven through their real listeners in
