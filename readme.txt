@@ -305,6 +305,20 @@ C. TUBEQR — YouTube Downloader (apps/tubeqr/)
 - QR code generation for arbitrary URLs
 - Progress tracking via SSE or polling
 
+Page (NO auth -- this is deliberate, and pinned by tests/apps-page-routes.js):
+  GET  /apps/tubeqr                        The TubeQR interface
+  GET  /apps/tubeqr/                       Same registration; express's default
+                                           non-strict routing matches both forms
+  Served by an EXPLICIT route, because express.static is mounted with
+  index:false and therefore does no directory-index resolution anywhere under
+  public/. Before that route existed the page 404d unless you typed
+  /apps/tubeqr/index.html yourself. Do not "simplify" this by setting
+  index:true: that changes resolution for every directory under public/, and
+  tests/soft-404.js mirrors the current options deliberately.
+
+  The page being anonymous is not an oversight in the API's guard -- the API
+  below is a different path and stays guarded.
+
 Endpoints (all require auth):
   POST /tubeqr/api/video/info              Get video metadata
   POST /tubeqr/api/video/download/start    Start download job
@@ -1721,6 +1735,16 @@ snfx-online/
     vad-default.js            Voice-activity model has a stated default
     blog-image-webp-fields.js  imageWebp/imageWebpThumb cross the DB row -> API
                               object boundary; validated, absent when unset
+    apps-page-routes.js       The /apps/ pages are reachable by their natural URL.
+                              Because the static mount sets index:false, the URL
+                              ending in a slash never resolved to its index.html
+                              and 404d unless you typed the filename; pins the
+                              explicit route, both URL forms, the file it really
+                              sends (a soft 404 passes a status check but fails
+                              this), that index:false is STILL false, and that
+                              the page carries no auth guard -- which is what
+                              production does, not an opinion about what it
+                              should do
     fixtures/                 Byte-identical excerpts of real Kometa output
     helpers/                  Shared parsing scaffolding (string-aware CSS
                               comment stripper)

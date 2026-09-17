@@ -880,6 +880,32 @@ app.get('/', (req, res) => {
   sendNoStoreHtml(res, path.join(__dirname, 'public', 'index.html'));
 });
 
+// --- The static mount above is registered with index:false, which disables
+// directory-index resolution for the ENTIRE public/ tree. So /apps/tubeqr/
+// never resolved to public/apps/tubeqr/index.html: it fell through to the
+// terminal 404 handler, and the page only loaded if you typed index.html
+// yourself. Measured against production 5.28.0: /apps/tubeqr and
+// /apps/tubeqr/ both 404, /apps/tubeqr/index.html 200.
+//
+// The fix is an explicit route -- the same shape already used for '/' and the
+// admin shell -- and NOT index:true. Flipping that option would change
+// resolution for every directory under public/ rather than this one page, and
+// tests/soft-404.js builds its fixture with these exact options because it is
+// pinning the real shape; desynchronising them would blunt the suite that
+// exists because this app once served the homepage for unmatched paths.
+//
+// One registration covers both /apps/tubeqr and /apps/tubeqr/ : express's
+// default non-strict routing matches the trailing-slash form too (measured on
+// express 5.2.1, the pinned version).
+//
+// DELIBERATELY NO AUTH GUARD. This page is anonymously reachable in production
+// today, so adding requireAuth here would smuggle a behaviour change into a bug
+// fix. The TubeQR *API* is a different path and stays guarded at
+// app.use('/tubeqr', requireAuth, verifyCsrfUnsafe, tubeqrRouter) below.
+app.get('/apps/tubeqr', (req, res) => {
+  sendNoStoreHtml(res, path.join(__dirname, 'public', 'apps', 'tubeqr', 'index.html'));
+});
+
 // ---- AUTH MIDDLEWARE ----
 // --- SECURITY: The session-validity rule (authenticated AND inside the
 // absolute 24h age cap) lives in lib/sessionGuard.js and nowhere else. It used
@@ -4797,7 +4823,7 @@ app.get('/:slug', shortLinks.createRedirectHandler({ dal, logger }));
 //
 // The fallback was never load-bearing: no route is reached through it. The only
 // non-API routes are '/', '/sitemap.xml', '/robots.txt', '/myspace', '/admin',
-// '/myspace/:path' and the '/tubeqr' and '/social' routers, and the public
+// '/myspace/:path', '/apps/tubeqr' and the '/tubeqr' and '/social' routers, and the public
 // client does no path-based routing at all -- no location.pathname dispatch, no
 // pushState, no popstate handler. Serving 404.html rather than index.html is
 // therefore not a downgrade of a working page; it is a correct answer replacing
