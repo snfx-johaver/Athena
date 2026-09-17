@@ -7,21 +7,52 @@
   box-sizing: border-box;
 }
 
-/* ---- Site surface override (deeper dark for atmospheric 3D) ---- */
+/* ---- Theme-independent tokens ----
+   Nothing here is themed in tokens.css, so a bare :root is correct: there is no
+   light value to shadow. Keep it that way — anything tokens.css gives two
+   values to belongs in one of the theme-scoped blocks below, not in here. */
 :root {
-  --bg: #050508;
-  --bg2: #0a0a12;
-  --card-bg: rgba(15, 15, 25, 0.8);
-  --glow: 0 0 40px rgba(108, 99, 255, 0.3);
   /* Arctic fox. Rotates the emoji's orange fur to blue; matches the favicon's
      SVG feColorMatrix exactly. Kept here rather than in tokens.css so the token
      and its uses ship in one file and cannot skew. The original reason was
      stronger — tokens.css shipped with no cache-buster at all, so a stale copy
      would leave this undefined, invalidate the filter and silently restore the
      orange fox. tokens.css now carries ?v=, so that hazard is gone and moving
-     this is a safe refactor rather than a forbidden one. */
+     this is a safe refactor rather than a forbidden one. The hue is the same in
+     both themes, so it is deliberately in NEITHER theme block; inventing a
+     light value for it would be a bug of its own. */
   --fox-hue: 220deg;
 }
+
+/* ---- Site surface override (deeper dark for atmospheric 3D) ----
+   Scoped to "any theme except light" rather than to a bare :root.
+   A bare :root ties tokens.css's `[data-theme="light"]` block at specificity
+   (0,1,0), and because this file loads AFTER tokens.css source order handed the
+   tie to these dark values. --text is not re-declared here, so it DID flip to
+   its light value while --bg stayed #050508: near-black text on a near-black
+   page, in light mode, site-wide. That is issue #233.
+   The fix removes the tie instead of out-bidding it. Raising specificity in
+   tokens.css would only move the tie up one notch for the next override to
+   re-break; a selector that does not MATCH under the light theme cannot compete
+   with it at any specificity, so this stays fixed no matter what loads later.
+   Why `:not([data-theme="light"])` and not `[data-theme="dark"]`: dark has two
+   shipped spellings. ui/theme.js REMOVES the attribute for dark, while
+   js/scene.js writes data-theme="dark" explicitly from the server setting. Only
+   the negative form covers both, plus the tubeqr page, which carries no
+   data-theme on <html> at all.
+   --card-bg used to be re-declared here too. It was dropped rather than moved:
+   its value was byte-identical to tokens.css's dark value, nothing in this file
+   reads it, and tubeqr.css — the one consumer that loads style.css WITHOUT
+   tokens.css — already spells that same value as its own
+   `var(--card-bg, rgba(15, 15, 25, 0.8))` fallback. */
+:root:not([data-theme="light"]) {
+  --bg:   #050508;
+  --bg2:  #0a0a12;
+  --glow: 0 0 40px rgba(108, 99, 255, 0.3);
+}
+
+/* Light takes --bg/--bg2 straight from tokens.css and only re-tunes the glow,
+   which this surface pitches brighter than the shared token in both themes. */
 [data-theme="light"] {
   --glow: 0 0 40px rgba(108, 99, 255, 0.15);
 }
