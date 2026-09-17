@@ -59,6 +59,62 @@ if (bashProbe.status !== 0) {
   process.exit(0);
 }
 
+// --- REFUSE TO START IF THE TARGET IS ALREADY DIRTY ------------------------
+// Runs BEFORE `original` is read and before any restore handler is registered,
+// so nothing can write to the target on this path.
+//
+// THE MEASURED FAILURE IT CLOSES. If an earlier run was killed between mutate
+// and restore, its mutant is still on disk. This harness would read that mutant
+// as `original`, restore to it faithfully, report a clean revert and exit 0 --
+// adopting the corruption as the baseline and certifying it. The
+// restore-verification below cannot catch that, because it compares against the
+// poisoned baseline and agrees with it. See the head of
+// deploy-drift-rule.mutations.js for the measurement that established this.
+//
+// This file had a second, worse route into the same state: until recently it
+// had no try/finally at all, so an ordinary throw left a mutant behind without
+// any signal being involved.
+//
+// EXIT 3 IS DISTINCT ON PURPOSE. 1 means mutants survived, 130 means the run
+// was cancelled, and 3 means the run never started. A refusal must not be
+// readable as a measurement.
+const REFUSED_DIRTY_EXIT = 3;
+refuseIfTargetDirty(TARGET);
+
+function refuseIfTargetDirty(target) {
+  const rel = path.relative(ROOT, target).replace(/\\/g, '/');
+  // `git status --porcelain` rather than `git diff --quiet`: it also reports a
+  // STAGED mutation and an untracked file, which a worktree diff calls clean.
+  const probe = spawnSync('git', ['status', '--porcelain', '--', rel], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+
+  // Cannot verify is treated as refusal, not as permission.
+  if (probe.error || probe.status !== 0) {
+    const why = probe.error ? probe.error.message : `git exited ${probe.status}`;
+    console.error('\ndeploy-script mutations: REFUSING TO START\n');
+    console.error(`  Could not verify that ${rel} is clean: ${why}`);
+    console.error('  The baseline is read from disk, so an unverified baseline');
+    console.error('  cannot be trusted. Nothing was written.\n');
+    process.exit(REFUSED_DIRTY_EXIT);
+  }
+
+  if (probe.stdout.trim() !== '') {
+    console.error('\ndeploy-script mutations: REFUSING TO START\n');
+    console.error(`  ${rel} already differs from git:`);
+    probe.stdout.replace(/\s+$/, '').split('\n').forEach((l) => console.error(`      ${l}`));
+    console.error('');
+    console.error('  This harness takes its baseline by reading that file. If the');
+    console.error('  difference is a mutant left by a killed run, continuing would');
+    console.error('  adopt it as the original, restore to it, and report success.');
+    console.error('');
+    console.error('  Restore it first (git checkout -- <path>) or commit the change');
+    console.error('  deliberately, then re-run. Nothing was written.\n');
+    process.exit(REFUSED_DIRTY_EXIT);
+  }
+}
+
 const original = fs.readFileSync(TARGET, 'utf8');
 // This repo is checked out with core.autocrlf=true, so anchors written with \n
 // match zero times against the on-disk bytes and the mutation silently never

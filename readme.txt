@@ -1466,7 +1466,13 @@ snfx-online/
                              throw, and on cancellation, which it detects via
                              the graded child's death and then exits 130, so a
                              cancelled run reads as cancelled and never as a
-                             pass. Slow, and dominated by machine load: three
+                             pass. REFUSES TO START (exit 3) if the target is
+                             already modified, staged or unverifiable, because
+                             it takes its baseline by reading that file: a
+                             mutant left by a killed run would otherwise be
+                             adopted as the original, restored to, and
+                             certified as a clean revert. Slow, and dominated
+                             by machine load: three
                              completed runs measured 1700s, 6236s and 7630s.
                              Prefer no timeout; if one is required make it
                              absurdly generous. Run it alone
@@ -1588,7 +1594,9 @@ snfx-online/
                              this change it had no try/finally at all, so even
                              a plain exception left a mutant on disk -- a worse
                              starting point than its sibling above. Cancelling
-                             it now restores and exits 130. Slow: completed
+                             it now restores and exits 130, and it REFUSES TO
+                             START (exit 3) on an already-dirty target for the
+                             reason given above. Slow: completed
                              runs measured 5519s and 6643s, so prefer no
                              timeout over a tuned one, and
                              run it alone.

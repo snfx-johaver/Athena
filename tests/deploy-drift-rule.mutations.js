@@ -57,13 +57,75 @@
 // Run: npm run test:drift-mutations
 'use strict';
 
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const TARGET = path.join(ROOT, 'scripts', 'deploy-drift.js');
 const SUITE = path.join(ROOT, 'tests', 'deploy-drift-rule.js');
+// --- REFUSE TO START IF THE TARGET IS ALREADY DIRTY ------------------------
+// This runs BEFORE `original` is read and before any restore handler is
+// registered, so nothing can write to the target on this path.
+//
+// THE MEASURED FAILURE IT CLOSES. If an earlier run was killed between mutate
+// and restore, its mutant is still on disk. This harness would then read that
+// mutant as `original`, mutate onward from it, restore to it faithfully, print
+// `reverted cleanly : true` and exit 0 -- adopting the corruption as the
+// baseline and then certifying it. That is not a hypothetical: a target
+// poisoned to 556D053F... was restored to 556D053F... and reported as a clean
+// revert. The restore-verification below cannot catch this, because it
+// compares against the poisoned baseline and agrees with it.
+//
+// Note the asymmetry with the cancellation handling further down. That keeps a
+// cancelled run from CREATING this state; this keeps a run from CONSUMING it.
+// Neither alone is sufficient, because the state can also arrive from a hard
+// kill, which no in-process handler can intercept.
+//
+// EXIT 3 IS DISTINCT ON PURPOSE. 1 means mutants survived, 2 means the graded
+// suite was not green before mutating, 130 means the run was cancelled, and 3
+// means the run never started at all. A refusal must not be readable as any
+// kind of measurement.
+const REFUSED_DIRTY_EXIT = 3;
+refuseIfTargetDirty(TARGET);
+
+function refuseIfTargetDirty(target) {
+  const rel = path.relative(ROOT, target).replace(/\\/g, '/');
+  // `git status --porcelain` rather than `git diff --quiet`: it also reports a
+  // STAGED mutation and an untracked file, both of which `git diff` against the
+  // worktree would call clean.
+  const probe = spawnSync('git', ['status', '--porcelain', '--', rel], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+
+  // Cannot verify is treated as refusal, not as permission. An unverifiable
+  // baseline is the exact state that produced the corruption above, and this
+  // repo's rule is that "cannot tell" is never scored as a pass.
+  if (probe.error || probe.status !== 0) {
+    const why = probe.error ? probe.error.message : `git exited ${probe.status}`;
+    console.error('\ndeploy-drift mutations: REFUSING TO START\n');
+    console.error(`  Could not verify that ${rel} is clean: ${why}`);
+    console.error('  The baseline is read from disk, so an unverified baseline');
+    console.error('  cannot be trusted. Nothing was written.\n');
+    process.exit(REFUSED_DIRTY_EXIT);
+  }
+
+  if (probe.stdout.trim() !== '') {
+    console.error('\ndeploy-drift mutations: REFUSING TO START\n');
+    console.error(`  ${rel} already differs from git:`);
+    probe.stdout.replace(/\s+$/, '').split('\n').forEach((l) => console.error(`      ${l}`));
+    console.error('');
+    console.error('  This harness takes its baseline by reading that file. If the');
+    console.error('  difference is a mutant left by a killed run, continuing would');
+    console.error('  adopt it as the original, restore to it, and report success.');
+    console.error('');
+    console.error('  Restore it first (git checkout -- <path>) or commit the change');
+    console.error('  deliberately, then re-run. Nothing was written.\n');
+    process.exit(REFUSED_DIRTY_EXIT);
+  }
+}
+
 const original = fs.readFileSync(TARGET, 'utf8');
 // Anchors are written with \n, but this repo is checked out with
 // core.autocrlf=true so the target is CRLF on disk. A multi-line anchor then
