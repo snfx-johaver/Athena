@@ -439,8 +439,25 @@ check('micPermission is NOT optimistically initialised to granted',
   !/this\.micPermission\s*=\s*'granted'\s*;[\s\S]{0,80}constructor/.test(vc) &&
   /this\.micPermission\s*=\s*'unknown'/.test(vc));
 
+// The broadcast literal moved out of `_setState` when the batch writer
+// `_setStates` was added: both delegate to one `_emitState`. Anchoring on
+// `_setState`'s own body would report that removal, and this file already
+// records the rule for that (see the comment above the recorder-catch control):
+// A CHECK THAT MATCHES AN IMPLEMENTATION DETAIL CANNOT TELL CONSOLIDATION FROM
+// REMOVAL. So follow the delegation to wherever the snapshot is actually built,
+// and assert the key is in THAT.
+const singleSetBody = bodyAfter(vc, '_setState(key, value)');
+const broadcastBody = /this\._emitState\(\)/.test(singleSetBody)
+  ? bodyAfter(vc, '_emitState() {')
+  : singleSetBody;
+
+check('CONTROL: the single-field setter\'s broadcast body was located',
+  broadcastBody.length > 50);
+check('CONTROL: the broadcast body is a snapshot literal, not the delegation stub',
+  /onStateChange/.test(broadcastBody) || /:\s*this\./.test(broadcastBody));
+
 check('micPermission is broadcast by _setState',
-  bodyAfter(vc, '_setState(key, value)').includes('micPermission: this.micPermission'));
+  broadcastBody.includes('micPermission: this.micPermission'));
 
 // Permission is a device fact, not a turn fact. Clearing it at the end of a
 // turn would restore the false-healthy `idle` one turn after the meter was
