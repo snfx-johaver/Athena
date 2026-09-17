@@ -7,9 +7,58 @@ on:
   push:
     branches: [dev]
 
+# SUPERSEDED RUNS ARE CANCELLED, and the asymmetry with release.yml is the
+# point rather than an inconsistency.
+#
+# This workflow only READS the tree: it lints, tests, audits and boots a
+# throwaway server against a throwaway database. Running it twice produces the
+# same verdict and leaves nothing behind, so a run that has already been
+# superseded by a newer push to the same ref is answering a question nobody is
+# asking any more -- it is grading a tree that will never be merged. Its only
+# remaining effect is to spend minutes.
+#
+# release.yml sets `cancel-in-progress: false` for the exact opposite reason,
+# and that value must not be copied from here or to here. That workflow WRITES:
+# it bumps package.json, tags, and pushes. Cancelling it mid-push can leave a
+# tag pointing at a commit that never reached main, which is the corruption its
+# own comment block describes at length. Cancelling an idempotent reader is
+# free; cancelling a non-idempotent writer is the failure mode. Same mechanism,
+# opposite correct setting, because the workflows differ in whether a partial
+# run leaves damage behind.
+#
+# The group is per-ref, so a PR cancels only its own older runs. `github.ref` is
+# refs/pull/N/merge for the pull_request trigger and refs/heads/dev for the push
+# trigger, so PRs cannot cancel each other and cannot cancel dev.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+
+    # A CEILING, NOT A TUNING -- and deliberately a loose one.
+    #
+    # There is no trustworthy duration measurement behind this number, and it is
+    # important to say so rather than imply precision that does not exist. Every
+    # workflow run available at the time of writing failed instantly because
+    # Actions billing was blocked, so their recorded durations measure how long
+    # it takes to refuse to start a job, not how long this job takes. Tuning a
+    # timeout to that data would be fitting a limit to noise.
+    #
+    # So this is set to bound CATASTROPHE, not to police normal runs. The value
+    # replaces the GitHub default of 360 minutes, where a single wedged job --
+    # a server that never binds, a curl loop against a port nobody is listening
+    # on, a hung npm -- burns 12% of the monthly Actions budget in one go. At 45
+    # it costs 1.5% instead.
+    #
+    # Erring high is intentional. A ceiling set below the real runtime does not
+    # save money, it converts working runs into red ones and teaches people to
+    # re-run CI until it passes, which costs more minutes than it saves and
+    # destroys the signal as well. If someone later measures the true p95, this
+    # can come down -- but it should be lowered from evidence, not from a guess
+    # that happens to feel tidier.
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -135,6 +184,12 @@ jobs:
       # report is exit 0 / 380 B / auditReportVersion 2 with "metadata" and
       # total 0; the proxy's 500 is exit 1 / 2385 B with no "metadata" at all.
       - name: Audit production dependencies
+        # Network-dependent and self-retrying: up to three npm audit attempts
+        # with backoff. A wedged registry connection is the realistic hang here,
+        # so this gets its own ceiling rather than leaning on the job's. Loose
+        # on purpose -- it must comfortably clear three attempts plus 60s of
+        # backoff, and this is not a measured p95.
+        timeout-minutes: 15
         run: |
           set +e
           for attempt in 1 2 3; do
@@ -222,6 +277,15 @@ jobs:
           psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -v ON_ERROR_STOP=1 -f migrate/002_auth_audit.sql
 
       - name: Integration suites (site + security)
+        # This is the step most able to hang: it backgrounds a server and then
+        # polls it, and the two suites below drive HTTP and Postgres. If the
+        # server never binds, the readiness loop is bounded at 30s, but a suite
+        # that stalls mid-request is not bounded by anything else.
+        #
+        # A ceiling, not a tuning -- no trustworthy duration data exists for
+        # these suites (see the job-level note). Set well above any plausible
+        # honest runtime so that it fires only for a genuine wedge.
+        timeout-minutes: 25
         if: ${{ !cancelled() }}
         env:
           PG_HOST: localhost

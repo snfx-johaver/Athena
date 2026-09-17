@@ -66,6 +66,34 @@ jobs:
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
     runs-on: ubuntu-latest
 
+    # A ceiling, and the ONLY one here with real evidence behind it. The
+    # concurrency block above records ten measured runs of this workflow: 66,
+    # 70, 71, 73, 85, 330, 344 and 347 seconds. The slowest is under six
+    # minutes, so 20 gives roughly 3.5x headroom over the worst observed run.
+    #
+    # It is deliberately tighter than ci.yml's 45 because that headroom is
+    # measured rather than guessed -- but it is still headroom, not a target.
+    #
+    # THE ASYMMETRY THAT MATTERS: for CI a premature timeout costs a red run and
+    # nothing else, because CI is idempotent. Here it can cost correctness. This
+    # job bumps, tags and pushes, and being killed partway is the same class of
+    # event the never-cancel decision above exists to avoid. That is why the
+    # number is not trimmed towards the 347-second observation, and why there is
+    # NO step-level timeout on the push step: the one place a kill would do real
+    # damage is left covered only by the job ceiling, and the atomic push means
+    # the tag and branch refs still land together or not at all even if the
+    # runner disappears mid-command.
+    #
+    # Deliberately worded to avoid quoting the concurrency setting or the push
+    # command verbatim. tests/release-workflow-guard.mutations.js anchors its
+    # mutations on those exact strings and requires each to appear exactly once,
+    # so a comment that repeats one makes the anchor ambiguous and disarms the
+    # mutation rather than failing loudly -- the note above the push step
+    # records the same hazard.
+    #
+    # The concurrency block above is untouched and must stay untouched.
+    timeout-minutes: 20
+
     steps:
       - uses: actions/checkout@v4
         with:
