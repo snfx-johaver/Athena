@@ -39,25 +39,34 @@ jobs:
 
     # A CEILING, NOT A TUNING -- and deliberately a loose one.
     #
-    # There is no trustworthy duration measurement behind this number, and it is
-    # important to say so rather than imply precision that does not exist. Every
-    # workflow run available at the time of writing failed instantly because
-    # Actions billing was blocked, so their recorded durations measure how long
-    # it takes to refuse to start a job, not how long this job takes. Tuning a
-    # timeout to that data would be fitting a limit to noise.
+    # WHEN THIS WAS WRITTEN there was no trustworthy duration data at all: every
+    # recent run had failed instantly on blocked Actions billing, so the
+    # recorded durations measured how long it takes to refuse to start a job.
+    # The value was therefore chosen to bound CATASTROPHE rather than to police
+    # normal runs, replacing the GitHub default of 360 minutes under which one
+    # wedged job -- a server that never binds, a curl loop against a port
+    # nobody is listening on, a hung npm -- burns 12% of the monthly budget.
+    # At 45 it costs 1.5% instead.
     #
-    # So this is set to bound CATASTROPHE, not to police normal runs. The value
-    # replaces the GitHub default of 360 minutes, where a single wedged job --
-    # a server that never binds, a curl loop against a port nobody is listening
-    # on, a hung npm -- burns 12% of the monthly Actions budget in one go. At 45
-    # it costs 1.5% instead.
+    # MEASURED AFTERWARDS, once billing was restored (2026-09-17): this job runs
+    # in 589-599 seconds, about 10 minutes, with `Unit tests` alone accounting
+    # for roughly 8 of those. So 45 is about 4.5x headroom. The ceiling is kept
+    # as-is: one day of samples is a sample, not a distribution, and the cost of
+    # being wrong is asymmetric -- see below.
+    #
+    # MEASURE JOB DURATION, NOT RUN DURATION, if you ever revisit this.
+    # `timeout-minutes` bounds job EXECUTION; `gh run list` reports RUN
+    # wall-clock, which includes queue time the timeout cannot see. On this repo
+    # that gap has been observed at 12x (a 837-second run containing a 69-second
+    # job). Read `gh run view <id> --json jobs`. release.yml carries the longer
+    # version of this warning, including the near-miss it caused.
     #
     # Erring high is intentional. A ceiling set below the real runtime does not
     # save money, it converts working runs into red ones and teaches people to
     # re-run CI until it passes, which costs more minutes than it saves and
-    # destroys the signal as well. If someone later measures the true p95, this
-    # can come down -- but it should be lowered from evidence, not from a guess
-    # that happens to feel tidier.
+    # destroys the signal as well. If someone later measures a true p95, this
+    # can come down -- but it should be lowered from evidence of the right
+    # quantity, not from a guess that happens to feel tidier.
     timeout-minutes: 45
 
     services:

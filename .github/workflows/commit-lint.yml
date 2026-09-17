@@ -16,12 +16,20 @@ concurrency:
 jobs:
   commitlint:
     runs-on: ubuntu-latest
-    # A ceiling, not a tuning. This job is npm ci plus commitlint, so it should
-    # finish in a couple of minutes -- but no reliable duration measurement
-    # exists for it either (every recent run failed instantly on blocked
-    # billing), so the number is set well clear of any honest runtime and only
-    # replaces the 360-minute default that lets one wedged job cost 12% of the
-    # monthly budget.
+    # A ceiling, not a tuning. Written before any trustworthy duration data
+    # existed (every recent run had failed instantly on blocked billing), so it
+    # was set well clear of any plausible runtime purely to replace the
+    # 360-minute default under which one wedged job costs 12% of the monthly
+    # budget.
+    #
+    # Measured afterwards (2026-09-17): this job runs in 59-84 seconds, so 15
+    # minutes is roughly 10x headroom. Kept as-is deliberately -- it costs
+    # nothing to be generous on a job this short, and the ceiling exists for the
+    # wedged case, not the normal one.
+    #
+    # If revisiting, measure JOB duration, not run duration: `gh run list`
+    # includes queue time that `timeout-minutes` does not bound. See release.yml
+    # for the full warning and the near-miss it caused.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
