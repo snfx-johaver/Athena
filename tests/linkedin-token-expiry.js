@@ -528,7 +528,121 @@ console.log('\n  the wiring (social/queue.js)');
 }
 
 // ---------------------------------------------------------------------------
-// 7. The provider marks real HTTP verdicts (social/providers/linkedinProvider.js).
+// 6b. Permanence survives the per-platform aggregation -- EXECUTED.
+//
+// This property did not exist until social/queue.js was rebased onto the
+// double-post guard (#223). That change wrapped every platform in its own
+// try/catch and rebuilt ONE aggregate Error at the end of the loop. Both halves
+// are right on their own, and together they silently destroyed permanence: an
+// UnrecoverableError raised by the preflight was caught, summarised into a
+// plain Error, and BullMQ went back to retrying a refusal that cannot change
+// its mind. No test failed, because no test existed for a seam that had only
+// just been created.
+//
+// The expression is lifted out of the shipped file and EXECUTED, so this
+// cannot pass by matching a comment.
+// ---------------------------------------------------------------------------
+console.log('\n  permanence survives aggregation (social/queue.js)');
+{
+  const EVERY = (/const allPermanent = ([^;]+);/.exec(QUEUE_JS) || [null, null])[1];
+  ok(EVERY !== null, 'the aggregation verdict was lifted out of queue.js',
+    'renamed or reshaped -- the assertions below would be vacuous');
+
+  if (EVERY) {
+    let verdict = null;
+    try {
+      verdict = vm.runInNewContext(`(function (failures) { return ${EVERY}; })`, {});
+    } catch (e) {
+      ok(false, 'the lifted aggregation expression evaluates', e.message);
+    }
+
+    if (typeof verdict === 'function') {
+      const perm = (p) => ({ platform: p, error: Object.assign(new Error('expired'), { permanent: true }) });
+      const tran = (p) => ({ platform: p, error: new Error('socket hang up') });
+
+      ok(verdict([perm('linkedin')]) === true,
+        'one permanently-failed platform aggregates to permanent',
+        'the single-platform case is the production case today');
+
+      ok(verdict([perm('linkedin'), perm('instagram')]) === true,
+        'two permanently-failed platforms aggregate to permanent');
+
+      ok(verdict([tran('linkedin')]) === false,
+        'a transient failure does NOT aggregate to permanent',
+        'marking a socket error permanent would discard a post that a retry would have saved');
+
+      ok(verdict([perm('linkedin'), tran('instagram')]) === false,
+        'a mixed batch is NOT permanent -- unanimity, not any',
+        'the retry exists for the leg that might still succeed; the refused leg costs '
+        + 'nothing on that retry because the preflight refuses it before any network call');
+
+      ok(verdict([tran('linkedin'), perm('instagram')]) === false,
+        'mixed is not permanent regardless of order',
+        'an order-dependent verdict would be a coin flip in production');
+
+      // The honesty boundary: a failure that carries no verdict at all must not
+      // be counted as permanent. This is the same rule as unknown_expiry -- an
+      // absent claim is not a claim, and treating it as one discards posts.
+      ok(verdict([{ platform: 'linkedin', error: new Error('no marker') }]) === false,
+        'an unmarked failure is not treated as permanent',
+        'absence of evidence read as evidence is exactly what this change exists to stop');
+
+      ok(verdict([{ platform: 'linkedin', error: Object.assign(new Error('x'), { permanent: 'yes' }) }]) === false,
+        'a truthy-but-not-true permanent flag is rejected',
+        'strict === true, so a string, 1, or {} cannot smuggle a permanent verdict in');
+
+      ok(verdict([{ platform: 'linkedin', error: null }]) === false,
+        'a failure with no error object at all does not throw and is not permanent');
+    }
+  }
+
+  // The aggregate must be constructible as an UnrecoverableError, otherwise the
+  // verdict above is computed and then thrown away.
+  const AGG = (/if \(failures\.length > 0\) \{[^]*?^    \}$/m.exec(QUEUE_JS) || [null])[0];
+  ok(AGG !== null, 'the aggregate throw block was located');
+  if (AGG) {
+    ok(/allPermanent[\s\S]*?new UnrecoverableError\(/.test(AGG),
+      'a unanimously-permanent batch is thrown as UnrecoverableError',
+      'computing the verdict and then throwing a plain Error would be decoration');
+    ok(/err\.permanent = true/.test(AGG),
+      'the aggregate carries permanent so the failed handler can read it',
+      'UnrecoverableError alone stops BullMQ but tells the handler nothing');
+    ok(/tokenState/.test(AGG) && /tokenReason/.test(AGG),
+      'the aggregate preserves the token verdict for the UI');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6c. The double-post guard is not weakened by the preflight sitting near it.
+//
+// #223 owns this property and tests it. What is asserted here is only the thing
+// MY change could break: the order of the two guards. Their guard must be able
+// to skip a platform without the preflight having run at all, because a leg
+// that is already out must not be re-judged by a token that has since died.
+// ---------------------------------------------------------------------------
+console.log('\n  the two guards coexist (social/queue.js)');
+{
+  const idxGuard = QUEUE_JS.indexOf('alreadyPublished.has(platform)');
+  const idxPreflight = QUEUE_JS.indexOf('decidePublishToken(');
+  ok(idxGuard !== -1, 'the double-post guard is still present in the worker loop',
+    'if this is gone, #223 was undone by the rebase');
+  ok(idxPreflight !== -1, 'the token preflight is still present');
+
+  const FN = (/async function publishToPlatform\([^]*?^\}$/m.exec(QUEUE_JS) || [null])[0];
+  ok(FN !== null, 'publishToPlatform was located');
+  if (FN) {
+    ok(/decidePublishToken\(/.test(FN),
+      'the preflight lives INSIDE publishToPlatform',
+      'which is what makes it unreachable for a platform the guard skipped -- a leg that '
+      + 'already published must not be failed by a token that expired afterwards');
+    const idxPub = FN.indexOf('provider.publishPost(');
+    const idxPre = FN.indexOf('decidePublishToken(');
+    ok(idxPre !== -1 && idxPub !== -1 && idxPre < idxPub,
+      'the preflight runs BEFORE the provider call, not after',
+      'a check that runs after the post is out is not a check');
+  }
+}
+
 // ---------------------------------------------------------------------------
 console.log('\n  the marker (social/providers/linkedinProvider.js)');
 {
