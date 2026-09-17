@@ -1099,6 +1099,27 @@ snfx-online/
                              short-link catch-all in the request path
     blog-post-order.js        Blog ordering lives in metadata, not a migration
     blog-reader-typography.js Reader title/body sizes, desktop and mobile
+    theme-token-shadowing.js  No stylesheet loading after ui/styles/tokens.css may
+                             declare a THEMED token from a selector that still
+                             applies with the light theme active, at a specificity
+                             that ties or beats the light block in tokens.css. That
+                             is the precondition for #233, not a symptom of it: the
+                             site stylesheet re-declared --bg on a bare :root, which
+                             ties [data-theme="light"] at (0,1,0) and won on source
+                             order, while --text -- never re-declared -- flipped as
+                             intended. Light mode shipped rgb(26,26,46) text on
+                             rgb(5,5,8), 1.09:1, site-wide. Asserting a colour would
+                             have caught that one token and nothing else, so this
+                             asserts the structure. The accepted fix narrows the
+                             selector to :root:not([data-theme="light"]); raising
+                             specificity in the token sheet is REFUSED by a named
+                             control, because it only moves the tie up a notch for
+                             the next override to re-win. Every claim is paired with
+                             a control that must come out the other way, including a
+                             reconstruction of the pre-fix block that must be
+                             convicted, and the engine reports how many declarations
+                             it examined so a clean verdict cannot mean "read
+                             nothing"
     canonical-host.js         Apex redirects to the canonical www host
     command-table-fit.js      Command Center tables fit; CSS reader is sound
     compose-icon-label.js     Compose carries the icon and label metadata

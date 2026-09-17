@@ -304,15 +304,25 @@ html {
   font-family: var(--font, 'Inter', sans-serif);
 }
 
-/* ---- Admin surface override ---- */
+/* ---- Admin surface ----
+   Admin deliberately re-declares NEITHER --bg nor --card-bg. Both are themed in
+   tokens.css, and a bare :root here ties tokens.css's `[data-theme="light"]`
+   block at (0,1,0) and wins on source order — the exact defect that broke the
+   main site's light mode (#233).
+   --card-bg was dead weight: nothing in tokens.css, base.css or admin.css reads
+   var(--card-bg), and admin loads no other stylesheet.
+   --bg was worse than dead — it aliased a themed token to `transparent`, which
+   is not a theme colour at all. The admin page surface is the full-viewport
+   #webgl canvas below, and js/scene.js picks its clear colour per theme. The
+   three rules that wanted "let the canvas show through" now say `transparent`
+   outright, so they read the same in both themes and shadow nothing. */
 :root {
-  --bg: transparent;
-  --card-bg: rgba(18, 18, 28, 0.85);
   /* Arctic fox. See the matching token in style.css. It lives here rather than
      in tokens.css so the token and its uses ship together; the original reason
      was that tokens.css shipped with no cache-buster, so a stale copy would
      leave this undefined and silently restore the orange fox. tokens.css now
-     carries ?v=, so that constraint no longer applies. */
+     carries ?v=, so that constraint no longer applies. It is the same hue in
+     both themes, so it belongs in neither theme block. */
   --fox-hue: 220deg;
 }
 
@@ -1936,7 +1946,8 @@ input:checked + .toggle-slider--auth {
   font-family: 'Inter', sans-serif;
   font-size: 16px;
   color: var(--text);
-  background: var(--bg);
+  /* Transparent, not var(--bg): the #webgl canvas is the admin backdrop. */
+  background: transparent;
 }
 
 .ql-editor {
@@ -2295,7 +2306,8 @@ input:checked + .toggle-slider--auth {
 }
 
 .template-card {
-  background: var(--bg);
+  /* Transparent, not var(--bg): the #webgl canvas is the admin backdrop. */
+  background: transparent;
   border: 2px solid var(--border);
   border-radius: 12px;
   padding: 14px;
@@ -3169,7 +3181,12 @@ input:checked + .toggle-slider--auth {
 /* ---- ADMIN LIGHT MODE ---- */
 /* Light mode — tokens.css provides base overrides; admin adds surface-specific tweaks */
 [data-theme="light"] body {
-  background: var(--bg);
+  /* Transparent in BOTH themes: the light page colour comes from the #webgl
+     clear colour that js/scene.js sets, not from a body background. This used
+     to read var(--bg) and computed to transparent anyway, because admin's own
+     :root aliased --bg to transparent. Saying it outright preserves the shipped
+     pixels and stops the alias from shadowing tokens.css's light --bg. */
+  background: transparent;
   color: var(--text);
 }
 [data-theme="light"] .sidebar {
