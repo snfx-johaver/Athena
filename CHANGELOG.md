@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.26.3](https://github.com/snfx-johaver/snfx-online/compare/v5.26.2...v5.26.3) (2026-09-17)
+
+
+### Fixed
+
+* **social:** key calendar dots by the local day, not the UTC day ([#226](https://github.com/snfx-johaver/snfx-online/issues/226)) ([52773a4](https://github.com/snfx-johaver/snfx-online/commit/52773a4ebfe54daa454f4fecafdfb478229065ca)), closes [#221](https://github.com/snfx-johaver/snfx-online/issues/221)
+
 ## [5.26.2](https://github.com/snfx-johaver/snfx-online/compare/v5.26.1...v5.26.2) (2026-09-17)
 
 
