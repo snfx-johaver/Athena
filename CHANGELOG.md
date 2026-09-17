@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.28.0](https://github.com/snfx-johaver/snfx-online/compare/v5.27.0...v5.28.0) (2026-09-17)
+
+
+### Added
+
+* **chat:** call MCP hub tools from chat, granted per provider ([#229](https://github.com/snfx-johaver/snfx-online/issues/229)) ([5685caa](https://github.com/snfx-johaver/snfx-online/commit/5685caaf3e7ed19f5b01d1d2fcb8b4abfcaa11f7)), closes [#227](https://github.com/snfx-johaver/snfx-online/issues/227) [#227](https://github.com/snfx-johaver/snfx-online/issues/227)
+
 ## [5.27.0](https://github.com/snfx-johaver/snfx-online/compare/v5.26.4...v5.27.0) (2026-09-17)
 
 
