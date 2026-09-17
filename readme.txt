@@ -1736,14 +1736,15 @@ snfx-online/
     blog-image-webp-fields.js  imageWebp/imageWebpThumb cross the DB row -> API
                               object boundary; validated, absent when unset
     apps-page-routes.js       The /apps/ pages are reachable by their natural URL.
-                              express.static is mounted with index:false, so
-                              /apps/tubeqr/ never resolved to its index.html and
-                              404d unless you typed the filename; pins the explicit
-                              route, both URL forms, the file it actually sends
-                              (a soft 404 passes a status check but fails this),
-                              that index:false is STILL false, and that the page
-                              carries no auth guard -- which is production's
-                              behaviour, not an opinion about what it should be
+                              Because the static mount sets index:false, the URL
+                              ending in a slash never resolved to its index.html
+                              and 404d unless you typed the filename; pins the
+                              explicit route, both URL forms, the file it really
+                              sends (a soft 404 passes a status check but fails
+                              this), that index:false is STILL false, and that
+                              the page carries no auth guard -- which is what
+                              production does, not an opinion about what it
+                              should do
     fixtures/                 Byte-identical excerpts of real Kometa output
     helpers/                  Shared parsing scaffolding (string-aware CSS
                               comment stripper)
