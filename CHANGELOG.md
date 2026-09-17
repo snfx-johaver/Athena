@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.6](https://github.com/snfx-johaver/snfx-online/compare/v5.25.5...v5.25.6) (2026-09-17)
+
+
+### Fixed
+
+* **social:** publish a scheduled cross-post's blog row when it goes out ([#219](https://github.com/snfx-johaver/snfx-online/issues/219)) ([8e1442e](https://github.com/snfx-johaver/snfx-online/commit/8e1442e25257233652417b91fb7b50391898d5ae))
+
 ## [5.25.5](https://github.com/snfx-johaver/snfx-online/compare/v5.25.4...v5.25.5) (2026-09-17)
 
 ## [5.25.4](https://github.com/snfx-johaver/snfx-online/compare/v5.25.3...v5.25.4) (2026-09-17)
