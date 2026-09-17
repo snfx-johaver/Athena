@@ -9,11 +9,65 @@
 //
 // `res.sendFile` sends an implicit 200. So every extensionless path that no
 // route and no static file claimed answered `200 OK` with the entire homepage.
-// Measured against https://www.snfx.nl before the fix: /zzz-no-such-path-9182,
+// Observed against https://www.snfx.nl before the fix: /zzz-no-such-path-9182,
 // /admin-does-not-exist, /a/b/c/d/e, /wp-admin and /.env all returned HTTP 200
-// with a byte-identical 37,696-byte body, and that body pulls ~11.5 MB of
-// resources (a 6.61 MB fox.glb and a 3.27 MB texture among them). A scanner
-// probing /wp-admin got a success and real bandwidth.
+// with a byte-identical homepage body, and that body pulls a multi-megabyte
+// asset payload. A scanner probing /wp-admin got a success and real bandwidth.
+//
+// PROVENANCE OF THE FIGURES THIS PARAGRAPH USED TO QUOTE. It read "a
+// byte-identical 37,696-byte body" pulling "~11.5 MB of resources (a 6.61 MB
+// fox.glb and a 3.27 MB texture among them)". Those are now prose, because
+// each number needed a different caveat and none of them could be audited as
+// written -- a bare integer in a comment can only be believed or re-measured.
+//
+//   THE BODY SIZE is a historical record, not a current fact. public/index.html
+//   at ab7cdd8 (2026-09-04, the commit that added this file) is 37,734 bytes on
+//   disk per `git cat-file -s`. 37,696 is that same file's UTF-16 CODE UNIT
+//   count -- JS String.prototype.length, .NET String.Length -- which is why it
+//   is a units figure wearing the word "byte", not a byte measurement.
+//
+//   It is NOT a character count, and that distinction is load-bearing rather
+//   than pedantic: the file carries astral characters (emoji), each of which is
+//   one character but TWO UTF-16 units, so its codepoint count is lower again.
+//   Counting characters would not have produced 37,696 either.
+//
+//   Nor is the shortfall mostly em dashes, which is what an earlier revision of
+//   this paragraph asserted. Decomposed per codepoint with Buffer.byteLength
+//   measured against String.length, the emoji are the majority of the gap and
+//   the em dashes a small minority of it -- and an em dash costs TWO extra
+//   units-to-bytes, not one, being three bytes in UTF-8 against one UTF-16
+//   unit. That earlier sentence is worth naming because it is this file's own
+//   defect one level up: a correct number with a plausible causal story welded
+//   on, where the story is what made it feel audited. 37,734 - 37,696 and "em
+//   dashes" are both true-adjacent, so it read as derived when it was reasoned.
+//   The same units-not-bytes confusion is documented in
+//   tests/apps-page-routes.js, there with a CRLF half on top of it.
+//
+//   It must NOT be updated to today's size -- the pre-fix body never was that
+//   size, and "correcting" it would turn an accurate historical observation
+//   into a false present-tense claim.
+//
+//   THE ASSET PAYLOAD is not derivable from any commit. public/js/scene.js
+//   takes mainModel and modelTexture from /api/settings/public at run time
+//   (:3176 and :3180), and mainModel initialises to '' and is guarded at :3204,
+//   so with no settings row no model loads through that path at all. The
+//   figures record the production CONFIGURATION on the day of measurement.
+//   Note also that a literal grep for 'fox.glb' cannot answer whether the
+//   homepage loads it: :672 builds the path from an argument.
+//
+//   3.27 IS EXACT, AND ITS UNIT IS WRONG. public/images/fox.png is 3,424,858
+//   bytes = 3.27 MiB, printed as MB. image/png is not compressible -- per this
+//   app's own `compressible`, reached through compression@1.8.1 at server.js:18
+//   -- so it is never transfer-compressed, and 3.27 can only be a RAW MiB
+//   figure.
+//
+//   6.61 HAS NO ESTABLISHED PROVENANCE. It is not fox.glb's raw size in MB or
+//   MiB (8,914,300 bytes = 8.50 MiB), it matches no file in this repository's
+//   history, and no standard compression level in this application's own stack
+//   reproduces it. What can be said is that under the raw-MiB reading its
+//   sentence-mate forces, it would have to read 8.50 -- which is exactly what
+//   public/js/scene.js:683 has said all along. The two figures inside that one
+//   parenthesis could not both be right under any single interpretation.
 //
 // `/.env` is the non-obvious member of that set and is the reason the extension
 // test is not sufficient on its own: path.extname('/.env') is '' -- a
@@ -122,9 +176,17 @@ const HEAVY_COMPARISONS = 10;
 // site, which requires it in a real 200 homepage body from the same app.
 const LIVE_MARKER = '/js/app.js';
 
-// The catch-all's whole purpose is to be cheap. This ceiling is generous
-// against the ~2.3 KB the page actually is, so ordinary copy edits do not trip
-// it, while still being ~16x smaller than the homepage it replaced.
+// The catch-all's whole purpose is to be cheap. PAGE_BYTE_CEILING is generous
+// against the size 404.html actually is, so ordinary copy edits do not trip it,
+// while still holding the page far below the homepage it replaced.
+//
+// Deliberately no integers in this sentence. Both live sizes are read with
+// fs.statSync()/Buffer.byteLength and printed by the two assertions that
+// enforce this -- the ceiling check and the `pageBytes < indexBytes / 4`
+// comparison beneath it -- so the run output is the auditable record. Prose
+// quoting "~2.3 KB", "8 KB" or "~16x smaller" can drift out of step with the
+// constant on the next line and with the ratio actually enforced; a name and
+// an assertion cannot.
 const PAGE_BYTE_CEILING = 8 * 1024;
 
 // Every construct that can make a browser fetch bytes, matched by the URL-
