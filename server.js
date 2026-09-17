@@ -23,6 +23,7 @@ const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
 const postOrder = require('./lib/postOrder');
+const { searchSearxng } = require('./lib/searxngSearch');
 const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const contentSections = require('./lib/contentSections');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
@@ -3524,25 +3525,23 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
 });
 
 // Web search via SearXNG
+//
+// The deadline, the body-read coverage and the timeout/unreachable distinction
+// all live in lib/searxngSearch.js -- see the defect notes there. This handler
+// does nothing but map an outcome onto a status code, which is the whole point
+// of it not owning the fetch any more.
 app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
   const query = String(req.body.query || '').slice(0, 500).trim();
   if (!query) return res.status(400).json({ error: 'Missing query' });
-  try {
-    const SEARXNG_BASE = getSearxngBase();
-    const url = SEARXNG_BASE + '/search?q=' + encodeURIComponent(query) + '&format=json&categories=general&engines=google,duckduckgo,brave&language=en&pageno=1';
-    const resp = await fetch(url);
-    if (!resp.ok) return res.status(502).json({ error: 'SearXNG unreachable' });
-    const data = await resp.json();
-    // Return top 5 results only
-    const results = (data.results || []).slice(0, 5).map(r => ({
-      title: r.title,
-      url: r.url,
-      content: (r.content || '').slice(0, 300),
-    }));
-    res.json({ results });
-  } catch (e) {
-    res.status(502).json({ error: 'Cannot reach SearXNG' });
+  const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query });
+  if (outcome.ok) return res.json({ results: outcome.results });
+  // 504 rather than 502: the deadline expiring means SearXNG is probably
+  // reachable and merely slow, which is a different investigation from a dead
+  // backend. Reporting it as 502 sends the owner to debug the wrong thing.
+  if (outcome.reason === 'timeout') {
+    return res.status(504).json({ error: 'SearXNG timed out', timeoutMs: outcome.timeoutMs });
   }
+  return res.status(502).json({ error: 'Cannot reach SearXNG' });
 });
 
 // Chat completions — streaming proxy (multi-provider)

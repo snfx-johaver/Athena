@@ -60,7 +60,7 @@ const MUTANTS = [
     name: 'revert the call site to a bare, unbounded fetch()',
     why: 'THE SHIPPED BUG. The hang reaches no handler, so doChat() never '
        + 'runs and the composer stays disabled for the life of the page',
-    from: "        searchFetchWithDeadline('/api/ai/search', {",
+    from: "        searchJsonWithDeadline('/api/ai/search', {",
     to: "        fetch('/api/ai/search', {",
   },
   {
