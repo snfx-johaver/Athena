@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.26.2](https://github.com/snfx-johaver/snfx-online/compare/v5.26.1...v5.26.2) (2026-09-17)
+
+
+### Fixed
+
+* **social:** refuse an expired LinkedIn token instead of faking a refresh ([#225](https://github.com/snfx-johaver/snfx-online/issues/225)) ([79efb64](https://github.com/snfx-johaver/snfx-online/commit/79efb64e69e5e5867b73eb20d144a60e0b0e6396)), closes [#223](https://github.com/snfx-johaver/snfx-online/issues/223)
+
 ## [5.26.1](https://github.com/snfx-johaver/snfx-online/compare/v5.26.0...v5.26.1) (2026-09-17)
 
 
