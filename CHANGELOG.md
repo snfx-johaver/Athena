@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.0](https://github.com/snfx-johaver/snfx-online/compare/v5.28.1...v5.29.0) (2026-09-17)
+
+
+### Added
+
+* **architecture:** self-rendering Architecture section with live, honest status ([#231](https://github.com/snfx-johaver/snfx-online/issues/231)) ([46cc990](https://github.com/snfx-johaver/snfx-online/commit/46cc9903e23d30d0d6a977853b52364e7d7ca264))
+
 ## [5.28.1](https://github.com/snfx-johaver/snfx-online/compare/v5.28.0...v5.28.1) (2026-09-17)
 
 
