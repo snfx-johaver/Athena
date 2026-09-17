@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.28.1](https://github.com/snfx-johaver/snfx-online/compare/v5.28.0...v5.28.1) (2026-09-17)
+
+
+### Fixed
+
+* **routes:** serve the TubeQR page at /apps/tubeqr and /apps/tubeqr/ ([#230](https://github.com/snfx-johaver/snfx-online/issues/230)) ([a3f05e8](https://github.com/snfx-johaver/snfx-online/commit/a3f05e8e3326b4c9cc5285cff94bfd8ffee5392e))
+
 ## [5.28.0](https://github.com/snfx-johaver/snfx-online/compare/v5.27.0...v5.28.0) (2026-09-17)
 
 
