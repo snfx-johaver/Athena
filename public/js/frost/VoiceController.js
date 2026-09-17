@@ -1,6 +1,6 @@
 import { VOICE_CONFIG } from './config.js?v=8';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=2';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=3';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -1157,9 +1157,15 @@ export class VoiceController {
         console.log('[Frost] Realtime pipeline disconnected');
         this._cleanupRealtime();
         if (this.conversationActive) {
-          this._setState('isRecording', false);
-          this._setState('isSpeaking', false);
-          this.conversationActive = false;
+          // `conversationActive` is IN the emitted snapshot, so assigning it
+          // after the flags emitted left the last snapshot of this teardown
+          // claiming a conversation that had already ended. Batched here so the
+          // one emission reports all three fields as they now are.
+          this._setStates({
+            isRecording: false,
+            isSpeaking: false,
+            conversationActive: false,
+          });
           this.resumeListening();
         }
       };
@@ -1235,8 +1241,7 @@ export class VoiceController {
 
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
-        this._setState('isRecording', true);
-        this._setState('isSpeaking', false);
+        this._setStates({ isRecording: true, isSpeaking: false });
         this._stopAudioPlayback();
         if (window._frostSetListening) window._frostSetListening(true);
         break;
@@ -1257,8 +1262,7 @@ export class VoiceController {
         if (event.delta) {
           this.audioQueue.push(event.delta);
           if (!this.isPlayingAudio) {
-            this._setState('isSpeaking', true);
-            this._setState('isProcessing', false);
+            this._setStates({ isSpeaking: true, isProcessing: false });
             if (window._frostSetSpeaking) window._frostSetSpeaking(true);
             this._playAudioQueue();
           } else if (this._processAudioQueue) {
@@ -1454,9 +1458,14 @@ export class VoiceController {
 
   endRealtimeSession() {
     this._cleanupRealtime();
-    this._setState('isRecording', false);
-    this._setState('isSpeaking', false);
-    this.conversationActive = false;
+    // Same shape as the ws.onclose teardown above: `conversationActive` is an
+    // emitted field, so writing it after the flags emitted published a snapshot
+    // that still claimed an active conversation.
+    this._setStates({
+      isRecording: false,
+      isSpeaking: false,
+      conversationActive: false,
+    });
     this.resumeListening();
   }
 
@@ -1527,8 +1536,7 @@ export class VoiceController {
     this.conversationActive = false;
     this._unusableTurns = 0;
     this._conversationStartedAt = 0;
-    this._setState('isRecording', false);
-    this._setState('isProcessing', false);
+    this._setStates({ isRecording: false, isProcessing: false });
     this.resumeListening();
   }
 
@@ -1693,8 +1701,7 @@ export class VoiceController {
     try {
       this._pauseTriggerSources();
 
-      this._setState('isListening', false);
-      this._setState('isRecording', true);
+      this._setStates({ isListening: false, isRecording: true });
 
       // The wake word detector already holds the microphone. Going through the
       // hub reuses that exact stream instead of opening a second one, which is
@@ -2169,8 +2176,7 @@ export class VoiceController {
       //
       // The two phases were already distinct in this file -- this line and the
       // one in the response path. Only the flag was shared.
-      this._setState('isTranscribing', true);
-      this._setState('isProcessing', true);
+      this._setStates({ isTranscribing: true, isProcessing: true });
 
       const base64 = await this._blobToBase64(audioBlob);
       const transcribeStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -2339,8 +2345,7 @@ export class VoiceController {
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let tokenCount = 0;
     try {
-      this._setState('isProcessing', true);
-      this._setState('isStreaming', true);
+      this._setStates({ isProcessing: true, isStreaming: true });
 
       this.chatHistory.push({ role: 'user', content: userText });
 
@@ -2448,10 +2453,12 @@ export class VoiceController {
         false,
       );
       this.onError(voiceChatFailureMessage(err));
-      this._setState('isProcessing', false);
-      this._setState('isStreaming', false);
-      this._setState('isSynthesizing', false);
-      this._setState('isSpeaking', false);
+      this._setStates({
+        isProcessing: false,
+        isStreaming: false,
+        isSynthesizing: false,
+        isSpeaking: false,
+      });
       this._activeSpeech = null;
       this.resumeListening();
     }
