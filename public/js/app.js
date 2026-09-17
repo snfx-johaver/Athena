@@ -4717,9 +4717,11 @@
       document.getElementById('socialTargetInstagram').checked = (post.platforms || []).includes('instagram');
       document.getElementById('socialTargetBlog').checked = false;
       if (post.scheduled_at) {
+        // Both fields from the LOCAL clock. Mixing a UTC date with a local
+        // time is what made an edit-and-save cycle drift the post forward.
         var scheduled = new Date(post.scheduled_at);
-        schedDate.value = scheduled.toISOString().split('T')[0];
-        schedTime.value = scheduled.toTimeString().slice(0, 5);
+        schedDate.value = toDateFieldValue(scheduled);
+        schedTime.value = toTimeFieldValue(scheduled);
       } else {
         schedDate.value = '';
         schedTime.value = '09:00';
@@ -4821,8 +4823,11 @@
 
       var start = new Date(year, month, 1 - firstDay);
       var end = new Date(year, month + 1, 0);
-      var startStr = start.toISOString().split('T')[0];
-      var endStr = end.toISOString().split('T')[0];
+      // start/end are built from LOCAL components above, so render them with
+      // the local calendar day too. toISOString() here would shift the window
+      // a day early for any zone ahead of UTC.
+      var startStr = toDateFieldValue(start);
+      var endStr = toDateFieldValue(end);
 
       fetch('/social/api/calendar?start=' + startStr + '&end=' + endStr)
         .then(function(r) { return r.json(); })
@@ -4929,9 +4934,48 @@
       schedToggle.classList.toggle('active', !schedPicker.classList.contains('hidden'));
     });
 
+    // ---- Scheduling across a timezone boundary -----------------------------
+    // The author types a wall-clock time in their OWN zone. The server stores
+    // an instant -- Postgres `timestamptz`, plus a BullMQ delay derived from
+    // the same value -- and runs in UTC. Two rules keep those clocks apart:
+    //
+    //   1. Anything SENT must be an unambiguous instant. A bare
+    //      "YYYY-MM-DDTHH:mm" carries no offset, and ECMA-262 says a date-time
+    //      form without one is local to whoever parses it -- which is the UTC
+    //      server, not the browser. The author's 14:41 CEST was therefore read
+    //      as 14:41 UTC and the post fired at 16:41 local.
+    //   2. Anything shown in the form must be derived from the LOCAL clock,
+    //      with BOTH fields from the same source. Taking the date from
+    //      toISOString() (UTC) while taking the time from toTimeString()
+    //      (local) puts two zones in one form: combined with rule 1 that drifts
+    //      the time by one offset on every edit-and-save cycle, and near
+    //      midnight it puts the date a whole day out.
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+    function toDateFieldValue(d) {
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    }
+
+    function toTimeFieldValue(d) {
+      return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    }
+
+    // The inverse. The two fields name a wall-clock time in the author's zone,
+    // so build the Date from local components instead of parsing a bare string
+    // whose meaning depends on who reads it.
+    function scheduleFieldsToDate(dateStr, timeStr) {
+      var dParts = String(dateStr || '').split('-');
+      var tParts = String(timeStr || '09:00').split(':');
+      return new Date(
+        Number(dParts[0]), Number(dParts[1]) - 1, Number(dParts[2]),
+        Number(tParts[0]) || 0, Number(tParts[1]) || 0, 0, 0
+      );
+    }
+
     function getScheduledAt() {
       if (!schedDate.value) return null;
-      return schedDate.value + 'T' + (schedTime.value || '09:00');
+      // Send the INSTANT. See rule 1 above.
+      return scheduleFieldsToDate(schedDate.value, schedTime.value).toISOString();
     }
 
     function updateScheduleLabel() {
@@ -4939,7 +4983,9 @@
         schedLabel.textContent = 'Publish now';
         schedToggle.classList.remove('active');
       } else {
-        var d = new Date(schedDate.value + 'T' + (schedTime.value || '09:00'));
+        // Same constructor as getScheduledAt, so the label and the transmitted
+        // value denote the same instant structurally rather than by luck.
+        var d = scheduleFieldsToDate(schedDate.value, schedTime.value);
         schedLabel.textContent = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' at ' + (schedTime.value || '09:00');
         schedToggle.classList.add('active');
       }
@@ -4955,9 +5001,11 @@
           schedDate.value = '';
           schedTime.value = '09:00';
         } else {
+          // "Tomorrow" is a LOCAL calendar day. toISOString() would still be
+          // reporting yesterday's date between midnight and the UTC offset.
           var d = new Date();
           d.setDate(d.getDate() + offset);
-          schedDate.value = d.toISOString().split('T')[0];
+          schedDate.value = toDateFieldValue(d);
           schedTime.value = '09:00';
         }
         updateScheduleLabel();
