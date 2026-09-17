@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.25.9](https://github.com/snfx-johaver/snfx-online/compare/v5.25.8...v5.25.9) (2026-09-17)
+
+
+### Fixed
+
+* **social:** send scheduled posts as an instant, not a bare local datetime ([#222](https://github.com/snfx-johaver/snfx-online/issues/222)) ([d338730](https://github.com/snfx-johaver/snfx-online/commit/d338730a0ff58165129e2655161634121902d0c5))
+
 ## [5.25.8](https://github.com/snfx-johaver/snfx-online/compare/v5.25.7...v5.25.8) (2026-09-17)
 
 
