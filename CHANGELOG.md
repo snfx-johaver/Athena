@@ -3,6 +3,8 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.13](https://github.com/snfx-johaver/snfx-online/compare/v5.29.12...v5.29.13) (2026-09-18)
+
 ## [5.29.12](https://github.com/snfx-johaver/snfx-online/compare/v5.29.11...v5.29.12) (2026-09-18)
 
 
