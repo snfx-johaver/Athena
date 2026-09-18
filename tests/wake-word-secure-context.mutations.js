@@ -19,6 +19,32 @@ function runSuite() {
 
 const GUARD = `if (!window.isSecureContext) {`;
 
+// TWO guards now carry this exact text. `initialize()` gained a PRIMARY one
+// after this harness was written -- the fix that made `needs https` reachable
+// at all -- and the SECONDARY one in `_attachWorklet` is the one this file
+// means. A plain `String.replace(GUARD, ...)` takes the FIRST match, so the
+// 'invert the guard' mutant silently retargeted onto `initialize()` and came
+// back SURVIVED: a mis-aimed edit wearing the costume of a suite weakness.
+// Measured: inverting occurrence #2 kills 14 of 20 checks, inverting #1 kills
+// none.
+//
+// So the guard is located from `_attachWorklet`'s own offset rather than from
+// the top of the file, and the occurrence count is asserted first. If a third
+// guard appears, or this one moves out of `_attachWorklet`, the edit returns
+// the source unchanged and the no-op detector below reports a SURVIVOR --
+// loud, and never a pass.
+const ATTACH = 'async _attachWorklet(';
+const GUARDS_EXPECTED = 2;
+
+function invertAttachWorkletGuard(s) {
+  if (s.split(GUARD).length - 1 !== GUARDS_EXPECTED) return s;
+  const attachAt = s.indexOf(ATTACH);
+  if (attachAt === -1) return s;
+  const at = s.indexOf(GUARD, attachAt);
+  if (at === -1) return s;
+  return s.slice(0, at) + 'if (window.isSecureContext) {' + s.slice(at + GUARD.length);
+}
+
 // The working tree is CRLF (git normalises to LF in the repo via .gitattributes,
 // but core.autocrlf=true expands on checkout). Multi-line patterns written with
 // \n silently match nothing, which the no-op detector below reports as a
@@ -41,7 +67,7 @@ const mutants = [
     s.replace(nl('      this.analyser = this.audioContext.createAnalyser();\n      source.connect(this.analyser);\n'), '')],
   ['un-version the worklet URL (the 7-day immutable-cache trap)', s =>
     s.replace("'/js/frost/wake-word-processor.js?v=1'", "'/js/frost/wake-word-processor.js'")],
-  ['invert the guard', s => s.replace(GUARD, 'if (window.isSecureContext) {')],
+  ['invert the guard (the SECONDARY one, in _attachWorklet)', invertAttachWorkletGuard],
   ['stamp listeningSince on the insecure path', s =>
     s.replace(INSECURE_TAIL, nl('      source.connect(this.analyser);\n      this.listeningSince = Date.now();\n      return;'))],
 ];

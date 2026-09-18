@@ -38,8 +38,26 @@ const MUTATIONS = [
     id: 'M2',
     why: 'transcribing is checked AFTER thinking, so it can never win and never renders',
     file: STATE,
-    from: '  if (f.isTranscribing) return STATES.TRANSCRIBING;\n  if (f.isProcessing) return STATES.THINKING;',
-    to: '  if (f.isProcessing) return STATES.THINKING;\n  if (f.isTranscribing) return STATES.TRANSCRIBING;',
+    // Anchored across the WHOLE ladder between the two lines, not on the pair.
+    // When this was written the two checks were adjacent; isConfirming,
+    // isSynthesizing, isStreaming and isSpeaking have since been added between
+    // them, so the old two-line anchor matched nothing and the mutation was
+    // reported BROKEN. That report was correct and is why this was caught --
+    // but a BROKEN mutant grades nothing, so the anchor is repaired rather
+    // than left honest-and-useless. If the ladder changes again this goes
+    // BROKEN again, which is the intended failure: loud, and never a pass.
+    from: '  if (f.isTranscribing) return STATES.TRANSCRIBING;\n'
+        + '  if (f.isConfirming) return STATES.CONFIRMING;\n'
+        + '  if (f.isSynthesizing) return STATES.SYNTHESIZING;\n'
+        + '  if (f.isStreaming) return STATES.STREAMING;\n'
+        + '  if (f.isSpeaking) return STATES.SPEAKING;\n'
+        + '  if (f.isProcessing) return STATES.THINKING;',
+    to: '  if (f.isConfirming) return STATES.CONFIRMING;\n'
+        + '  if (f.isSynthesizing) return STATES.SYNTHESIZING;\n'
+        + '  if (f.isStreaming) return STATES.STREAMING;\n'
+        + '  if (f.isSpeaking) return STATES.SPEAKING;\n'
+        + '  if (f.isProcessing) return STATES.THINKING;\n'
+        + '  if (f.isTranscribing) return STATES.TRANSCRIBING;',
   },
   {
     id: 'M3',
