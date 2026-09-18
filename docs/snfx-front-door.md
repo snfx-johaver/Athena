@@ -173,13 +173,35 @@ have different provenance and are marked separately:
   > **Those line numbers are pinned to `origin/main` at `dafc537`
   > (`chore(release): 5.29.9`), because a bare line number is a rumour.** Both
   > were re-measured with `git grep -n … origin/main` rather than read off a
-  > working copy. A second reader checked the same claim in a **different
-  > checkout** of this repo and found `hsts: false` at `616` with `686` blank —
-  > correct substance, coordinates from another revision. The tell was that
-  > `SECURITY.md:306` agreed across both trees while `server.js` did not: the
-  > file the two checkouts shared matched, the file that had diverged did not.
-  > If `:686` lands you on whitespace, **the file moved — re-grep, do not assume
-  > the claim rotted.** The claim is `hsts: false` in the helmet options; the
+  > working copy.
+  >
+  > That pinning immediately earned itself. A second reader checked the same
+  > claim, found `hsts: false` at `616` with `686` blank, and reported `686` as
+  > wrong. Both readings were honest and the disagreement resolved by measuring
+  > **which tree each one stood in**:
+  >
+  > ```
+  > git grep -n "hsts" dafc537 -- server.js   ->  dafc537:server.js:686:  hsts: false,
+  > git grep -n "hsts"         -- server.js   ->          server.js:616:  hsts: false,
+  > ```
+  >
+  > Same repo, same command, same day. The second invocation **omits the
+  > revision**, so it reads the working tree — and that checkout was on
+  > `fix/tts-emoji-sanitization` at `29650ec`, dirty, on a branch that has moved
+  > `server.js` by roughly 70 lines. The reader believed they were greping
+  > `main`. `git grep` without a ref never said otherwise.
+  >
+  > **That is the trap worth carrying forward, and it is not citation rot.**
+  > `git grep -n <pattern> -- <path>` and `git grep -n <pattern> <ref> -- <path>`
+  > differ by one argument, both succeed, both print a plausible number, and
+  > neither names the revision it answered for. The exit code is 0 either way.
+  > It is the register's *working instrument, wrong question* shape: nothing
+  > failed, and the answer was about a different tree than the one in question.
+  >
+  > The tell was that `SECURITY.md:306` agreed across both checkouts while
+  > `server.js` did not — the shared file matched, the diverged file did not.
+  > If `:686` lands you on whitespace, **check your ref before you conclude the
+  > claim rotted.** The claim is `hsts: false` in the helmet options; the
   > number is only how to find it on one named commit.
 - **Relayed** (DSM shell, 2026-09-18, §0). The header is added by the DSM
   reverse proxy, once per generated vhost:
