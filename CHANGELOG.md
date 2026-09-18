@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.10](https://github.com/snfx-johaver/snfx-online/compare/v5.29.9...v5.29.10) (2026-09-18)
+
+
+### Maintenance
+
+* remove o2cloud.nl references ahead of domain cancellation ([#244](https://github.com/snfx-johaver/snfx-online/issues/244)) ([0485c39](https://github.com/snfx-johaver/snfx-online/commit/0485c3938c4b80ca6d7596f326df13af9856bf15))
+
 ## [5.29.9](https://github.com/snfx-johaver/snfx-online/compare/v5.29.8...v5.29.9) (2026-09-18)
 
 
