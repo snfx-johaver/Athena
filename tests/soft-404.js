@@ -310,9 +310,37 @@ function checkPage() {
   // rel=stylesheet>", "no <img>", and "no https:// href". All four returned
   // clean, and all four would have returned clean on a page carrying
   // `<link rel="preload" href="/css/style.css">` -- a same-origin, non-
-  // stylesheet, non-image, non-external reference that pulls 141,606 bytes and
-  // destroys the entire point of a 2,345-byte page. Same for @import inside the
-  // inline <style>, a url() background, a poster, or a srcset.
+  // stylesheet, non-image, non-external reference that pulls a stylesheet two
+  // orders of magnitude heavier than the document it hangs off, and so destroys
+  // the entire point of a 2,268-byte page. Same for @import inside the inline
+  // <style>, a url() background, a poster, or a srcset.
+  //
+  //   PROVENANCE OF 2,268. It is public/404.html on disk, per
+  //   `git cat-file -s`, and it is that at every commit from ab7cdd8 -- the
+  //   commit that added the page -- through 5.29.5. Present tense and past
+  //   tense agree here, which is why this one may be stated flat.
+  //
+  //   This line used to read 2,345, which is not a size that file has ever had.
+  //   404.html carries 77 LF line endings and no CR, and 2,268 + 77 = 2,345
+  //   exactly: the signature of a BYTE-correct counter reading through a path
+  //   that rewrote LF to CRLF -- a PowerShell `>` redirect, which goes via
+  //   Out-File. The instrument added one byte per line and the total was then
+  //   written down as the page size. It measured the read path, not the page.
+  //
+  //   It is NOT the artefact this file's header documents, and welding the two
+  //   together would be exactly the defect that header names: a plausible
+  //   causal story attached to a real number. 37,696 up there is a UTF-16 CODE
+  //   UNIT count with no CRLF step. A composite instrument -- units AND CRLF --
+  //   would have produced 2,343 here, not 2,345, because 404.html is 2,266
+  //   UTF-16 units against 2,268 bytes (one three-byte character, costing two
+  //   units-to-bytes). The two-count gap is the whole attribution: 2,345 rules
+  //   the units half out.
+  //
+  //   THE STYLESHEET FIGURE IS NOW PROSE for the reason the header gives. This
+  //   line used to say 141,606 bytes, which was exact for public/css/style.css
+  //   at ab7cdd8 and has since gone stale: the same file is 158,187 bytes at
+  //   5.29.5, and will be a third number by the time you read this. The
+  //   argument does not rest on the digits and a comment cannot keep them true.
   //
   // An enumeration of the forms you thought of returns zero for the form you
   // did not, and the zeros read exactly like evidence. So the reference
