@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.11](https://github.com/snfx-johaver/snfx-online/compare/v5.29.10...v5.29.11) (2026-09-18)
+
+
+### Documentation
+
+* **front-door:** record the measured ACME shadowing hazard on port 80 ([#245](https://github.com/snfx-johaver/snfx-online/issues/245)) ([7df05f8](https://github.com/snfx-johaver/snfx-online/commit/7df05f8ae064e12cc6a73c0526dacab58a271413))
+
 ## [5.29.10](https://github.com/snfx-johaver/snfx-online/compare/v5.29.9...v5.29.10) (2026-09-18)
 
 
