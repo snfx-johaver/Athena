@@ -587,8 +587,8 @@ async function initData() {
       siteName: 'SNFX',
       siteTagline: 'Joris Haverkort — Digital Experience',
       infraLinks: [
-        { name: 'NAS', url: 'https://nas.o2cloud.nl', icon: '💾' },
-        { name: 'Unraid', url: 'https://unraid.o2cloud.nl', icon: '🖥️' },
+        { name: 'NAS', url: 'https://nas.snfx.nl', icon: '💾' },
+        { name: 'Unraid', url: 'https://aicompute.snfx.nl', icon: '🖥️' },
         { name: '', url: '', icon: '➕' },
         { name: '', url: '', icon: '➕' },
         { name: '', url: '', icon: '➕' },
