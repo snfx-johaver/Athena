@@ -1,0 +1,77 @@
+# AGENTS.md
+
+Read this before you measure anything in this repo. It is short on purpose.
+
+One rule underneath all of it: **a success-shaped null is the dominant failure
+mode here.** Every row below is a tool that reported success, or reported
+nothing, while the thing it claimed was untrue — and sessions keep
+rediscovering these rows instead of reading them, because the register lived
+7,520 lines deep in a report nobody loads. Read the exit code. Read the actual
+match. A control that cannot fail has not passed.
+
+## Measurement traps
+
+Rows 1–16 are **adapted** from `docs/releases/snfx-5.0-final-report.md` lines
+**4351–4368**: condensed for length, with remedies folded into 3, 7 and 11.
+Eight of the sixteen differ from the report's text, so do not quote these as its
+words — **the report's wording is authoritative**. Rows 17–23 were measured
+later and are new here. Do not edit the report's copy; it is the dated record of
+that release.
+
+| # | instrument | what it returned | why it lied |
+|---|---|---|---|
+| 1 | PowerShell `.Replace()` | the original string | no match, so a silent no-op reads as "already correct" |
+| 2 | `node --test <file>` | clean exit | resolved the module instead of running it |
+| 3 | `npm test \| Select-String '✗'` | `EXIT=0` | the exit code came from the *filter*, not npm. **Assign the command's status before you pipe.** |
+| 4 | `git diff` with an empty revision | `none — docs-only CONFIRMED` | the `fatal:` sat three lines above the conclusion |
+| 5 | `ssh "…; echo X=$?"` | `X=True` | PowerShell expanded `$?` locally; bash never emits `True` |
+| 6 | `tar -tzf … \| grep -c '^data/'` | `0` | entries are `./`-prefixed; reads as "backup omits the content" |
+| 7 | `Select-String 'FAIL'` on a test log | 90 matching lines | `-match` / `Select-String` are **case-insensitive by default**, so `FAIL` matches `failed 0` and every test *named* "fails". Use `-cmatch` / `-CaseSensitive`. |
+| 8 | `node --check bad.js \| Select-Object -First 1` | `EXIT=0` on a file with a syntax error | `Select-Object` short-circuits the pipeline; the exit code is the *selector's* |
+| 9 | `document.styleSheets[…].cssRules` filtered for a selector | `[]` | the browser **blocked the read**. An invalid measurement, not a negative result — indistinguishable from "the rule is absent" without a control |
+| 10 | `grep 'transform: none' file` | `True` | the only match was **inside a comment explaining why `transform: none` is not used**. The string was present; the defect was not |
+| 11 | line numbers quoted from a colleague's message | four cited defect sites | three of the four were wrong in this tree. Correct facts, stale coordinates. **A number is a measurement or it is a rumour.** |
+| 12 | `curl http://127.0.0.1:3000/… \|\| echo UNREACHABLE` | `UNREACHABLE` | the container was healthy; 3000 is the *inside* port. `\|\| echo X` collapses every cause into one word. **If an error branch can fire for more than one reason, its message is not evidence.** |
+| 13 | `grep -c "…"` inside an SSH here-doc with escaped quotes | *blank* | the pattern was split into filenames, grep errored, and the count was never produced. Printed next to `<- MUST be 0`, an empty string looks exactly like a zero |
+| 14 | `getComputedStyle` read synchronously after setting `data-state` | every state's dot `rgb(102,102,102)` | a **transitioning** property returns its in-flight value |
+| 15 | `Uptime` row used as a freshness control across 36 seconds | `3m` before, `3m` after | uptime renders in **whole minutes**. The control was **incapable of failing** |
+| 16 | `POST /login` → `200`, taken as "logged in" | `200` | the route served the SPA's HTML to a POST. No session was ever established |
+| 17 | `if (git cat-file -e <path>)` in PowerShell | always false | `-e` signals by **exit code** and prints nothing; `if()` tests stdout. It cannot return true for any input |
+| 18 | `git merge-base --is-ancestor <head> main` | a correct answer to the wrong question | a **squash** merge keeps no ancestry. Verify merged *content*: `git rev-parse <head>:<path>` vs `origin/main:<path>` |
+| 19 | `String.length` (JS) / `String.Length` (.NET) on file text | a plausible number | it counts **UTF-16 code units** — neither bytes nor characters. Astral characters (emoji) count as 2 |
+| 20 | `git show <ref> > file` in PowerShell | a file one byte per line too large | `>` is `Out-File`; it converts LF to CRLF. Use `git show <ref> \| Set-Content -NoNewline` or `git cat-file -p` to a stream |
+| 21 | a search result, in either direction | a hit, or a miss | a hit may be a **quotation of the claim being dismantled**; a miss may be the claim **wrapped across a line break**. Both happened on the same tool and file in one night. **A search carries no information without a second look of a different shape.** |
+| 22 | the `npm run test:unit` log grepped for `✗` | lines containing `✗` while `EXIT=0` | the suite prints an ASCII cross for its own **planted-mutation controls**. A naive grep reads a healthy run as failing |
+| 23 | two sessions agreeing on a design | mutual confirmation | both reasoned from the same unchecked premise. **Agreement measures an argument's persuasiveness, not the world.** The page-size ceiling they spent several messages designing for `tests/soft-404.js` had been in the file since the commit that created it (`ab7cdd8:72`, today `:190`) |
+
+Two kinds, and they need different defences. A **broken instrument** — it did
+not do what was asked and reported success anyway (2, 3, 4, 5, 8, 9, 13, 17,
+20) — is defeated by a control that must fail. A **working instrument answering
+the wrong question** (1, 6, 7, 10, 11, 12, 14, 15, 16, 18, 19, 21, 22, 23) is
+not: a control passes happily while you measure the wrong thing. That one is
+only defeated by reading the actual match. The report draws this line across its
+own rows 3–13; placing the remaining rows is this file's judgement, not its.
+
+Narrative, evidence and the rest of the release: `docs/releases/snfx-5.0-final-report.md`.
+
+## Node version
+
+Use **Node v24.20.0** or later. On Windows, **v24.15.0** crashes with
+`0xC0000409` at process exit in roughly 5% of `test:unit` runs — zero assertion
+failures, truncated output. It is a crash *at exit*, not a test failure.
+v24.20.0 does not reproduce it (measured 0/300).
+
+## Before you open a PR
+
+- **Read the file you are about to change before designing the change.** This
+  sounds too obvious to write down, and it is the step that keeps failing —
+  including a ceiling designed across several messages that the file had
+  already defined (row 23).
+- `npm run test:unit` must exit 0 with the suite counts unchanged (see trap 22).
+- Rebase onto `origin/main` before trusting a green: the release suite compares
+  `package.json` against the newest **tag**, so a release landing upstream turns
+  an unchanged tree red.
+- Commit messages are conventional-commit; commitlint is enforced.
+- `readme.txt`'s structure tree is parsed by `tests/readme-layout.js`, which
+  takes the **first token** of each indented line. Match the existing
+  indentation and column alignment exactly, or you will get a spurious failure.
