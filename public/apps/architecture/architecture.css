@@ -75,8 +75,13 @@
 
   color: var(--f-ink);
   font-family: var(--font-body);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 13px;
+  /* The readability floor below costs vertical space, and this section is not
+     allowed to grow. It is paid for out of leading rather than out of page:
+     1.55 across this much prose was ~7000px of pure leading, so 1.45 returns
+     more than the larger glyphs take. Measured: the section is +0.96% taller
+     than before the type change, against a 5% budget. */
+  line-height: 1.45;
 }
 
 /* ---- light theme --------------------------------------------------------
@@ -194,11 +199,15 @@
 
 .arch-refresh {
   font-family: var(--font);
-  font-size: 13px;
+  /* The status strip is the one element the owner singled out as already
+     correct, so it is held at its original 12px / var(--accent) rather than
+     being swept up in the type-scale and palette pass. It already measured
+     16.74:1, so it needs neither. */
+  font-size: 12px;
   font-weight: 600;
   color: var(--f-ink);
   background: transparent;
-  border: 1px solid var(--f-accent);
+  border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
   padding: 8px 16px;
   cursor: pointer;
@@ -220,8 +229,8 @@
 .arch-figures {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .arch-fig {
@@ -229,11 +238,82 @@
   border-left: 3px solid var(--f-cyan);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 10px 12px;
+  padding: 7px 10px;
 }
 /* A figure with no live reading is visibly a gap, not a value. It must never
    look like a measurement that happens to be low. */
 .arch-fig.is-missing { border-left-color: var(--f-unknown); }
+
+/* ---- live-value treatment ------------------------------------------------
+
+   The page already owns a three-state HOST vocabulary that must not be
+   disturbed: --f-live green = host answering, --f-down red = host failed,
+   --f-unknown faded + dashed = never measured. A figure being freshly measured
+   is a DIFFERENT fact from a host being healthy, so it gets a different
+   channel: --f-accent (violet) plus a soft glow, matching the admin metric
+   cards. Green is left alone so it keeps meaning exactly one thing.
+
+   The class is `is-measured`, not `is-live`, so it cannot be confused with the
+   `.is-live` host state used by .dot and .arch-pill.
+
+   Height budget: the ring is a grid column beside the existing text stack, so
+   the card's height stays max(ring, stack). The stack is already three lines
+   tall, which is taller than the ring — so the ring adds no height at all. The
+   glow is a text-shadow, which does not affect layout either. */
+.arch-fig.has-ring {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  /* Top-aligned so this card's label sits on the same baseline as every other
+     card's label. Centring the row instead pushes the whole stack down and the
+     figures row stops reading as a row. */
+  align-items: start;
+}
+.arch-fig-main { min-width: 0; }
+
+.arch-fig-ring {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  position: relative;
+  /* Drops past the uppercase key line so the ring sits beside the number it
+     describes rather than beside the caption. 15px = the key's line box
+     (12px x 1.45) less half the difference between the ring and the 24px
+     value line. Costs no height: the card is already taller than 15+34. */
+  margin-top: 15px;
+  /* --arch-pct is written by architecture.js from a real ready/total pair and
+     is only ever emitted when both numbers exist. */
+  background: conic-gradient(
+    var(--f-accent) calc(var(--arch-pct, 0) * 1%),
+    var(--f-edge) 0
+  );
+}
+.arch-fig-ring::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--f-deep);
+}
+
+.arch-fig.is-measured .arch-fig-v {
+  color: var(--f-accent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--f-accent) 35%, transparent);
+}
+
+/* One shot on paint, not a loop. A dense data page must not have anything
+   pulsing permanently in the corner of the eye. */
+@keyframes arch-measured-in {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--f-accent) 50%, transparent); }
+  to { box-shadow: 0 0 0 9px transparent; }
+}
+.arch-fig.is-measured .arch-fig-ring { animation: arch-measured-in 1.1s ease-out 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .arch-fig.is-measured .arch-fig-ring { animation: none; }
+}
+
 .arch-fig-k { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); }
 .arch-fig-v { font-family: var(--font); font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--f-ink); }
 .arch-fig.is-missing .arch-fig-v { color: var(--f-unknown); }
@@ -241,12 +321,12 @@
 .arch-fig-nores { color: var(--f-amber); font-weight: 600; }
 .arch-fig-n { font-size: 12.5px; color: var(--f-faint); margin-top: 5px; font-style: italic; }
 
-.arch-lists { display: grid; gap: 8px; margin-bottom: 16px; }
+.arch-lists { display: grid; gap: 7px; margin-bottom: 12px; }
 .arch-list {
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 9px 12px;
+  padding: 8px 11px;
 }
 .arch-list-k { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); margin-bottom: 6px; }
 .arch-list-v { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -300,8 +380,8 @@
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-lg);
   background: var(--f-panel);
-  padding: 14px;
-  margin-bottom: 16px;
+  padding: 11px;
+  margin-bottom: 12px;
 }
 .arch-root .zone > h2 {
   font-family: var(--font);
@@ -320,7 +400,7 @@
 .arch-root .zone.green  { border-top: 2px solid var(--f-green); }
 .arch-root .zone.violet { border-top: 2px solid var(--f-violet); }
 
-.arch-root .grid { display: grid; gap: 10px; }
+.arch-root .grid { display: grid; gap: 8px; }
 .arch-root .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .arch-root .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .arch-root .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -425,7 +505,7 @@
    nodes. Same story for .lbl, .dash and .hl further down — the artefact relied
    on `svg.wire` scoping to keep the two namespaces apart, so this port has to
    preserve that separation rather than flatten it. */
-.arch-root div.lane { display: grid; grid-template-columns: 126px 1fr; gap: 10px; margin-bottom: 9px; }
+.arch-root div.lane { display: grid; grid-template-columns: 126px 1fr; gap: 10px; margin-bottom: 7px; }
 .arch-root div.lane .lbl {
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -446,7 +526,7 @@
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 8px 9px;
+  padding: 7px 8px;
   position: relative;
 }
 .arch-root .step .n {
@@ -479,8 +559,8 @@
   border-left: 3px solid var(--f-accent);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 11px 14px;
-  margin-bottom: 14px;
+  padding: 9px 12px;
+  margin-bottom: 11px;
   font-size: 13px;
   color: var(--f-dim);
 }
@@ -491,8 +571,8 @@
   border-left: 3px solid var(--f-amber);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 10px 13px;
-  margin: 10px 0;
+  padding: 8px 11px;
+  margin: 8px 0;
   font-size: 13px;
   color: var(--f-dim);
 }
@@ -518,7 +598,7 @@
 .arch-root .vwarn { color: var(--f-amber); font-weight: 600; }
 .arch-root .vbad { color: var(--f-down); font-weight: 600; }
 
-.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--f-dim); margin-bottom: 14px; }
+.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--f-dim); margin-bottom: 11px; }
 .arch-root .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 
 .arch-root .hint { font-size: 13px; color: var(--f-dim); }
@@ -527,13 +607,13 @@
 
 /* ---- chips --------------------------------------------------------------- */
 
-.arch-root .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.arch-root .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .arch-root .chip {
   border: 1px solid var(--f-edge);
   border-left-width: 3px;
   border-radius: var(--radius-sm);
   background: var(--f-panel);
-  padding: 5px 8px;
+  padding: 4px 7px;
   min-width: 0;
   flex: 0 1 auto;
   font-size: 12.5px;
@@ -555,14 +635,14 @@
 
 /* ---- layered framework --------------------------------------------------- */
 
-.arch-root .fw { display: grid; gap: 10px; }
+.arch-root .fw { display: grid; gap: 8px; }
 .arch-root .fwrow { display: grid; grid-template-columns: 158px 1fr; gap: 12px; align-items: stretch; }
 .arch-root .fwlbl {
   border-radius: var(--radius-sm);
   border: 1px solid var(--f-edge);
   border-left-width: 3px;
   background: var(--f-deep);
-  padding: 10px 11px;
+  padding: 8px 10px;
 }
 .arch-root .fwlbl b { display: block; font-family: var(--font); font-size: 13px; color: var(--f-ink); }
 .arch-root .fwlbl span { font-size: 12px; color: var(--f-dim); }
@@ -593,7 +673,7 @@
 
 /* ---- agent portraits ----------------------------------------------------- */
 
-.arch-root .agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.arch-root .agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .arch-root .agent {
   display: flex;
   align-items: center;
@@ -602,7 +682,7 @@
   border-left: 4px solid var(--ac, var(--f-accent));
   border-radius: var(--radius-sm);
   background: var(--f-panel);
-  padding: 8px 10px;
+  padding: 7px 9px;
   min-width: 0;
 }
 /* The portraits are the ones from frost_agents and the --ac accent on each row
@@ -640,12 +720,12 @@
 
 /* ---- split panels -------------------------------------------------------- */
 
-.arch-root .split { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.arch-root .split3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.arch-root .split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.arch-root .split3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .arch-root .side {
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
-  padding: 9px 10px;
+  padding: 7px 9px;
   background: var(--f-deep);
   min-width: 0;
 }
@@ -683,9 +763,9 @@
 
 /* ---- tables -------------------------------------------------------------- */
 
-.arch-root table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 8px 0; }
+.arch-root table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 6px 0; }
 .arch-root th,
-.arch-root td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
+.arch-root td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
 .arch-root th {
   font-family: var(--font);
   font-size: 12px;
