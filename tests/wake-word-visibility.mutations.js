@@ -160,8 +160,14 @@ const MUTANTS = [
   {
     name: 'drop wakeWord from the _setState broadcast (isTranscribing, again)',
     file: VC,
-    from: '      wakeWord: this._wakeWordStatus(),\n    });',
-    to: '    });',
+    // Was anchored on the field plus the closing `});` of the broadcast.
+    // `preListenerState` has since been added below it, so the pair no longer
+    // touches and the edit silently stopped applying -- reported as a NO-OP
+    // SURVIVOR, which is the honest answer and still grades nothing. Anchored
+    // on the field's own line alone, which is unique (the _resetState copy is
+    // inline on one line and does not match).
+    from: '      wakeWord: this._wakeWordStatus(),\n',
+    to: '',
   },
   {
     name: 'drop wakeWord from the _resetState broadcast, so it is right until a turn ends',
@@ -187,8 +193,15 @@ const MUTANTS = [
   {
     name: 'restore the unconditional isListening=true after initialize()',
     file: VC,
-    from: "      this._setState('isListening', this.wakeWordDetector.running === true);\n      console.log('[Frost] Voice ready",
-    to: "      this._setState('isListening', true);\n      console.log('[Frost] Voice ready",
+    // `this._startWakeWordReporting()` was inserted between the _setState call
+    // and the console.log this used to anchor on, so the edit stopped applying
+    // and was reported as a NO-OP SURVIVOR. The bare _setState line cannot be
+    // the anchor on its own -- it occurs TWICE (here and in resumeListening)
+    // and a plain replace would take the wrong one, which is exactly how the
+    // sibling secure-context harness mis-aimed a mutant. The reporting call
+    // disambiguates it to this site and matches exactly once.
+    from: "      this._setState('isListening', this.wakeWordDetector.running === true);\n      this._startWakeWordReporting();",
+    to: "      this._setState('isListening', true);\n      this._startWakeWordReporting();",
   },
   // --- the facts the detector alone can record ------------------------------
   {
