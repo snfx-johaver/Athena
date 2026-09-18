@@ -1066,9 +1066,10 @@ snfx-online/
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
-    gateway-settings-wiring.js data/settings.json alone configures the gateway client: the
-                              settings->env translation is applied on the STARTUP path, not
-                              only inside the admin save handler
+    gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
+                              clients: the settings->env translation is applied on the
+                              STARTUP path, not only inside the admin save handler, and an
+                              absent enabled flag falls through to env instead of OFF
     trusted-ip.js             Proxy / trusted-IP handling
     proxy-identity-probe.js   Hairpin vs broken forwarding; the health warning
     client-js-parse.js        Browser JS under public/ actually parses

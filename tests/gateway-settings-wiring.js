@@ -23,6 +23,17 @@
 // recreating it produced `reachable: true, healthy: true`. Same code, same
 // settings -- only the wiring differed.
 //
+// HERMES IS THE SECOND VICTIM OF THE SAME DEFECT, and it was not healthy-
+// looking either: the same container reported Hermes `not_configured` at
+// 2026-09-18T13:29:31Z while settings.json held hermesEnabled=true, a URL, an
+// API key and a timeout, and `HERMES_API_KEY` was empty in the environment.
+// lib/hermesAgent.js reads process.env through the identical
+// `readConfig(env = process.env)` shape, so the startup translation repairs
+// both at once. Hermes is asserted here for that reason, and because its
+// enablement flag fails OPEN (`!== 'false'`) where the gateway's fails closed --
+// which makes an absent `hermesEnabled` coerced to 'false' the more dangerous
+// of the two the moment anything applies it at boot.
+//
 // WHY THE HELPER IS NOT THE UNIT UNDER TEST. Asserting that
 // `gatewayRuntimeEnv()` returns the right object would have passed on every
 // commit that ever carried this bug, because the helper was never the broken
@@ -40,6 +51,7 @@ const vm = require('vm');
 const root = path.join(__dirname, '..');
 const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const gateway = require(path.join(root, 'lib/openclawGateway.js'));
+const hermes = require(path.join(root, 'lib/hermesAgent.js'));
 const {
   applyGatewayRuntimeEnv,
   gatewayRuntimeEnv,
@@ -49,6 +61,8 @@ const {
 // cannot be satisfied by coincidence.
 const FIXTURE_PASSWORD = 'settings-only-gateway-password-3f91';
 const FIXTURE_URL = 'ws://gateway.invalid:10003/';
+const FIXTURE_HERMES_KEY = 'settings-only-hermes-api-key-7c20';
+const FIXTURE_HERMES_URL = 'http://hermes.invalid:8080';
 
 let pass = 0;
 let fail = 0;
@@ -118,6 +132,10 @@ const SETTINGS = {
     openclawUrl: FIXTURE_URL,
     openclawPassword: FIXTURE_PASSWORD,
     openclawTimeoutMs: '4000',
+    hermesEnabled: true,
+    hermesUrl: FIXTURE_HERMES_URL,
+    hermesApiKey: FIXTURE_HERMES_KEY,
+    hermesTimeoutMs: '4000',
   },
 };
 
@@ -172,6 +190,28 @@ check('settings alone configure the gateway client, with the env empty beforehan
     'settings held a URL and a password, yet the gateway client is still unconfigured');
   assert.strictEqual(after.url, FIXTURE_URL);
   assert.strictEqual(after.password, FIXTURE_PASSWORD);
+  assert.strictEqual(after.enabled, true);
+});
+
+check('settings alone configure the Hermes client too, with the env empty beforehand', () => {
+  // Hermes was measured `not_configured` on the same live 5.29.11 container,
+  // with HERMES_API_KEY empty in the environment and every Hermes key present
+  // in settings. Same cause, same startup fix -- so it gets the same assertion.
+  const env = {};
+  for (const key of ['HERMES_BASE_URL', 'HERMES_API_KEY', 'HERMES_ENABLED', 'HERMES_TIMEOUT_MS']) {
+    assert.ok(!(key in env), `${key} must be absent before the wiring runs`);
+  }
+
+  assert.strictEqual(hermes.readConfig(env).configured, false,
+    'an empty environment must read as unconfigured, or the control below is meaningless');
+
+  runSync({ env });
+
+  const after = hermes.readConfig(env);
+  assert.strictEqual(after.configured, true,
+    'settings held a Hermes URL and key, yet hermesAgent is still unconfigured');
+  assert.strictEqual(after.baseUrl, FIXTURE_HERMES_URL);
+  assert.strictEqual(after.apiKey, FIXTURE_HERMES_KEY);
   assert.strictEqual(after.enabled, true);
 });
 
@@ -302,6 +342,78 @@ check('an explicit OFF in settings disables a gateway the environment configured
     'the admin toggle must still be able to turn the gateway off');
 });
 
+// ---------------------------------------------------------------------------
+// The SAME defect, four lines down in the same function. HERMES_ENABLED had the
+// identical `=== true ? 'true' : 'false'` coercion, and the startup translation
+// in this change is what arms it: a settings file with no `hermesEnabled` key
+// would have had HERMES_ENABLED written to 'false' at boot, disabling a Hermes
+// configured purely by `.env`.
+//
+// This is not hypothetical. The settings file tracked in THIS repo --
+// data/settings.json -- carries an `integrations` object (so
+// normalizeSettingsStore leaves it untouched) with neither flag in it. Against
+// that real file, 5.29.11's translation produces 'false' for both.
+// ---------------------------------------------------------------------------
+check('an absent hermesEnabled must not become an explicit OFF either', () => {
+  const env = {
+    HERMES_BASE_URL: 'http://hermes.invalid:8080',
+    HERMES_API_KEY: 'env-configured-hermes-key',
+  };
+  applyGatewayRuntimeEnv({}, env);
+  assert.strictEqual(env.HERMES_ENABLED, 'true',
+    'an absent hermesEnabled was coerced to a deliberate OFF, disabling an .env-configured Hermes at boot');
+  assert.strictEqual(env.HERMES_BASE_URL, 'http://hermes.invalid:8080',
+    'the env Hermes URL was cleared by settings that never mentioned one');
+  assert.strictEqual(env.HERMES_API_KEY, 'env-configured-hermes-key');
+});
+
+check('an explicit hermesEnabled: false still disables Hermes', () => {
+  const env = { HERMES_BASE_URL: 'http://hermes.invalid:8080' };
+  applyGatewayRuntimeEnv({ hermesEnabled: false }, env);
+  assert.strictEqual(env.HERMES_ENABLED, 'false',
+    'the admin toggle must still be able to turn Hermes off');
+});
+
+check('settings values win over the environment for Hermes too', () => {
+  const env = {
+    HERMES_BASE_URL: 'http://hermes.invalid:8080',
+    HERMES_API_KEY: 'env-configured-hermes-key',
+  };
+  applyGatewayRuntimeEnv(
+    { hermesEnabled: true, hermesUrl: 'http://stored.invalid:9000', hermesApiKey: 'stored-hermes-key' },
+    env
+  );
+  assert.strictEqual(env.HERMES_BASE_URL, 'http://stored.invalid:9000');
+  assert.strictEqual(env.HERMES_API_KEY, 'stored-hermes-key');
+  assert.strictEqual(env.HERMES_ENABLED, 'true');
+});
+
+check("neither flag is written OFF for the settings shape this repo actually ships", () => {
+  // Shaped like the tracked data/settings.json: an integrations object that
+  // predates both toggles. Held as a literal rather than read from disk so the
+  // assertion still describes the hazard after someone edits that file.
+  const legacyIntegrations = {
+    localaiUrl: 'http://localai.invalid:10000',
+    searxngUrl: 'http://searxng.invalid:8080',
+    msClientId: 'irrelevant',
+  };
+  assert.ok(!('openclawEnabled' in legacyIntegrations) && !('hermesEnabled' in legacyIntegrations),
+    'the fixture must not carry either flag, or it tests nothing');
+
+  const env = {
+    OPENCLAW_GATEWAY_URL: 'ws://nas.invalid:10003/',
+    OPENCLAW_GATEWAY_PASSWORD: 'env-configured-password',
+    HERMES_BASE_URL: 'http://nas.invalid:8080',
+    HERMES_API_KEY: 'env-configured-hermes-key',
+  };
+  applyGatewayRuntimeEnv(legacyIntegrations, env);
+
+  assert.strictEqual(env.OPENCLAW_GATEWAY_ENABLED, 'true');
+  assert.strictEqual(env.HERMES_ENABLED, 'true');
+  assert.strictEqual(gateway.readConfig(env).configured, true,
+    'a legacy settings file silently disabled an .env-configured gateway at boot');
+});
+
 check('applying the wiring twice changes nothing the second time', () => {
   const env = {};
   applyGatewayRuntimeEnv(SETTINGS.integrations, env);
@@ -340,13 +452,14 @@ check('no fixture credential escaped into a committed file', () => {
     'server.js',
     'lib/gatewayIntegrationSettings.js',
     'lib/openclawGateway.js',
+    'lib/hermesAgent.js',
+    'data/settings.json',
     'docs/openclaw-gateway.md',
   ]) {
-    assert.strictEqual(
-      scan(fs.readFileSync(path.join(root, file), 'utf8'), FIXTURE_PASSWORD),
-      false,
-      `${file} contains the test fixture password`
-    );
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const secret of [FIXTURE_PASSWORD, FIXTURE_HERMES_KEY]) {
+      assert.strictEqual(scan(text, secret), false, `${file} contains a test fixture credential`);
+    }
   }
 });
 
