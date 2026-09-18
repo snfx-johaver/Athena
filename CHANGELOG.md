@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.6](https://github.com/snfx-johaver/snfx-online/compare/v5.29.5...v5.29.6) (2026-09-18)
+
+
+### Documentation
+
+* **tests:** correct the 404 page size at soft-404.js:314 and name its instrument ([#240](https://github.com/snfx-johaver/snfx-online/issues/240)) ([50d6771](https://github.com/snfx-johaver/snfx-online/commit/50d6771620a57e4aec7ec8de40f2f425211c41eb))
+
 ## [5.29.5](https://github.com/snfx-johaver/snfx-online/compare/v5.29.4...v5.29.5) (2026-09-18)
 
 ## [5.29.4](https://github.com/snfx-johaver/snfx-online/compare/v5.29.3...v5.29.4) (2026-09-17)
