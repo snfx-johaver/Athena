@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.9](https://github.com/snfx-johaver/snfx-online/compare/v5.29.8...v5.29.9) (2026-09-18)
+
+
+### Fixed
+
+* **architecture:** make the Architecture section readable in both themes ([#242](https://github.com/snfx-johaver/snfx-online/issues/242)) ([7ec2f43](https://github.com/snfx-johaver/snfx-online/commit/7ec2f43c1ba772057a300a802dba81efdff803a2)), closes [#f0f0f5](https://github.com/snfx-johaver/snfx-online/issues/f0f0f5) [#e4e4](https://github.com/snfx-johaver/snfx-online/issues/e4e4) [#dcdce6](https://github.com/snfx-johaver/snfx-online/issues/dcdce6) [#f7f7](https://github.com/snfx-johaver/snfx-online/issues/f7f7)
+
 ## [5.29.8](https://github.com/snfx-johaver/snfx-online/compare/v5.29.7...v5.29.8) (2026-09-18)
 
 
