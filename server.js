@@ -85,10 +85,11 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
-const { getGatewayStatus: getOpenclawStatus } = require('./lib/openclawGateway');
+const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
+  applyGatewayRuntimeEnv,
   applyGatewaySettings,
   gatewayRuntimeEnv,
   maskGatewaySecrets,
@@ -3294,7 +3295,10 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if (updated.localaiUrl) process.env.LOCALAI_BASE_URL = updated.localaiUrl;
   if (updated.localaiKey) process.env.LOCALAI_API_KEY = updated.localaiKey;
   if (updated.searxngUrl) process.env.SEARXNG_BASE_URL = updated.searxngUrl;
-  Object.assign(process.env, gatewayRuntimeEnv(updated));
+  // Gateway and Hermes: translate into the process environment AND invalidate
+  // the status cache, so the integrations panel reflects the save on its next
+  // poll rather than after a TTL. See syncGatewayRuntimeEnv.
+  syncGatewayRuntimeEnv(updated);
 
   dal.audit.log(req.session.username, 'integrations_updated', null, req.ip);
   console.log(`[ADMIN] Integrations updated by ${req.session.username}`);
@@ -3532,6 +3536,24 @@ function getAiProviderName() {
 function getGatewayEnv() {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
   return gatewayRuntimeEnv(settings.integrations || {});
+}
+
+// Push the admin panel's gateway settings into the RUNTIME environment, then
+// drop the status cache.
+//
+// gatewayRuntimeEnv returns a COPY -- right for the two Frost status routes
+// that hand it straight to a probe, useless to readConfig(), which defaults to
+// process.env. Until this ran, only the admin PUT handler ever wrote those
+// variables, so a restart left settings.json describing a gateway no default
+// caller could see. The live measurement, and the cache-TTL half of it, are in
+// docs/openclaw-gateway.md and tests/gateway-settings-wiring.js.
+function syncGatewayRuntimeEnv(integrations, env = process.env) {
+  const int = integrations
+    || normalizeSettingsStore(readJSON('settings.json')).settings.integrations
+    || {};
+  applyGatewayRuntimeEnv(int, env);
+  resetGatewayCache();
+  return int;
 }
 function getOpenAIKey() {
   const settings = readJSON('settings.json');
@@ -4938,6 +4960,19 @@ app.use((err, req, res, next) => {
 
 // ---- START ----
 initData().then(async () => {
+  // Gateway wiring, FIRST, before anything can serve a request. A translation,
+  // not a probe -- nothing is dialled, so lib/openclawGateway.js's "nothing
+  // runs at startup" contract is intact. The diagnostic is masked, and the URL
+  // is a boolean because a LAN address is topology, not status.
+  const gatewayIntegrations = syncGatewayRuntimeEnv();
+  console.log('[GATEWAY] Runtime env applied from settings.json', {
+    openclawEnabled: process.env.OPENCLAW_GATEWAY_ENABLED !== 'false',
+    openclawUrlConfigured: Boolean(process.env.OPENCLAW_GATEWAY_URL),
+    hermesEnabled: process.env.HERMES_ENABLED !== 'false',
+    hermesUrlConfigured: Boolean(process.env.HERMES_BASE_URL),
+    ...maskGatewaySecrets(gatewayIntegrations),
+  });
+
   // Initialize Data Access Layer (PostgreSQL — single source of truth)
   const { pgAvailable } = await dal.init();
   console.log('[DAL] PostgreSQL connected');
