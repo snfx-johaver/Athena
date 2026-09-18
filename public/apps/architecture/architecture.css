@@ -22,42 +22,138 @@
    ============================================ */
 
 .arch-root {
-  /* The artefact's palette, re-pointed at site tokens. Keeping the --f-* names
-     means the ported markup's inline `style="background:var(--f-cyan)"`
-     attributes keep working unchanged, so the port did not have to rewrite
-     content in order to restyle it. */
-  --f-deep: var(--bg2);
-  --f-panel: var(--bg3);
+  /* The artefact's palette, given explicit per-theme values.
+   *
+   * It used to point at the site's global greys — --f-deep: var(--bg2),
+   * --f-panel: var(--bg3) — and that is what made the light theme unreadable.
+   * Measured relative luminance of the light ramp:
+   *
+   *     --bg  (page)  #f0f0f5   0.8744
+   *     --bg2 (card)  #e4e4ec   0.7804   <- an elevated surface, DARKER
+   *     --bg3 (panel) #dcdce6   0.7212   <- darker still
+   *
+   * Every raised surface in the section receded into the page instead of
+   * lifting off it. Those tokens are right for the rest of the site and are
+   * not this section's to change (admin.css alone reads --bg2/--bg3 thirty
+   * times), so the fix is a local palette, exactly as .kmt-console defines
+   * --kmt-surface / --kmt-surface-raised rather than leaning on the greys.
+   * Kometa ships no light override; this section needs one, so it has one.
+   *
+   * Keeping the --f-* NAMES means the ported markup's inline
+   * `style="background:var(--f-cyan)"` attributes keep working unchanged.
+   *
+   * Every value below is measured. Ratios quoted are against the WORSE of the
+   * two surfaces the tier actually sits on, and the floor is WCAG AA 4.5:1 for
+   * anything that carries meaning. See the light block further down for the
+   * other half of each pair. */
+  --f-deep: #12121c;
+  --f-panel: #1a1a28;
   --f-edge: var(--border);
-  --f-ink: var(--text);
-  --f-dim: color-mix(in srgb, var(--text) 55%, transparent);
-  --f-faint: color-mix(in srgb, var(--text) 38%, transparent);
 
-  --f-cyan: var(--accent2);
-  --f-blue: var(--accent);
-  --f-rose: var(--accent3);
-  --f-violet: #a98eff;
-  --f-amber: #f0a830;
-  --f-green: #3ddc84;
+  --f-ink: #e8e6e3;      /* 13.79 on --f-panel */
+  --f-dim: #bdbbbc;      /*  9.00 on --f-panel, was 5.01 at text@55% */
+  --f-unknown: #a09fa2;  /*  6.53 on --f-panel, was 3.81 — below AA */
+  --f-faint: #8e8d91;    /*  5.21 on --f-panel, was 3.09 — below AA */
+
+  --f-cyan: #00d4aa;     /*  9.00 */
+  --f-blue: #847dff;     /*  5.20 — var(--accent) #6c63ff measured 3.98 here */
+  --f-rose: #ff6b9d;     /*  6.42 */
+  --f-violet: #a98eff;   /*  6.55 */
+  --f-amber: #f0a830;    /*  8.47 */
+  --f-green: #3ddc84;    /* 10.42 */
 
   --f-live: #3ddc84;
-  --f-down: var(--danger);
-  --f-unknown: color-mix(in srgb, var(--text) 45%, transparent);
+  --f-down: #ff4757;     /*  5.15 */
+
+  /* The accent in its two jobs, which need opposite treatments. As TEXT it has
+     to clear 4.5:1 against a dark surface, so it is lightened; as the FILL
+     behind the white step numerals it has to give white 4.5:1, so it is
+     darkened. One token could not do both — at #6c63ff the text reads 3.98 and
+     white-on-it reads 4.32, and both of those fail. */
+  --f-accent: #847dff;   /*  5.20 as text on --f-panel */
+  --f-badge: #5a50ff;    /*  5.22 for white text sitting on it */
 
   color: var(--f-ink);
   font-family: var(--font-body);
   font-size: 13px;
-  line-height: 1.55;
+  /* The readability floor below costs vertical space, and this section is not
+     allowed to grow. It is paid for out of leading rather than out of page:
+     1.55 across this much prose was ~7000px of pure leading, so 1.45 returns
+     more than the larger glyphs take. Measured: the section is +0.96% taller
+     than before the type change, against a 5% budget. */
+  line-height: 1.45;
+}
+
+/* ---- light theme --------------------------------------------------------
+   The same palette, re-measured for a light page rather than derived from it.
+   The surfaces follow the one element on this page that was already right: the
+   status bar, which paints var(--card-bg) = rgba(255,255,255,0.85) and reads
+   as near-white. These are opaque rather than alpha so the contrast figures
+   above are a property of the stylesheet and not of whatever the WebGL canvas
+   happens to be drawing behind the section on any given frame.
+
+       page   #f0f0f5  L 0.8744
+       deep   #f7f7fb  L 0.9326   inset tiles
+       card   (0.85 w) L 0.9805   the status bar, deliberately untouched
+       panel  #ffffff  L 1.0000   raised containers
+
+   The ramp now rises. It also keeps the dark theme's relationship — panel is
+   the brighter of the two there as well — so a zone still reads as raised and
+   the nodes inside it still read as set into it.
+
+   This selector carries [data-theme="light"], so it is 'requires-light' to
+   tests/theme-token-shadowing.js and cannot shadow anything. It declares only
+   --f-* locals; not one themed token from tokens.css is re-declared here or
+   anywhere else in this file. */
+[data-theme="light"] .arch-root,
+[data-admin-theme="light"] .arch-root {
+  --f-deep: #f7f7fb;
+  --f-panel: #ffffff;
+  /* On white, --border's rgba(108,99,255,0.2) is barely a line, and with the
+     surfaces now white the borders are what carries the structure. */
+  --f-edge: rgba(108, 99, 255, 0.34);
+
+  --f-ink: #1a1a2e;      /* 15.96 on --f-deep */
+  --f-dim: #4b4b5b;      /*  8.00 — was text@55%, measured 3.58 */
+  --f-unknown: #5e5e6d;  /*  5.96 — was text@45%, measured 2.72 */
+  --f-faint: #6a6a78;    /*  4.98 — was text@38%, measured 2.28 */
+
+  /* The status palette, darkened until it is readable ON white instead of
+     against black. These hues were chosen for a dark page; unchanged, every
+     one of them fails badly here — green measured 1.67, amber 1.90, cyan 1.79.
+     Hue and saturation are preserved, only lightness moves, so "live" is still
+     the same green and "warn" is still the same amber. */
+  --f-cyan: #00765f;     /*  5.23 — was #00d4aa at 1.79 */
+  --f-blue: #5449ff;     /*  5.21 — was #6c63ff at 4.04 */
+  --f-rose: #d00046;     /*  5.21 — was #ff6b9d at 2.51 */
+  --f-violet: #6c3eff;   /*  5.21 — was #a98eff at 2.46 */
+  --f-amber: #905e0a;    /*  5.18 — was #f0a830 at 1.90 */
+  --f-green: #167841;    /*  5.18 — was #3ddc84 at 1.67 */
+
+  --f-live: #167841;
+  --f-down: #d30012;     /*  5.20 — was #ff4757 at 3.12 */
+
+  --f-accent: #5449ff;   /*  5.21 as text */
+  --f-badge: #5a50ff;    /*  5.22 for white text sitting on it */
 }
 
 /* color-mix is well supported, but a browser without it would fall back to an
    invalid value and inherit — which reads as "no colour set" rather than as a
-   broken layout. Named fallbacks keep the dim tiers legible there. */
+   broken layout. The three emphasis tiers no longer need a fallback at all:
+   they are plain hex in both themes now. Collapsing them onto a single
+   var(--muted) is what this block used to do, and it destroyed the three-step
+   hierarchy the page reads by — on top of --muted itself measuring 3.24 on
+   --bg2 and 2.99 on --bg3, so the "safe" fallback was the least readable
+   value in the file. What is left below is the handful of genuinely mixed
+   colours. */
 @supports not (color: color-mix(in srgb, red 50%, transparent)) {
-  .arch-root {
-    --f-dim: var(--muted);
-    --f-faint: var(--muted);
-    --f-unknown: var(--muted);
+  /* The change tags are the one place a dropped color-mix would cost meaning:
+     without the tint they are three words in three colours with no chip behind
+     them. A flat transparent background with the coloured border restores the
+     distinction without needing the mix. */
+  .arch-root .tag {
+    background: transparent;
+    border: 1px solid currentColor;
   }
 }
 
@@ -66,7 +162,11 @@
 .arch-root .port,
 .arch-root .num {
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: 0.92em;
+  /* 0.92em compensates for the monospace face running visually larger at the
+     same nominal size. Unbounded it also drags every inherited size back under
+     the 12px floor — 13px became 11.96, 12px became 11.04 — so the floor is
+     applied here rather than undone here. */
+  font-size: max(12px, 0.92em);
 }
 
 /* ---- status bar ---------------------------------------------------------- */
@@ -85,7 +185,7 @@
 }
 
 .arch-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.arch-meta-text { font-size: 12px; color: var(--f-dim); }
+.arch-meta-text { font-size: 13px; color: var(--f-dim); }
 .arch-age { color: var(--f-ink); font-weight: 600; }
 
 /* Stale and unreachable are called out in colour as well as words. The age line
@@ -94,14 +194,18 @@
 .arch-age.is-stale { color: var(--f-amber); }
 .arch-warn { color: var(--f-amber); }
 
-.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--f-dim); }
+.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--f-dim); }
 .arch-count { display: inline-flex; align-items: center; gap: 6px; }
 
 .arch-refresh {
   font-family: var(--font);
+  /* The status strip is the one element the owner singled out as already
+     correct, so it is held at its original 12px / var(--accent) rather than
+     being swept up in the type-scale and palette pass. It already measured
+     16.74:1, so it needs neither. */
   font-size: 12px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--f-ink);
   background: transparent;
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
@@ -125,53 +229,124 @@
 .arch-figures {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .arch-fig {
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent2);
+  border: 1px solid var(--f-edge);
+  border-left: 3px solid var(--f-cyan);
   border-radius: var(--radius-sm);
-  background: var(--bg2);
-  padding: 10px 12px;
+  background: var(--f-deep);
+  padding: 7px 10px;
 }
 /* A figure with no live reading is visibly a gap, not a value. It must never
    look like a measurement that happens to be low. */
 .arch-fig.is-missing { border-left-color: var(--f-unknown); }
-.arch-fig-k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); }
+
+/* ---- live-value treatment ------------------------------------------------
+
+   The page already owns a three-state HOST vocabulary that must not be
+   disturbed: --f-live green = host answering, --f-down red = host failed,
+   --f-unknown faded + dashed = never measured. A figure being freshly measured
+   is a DIFFERENT fact from a host being healthy, so it gets a different
+   channel: --f-accent (violet) plus a soft glow, matching the admin metric
+   cards. Green is left alone so it keeps meaning exactly one thing.
+
+   The class is `is-measured`, not `is-live`, so it cannot be confused with the
+   `.is-live` host state used by .dot and .arch-pill.
+
+   Height budget: the ring is a grid column beside the existing text stack, so
+   the card's height stays max(ring, stack). The stack is already three lines
+   tall, which is taller than the ring — so the ring adds no height at all. The
+   glow is a text-shadow, which does not affect layout either. */
+.arch-fig.has-ring {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  /* Top-aligned so this card's label sits on the same baseline as every other
+     card's label. Centring the row instead pushes the whole stack down and the
+     figures row stops reading as a row. */
+  align-items: start;
+}
+.arch-fig-main { min-width: 0; }
+
+.arch-fig-ring {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  position: relative;
+  /* Drops past the uppercase key line so the ring sits beside the number it
+     describes rather than beside the caption. 15px = the key's line box
+     (12px x 1.45) less half the difference between the ring and the 24px
+     value line. Costs no height: the card is already taller than 15+34. */
+  margin-top: 15px;
+  /* --arch-pct is written by architecture.js from a real ready/total pair and
+     is only ever emitted when both numbers exist. */
+  background: conic-gradient(
+    var(--f-accent) calc(var(--arch-pct, 0) * 1%),
+    var(--f-edge) 0
+  );
+}
+.arch-fig-ring::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--f-deep);
+}
+
+.arch-fig.is-measured .arch-fig-v {
+  color: var(--f-accent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--f-accent) 35%, transparent);
+}
+
+/* One shot on paint, not a loop. A dense data page must not have anything
+   pulsing permanently in the corner of the eye. */
+@keyframes arch-measured-in {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--f-accent) 50%, transparent); }
+  to { box-shadow: 0 0 0 9px transparent; }
+}
+.arch-fig.is-measured .arch-fig-ring { animation: arch-measured-in 1.1s ease-out 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .arch-fig.is-measured .arch-fig-ring { animation: none; }
+}
+
+.arch-fig-k { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); }
 .arch-fig-v { font-family: var(--font); font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--f-ink); }
 .arch-fig.is-missing .arch-fig-v { color: var(--f-unknown); }
-.arch-fig-c { font-size: 10.5px; color: var(--f-dim); }
+.arch-fig-c { font-size: 12.5px; color: var(--f-dim); }
 .arch-fig-nores { color: var(--f-amber); font-weight: 600; }
-.arch-fig-n { font-size: 10.5px; color: var(--f-faint); margin-top: 5px; font-style: italic; }
+.arch-fig-n { font-size: 12.5px; color: var(--f-faint); margin-top: 5px; font-style: italic; }
 
-.arch-lists { display: grid; gap: 8px; margin-bottom: 16px; }
+.arch-lists { display: grid; gap: 7px; margin-bottom: 12px; }
 .arch-list {
-  border: 1px solid var(--border);
+  border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
-  background: var(--bg2);
-  padding: 9px 12px;
+  background: var(--f-deep);
+  padding: 8px 11px;
 }
-.arch-list-k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); margin-bottom: 6px; }
+.arch-list-k { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); margin-bottom: 6px; }
 .arch-list-v { display: flex; flex-wrap: wrap; gap: 5px; }
-.arch-list-v.is-missing { color: var(--f-unknown); font-size: 12px; }
-.arch-list-c { font-size: 10.5px; color: var(--f-dim); margin-top: 6px; }
+.arch-list-v.is-missing { color: var(--f-unknown); font-size: 13px; }
+.arch-list-c { font-size: 12.5px; color: var(--f-dim); margin-top: 6px; }
 
 .arch-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: 11px;
+  font-size: 12.5px;
   padding: 3px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--f-edge);
   border-radius: 999px;
-  background: var(--bg3);
+  background: var(--f-panel);
   color: var(--f-dim);
 }
-.arch-pill em { font-style: normal; color: var(--f-faint); font-size: 10px; }
-.arch-pill.is-key { border-color: var(--accent2); color: var(--accent2); }
+.arch-pill em { font-style: normal; color: var(--f-faint); font-size: 12px; }
+.arch-pill.is-key { border-color: var(--f-cyan); color: var(--f-cyan); }
 .arch-pill.is-live { border-color: var(--f-live); color: var(--f-live); }
 .arch-pill.is-down { border-color: var(--f-down); color: var(--f-down); }
 
@@ -181,12 +356,12 @@
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--f-edge);
   margin-bottom: 16px;
 }
 .arch-tab {
   font-family: var(--font);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--f-dim);
   background: transparent;
@@ -197,7 +372,7 @@
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 .arch-tab:hover { color: var(--f-ink); }
-.arch-tab.is-active { color: var(--accent); border-bottom-color: var(--accent); }
+.arch-tab.is-active { color: var(--f-accent); border-bottom-color: var(--f-accent); }
 
 /* ---- zones and nodes ----------------------------------------------------- */
 
@@ -205,18 +380,18 @@
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-lg);
   background: var(--f-panel);
-  padding: 14px;
-  margin-bottom: 16px;
+  padding: 11px;
+  margin-bottom: 12px;
 }
 .arch-root .zone > h2 {
   font-family: var(--font);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   margin: 0 0 3px;
   color: var(--f-ink);
   letter-spacing: -0.01em;
 }
-.arch-root .zone > .hint { font-size: 11.5px; color: var(--f-dim); margin-bottom: 11px; }
+.arch-root .zone > .hint { font-size: 13px; color: var(--f-dim); margin-bottom: 11px; }
 
 .arch-root .zone.cyan   { border-top: 2px solid var(--f-cyan); }
 .arch-root .zone.blue   { border-top: 2px solid var(--f-blue); }
@@ -225,7 +400,7 @@
 .arch-root .zone.green  { border-top: 2px solid var(--f-green); }
 .arch-root .zone.violet { border-top: 2px solid var(--f-violet); }
 
-.arch-root .grid { display: grid; gap: 10px; }
+.arch-root .grid { display: grid; gap: 8px; }
 .arch-root .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .arch-root .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .arch-root .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -240,9 +415,9 @@
   position: relative;
   min-height: 62px;
 }
-.arch-root .node .t { font-weight: 700; font-size: 12px; margin-bottom: 3px; padding-right: 18px; color: var(--f-ink); }
+.arch-root .node .t { font-weight: 700; font-size: 13px; margin-bottom: 3px; padding-right: 18px; color: var(--f-ink); }
 .arch-root .node .port { color: var(--f-dim); font-weight: 500; }
-.arch-root .node .d { font-size: 11px; color: var(--f-dim); }
+.arch-root .node .d { font-size: 12.5px; color: var(--f-dim); }
 .arch-root .node .d b { color: var(--f-ink); font-weight: 600; }
 
 .arch-root .node.c { border-left-color: var(--f-cyan); }
@@ -330,7 +505,7 @@
    nodes. Same story for .lbl, .dash and .hl further down — the artefact relied
    on `svg.wire` scoping to keep the two namespaces apart, so this port has to
    preserve that separation rather than flatten it. */
-.arch-root div.lane { display: grid; grid-template-columns: 126px 1fr; gap: 10px; margin-bottom: 9px; }
+.arch-root div.lane { display: grid; grid-template-columns: 126px 1fr; gap: 10px; margin-bottom: 7px; }
 .arch-root div.lane .lbl {
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -338,8 +513,8 @@
   border: 1px solid var(--f-edge);
   border-left-width: 3px;
 }
-.arch-root div.lane .lbl b { display: block; font-family: var(--font); font-size: 11px; letter-spacing: 0.06em; color: var(--f-ink); }
-.arch-root div.lane .lbl span { font-size: 10px; color: var(--f-dim); }
+.arch-root div.lane .lbl b { display: block; font-family: var(--font); font-size: 12.5px; letter-spacing: 0.06em; color: var(--f-ink); }
+.arch-root div.lane .lbl span { font-size: 12px; color: var(--f-dim); }
 .arch-root div.lane.browser .lbl { border-left-color: var(--f-cyan); }
 .arch-root div.lane.node .lbl { border-left-color: var(--f-green); }
 .arch-root div.lane.gpu .lbl { border-left-color: var(--f-rose); }
@@ -351,28 +526,28 @@
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 8px 9px;
+  padding: 7px 8px;
   position: relative;
 }
 .arch-root .step .n {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 17px;
-  height: 17px;
+  min-width: 19px;
+  height: 19px;
   padding: 0 4px;
   margin-right: 5px;
   border-radius: 5px;
-  background: var(--accent);
+  background: var(--f-badge);
   color: #fff;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
 }
-.arch-root .step .h { font-weight: 700; font-size: 11.5px; margin-bottom: 3px; color: var(--f-ink); }
-.arch-root .step .s { font-size: 10.5px; color: var(--f-dim); }
+.arch-root .step .h { font-weight: 700; font-size: 13px; margin-bottom: 3px; color: var(--f-ink); }
+.arch-root .step .s { font-size: 12.5px; color: var(--f-dim); }
 .arch-root .step .k {
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: 9.5px;
+  font-size: 12px;
   color: var(--f-faint);
   margin-top: 5px;
 }
@@ -381,12 +556,12 @@
 
 .arch-root .bus {
   border: 1px solid var(--f-edge);
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--f-accent);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 11px 14px;
-  margin-bottom: 14px;
-  font-size: 11.5px;
+  padding: 9px 12px;
+  margin-bottom: 11px;
+  font-size: 13px;
   color: var(--f-dim);
 }
 .arch-root .bus b { color: var(--f-ink); }
@@ -396,9 +571,9 @@
   border-left: 3px solid var(--f-amber);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
-  padding: 10px 13px;
-  margin: 10px 0;
-  font-size: 11.5px;
+  padding: 8px 11px;
+  margin: 8px 0;
+  font-size: 13px;
   color: var(--f-dim);
 }
 .arch-root .call b { color: var(--f-ink); }
@@ -407,7 +582,7 @@
 .arch-root .call .cap {
   display: inline-block;
   font-family: var(--font);
-  font-size: 9.5px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--f-amber);
@@ -423,58 +598,62 @@
 .arch-root .vwarn { color: var(--f-amber); font-weight: 600; }
 .arch-root .vbad { color: var(--f-down); font-weight: 600; }
 
-.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11px; color: var(--f-dim); margin-bottom: 14px; }
+.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--f-dim); margin-bottom: 11px; }
 .arch-root .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 
-.arch-root .hint { font-size: 11.5px; color: var(--f-dim); }
-.arch-root .sec { font-size: 11.5px; color: var(--f-dim); }
-.arch-root .foot { font-size: 11px; color: var(--f-faint); margin-top: 14px; }
+.arch-root .hint { font-size: 13px; color: var(--f-dim); }
+.arch-root .sec { font-size: 13px; color: var(--f-dim); }
+.arch-root .foot { font-size: 12.5px; color: var(--f-faint); margin-top: 14px; }
 
 /* ---- chips --------------------------------------------------------------- */
 
-.arch-root .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.arch-root .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .arch-root .chip {
   border: 1px solid var(--f-edge);
   border-left-width: 3px;
   border-radius: var(--radius-sm);
   background: var(--f-panel);
-  padding: 5px 8px;
+  padding: 4px 7px;
   min-width: 0;
   flex: 0 1 auto;
-  font-size: 11px;
+  font-size: 12.5px;
 }
-.arch-root .chip b { display: block; font-size: 11px; color: var(--f-ink); }
-.arch-root .chip span { font-size: 10px; color: var(--f-dim); }
-.arch-root .chip .p { color: var(--accent2); }
+.arch-root .chip b { display: block; font-size: 12.5px; color: var(--f-ink); }
+.arch-root .chip span { font-size: 12px; color: var(--f-dim); }
+.arch-root .chip .p { color: var(--f-cyan); }
 .arch-root .chip.c { border-left-color: var(--f-cyan); }
 .arch-root .chip.b { border-left-color: var(--f-blue); }
 .arch-root .chip.a { border-left-color: var(--f-amber); }
 .arch-root .chip.r { border-left-color: var(--f-rose); }
 .arch-root .chip.g { border-left-color: var(--f-green); }
 .arch-root .chip.v { border-left-color: var(--f-violet); }
-.arch-root .chip.ghost { opacity: 0.55; border-left-style: dashed; }
+/* "Does not exist" is a claim the page makes in words; the dashed edge is what
+   marks it, not a dimmer. At 0.55 the whole chip — including its title — was
+   multiplied down to roughly 3.4:1 on white, so the one chip whose text is a
+   statement about absence was the least readable thing in the section. */
+.arch-root .chip.ghost { opacity: 0.85; border-left-style: dashed; }
 
 /* ---- layered framework --------------------------------------------------- */
 
-.arch-root .fw { display: grid; gap: 10px; }
+.arch-root .fw { display: grid; gap: 8px; }
 .arch-root .fwrow { display: grid; grid-template-columns: 158px 1fr; gap: 12px; align-items: stretch; }
 .arch-root .fwlbl {
   border-radius: var(--radius-sm);
   border: 1px solid var(--f-edge);
   border-left-width: 3px;
   background: var(--f-deep);
-  padding: 10px 11px;
+  padding: 8px 10px;
 }
-.arch-root .fwlbl b { display: block; font-family: var(--font); font-size: 11.5px; color: var(--f-ink); }
-.arch-root .fwlbl span { font-size: 10px; color: var(--f-dim); }
-.arch-root .fwlbl .cnt { font-size: 9.5px; color: var(--f-faint); margin-top: 4px; }
+.arch-root .fwlbl b { display: block; font-family: var(--font); font-size: 13px; color: var(--f-ink); }
+.arch-root .fwlbl span { font-size: 12px; color: var(--f-dim); }
+.arch-root .fwlbl .cnt { font-size: 12px; color: var(--f-faint); margin-top: 4px; }
 .arch-root .L0 { border-left-color: var(--f-violet); }
 .arch-root .L1 { border-left-color: var(--f-cyan); }
 .arch-root .L2 { border-left-color: var(--f-blue); }
 .arch-root .L3 { border-left-color: var(--f-green); }
 .arch-root .L4 { border-left-color: var(--f-amber); }
 .arch-root .L5 { border-left-color: var(--f-rose); }
-.arch-root .L6 { border-left-color: var(--accent); }
+.arch-root .L6 { border-left-color: var(--f-accent); }
 .arch-root .L7 { border-left-color: var(--f-violet); }
 
 .arch-root .fwbody {
@@ -486,24 +665,24 @@
   gap: 9px;
 }
 .arch-root .fwgrp { min-width: 0; }
-.arch-root .fwgrp > .gt { font-size: 10.5px; color: var(--f-dim); margin-bottom: 6px; }
+.arch-root .fwgrp > .gt { font-size: 12.5px; color: var(--f-dim); margin-bottom: 6px; }
 .arch-root .fwtie { display: grid; gap: 6px; }
-.arch-root .fwtie .tx { font-size: 10.5px; color: var(--f-dim); }
-.arch-root .fwtie .tx .ar { color: var(--accent); margin: 0 4px; }
+.arch-root .fwtie .tx { font-size: 12.5px; color: var(--f-dim); }
+.arch-root .fwtie .tx .ar { color: var(--f-accent); margin: 0 4px; }
 .arch-root .fwtie .tx b { color: var(--f-ink); }
 
 /* ---- agent portraits ----------------------------------------------------- */
 
-.arch-root .agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.arch-root .agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .arch-root .agent {
   display: flex;
   align-items: center;
   gap: 9px;
   border: 1px solid var(--f-edge);
-  border-left: 4px solid var(--ac, var(--accent));
+  border-left: 4px solid var(--ac, var(--f-accent));
   border-radius: var(--radius-sm);
   background: var(--f-panel);
-  padding: 8px 10px;
+  padding: 7px 9px;
   min-width: 0;
 }
 /* The portraits are the ones from frost_agents and the --ac accent on each row
@@ -517,11 +696,16 @@
   border: 1px solid var(--f-edge);
 }
 .arch-root .agent .am { min-width: 0; }
-.arch-root .agent .an { font-family: var(--font); font-weight: 700; font-size: 11.5px; color: var(--ac, var(--f-ink)); }
-.arch-root .agent .ad { font-size: 10px; color: var(--f-dim); }
+/* The --ac value is each agent's own colour, carried over from the artefact as
+   data: nine bright hues picked for a black page. As the NAME's colour they
+   measured 9.69:1 in dark and 1.30:1 in light — #26de81 on white is not text.
+   The identity survives on the 4px rule and in the portrait, where a bright
+   hue costs nothing; the name itself is ink. */
+.arch-root .agent .an { font-family: var(--font); font-weight: 700; font-size: 13px; color: var(--f-ink); }
+.arch-root .agent .ad { font-size: 12px; color: var(--f-dim); }
 .arch-root .agent .sc {
   display: inline-block;
-  font-size: 9px;
+  font-size: 12px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   padding: 1px 6px;
@@ -536,18 +720,18 @@
 
 /* ---- split panels -------------------------------------------------------- */
 
-.arch-root .split { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.arch-root .split3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.arch-root .split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.arch-root .split3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .arch-root .side {
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
-  padding: 9px 10px;
+  padding: 7px 9px;
   background: var(--f-deep);
   min-width: 0;
 }
 .arch-root .side > .st {
   font-family: var(--font);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   margin-bottom: 6px;
@@ -565,7 +749,7 @@
 .arch-root .tag {
   display: inline-block;
   font-family: var(--font);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   padding: 1px 6px;
@@ -579,12 +763,12 @@
 
 /* ---- tables -------------------------------------------------------------- */
 
-.arch-root table { width: 100%; border-collapse: collapse; font-size: 11px; margin: 8px 0; }
+.arch-root table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 6px 0; }
 .arch-root th,
-.arch-root td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
+.arch-root td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
 .arch-root th {
   font-family: var(--font);
-  font-size: 9.5px;
+  font-size: 12px;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--f-faint);
@@ -610,40 +794,52 @@
 .arch-root svg.wire { width: 100%; height: auto; display: block; margin-top: 6px; overflow: visible; }
 
 .arch-root svg.wire .nb { fill: var(--f-deep); stroke: var(--f-edge); stroke-width: 1.5; }
-.arch-root svg.wire .nb.hl { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--accent); }
-.arch-root svg.wire .nb.acc-b { stroke: var(--accent); stroke-width: 2.2; }
+.arch-root svg.wire .nb.hl { fill: color-mix(in srgb, var(--f-accent) 16%, transparent); stroke: var(--f-accent); }
+.arch-root svg.wire .nb.acc-b { stroke: var(--f-accent); stroke-width: 2.2; }
 .arch-root svg.wire .nb.wd { stroke: var(--f-down); stroke-dasharray: 4 3; }
 .arch-root svg.wire .nb.sys { fill: var(--f-panel); }
 .arch-root svg.wire .nb.voc { stroke: var(--f-green); stroke-width: 2.2; }
 .arch-root svg.wire .nb.v { stroke: var(--f-violet); stroke-width: 2; }
 .arch-root svg.wire .nb.mdl { stroke: var(--f-blue); stroke-width: 2; }
-.arch-root svg.wire .grp { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--f-edge); stroke-dasharray: 6 4; }
+.arch-root svg.wire .grp { fill: color-mix(in srgb, var(--f-accent) 10%, transparent); stroke: var(--f-edge); stroke-dasharray: 6 4; }
 
-.arch-root svg.wire .nt { fill: var(--f-ink); font: 600 14px var(--font-body); }
-.arch-root svg.wire .nt.s { font-size: 12.5px; }
-.arch-root svg.wire .ns { fill: var(--f-dim); font: 400 11px 'JetBrains Mono', Consolas, monospace; }
-.arch-root svg.wire .ns.b { fill: var(--f-ink); font-weight: 700; font-family: var(--font-body); font-size: 11.5px; }
-.arch-root svg.wire .ns.acc { fill: var(--accent); font-weight: 700; }
-.arch-root svg.wire .lane { fill: var(--f-faint); font: 700 10.5px var(--font); letter-spacing: 0.1em; }
-.arch-root svg.wire .lbl { fill: var(--f-dim); font: 500 11px var(--font-body); }
-.arch-root svg.wire .lbl.acc { fill: var(--accent); font-weight: 700; }
+/* SVG text is laid out in viewBox user units, so the browser scales it by
+   container width / viewBox width before it reaches the screen. At a 1170px
+   content column and a 1440-unit viewBox that factor is 0.8125, which turned
+   the 11px labels below into 8.94 rendered pixels — smaller than anything in
+   the HTML above and the sharpest part of the "onscherp" complaint.
+
+   These sizes are not a guess. Sweeping them in the browser against the real
+   diagrams, checking both text-vs-text collision and each label's fit inside
+   its own node rect, the first failure appears at 14px: "picker
+   .frost-provider-select" grows to 394px inside a 374px box. 13px is one step
+   below that — 119 of 119 boxed labels still fit, no new overlapping pairs,
+   nothing escapes the svg — and renders at 10.56px instead of 8.94px. The box
+   coordinates are hand-authored and will not move, so this is the ceiling. */
+.arch-root svg.wire .nt { fill: var(--f-ink); font: 600 15.5px var(--font-body); }
+.arch-root svg.wire .nt.s { font-size: 14px; }
+.arch-root svg.wire .ns { fill: var(--f-dim); font: 400 13px 'JetBrains Mono', Consolas, monospace; }
+.arch-root svg.wire .ns.b { fill: var(--f-ink); font-weight: 700; font-family: var(--font-body); font-size: 13.5px; }
+.arch-root svg.wire .ns.acc { fill: var(--f-accent); font-weight: 700; }
+.arch-root svg.wire .lane { fill: var(--f-faint); font: 700 13px var(--font); letter-spacing: 0.1em; }
+.arch-root svg.wire .lbl { fill: var(--f-dim); font: 500 13px var(--font-body); }
+.arch-root svg.wire .lbl.acc { fill: var(--f-accent); font-weight: 700; }
 .arch-root svg.wire .lbl.end { fill: var(--f-down); font-weight: 600; }
 .arch-root svg.wire .lbl.grn { fill: var(--f-green); font-weight: 700; }
 .arch-root svg.wire .lbl.blu { fill: var(--f-blue); font-weight: 700; }
-.arch-root svg.wire .bndt { fill: var(--accent); font: 700 11px var(--font); letter-spacing: 0.06em; }
+.arch-root svg.wire .bndt { fill: var(--f-accent); font: 700 13px var(--font); letter-spacing: 0.06em; }
 .arch-root svg.wire .xg { fill: var(--f-down); font: 800 19px var(--font); }
 
-.arch-root svg.wire .ln { stroke: color-mix(in srgb, var(--text) 45%, transparent); stroke-width: 1.6; fill: none; }
-.arch-root svg.wire .ln.tool { stroke: var(--accent); stroke-width: 2.6; }
+.arch-root svg.wire .ln { stroke: var(--f-faint); stroke-width: 1.6; fill: none; }
+.arch-root svg.wire .ln.tool { stroke: var(--f-accent); stroke-width: 2.6; }
 .arch-root svg.wire .ln.dash { stroke-dasharray: 5 4; opacity: 0.75; }
 .arch-root svg.wire .ln.no { stroke: var(--f-down); stroke-width: 1.6; stroke-dasharray: 3 4; opacity: 0.85; }
-.arch-root svg.wire .ln.back { stroke: var(--accent); stroke-width: 2.6; opacity: 0.4; }
+.arch-root svg.wire .ln.back { stroke: var(--f-accent); stroke-width: 2.6; opacity: 0.4; }
 .arch-root svg.wire .ln.voice { stroke: var(--f-green); stroke-width: 2.6; fill: none; }
 .arch-root svg.wire .ln.model { stroke: var(--f-blue); stroke-width: 2.2; fill: none; }
-.arch-root svg.wire .bnd { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 8 5; opacity: 0.7; }
+.arch-root svg.wire .bnd { stroke: var(--f-accent); stroke-width: 1.4; stroke-dasharray: 8 5; opacity: 0.7; }
 
 @supports not (color: color-mix(in srgb, red 50%, transparent)) {
-  .arch-root svg.wire .ln { stroke: var(--muted); }
   .arch-root svg.wire .nb.hl { fill: var(--f-panel); }
   .arch-root svg.wire .grp { fill: none; }
 }

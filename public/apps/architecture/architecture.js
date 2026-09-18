@@ -125,15 +125,45 @@
   // measured", never as the captured value standing in for it. Substituting
   // there would turn "we could not measure this" into "we measured this and it
   // is fine", which is the whole failure this page exists to avoid.
-  function figure(label, live, captured, capturedOn, note) {
+  // A ring encodes a PROPORTION, so it may only be drawn where a real
+  // denominator exists. `upstreamsReady / upstreamsTotal` is one. `toolsExposed`
+  // is not — there is no total, so any fill percentage would be invented, and
+  // an invented percentage is exactly the class of thing this page refuses to
+  // draw. Bare counts get colour and weight instead.
+  //
+  // Deliberately absent: a sparkline. The admin dashboard draws one from
+  // generateSparkData(), which is Math.random() around the current value with
+  // only the final point real. That is decoration there and would be a
+  // fabricated trend here. No genuine time series exists for these figures, so
+  // nothing is drawn — not a flat line either, because a flat line is itself a
+  // claim that the value has not moved.
+  function ring(ready, total) {
+    if (typeof ready !== 'number' || typeof total !== 'number') return '';
+    if (!isFinite(ready) || !isFinite(total) || total <= 0) return '';
+    const pct = Math.max(0, Math.min(100, (ready / total) * 100));
+    return '<div class="arch-fig-ring" style="--arch-pct:' + pct.toFixed(1) + '"'
+      + ' role="img" aria-label="' + esc(ready + ' of ' + total + ' ready') + '"></div>';
+  }
+
+  function figure(label, live, captured, capturedOn, note, proportion) {
     const has = live !== null && live !== undefined && live !== '';
-    return '<div class="arch-fig' + (has ? '' : ' is-missing') + '">'
+    // The ring is a live reading too: without one there is no proportion to
+    // draw, and the card falls back to the plain layout rather than showing an
+    // empty or full circle.
+    const r = has && proportion ? ring(proportion.ready, proportion.total) : '';
+    const cls = 'arch-fig'
+      + (has ? ' is-measured' : ' is-missing')
+      + (r ? ' has-ring' : '');
+    return '<div class="' + cls + '">'
+      + r
+      + '<div class="arch-fig-main">'
       + '<div class="arch-fig-k">' + esc(label) + '</div>'
       + '<div class="arch-fig-v">' + (has ? esc(live) : '—') + '</div>'
       + '<div class="arch-fig-c">'
       + (has ? '' : '<span class="arch-fig-nores">not measured</span> · ')
       + 'was ' + esc(captured) + ' on ' + esc(capturedOn) + '</div>'
       + (note ? '<div class="arch-fig-n">' + esc(note) + '</div>' : '')
+      + '</div>'
       + '</div>';
   }
 
@@ -154,7 +184,8 @@
 
     el.innerHTML = ''
       + figure('Tools exposed', live.toolsExposed, cap.toolsExposed, on)
-      + figure('MCP upstreams ready', upLive, cap.upstreamsReady + '/' + cap.upstreamsTotal, on)
+      + figure('MCP upstreams ready', upLive, cap.upstreamsReady + '/' + cap.upstreamsTotal, on,
+        '', { ready: live.upstreamsReady, total: live.upstreamsTotal })
       + figure('Registry version', live.registryVersion, cap.registryVersion, on)
       + figure('Containers logging', live.containers, cap.containers, on,
         // The two counts use different windows and are NOT comparable. Saying so
