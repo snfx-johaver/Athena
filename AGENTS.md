@@ -14,7 +14,7 @@ match. A control that cannot fail has not passed.
 Rows 1–16 are **adapted** from `docs/releases/snfx-5.0-final-report.md` lines
 **4351–4368**: condensed for length, with remedies folded into 3, 7 and 11.
 Eight of the sixteen differ from the report's text, so do not quote these as its
-words — **the report's wording is authoritative**. Rows 17–23 were measured
+words — **the report's wording is authoritative**. Rows 17–25 were measured
 later and are new here. Do not edit the report's copy; it is the dated record of
 that release.
 
@@ -43,14 +43,17 @@ that release.
 | 21 | a search result, in either direction | a hit, or a miss | a hit may be a **quotation of the claim being dismantled**; a miss may be the claim **wrapped across a line break**. Both happened on the same tool and file in one night. **A search carries no information without a second look of a different shape.** |
 | 22 | the `npm run test:unit` log grepped for `✗` | lines containing `✗` while `EXIT=0` | the suite prints an ASCII cross for its own **planted-mutation controls**. A naive grep reads a healthy run as failing |
 | 23 | two sessions agreeing on a design | mutual confirmation | both reasoned from the same unchecked premise. **Agreement measures an argument's persuasiveness, not the world.** The page-size ceiling they spent several messages designing for `tests/soft-404.js` had been in the file since the commit that created it (`ab7cdd8:72`, today `:190`) |
+| 24 | an existence check whose search terms were taken from the artifact under test | accurate: the file is absent and the route unsanitized | the path and the route had been copied out of the branch being re-applied, so the search could only confirm **that branch's framing**. It answered "did *this implementation* land?" while being read as "is *the bug* fixed?" The fix had landed by a better route — at the client request boundary in `public/js/frost/speechText.js` — and was invisible to both terms. **Name the capability you are testing for, then choose terms the artifact did not supply**: here the symptom (emoji spoken aloud), not a path |
+| 25 | `git grep <pattern> -- <path>` with no revision | `server.js:616` for `hsts: false` | it silently read the **working tree** — a checkout parked on an unrelated branch with uncommitted changes — and named no revision in its output. `main` said 686, so a correct session was told it was wrong. Exit 0 and a plausible line number either way. **Pass a ref** (`git grep -n <pattern> <ref> -- <path>`), or read through the API, where there is no working tree to be wrong about |
 
 Two kinds, and they need different defences. A **broken instrument** — it did
 not do what was asked and reported success anyway (2, 3, 4, 5, 8, 9, 13, 17,
 20) — is defeated by a control that must fail. A **working instrument answering
-the wrong question** (1, 6, 7, 10, 11, 12, 14, 15, 16, 18, 19, 21, 22, 23) is
-not: a control passes happily while you measure the wrong thing. That one is
-only defeated by reading the actual match. The report draws this line across its
-own rows 3–13; placing the remaining rows is this file's judgement, not its.
+the wrong question** (1, 6, 7, 10, 11, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24,
+25) is not: a control passes happily while you measure the wrong thing. That
+one is only defeated by reading the actual match. The report draws this line
+across its own rows 3–13; placing the remaining rows is this file's judgement,
+not its.
 
 Narrative, evidence and the rest of the release: `docs/releases/snfx-5.0-final-report.md`.
 
