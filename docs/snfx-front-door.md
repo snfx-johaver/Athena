@@ -164,11 +164,23 @@ redirect at all (§1). That redirect is this repo's own
 have different provenance and are marked separately:
 
 - **Verified locally, in this tree.** `server.js:686` passes `hsts: false` to
-  helmet, under the comment *"Only enable HSTS when behind HTTPS reverse
-  proxy"*; `SECURITY.md` records the same decision (*"HSTS disabled. TLS
-  terminates at the upstream nginx"*). So no `Strict-Transport-Security` header
-  originates in the Node application at all. Anyone reading §2 and reaching for
-  the app's code to change `max-age` will find nothing to change.
+  helmet, under the comment at `:685` — *"Only enable HSTS when behind HTTPS
+  reverse proxy"*; `SECURITY.md:306` records the same decision (*"HSTS disabled.
+  TLS terminates at the upstream nginx"*). So no `Strict-Transport-Security`
+  header originates in the Node application at all. Anyone reading §2 and
+  reaching for the app's code to change `max-age` will find nothing to change.
+
+  > **Those line numbers are pinned to `origin/main` at `dafc537`
+  > (`chore(release): 5.29.9`), because a bare line number is a rumour.** Both
+  > were re-measured with `git grep -n … origin/main` rather than read off a
+  > working copy. A second reader checked the same claim in a **different
+  > checkout** of this repo and found `hsts: false` at `616` with `686` blank —
+  > correct substance, coordinates from another revision. The tell was that
+  > `SECURITY.md:306` agreed across both trees while `server.js` did not: the
+  > file the two checkouts shared matched, the file that had diverged did not.
+  > If `:686` lands you on whitespace, **the file moved — re-grep, do not assume
+  > the claim rotted.** The claim is `hsts: false` in the helmet options; the
+  > number is only how to find it on one named commit.
 - **Relayed** (DSM shell, 2026-09-18, §0). The header is added by the DSM
   reverse proxy, once per generated vhost:
 
@@ -420,7 +432,18 @@ Both obvious workarounds are closed, also relayed:
 Recorded as its own section so it is not conflated with §7. **This one is not a
 port-80 defect, and a port-80 rule is not its fix.**
 
-**Relayed** — measured 2026-09-18 from outside the LAN, *not* via hairpin (§0).
+**Relayed** — measured 2026-09-18 (§0), and from **two vantage points that
+agree**, which is why the conclusion does not rest on hairpin alone:
+
+| vantage | instrument | reading |
+| ------- | ---------- | ------- |
+| **inside the LAN**, workstation `192.168.1.39`, reaching the public IP by hairpin | `curl -D -` | the raw `302` and `Location` header quoted below |
+| **outside the perimeter** | redirect trace, no header dump | final content `http://aicompute.snfx.nl/Main (redirected from https://aicompute.snfx.nl/)`, landing on the DSM page |
+
+The headers were read internally; the chain was confirmed externally. Neither
+vantage measured both halves, and §0's rule applies — the vantage is part of the
+result — but here the two agree, so unlike §1 there is no disagreement to
+preserve.
 
 `https://aicompute.snfx.nl/` proxies to the Unraid webGUI at `192.168.1.5:80`
 (the vhost at `server.ReverseProxy.conf:214`, §7.1). It answers:
