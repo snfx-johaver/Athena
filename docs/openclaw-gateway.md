@@ -237,6 +237,20 @@ OpenAI and Anthropic: `GET /api/admin/integrations` returns a mask only, blank
 or already-masked `PUT` values preserve the stored secret, and plaintext secrets
 are accepted only from an authenticated CSRF-protected save.
 
+`data/settings.json` is the higher-precedence source, and it is applied to the
+process environment at **startup** as well as on save — `syncGatewayRuntimeEnv`
+in `server.js`, over `applyGatewayRuntimeEnv` in
+`lib/gatewayIntegrationSettings.js`. Until 5.29.12 it was applied on the save
+path only, so a container restart left a correctly-configured admin panel
+driving a client that read nothing: measured live as `{ reachable: false,
+reason: 'not_configured' }` against a settings file holding a valid URL and
+password, while the identical code with those values exported into the
+environment returned `reachable: true`. The environment remains the fallback for
+every key, so a deployment configured purely by `.env` is unaffected — including
+one whose `settings.json` has never been through the integrations panel, which
+carries no `openclawEnabled` key and must not be read as a deliberate OFF.
+Pinned by `tests/gateway-settings-wiring.js`.
+
 The gateway token is intentionally not a saved setting. A live control using
 the running container's environment showed the password completes `hello-ok`,
 while the token fails both when placed in `auth.password` and when sent as

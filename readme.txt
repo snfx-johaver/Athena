@@ -913,7 +913,9 @@ snfx-online/
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
     oauthTokenError.js        Closed-set descriptions for token-exchange failures
     socialTokenPreflight.js   Expired-token refusal, schedule risk, honest publish errors
-    gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings masking
+    gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings, masking, and the
+                              translation from stored settings into the process environment
+                              that the gateway client reads
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     mcpClient.js              The only path to an MCP hub: JSON-RPC over Streamable HTTP
@@ -1064,6 +1066,9 @@ snfx-online/
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
+    gateway-settings-wiring.js data/settings.json alone configures the gateway client: the
+                              settings->env translation is applied on the STARTUP path, not
+                              only inside the admin save handler
     trusted-ip.js             Proxy / trusted-IP handling
     proxy-identity-probe.js   Hairpin vs broken forwarding; the health warning
     client-js-parse.js        Browser JS under public/ actually parses
