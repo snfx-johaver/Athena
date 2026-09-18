@@ -73,30 +73,6 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
-  'social-no-double-post.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'others: it writes defects into social/queue.js and social/db.js and ' +
-    'reverts them, which CI must not do to tracked source on every push -- and ' +
-    'least of all to the worker that publishes to a real LinkedIn profile. It ' +
-    'grades social-no-double-post.js (14/14 killed) and verifies every restore ' +
-    'by SHA-256 rather than by length. Two findings earned its keep. Its first ' +
-    'run reported M8 -- dropping provider_post_id from the success INSERT -- as ' +
-    'CRASH rather than KILLED, because the graded suite indexed [0] into an ' +
-    'array the mutation had emptied; a non-zero exit with no red set is ' +
-    'indistinguishable from a guard that noticed nothing, so that check now ' +
-    'reads defensively and M8 dies by name. The second finding was a live bug. ' +
-    'The guard originally required a provider-issued id before it would ' +
-    'suppress a re-send, and M3/M13/M14 showed that rule was THREE ' +
-    'mutually-masking layers -- the SQL predicate, the JS-side filter and the ' +
-    'truthiness test at the use site -- so no single mutation changed ' +
-    'behaviour and only a source pin held it. The masking was hiding a real ' +
-    'duplicate: LinkedIn returns the id in x-restli-id or location, Headers.get ' +
-    'yields null when both are absent, and the post is live anyway, so the ' +
-    'strict read discarded our own success row and the retry posted again. A ' +
-    'redundancy that nothing can kill is not depth, it is a place for a bug to ' +
-    'sit. The rule is now one layer and each of M3/M13/M14 kills on its own. ' +
-    'Run it by hand when the guard, the read predicate or the unique index ' +
-    'changes: npm run test:no-double-post-mutations',
   'xtts-concurrency-regression.js':
     'Not a unit test: it fires two real syntheses at a NAS host and needs ' +
     'XTTS_REGRESSION_URL to be set, skipping (exit 0) otherwise. A unit suite ' +
@@ -117,50 +93,6 @@ const EXCLUDED = {
     'Not run by any workflow. Needs a server on localhost:3000 -- BASE is ' +
     'hardcoded with no env override, so unlike security-check.js it cannot be ' +
     'pointed at production. Run manually per SECURITY.md.',
-  'kometa-galaxy.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'others: it writes defects into lib/kometaLog.js, server.js, ' +
-    'public/js/app.js and public/css/style.css and reverts them, which CI must ' +
-    'not do to tracked source on every push. It grades kometa-galaxy.js (14/14 ' +
-    'killed) and verifies every restore by SHA-256 rather than by length. Its ' +
-    'first run earned its keep: one mutant -- dropping the openCollection guard ' +
-    'from the error-attribution branch -- did NOT go red, and was right not to. ' +
-    'The lookup that follows the guard returns undefined for a null key, so the ' +
-    'branch exits either way and the mutation was a no-op dressed as a defect. ' +
-    'It was replaced by one that stops the collection block closing at all, ' +
-    'which attributes every later error to the last collection that ran. ' +
-    'Run it by hand when kometa-galaxy.js changes: npm run test:galaxy-mutations',
-  'state-tiers-agree.mutations.js':
-    'A mutation harness, not a suite. It deliberately writes defects into ' +
-    'FrostState.js, VoiceController.js, the stylesheet and its own target ' +
-    'suite, then reverts them. Running it in the test chain would mean CI ' +
-    'mutating tracked source on every push, and a crash mid-run would leave ' +
-    'the tree corrupted. It measures whether state-tiers-agree.js is worth ' +
-    'anything (13/13 killed); run it by hand when that suite changes.',
-  'wake-word-secure-context.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the one ' +
-    'above: it writes defects into WakeWordDetector.js and reverts them, which ' +
-    'CI must not do to tracked source on every push. It measures whether ' +
-    'wake-word-secure-context.js is worth anything (7/7 killed) and asserts ' +
-    'byte-for-byte restoration before exiting. It also carries its own lesson: ' +
-    'the working tree is CRLF, so multi-line mutation patterns written with ' +
-    '\\n silently match nothing. Its no-op detector reports an unapplied ' +
-    'mutation as a SURVIVOR, never as a pass, which is the only reason that ' +
-    'was caught rather than mistaken for five killed mutants. Run it by hand ' +
-    'when _attachWorklet changes: npm run test:wakeword-mutations',
-  'worklet-error-attribution.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the two ' +
-    'above: it writes defects into WakeWordDetector.js AND VoiceController.js ' +
-    'and reverts them, which CI must not do to tracked source on every push. ' +
-    'It measures whether worklet-error-attribution.js is worth anything (7/7 ' +
-    'killed), including a mutant that restores the exact production defect a ' +
-    'peer measured -- rethrowing the raw error so a 404 on a script reports ' +
-    'the microphone as unavailable. Its per-edit no-op detector earned its ' +
-    'keep on the first run: a multi-edit mutant where one pattern misses still ' +
-    'changes the file, so a whole-file byte comparison calls it applied and ' +
-    'the verdict is then about a defect nobody chose. Run it by hand when ' +
-    '_attachWorklet or micPermissionFromDeviceError changes: ' +
-    'npm run test:attribution-mutations',
   'deploy-script.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into scripts/deploy-snfx-5.0.sh and reverts ' +
@@ -182,21 +114,6 @@ const EXCLUDED = {
     'is already dirty, so a mutant left by an earlier killed run cannot be ' +
     'adopted as the baseline. Slow: completed runs measured 5519s and ' +
     '6643s, so prefer no timeout over a tuned one, and run it alone.',
-  'release-workflow-guard.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'others: it writes defects into .github/workflows/release.yml and reverts ' +
-    'them, which CI must not do to tracked source on every push -- and least of ' +
-    'all to the workflow that would be interpreting the edit as it ran. It ' +
-    'measures whether release-workflow-guard.js is worth anything (6/6 killed). ' +
-    'Its first draft carries the lesson: one mutation replaced the workflow\'s ' +
-    'own COMMENT rather than its code, because that comment quotes `git push ' +
-    '--follow-tags origin main` verbatim while explaining why the guard exists, ' +
-    'and a first-match replace found the prose first. It reported MISSED -- a ' +
-    'real guard accused by an instrument that had measured documentation. Every ' +
-    'anchor here now asserts it matches exactly once before applying, which is ' +
-    'the only cheap defence against prose that quotes code. Run it when the ' +
-    'concurrency block or the push step changes: ' +
-    'npm run test:release-workflow-mutations',
   'deploy-drift-rule.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into scripts/deploy-drift.js and reverts them, ' +
@@ -221,96 +138,6 @@ const EXCLUDED = {
     'prefer no timeout over a tuned one. Run it alone -- it mutates ' +
     'a tracked file, so nothing ' +
     'else may run against the same tree while it does.',
-  'timeout-error-attribution.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'three above: it writes defects into errors.js AND VoiceController.js and ' +
-    'reverts them, which CI must not do to tracked source on every push. It ' +
-    'measures whether timeout-error-attribution.js is worth anything (12/12 ' +
-    'killed). Two of its mutants exist because the design is deliberately ' +
-    'REDUNDANT -- abort(reason) and the timedOut flag both produce a ' +
-    'FrostTimeoutError, so breaking either one alone leaves the observable ' +
-    'behaviour intact and the suite green. Redundancy is what makes a suite ' +
-    'lie, so each mechanism is broken separately. Mutant 6 was killed by ' +
-    'exactly one check -- the identity assertion that the rejection IS the ' +
-    'object handed to abort() -- which did not exist until this harness ' +
-    'demanded it, and without which half the design would have shipped ' +
-    'untested while looking covered. Run it by hand when errors.js or ' +
-    'micPermissionFromDeviceError changes: npm run test:timeout-mutations',
-  'wake-word-visibility.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'four above: it writes defects into three tracked files -- ' +
-    'VoiceController.js, Frost.js and WakeWordDetector.js -- and reverts ' +
-    'them, which CI must not do on every push. It measures whether ' +
-    'wake-word-visibility.js is worth anything (21/21 killed). It earned its ' +
-    'keep immediately: one mutant reordered the `unsupported` and `running` ' +
-    'checks in _wakeWordStatus and SURVIVED with all 60 checks green, because ' +
-    'the two facts never conflict in a real detector -- _attachWorklet returns ' +
-    'before `running` is set. The ordering was therefore correct only by an ' +
-    'invariant living in another file, exactly the "safe by call-graph ' +
-    'separation, not by design" shape a peer flagged for AbortError. A ' +
-    'scenario that cannot occur today was added so the ordering is asserted ' +
-    'rather than inherited. Run it by hand when the meter, _wakeWordStatus, ' +
-    'or the detector flags change: npm run test:wake-visibility-mutations',
-  'turn-acoustics.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'five above: it writes defects into VoiceController.js and ' +
-    'lib/turnAcoustics.js and reverts them, which CI must not do on every ' +
-    'push. It grades voice-far-field-instrumentation.js and turn-acoustics.js ' +
-    'together, because the client measures and the server is the only durable ' +
-    'corpus, and a field dropped at either end is equally gone (12/12 killed). ' +
-    'It earned its keep before it ever ran. The fix it guards gates the ' +
-    'acoustic payload on a poll counter, and enumerating mutants surfaced two ' +
-    '-- deleting the increment, and letting it drift inside the loudness ' +
-    'guard -- that null EVERY payload rather than restoring the old bug, and ' +
-    'that every source check would then have passed, because the guard, the ' +
-    'peak and the count are each correct at their own site while the defect ' +
-    'sits in where the counter is incremented. The ordering check that kills ' +
-    'them was written in response and both died on the first run. Stated ' +
-    'plainly because the tempting version -- that they survived and the ' +
-    'harness caught them -- is a better story and did not happen. Run it by ' +
-    'hand when the acoustics payload or the sanitiser changes: ' +
-    'npm run test:acoustics-mutations',
-  'speech-evidence.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'others: it writes defects into lib/speechEvidence.js and reverts them, ' +
-    'which CI must not do to tracked source on every push. It grades ' +
-    'speech-evidence.js against the decoder-loop rule added in 5.24.9 and the ' +
-    'distinct-segment discriminator added in 5.25.2 (10/10 killed). Unlike ' +
-    'the harnesses above it reports WHICH checks died, by ' +
-    'name: the graded suite fails fast on the first assert to throw, so a ' +
-    'plain run attributes every mutant to whichever check sits earliest in the ' +
-    'file, which is a kill count wearing the costume of evidence. It therefore ' +
-    'rebuilds the suite with a non-fatal check() into a copy in the OS temp ' +
-    'directory, and refuses to run at all if that helper no longer matches. ' +
-    'Its two most valuable mutants are the ones that do NOT restore the old ' +
-    'bug -- firing on text length instead of repetition, and collapsing the ' +
-    'new reason code back into filler-weak-speech. Both leave every turn ' +
-    'dropped and would pass any check asserting only keep === false, which is ' +
-    'why every check in the graded suite asserts the reason code. Run it by ' +
-    'hand when the repetition rule or its floor changes: ' +
-    'npm run test:speech-evidence-mutations',
-  'admin-gallery-editor.mutations.js':
-    'A mutation harness, not a suite, excluded for the same reason as the ' +
-    'others: it writes defects into public/js/admin.js and reverts them, which ' +
-    'CI must not do to tracked source on every push. It grades ' +
-    'admin-gallery-editor.js (19/19 killed). Its first run failed usefully in ' +
-    'three separate ways, all of them the guard\'s fault rather than the ' +
-    'harness\'s. ADD_CLEARS_INPUT passed with the input reset deleted, because ' +
-    'the DOM shim starts value at "" and the assertion had never seen it hold ' +
-    'anything else -- a vacuous check that looked like coverage. NO_INNERHTML ' +
-    'scanned a region regex anchored from postGalleryItems to the first "  }", ' +
-    'which is the end of setPostGallery: it stopped short of renderPostGallery, ' +
-    'the only place markup could be written, so injecting innerHTML left it ' +
-    'green. It now scans the exact text the sandbox executes, which cannot ' +
-    'drift from what runs. And the index-versus-item caption binding turned out ' +
-    'to be unreachable by any gesture -- every mutation re-renders and hands ' +
-    'each new input a correct index -- so it is asserted in the source and ' +
-    'labelled structural rather than left looking behavioural. Two mutants also ' +
-    'crash the sandbox instead of failing assertions, which is why the guard ' +
-    'reports its red set from an uncaughtException handler: a non-zero exit ' +
-    'with no red set is indistinguishable from a guard that noticed nothing. ' +
-    'Run it by hand when the gallery editor changes: ' +
-    'npm run test:gallery-editor-mutations',
 };
 
 // ---------------------------------------------------------------------------
