@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.14](https://github.com/snfx-johaver/snfx-online/compare/v5.29.13...v5.29.14) (2026-09-18)
+
+
+### Fixed
+
+* **gateway:** apply data/settings.json to the runtime env at startup ([#248](https://github.com/snfx-johaver/snfx-online/issues/248)) ([b4e8238](https://github.com/snfx-johaver/snfx-online/commit/b4e823867342acf9135ff93337bcc837e56479af))
+
 ## [5.29.13](https://github.com/snfx-johaver/snfx-online/compare/v5.29.12...v5.29.13) (2026-09-18)
 
 ## [5.29.12](https://github.com/snfx-johaver/snfx-online/compare/v5.29.11...v5.29.12) (2026-09-18)
