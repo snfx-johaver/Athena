@@ -187,6 +187,36 @@ const LIVE_MARKER = '/js/app.js';
 // quoting "~2.3 KB", "8 KB" or "~16x smaller" can drift out of step with the
 // constant on the next line and with the ratio actually enforced; a name and
 // an assertion cannot.
+//
+// WHAT KIND OF NUMBER THIS IS, because the distinction is what keeps it from
+// rotting: a budget is a DECISION, a size is a MEASUREMENT. A measurement in
+// prose goes stale on its own, silently, against a world that moved -- which is
+// why the sentence above refuses to quote one. A decision cannot go stale,
+// because it never described the world; it changes only when someone
+// deliberately changes their mind by editing the line below. That is the whole
+// reason 8 KiB may be stated flat here while the page's own size may not be
+// stated anywhere.
+//
+// ITS OWN PROVENANCE, since it is a chosen figure and this file labels chosen
+// and measured figures differently. 8 KiB is a round power of two, picked, not
+// derived. It is NOT a multiple of the page's size and must not be read as one:
+// the ratio between them is an artefact of the page, not the reason for the
+// budget, and the assertion prints that ratio live rather than fixing it here.
+// The only properties this number has to have are the two named above.
+//
+// DO NOT TIGHTEN IT TO WHATEVER THE PAGE MEASURES TODAY. An exact-equality
+// assertion, or a ceiling shaved to fit, converts the decision back into a
+// measurement with CI enforcement attached: the next person to fix a typo on
+// the page gets a red whose only available fix is to update the number. That is
+// not a check, it is a re-pin on a schedule -- the same defect this file has
+// twice had removed from its comments, rebuilt one level up and automated.
+//
+// WHY IT DOES NOT DUPLICATE THE ALLOW-LIST at the reference check further down.
+// That one catches a REFERENCED subresource: a preload, an @import, a url(), a
+// srcset. This one catches INLINED growth -- a base64 SVG or a web font pasted
+// into the <style> block adds no reference at all, passes the allow-list
+// perfectly clean, and destroys the page's purpose just as completely. Two
+// attack shapes against one intent, so neither check subsumes the other.
 const PAGE_BYTE_CEILING = 8 * 1024;
 
 // Every construct that can make a browser fetch bytes, matched by the URL-
@@ -259,9 +289,16 @@ function checkPage() {
   const pageBytes = Buffer.byteLength(page);
   const indexBytes = fs.existsSync(INDEX_PATH) ? Buffer.byteLength(fs.readFileSync(INDEX_PATH)) : 0;
 
+  // The headroom is DERIVED in the message rather than asserted, so the output
+  // says whether the budget is still a real constraint instead of only whether
+  // it was met. A ceiling with 40x headroom is not enforcing anything, and that
+  // is visible here without anyone re-measuring the page by hand.
   ok(pageBytes < PAGE_BYTE_CEILING,
-    `the page is small: ${pageBytes} bytes (ceiling ${PAGE_BYTE_CEILING})`,
-    'this is served to every scanner probe -- keep it cheap');
+    `the page is small: ${pageBytes} bytes of a ${PAGE_BYTE_CEILING}-byte budget` +
+    `${pageBytes ? ` (${(PAGE_BYTE_CEILING / pageBytes).toFixed(1)}x headroom)` : ''}` +
+    ', the budget being a chosen round figure, not a measurement of the page',
+    'this is served to every scanner probe -- keep it cheap. If the page grew on ' +
+    'purpose, raise the budget deliberately; never shave the budget to fit the page');
 
   // ANTI-VACUOUS. "Small" only means something relative to what it replaced.
   ok(indexBytes > 20000,
