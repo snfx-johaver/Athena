@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.8](https://github.com/snfx-johaver/snfx-online/compare/v5.29.7...v5.29.8) (2026-09-18)
+
+
+### Documentation
+
+* add root AGENTS.md with the measurement-trap register ([#241](https://github.com/snfx-johaver/snfx-online/issues/241)) ([78933c1](https://github.com/snfx-johaver/snfx-online/commit/78933c18e65866c9a56ba554f4d119b5b67845c6))
+
 ## [5.29.7](https://github.com/snfx-johaver/snfx-online/compare/v5.29.6...v5.29.7) (2026-09-18)
 
 ## [5.29.6](https://github.com/snfx-johaver/snfx-online/compare/v5.29.5...v5.29.6) (2026-09-18)
