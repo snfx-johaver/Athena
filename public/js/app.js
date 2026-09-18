@@ -5452,7 +5452,7 @@
       // System prompt — site-aware personal assistant
       var systemPrompt = 'You are Frost, Joris Haverkort\'s personal AI assistant on his SNFX website. ' +
         'You are helpful, concise, and knowledgeable. Joris is the CTO at Microsoft Netherlands. ' +
-        'His site SNFX showcases his work, blog, and home infrastructure (NAS, OpenwebUI, Unraid, Plex, Radarr, Sonarr on o2cloud.nl). ' +
+        'His site SNFX showcases his work, blog, and home infrastructure (NAS, OpenwebUI, Unraid, Plex, Radarr, Sonarr). ' +
         'When web search results are provided, use them to give informed answers and cite sources. ' +
         'Keep responses short unless asked to elaborate. Use markdown formatting when helpful.';
 

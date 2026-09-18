@@ -4,33 +4,38 @@
   "infraLinks": [
     {
       "name": "NAS",
-      "url": "https://nas.o2cloud.nl",
+      "url": "https://nas.snfx.nl",
       "icon": "💾"
     },
     {
-      "name": "OpenwebUI",
-      "url": "https://ai.o2cloud.nl",
-      "icon": "🤖"
-    },
-    {
       "name": "Unraid",
-      "url": "https://unraid.o2cloud.nl",
+      "url": "https://aicompute.snfx.nl",
       "icon": "🖥️"
     },
     {
       "name": "Plex",
-      "url": "https://plex.o2cloud.nl",
+      "url": "https://plex.snfx.nl",
       "icon": "🎬"
     },
     {
-      "name": "Radarr",
-      "url": "https://radarr.o2cloud.nl",
-      "icon": "🍿"
+      "name": "Seerr",
+      "url": "https://seerr.snfx.nl",
+      "icon": "🎟️"
     },
     {
       "name": "Sonarr",
-      "url": "https://sonarr.o2cloud.nl",
+      "url": "http://192.168.1.2:8002",
       "icon": "📺"
+    },
+    {
+      "name": "Radarr",
+      "url": "http://192.168.1.2:8003",
+      "icon": "🍿"
+    },
+    {
+      "name": "OpenwebUI",
+      "url": "http://192.168.1.5:10001",
+      "icon": "🤖"
     }
   ],
   "theme": "dark",

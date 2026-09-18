@@ -596,7 +596,7 @@ check('the guard scrubs the carriers the view cannot see', () => {
 
 check('MUST-PASS: public hostnames in prose survive the guard byte-identical', () => {
   // Without this the check above passes for a guard that blanks all prose.
-  const prose = 'Mirrors live at https://nas.snfx.nl and https://ai.o2cloud.nl today.';
+  const prose = 'Mirrors live at https://nas.snfx.nl and https://ai.example.com today.';
   const out = guardPublicPayload({ hero: { title: prose } }, 'carriers', quiet);
   assert.strictEqual(out.hero.title, prose,
     'a guard that empties every string would pass every other check here');
