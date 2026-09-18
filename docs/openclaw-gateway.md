@@ -240,22 +240,69 @@ are accepted only from an authenticated CSRF-protected save.
 `data/settings.json` is the higher-precedence source, and it is applied to the
 process environment at **startup** as well as on save — `syncGatewayRuntimeEnv`
 in `server.js`, over `applyGatewayRuntimeEnv` in
-`lib/gatewayIntegrationSettings.js`. Until 5.29.12 it was applied on the save
-path only, so a container restart left a correctly-configured admin panel
-driving a client that read nothing: measured live as `{ reachable: false,
-reason: 'not_configured' }` against a settings file holding a valid URL and
-password, while the identical code with those values exported into the
-environment returned `reachable: true`. The environment remains the fallback for
-every key, so a deployment configured purely by `.env` is unaffected — including
-one whose `settings.json` has never been through the integrations panel, which
-carries no `openclawEnabled` key and must not be read as a deliberate OFF.
-Pinned by `tests/gateway-settings-wiring.js`.
+`lib/gatewayIntegrationSettings.js`. Up to and including tag `v5.29.13` it was
+applied on the save path only, so a container restart left a correctly-
+configured admin panel driving a client that read nothing: measured live as
+`{ reachable: false, reason: 'not_configured' }` against a settings file holding
+a valid URL and password, while the identical code with those values exported
+into the environment returned `reachable: true`. Hermes failed the same way for
+the same reason and was repaired by the same change — `lib/hermesAgent.js` reads
+`process.env` through an identical `readConfig(env = process.env)`, and was
+measured `not_configured` on a populated settings file with `HERMES_API_KEY`
+empty in the environment. The first tagged release carrying the fix is
+`v5.29.14`; note that the merge commit itself still self-reports `5.29.13` in
+`package.json`, because the release bump followed it, so a build taken from
+merged main can legitimately call itself 5.29.13 while tag `v5.29.13` does not
+contain the fix.
+
+The environment remains the fallback for every key, so a deployment configured
+purely by `.env` is unaffected — including one whose `settings.json` has never
+been through the integrations panel, which carries neither `openclawEnabled` nor
+`hermesEnabled` and must not be read as a deliberate OFF. `HERMES_ENABLED` is
+the more dangerous of the two, because `hermesAgent` treats anything but the
+literal string `'false'` as enabled, so an unasked-for `'false'` written at boot
+would disable a working Hermes. Pinned by `tests/gateway-settings-wiring.js`.
 
 The gateway token is intentionally not a saved setting. A live control using
 the running container's environment showed the password completes `hello-ok`,
 while the token fails both when placed in `auth.password` and when sent as
 `auth.token`. If a future OpenClaw release changes that contract, add the token
 as a second masked secret then, with a fresh must-fail control.
+
+### Probing from outside the server process
+
+`readConfig` in `lib/openclawGateway.js` and `lib/hermesAgent.js` read
+`process.env`, and the only thing that fills it from `data/settings.json` is
+`syncGatewayRuntimeEnv` on the server's **startup** path. A probe that runs in
+its own process never executes that, so it reports `not_configured` whether or
+not the deployment is sound:
+
+```sh
+docker exec <container> node -e 'require("/app/lib/hermesAgent.js").getHermesStatus()'
+#   reason = not_configured   <- says nothing about the running server
+```
+
+`docker exec … env` misleads in the same direction: it shows the environment the
+container *started* with, not the one the server mutated at boot. Both were
+measured returning `not_configured` on a container whose own server process had
+the gateway and Hermes reachable at that same moment. An invalid measurement,
+not a negative result — and it is shaped exactly like a real fault, which is why
+it cost an afternoon once already.
+
+Any out-of-process consumer — a health producer, a cron probe, a one-off
+diagnostic — must apply the translation itself before it reads anything:
+
+```js
+const { applyGatewayRuntimeEnv } = require('/app/lib/gatewayIntegrationSettings.js');
+const settings = JSON.parse(fs.readFileSync('/app/data/settings.json', 'utf8'));
+applyGatewayRuntimeEnv(settings.integrations || {}, process.env);
+// only now is getGatewayStatus() / getHermesStatus() measuring the deployment
+```
+
+Omitting it is silent, and the `.env` fallback hides it: a consumer that relies
+on the environment keeps working until someone removes the duplicated values,
+then degrades to a well-formed negative. That is the failure this file exists to
+warn about.
 
 ## 7. Chat routing status
 
