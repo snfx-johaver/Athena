@@ -6,8 +6,10 @@ question nobody was asking, so every reading below says **which population of
 client it describes**. Where something could not be measured it says
 `NOT MEASURED` rather than offering a weaker approximation.
 
-**Re-verify before relying on any of it** — three of the five findings here turn
-on browser defaults, and those move.
+**Re-verify before relying on any of it** — several findings here turn on
+browser defaults, and those move. The 2026-09-18 additions do not: they are
+server-side configuration, and they go stale a different way, when someone
+changes the DSM.
 
 > ⚠️ **NOTHING MECHANICALLY VERIFIES THIS FILE, AND IT WILL DRIFT SILENTLY.**
 > `tests/suite-enrolment.js` indexes `tests/*.js` only; nothing indexes `docs/`,
@@ -31,6 +33,9 @@ on browser defaults, and those move.
 Measured **2026-09-16** against Chrome `152.0.7977.83` and the live DSM reverse
 proxy (shim `Last-Modified: Wed, 16 Sep 2026 05:15:25 GMT`, `ETag "6aaa25ed-1ee"`).
 
+Extended **2026-09-18** from a **DSM shell session** (§0), which settles the
+port-80/ACME question §7 previously carried as `UNVERIFIED`.
+
 Current verdict: **no action needed; this is a note, not a defect.**
 
 ---
@@ -52,6 +57,21 @@ One genuinely external vantage point was obtained, and not from a port scanner:
 its `redirects.http.no_redirect` error is a third-party report on port 80 from
 outside the perimeter (§3). That reuse is why §1 is a measurement rather than an
 inference.
+
+### The second vantage point, added 2026-09-18: a DSM shell, and it is relayed
+
+The 2026-09-18 additions (§7, and half of §2's provenance note) come from an
+**SSH session on the DSM itself** — port 2200, user `homeadmin`, reading
+world-readable nginx configuration, no `sudo`. That vantage sees the thing the
+2026-09-16 probes could only infer at: the server blocks that decide which
+request goes where.
+
+**It is a vantage this repo cannot reach.** No check in this tree, and no
+session working only from this tree, can re-run those reads. They are recorded
+here **as relayed** — transcribed from that session's output, not re-measured
+locally — and every claim resting on them is marked. The distinction is kept
+visible throughout: where a claim could be checked against the repo's own code
+it was, and says so; where it could not, it says `relayed`.
 
 DNS is uniform — no split horizon. From both the local resolver and `1.1.1.1`:
 
@@ -139,6 +159,29 @@ The apex → canonical redirect holds and is **HTTPS-only**: `https://snfx.nl/`
 answers `301` with `Location: https://www.snfx.nl/`. On port 80 there is no
 redirect at all (§1). That redirect is this repo's own
 `lib/canonicalHost.js`, not the proxy.
+
+**The header, though, is the proxy's — the app emits none.** Those two facts
+have different provenance and are marked separately:
+
+- **Verified locally, in this tree.** `server.js:686` passes `hsts: false` to
+  helmet, under the comment *"Only enable HSTS when behind HTTPS reverse
+  proxy"*; `SECURITY.md` records the same decision (*"HSTS disabled. TLS
+  terminates at the upstream nginx"*). So no `Strict-Transport-Security` header
+  originates in the Node application at all. Anyone reading §2 and reaching for
+  the app's code to change `max-age` will find nothing to change.
+- **Relayed** (DSM shell, 2026-09-18, §0). The header is added by the DSM
+  reverse proxy, once per generated vhost:
+
+  ```
+  add_header Strict-Transport-Security "max-age=15768000; includeSubdomains; preload" always;
+  ```
+
+  It appears in each of the six blocks listed in §7 — which is also why it
+  covers `nas`, `plex` and the rest, not just the two hosts §2 probed.
+
+The practical consequence is the one §3 and §5 turn on: **`max-age`,
+`includeSubdomains` and `preload` are all DSM-side settings.** Nothing in this
+repo can change, weaken or remove them.
 
 ## 3. Preload: unsubmitted, ineligible, and decided against
 
@@ -272,7 +315,133 @@ Any real remediation has to be a genuine 301 on **both** names with
 is not an option either, because it breaks the Let's Encrypt renewal that issues
 the certificate the site serves on `:443`.
 
-## 8. Where this lives in the repo
+(The two-line snippet above is **verified in this tree**: `CANONICAL_HOST` and
+`REDIRECT_HOSTS` are as quoted in `lib/canonicalHost.js`, and the module's own
+docblock gives the same reason — `www.snfx.nl` "is the destination, and
+including it would produce a redirect loop".)
+
+### 7.1 The ACME question, previously `UNVERIFIED`, is now settled — and the hazard is real
+
+This section used to flag one thing as the highest-risk unknown in the note:
+**does a port-80 server block for a given hostname shadow DSM's ACME handler and
+silently break renewal?** It was caution, not evidence. It is now evidence, and
+the answer is **yes**.
+
+Same shape as §4: the earlier text was not wrong, it was *unresolved*, and the
+resolution changes the reason rather than the verdict. §6's `note, not defect`
+stands. What changes is that "leave port 80 alone" is now a positive finding
+instead of a precaution.
+
+**Relayed** — DSM shell session, 2026-09-18 (§0). Not reproducible from this
+repo. Output quoted rather than summarised, because a number paraphrased into
+prose stops tracking the thing it describes.
+
+Searching the whole nginx tree for the ACME handler returns exactly three hits:
+
+```
+/etc/nginx/nginx.conf:338                       location ^~ /.well-known/acme-challenge {
+/etc/nginx/nginx.conf:385                       location ^~ /.well-known/acme-challenge {
+/usr/syno/share/nginx/LetsEncrypt.mustache:1    location ^~ /.well-known/acme-challenge {
+```
+
+The third is a **template**, not live configuration. Mapping the server blocks
+in `nginx.conf` places the two live ones:
+
+```
+104:  server {  listen 5000 default_server;        server_name _;
+204:  server {  listen 5001 default_server ssl;    server_name _;
+304:  server {  listen 80 default_server;          server_name _;
+338:      location ^~ /.well-known/acme-challenge {
+353:  server {  listen 443 default_server ssl;     server_name _;
+385:      location ^~ /.well-known/acme-challenge {
+```
+
+The body of the port-80 one:
+
+```
+location ^~ /.well-known/acme-challenge {
+    root /var/lib/letsencrypt;
+    default_type text/plain;
+}
+```
+
+Both live handlers sit inside `default_server` blocks with the catch-all
+`server_name _`. The reverse-proxy vhosts are somewhere else entirely —
+`/usr/local/etc/nginx/sites-enabled/server.ReverseProxy.conf`:
+
+```
+  2: server {  listen 443 ssl;  server_name snfx.nl ;
+ 57: server {  listen 443 ssl;  server_name www.snfx.nl ;
+112: server {  listen 443 ssl;  server_name nas.snfx.nl ;
+163: server {  listen 443 ssl;  server_name plex.snfx.nl ;
+214: server {  listen 443 ssl;  server_name aicompute.snfx.nl ;
+265: server {  listen 443 ssl;  server_name seerr.snfx.nl ;
+```
+
+Six blocks, all on 443, **zero** occurrences of `acme-challenge` among them.
+They carry 18 `include` directives; all 18 are certificate or TLS-profile
+includes, and none pulls in an ACME location.
+
+**Why that is a conclusion and not a coincidence.** nginx selects exactly one
+server block per request — `Host` matched against `server_name` — and it does
+**not** fall through to another block when the selected one has no matching
+`location`. Today nothing listens on port 80 except the catch-all, so every
+port-80 request for every one of those six names, *including Let's Encrypt's
+HTTP-01 validation request*, is served by the block at line 304 and answered by
+the handler at 338. **Renewal works precisely because there are no port-80
+rules.**
+
+Add a port-80 rule for, say, `snfx.nl`, and port-80 requests for that host go to
+the new block instead — a block containing neither the ACME location nor an
+include that supplies one. Validation would `404`. Renewal for that hostname
+would fail.
+
+And it fails in the worst available shape: **silently at the change, visibly up
+to three months later**, when the certificate expires. Synology issues
+certificates for customised domains over **HTTP-01 only** — DNS-01 is reserved
+for Synology's own DDNS names — so there is no second validation path to absorb
+the loss.
+
+**Operational conclusion.** Do not add a DSM reverse-proxy rule on port 80 on
+this host **unless that rule itself serves `/.well-known/acme-challenge` from
+`/var/lib/letsencrypt`.**
+
+Both obvious workarounds are closed, also relayed:
+
+- `server.ReverseProxy.conf` is **generated** by DSM from
+  `/usr/syno/etc/www/ReverseProxy.json`. Hand-adding an ACME location to it is
+  erased at the next reverse-proxy change — the same regeneration trap as the
+  port-80 shim in §1.
+- The DSM GUI **cannot express a redirect at all**, only a proxy destination. So
+  the "genuine 301 on both names" above is not something the GUI can produce.
+
+## 8. A separate, concrete breakage: `aicompute.snfx.nl` downgrades to cleartext
+
+Recorded as its own section so it is not conflated with §7. **This one is not a
+port-80 defect, and a port-80 rule is not its fix.**
+
+**Relayed** — measured 2026-09-18 from outside the LAN, *not* via hairpin (§0).
+
+`https://aicompute.snfx.nl/` proxies to the Unraid webGUI at `192.168.1.5:80`
+(the vhost at `server.ReverseProxy.conf:214`, §7.1). It answers:
+
+```
+302
+Location: http://aicompute.snfx.nl/Main
+```
+
+It drops the client from TLS to **cleartext**, on its own first response.
+Unraid does not know it sits behind a TLS-terminating proxy and emits absolute
+`http://` URLs. That cleartext request then arrives on port 80, is served by the
+DSM default page, and dead-ends exactly as §1 describes.
+
+So §1's dead end is the *symptom* here, not the cause. The cause is an
+application misconfiguration on Unraid, and the fix lives in Unraid's own base
+URL/TLS settings or in a `proxy_redirect` on the vhost — **not** in a port-80
+rule, which would not touch the `302` at all and would carry §7.1's renewal
+hazard for nothing.
+
+## 9. Where this lives in the repo
 
 | file | role |
 | ---- | ---- |
