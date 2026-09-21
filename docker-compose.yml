@@ -172,6 +172,51 @@ services:
       retries: 3
       start_period: 30s
 
+    # How long Docker waits between SIGTERM and SIGKILL when this container is
+    # stopped. Declared explicitly because the number is already load-bearing in
+    # another file and was, until this line, written down in none.
+    #
+    # WHAT IT REPLACES. With no stop_grace_period, Docker applies its built-in
+    # default of 10 seconds. That default is real but invisible: it lives in the
+    # daemon rather than in this file, so someone auditing the shutdown path
+    # finds nothing here to read, and `docker stop -t` or a differently
+    # configured daemon can change it without any commit touching this
+    # repository. The value was always a dependency of this deployment. It
+    # simply had no declaration, which is not the same as having no effect.
+    #
+    # WHY IT IS A DEPENDENCY. lib/gracefulShutdown.js arms a watchdog at
+    # DEFAULT_TIMEOUT_MS = 8000 and justifies that figure, in its own comment,
+    # as being "under compose's default 10s grace" -- because a watchdog that
+    # cannot fire before SIGKILL arrives is decoration. That reasoning is
+    # correct, and it was stated against a number THIS file never declared.
+    # Writing it here turns an assumption about the daemon into a term of the
+    # deployment, and widens the watchdog's margin from 2s to 22s.
+    #
+    # WHY THIS IS NOT A BUG FIX, stated plainly so nobody reads urgency into it.
+    # Measured on the NAS against the deployed 5.29.14 container -- the first
+    # release carrying the SIGTERM handler -- a clean shutdown took 307 ms and
+    # the container exited 143. Ten seconds is therefore ample today, by more
+    # than an order of magnitude, and nothing is currently failing. This line
+    # changes no present behaviour at all. What it buys is margin for a shutdown
+    # path that later grows a slower hook, on a loaded host, added by someone who
+    # will not be reading this file -- the log flush in the handler is already
+    # one such hook, and it is the kind that gets longer, not shorter.
+    #
+    # WHY 30s AND NOT MORE. A grace period is a ceiling on how long ONE container
+    # may delay a deploy after it has stopped responding. For this service the
+    # effective bound stays 8s regardless, because the watchdog fires first and
+    # exits 143 under its own power; the extra 22s is headroom that a healthy
+    # stop never spends, not added deploy latency. Minutes would be neither --
+    # they would convert a hung process into a stalled deploy.
+    #
+    # tests/compose-stop-grace.js fails the build if either service loses this
+    # key, if the value goes empty, or if it drops to or below the watchdog
+    # deadline it exists to clear. None of those has any visible effect at
+    # runtime: Docker falls back to its default and says nothing, and the
+    # container still stops. That silence is the entire reason this is guarded
+    # at build time rather than trusted to review.
+    stop_grace_period: 30s
+
     # Temporary filesystem for Node.js runtime needs
     tmpfs:
       - /tmp
@@ -266,6 +311,28 @@ services:
       interval: 15s
       timeout: 3s
       retries: 3
+
+    # The same 30s ceiling, for the same reason -- see the long note on the
+    # snfx-online service above for why an inherited default is worse than an
+    # explicit one even when the two numbers would behave identically today.
+    #
+    # It is repeated rather than assumed because stop_grace_period is a
+    # PER-SERVICE key: Docker applies it to one container and infers nothing for
+    # the others, so setting it on the app alone would leave Redis on the
+    # invisible 10s default while this file looked like the question had been
+    # settled. That is the same half-applied shape as the icon label below, and
+    # it reads as done at a glance in exactly the same way.
+    #
+    # Redis also has more to lose in that window than the app does. It runs
+    # --appendonly yes against the redis-data volume, so stopping it is not
+    # free: it handles SIGTERM itself and writes on the way out rather than
+    # simply ceasing. Being deliberate about the honesty here -- unlike the
+    # app's 307 ms, that cost has NOT been measured on this deployment. This is
+    # a bounded window chosen for a write path whose duration nobody has timed,
+    # which is an argument for declaring a generous ceiling rather than for
+    # trusting whatever the daemon happens to supply.
+    stop_grace_period: 30s
+
     mem_limit: 256m
     security_opt:
       - no-new-privileges:true
