@@ -1131,6 +1131,8 @@ snfx-online/
     canonical-host.js         Apex redirects to the canonical www host
     command-table-fit.js      Command Center tables fit; CSS reader is sound
     compose-icon-label.js     Compose carries the icon and label metadata
+    compose-stop-grace.js     Both services declare an explicit stop_grace_period
+                             that outlasts the shutdown watchdog
     linkedin-embed-url.js     Only real LinkedIn ids become embed iframes
     linkedin-url-shared.js    One LinkedIn URL rule; URN->URL->embed round trip
     blog-scheduler-alignment.js  LinkedIn URL write-back guard; shared blog title
