@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.16](https://github.com/snfx-johaver/snfx-online/compare/v5.29.15...v5.29.16) (2026-09-21)
+
+
+### Documentation
+
+* **gateway:** record the out-of-process probe trap and fix a version claim ([54defbe](https://github.com/snfx-johaver/snfx-online/commit/54defbe2bcecaae796c9f6fd0f51467abcd38532))
+
+
+### Maintenance
+
+* **compose:** declare an explicit stop_grace_period on both services ([6829331](https://github.com/snfx-johaver/snfx-online/commit/68293319b63eebac846a7e6d8b81eb88fbd483b0)), closes [#250](https://github.com/snfx-johaver/snfx-online/issues/250)
+
 ## [5.29.15](https://github.com/snfx-johaver/snfx-online/compare/v5.29.14...v5.29.15) (2026-09-21)
 
 
