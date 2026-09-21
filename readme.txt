@@ -1105,6 +1105,12 @@ snfx-online/
                              mounted last rather than stubbed as concrete pages,
                              so the must-fail paths are exercised WITH the
                              short-link catch-all in the request path
+    api-404.mutations.js  Proves both directions of the two suites above: five
+                          comment mutations that must stay GREEN, each
+                          re-measuring the retired char-ratio check to show it
+                          would have gone red on that input, plus eight
+                          mutations of the terminal /api 404 handler that must
+                          go RED
     blog-post-order.js        Blog ordering lives in metadata, not a migration
     blog-reader-typography.js Reader title/body sizes, desktop and mobile
     theme-token-shadowing.js  No stylesheet loading after ui/styles/tokens.css may

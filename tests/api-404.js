@@ -83,17 +83,64 @@ function countMatches(src, re) {
 
 // The source assertions are only meaningful if the stripped source is still
 // substantially the file. Verify that before trusting anything derived from it.
+//
+// WHY THIS IS MEASURED IN LINES AND ROUTES RATHER THAN CHARACTERS.
+//
+// This check used to be `src.length > raw.length * 0.6`. The denominator is the
+// RAW file, which includes every comment character -- and server.js is 39.98%
+// comment by character (99,238 of 248,203). So the ratio fell when the stripper
+// ate code (intended) and fell exactly as fast when somebody wrote a comment
+// (not intended), and it could not tell the two apart. By 2026-09-21 it stood at
+// 60.0174% against a 60% floor: SEVENTY-FOUR characters of added comment away
+// from red. That figure is measured, not computed -- the arithmetic answer is
+// 72, and it is wrong, because stripComments leaves a line comment's newline
+// in place, so an added comment line grows src by one character too. Ten added
+// comment lines took it to 59.90%. A guard that fires because you wrote a
+// comment teaches people to ignore it, which destroys the guard it was
+// supposed to be.
+//
+// The obvious repair -- "divide by raw minus comments" -- is not available. The
+// only thing that can compute "raw minus comments" is the stripper under test,
+// so the ratio would be 1.0 by construction: a control that cannot fail. There
+// is no comment-independent denominator derivable from raw. So the magnitude
+// question is asked in LINES, and the correctness question is asked of src
+// ALONE.
+//
+//   * LINES. stripComments drops a line comment's text but leaves its newline
+//     in place, so a commented-out line still occupies a line in src. Measured:
+//     healthy 98.96%, and adding 500 comment lines moves it UP, to 99.05%. Only
+//     block comments erode it, because they collapse to a single space -- and it
+//     takes roughly 482 lines of block comment to reach the floor, against 72
+//     characters before.
+//
+//   * ROUTES, counted in src ALONE. Comments contribute nothing to src, so no
+//     volume of commentary can move this number. The arm this replaces compared
+//     src against raw, which reads as exact but is one `app.get('/api/x')`
+//     inside a comment away from a false red -- and comments in server.js
+//     already quote code that way: `app.use(` occurs 22 times in raw and 20 in
+//     src, `function` 98 and 93. The /api route pattern is clean today by luck,
+//     not by design, and luck is not a property worth asserting on.
+//
+// Both floors still catch the defect this function exists for. Against the
+// historical regex-mangled source: lines 51.81% against a 90% floor, routes 28
+// against a floor of 40. tests/api-404.mutations.js re-proves both directions on
+// every run -- that added comments stay GREEN and that a gutted guard goes RED.
+const ROUTE_FLOOR = 40; // healthy 72, regex-mangled 28
+const LINE_FLOOR = 0.9; // healthy 98.96%, regex-mangled 51.81%
+
 function assertInstrumentIsSane(raw, src) {
-  const rawRoutes = countMatches(raw, ROUTE_RE);
   const srcRoutes = countMatches(src, ROUTE_RE);
-  ok(rawRoutes >= 20, `server.js registers many /api routes (${rawRoutes}) -- sanity floor for this probe`);
   ok(
-    srcRoutes === rawRoutes,
-    `comment stripping preserved every /api route registration (${srcRoutes}/${rawRoutes})`
+    srcRoutes >= ROUTE_FLOOR,
+    `the stripped source still holds the API surface (${srcRoutes} /api routes, floor ${ROUTE_FLOOR})`
   );
+
+  const rawLines = raw.split('\n').length;
+  const srcLines = src.split('\n').length;
   ok(
-    src.length > raw.length * 0.6,
-    `comment stripping kept most of the file (${src.length}/${raw.length} chars)`
+    srcLines > rawLines * LINE_FLOOR,
+    `comment stripping kept the file's lines (${srcLines}/${rawLines} = ` +
+      `${((srcLines / rawLines) * 100).toFixed(2)}%, floor ${LINE_FLOOR * 100}%)`
   );
 }
 

@@ -460,8 +460,23 @@ function checkSource() {
 
   // The instrument check tests/api-404.js learned the hard way: a comment
   // stripper that eats the file makes every assertion below vacuously true.
-  ok(src.length > raw.length * 0.6,
-    `comment stripping kept most of the file (${src.length}/${raw.length} chars)`);
+  //
+  // Measured in LINES, not characters, and for the same reason as the twin
+  // check in tests/api-404.js -- see the long note above assertInstrumentIsSane
+  // there. Short version: `src.length > raw.length * 0.6` divides by the raw
+  // file, which includes every comment character, so it fell when somebody
+  // wrote a comment just as fast as when the stripper ate code. This file
+  // strips the same server.js through the same stripper, so it sat on the same
+  // 74-character ledge -- the ticket that found it named only api-404.js.
+  //
+  // stripComments leaves a line comment's newline in place, so a commented line
+  // still occupies a line in src: healthy 98.96%, and 500 added comment lines
+  // move it UP to 99.05%. The historical regex-mangled source scores 51.81%.
+  const rawLines = raw.split('\n').length;
+  const srcLines = src.split('\n').length;
+  ok(srcLines > rawLines * 0.9,
+    `comment stripping kept the file's lines (${srcLines}/${rawLines} = ` +
+      `${((srcLines / rawLines) * 100).toFixed(2)}%, floor 90%)`);
 
   const idx = catchAllIndex(src);
   ok(idx > -1, 'the catch-all sendFiles public/404.html',
