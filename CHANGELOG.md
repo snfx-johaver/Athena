@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.15](https://github.com/snfx-johaver/snfx-online/compare/v5.29.14...v5.29.15) (2026-09-21)
+
+
+### Fixed
+
+* **server:** handle SIGTERM so a deploy exits 143 instead of being SIGKILLed ([59afbe7](https://github.com/snfx-johaver/snfx-online/commit/59afbe7d9414bdb2e8f47f79b8c0cde7af1bf48b))
+
 ## [5.29.14](https://github.com/snfx-johaver/snfx-online/compare/v5.29.13...v5.29.14) (2026-09-18)
 
 
