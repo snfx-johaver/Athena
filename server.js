@@ -132,6 +132,7 @@ const {
   originConfigWarning,
 } = require('./lib/allowedOrigins');
 const formatter = require('./lib/linkedinFormatter');
+const { installShutdownHandlers } = require('./lib/gracefulShutdown');
 const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -5364,5 +5365,18 @@ initData().then(async () => {
     // Failures are intentionally silent -- see lib/modelWarmer.js.
     modelWarmer.warmOnce();
     modelWarmer.start();
+
+    // Graceful shutdown -- measurement and rationale in lib/gracefulShutdown.js.
+    // Installed here, not at module scope: server/modelWarmer/dal only exist
+    // once initialised. Order is load-bearing -- logger.shutdown() flushes a
+    // 5s buffer through the pool that dal.close() ends.
+    installShutdownHandlers({
+      server,
+      hooks: [
+        { name: 'modelWarmer', fn: () => modelWarmer.stop() },
+        { name: 'logger', fn: () => logger.shutdown() },
+        { name: 'dal', fn: () => dal.close() },
+      ],
+    });
   });
 });
