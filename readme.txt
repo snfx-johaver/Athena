@@ -898,6 +898,7 @@ snfx-online/
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
+    gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
@@ -1179,6 +1180,7 @@ snfx-online/
     uploads-durability.js     An absent mount refuses the write instead of losing it silently
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
     model-warmer.js           Warm-ups stay harmless when the model server is down
+    graceful-shutdown.js      The SIGTERM listener really registers, and a hook that never settles still exits 143 rather than hanging into a SIGKILL
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
     scene-loader-gating.js    Loader waits for the fox instead of a 400ms guess
     frost-command-center-flag.js  Feature flag: default OFF, stored false wins
