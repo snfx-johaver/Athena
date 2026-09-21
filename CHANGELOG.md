@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.29.17](https://github.com/snfx-johaver/snfx-online/compare/v5.29.16...v5.29.17) (2026-09-21)
+
+
+### Fixed
+
+* **tests:** measure stripper damage in lines, not comment-inflated chars ([1ea4255](https://github.com/snfx-johaver/snfx-online/commit/1ea425542312d8d21c1b947203c1625fe0afbb86))
+
 ## [5.29.16](https://github.com/snfx-johaver/snfx-online/compare/v5.29.15...v5.29.16) (2026-09-21)
 
 
