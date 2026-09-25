@@ -2138,26 +2138,32 @@
       const searchNote = kometaGalaxySearchNotice(
         kometaState.galaxySearchResult, kometaState.galaxyQuery);
       return head +
-        '<p class="kmt-hint">Every panel is a movie from Plex and uses that title\u2019s poster. ' +
-          'Collection titles are linked in clusters. Select a poster to bring its collection ' +
-          'forward and open the movie details.</p>' +
-        '<p class="kmt-notice' + (posterNote ? ' is-info' : ' is-hidden') + '"' +
-          ' data-kmt-galaxy-posters="1" role="status">' +
-          (posterNote ? escapeHtml(posterNote) : '') + '</p>' +
-        '<p class="kmt-notice' + (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
-          ' data-kmt-galaxy-searchnote="1" role="status" aria-live="polite">' +
-          (searchNote ? escapeHtml(searchNote.text) : '') + '</p>' +
-        '<div class="kmt-galaxy-controls" role="group" aria-label="Galaxy camera controls">' +
-          '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-left"' +
-            ' aria-label="Rotate galaxy left">\u21b6 Rotate</button>' +
-          '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-right"' +
-            ' aria-label="Rotate galaxy right">Rotate \u21b7</button>' +
-          '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-in"' +
-            ' aria-label="Zoom in">+\u00a0Zoom</button>' +
-          '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-out"' +
-            ' aria-label="Zoom out">\u2212\u00a0Zoom</button>' +
-          '<button class="kmt-btn" type="button" data-kmt-galaxy-control="center"' +
-            ' aria-label="Center the full galaxy">Center</button>' +
+        '<div class="kmt-galaxy-toolbar">' +
+          '<div class="kmt-galaxy-status" role="status" aria-live="polite">' +
+            '<span class="kmt-galaxy-status-help" title="Select a poster to focus its collection and open movie details.">' +
+              'Select a poster for details</span>' +
+            '<span class="kmt-galaxy-status-item' + (posterNote ? ' is-info' : ' is-hidden') + '"' +
+              ' data-kmt-galaxy-posters="1"' +
+              (posterNote ? ' title="' + escapeHtml(posterNote) + '"' : '') + '>' +
+              (posterNote ? escapeHtml(posterNote) : '') + '</span>' +
+            '<span class="kmt-galaxy-status-item' +
+              (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
+              ' data-kmt-galaxy-searchnote="1"' +
+              (searchNote ? ' title="' + escapeHtml(searchNote.text) + '"' : '') + '>' +
+              (searchNote ? escapeHtml(searchNote.text) : '') + '</span>' +
+          '</div>' +
+          '<div class="kmt-galaxy-controls" role="group" aria-label="Galaxy camera controls">' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-left"' +
+              ' aria-label="Rotate galaxy left">\u21b6 Rotate</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-right"' +
+              ' aria-label="Rotate galaxy right">Rotate \u21b7</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-in"' +
+              ' aria-label="Zoom in">+\u00a0Zoom</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-out"' +
+              ' aria-label="Zoom out">\u2212\u00a0Zoom</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="center"' +
+              ' aria-label="Center the full galaxy">Center</button>' +
+          '</div>' +
         '</div>' +
         '<div class="kmt-galaxy is-3d kmt-galaxy-stage">' +
           '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
@@ -2468,8 +2474,9 @@
       const note = document.querySelector('[data-kmt-galaxy-posters]');
       const text = kometaGalaxyPosterNote(kometaState.galaxyPlex);
       if (note) {
-        note.className = 'kmt-notice' + (text ? ' is-info' : ' is-hidden');
+        note.className = 'kmt-galaxy-status-item' + (text ? ' is-info' : ' is-hidden');
         note.textContent = text || '';
+        note.title = text || '';
       }
     })();
     try {
@@ -2530,8 +2537,10 @@
     const note = document.querySelector('[data-kmt-galaxy-searchnote]');
     const rendered = kometaGalaxySearchNotice(kometaState.galaxySearchResult, q);
     if (note) {
-      note.className = 'kmt-notice' + (rendered ? ' is-' + rendered.tone : ' is-hidden');
+      note.className = 'kmt-galaxy-status-item' +
+        (rendered ? ' is-' + rendered.tone : ' is-hidden');
       note.textContent = rendered ? rendered.text : '';
+      note.title = rendered ? rendered.text : '';
     }
   }
 
