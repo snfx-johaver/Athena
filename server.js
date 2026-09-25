@@ -2015,9 +2015,15 @@ app.get('/api/kometa/plex/poster', requireAuth, plexPosterLimiter, async (req, r
     }
     res.set('Content-Type', type);
     // Poster art for a given thumb path is immutable -- Plex mints a new path
-    // when the art changes -- so this is safe to cache hard, and it is what
-    // keeps a 900-poster galaxy from re-fetching on every navigation.
-    res.set('Cache-Control', 'private, max-age=86400, immutable');
+    // containing a new artwork timestamp when the cover changes. A year here
+    // therefore keeps unchanged covers on the device while changed and newly
+    // added covers naturally miss the cache under their new URL.
+    //
+    // The API-wide middleware sets Pragma: no-cache for auth-sensitive JSON.
+    // It must be removed here as well as overriding Cache-Control, otherwise a
+    // browser can still revalidate every poster despite the immutable policy.
+    res.removeHeader('Pragma');
+    res.set('Cache-Control', 'private, max-age=31536000, immutable');
     const buf = Buffer.from(await upstream.arrayBuffer());
     res.send(buf);
   } catch (err) {

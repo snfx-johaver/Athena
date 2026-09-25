@@ -925,6 +925,10 @@ ok(typeGuard,
   posterBody.slice(0, 160));
 ok(/Cache-Control/.test(posterBody) && /private/.test(posterBody),
   'poster responses are marked private, so a shared cache cannot serve one user\u2019s art to another');
+ok(/max-age=31536000/.test(posterBody) && /immutable/.test(posterBody),
+  'unchanged timestamped Plex covers remain cached in the browser for one year');
+ok(/removeHeader\(\s*'Pragma'\s*\)/.test(posterBody),
+  'the API-wide no-cache pragma is removed from immutable poster responses');
 
 // ---- the 3D module's honesty contract, asserted as source ----
 const g3dSrc = fs.readFileSync(path.join(ROOT, 'public/js/galaxy3d.js'), 'utf8');
