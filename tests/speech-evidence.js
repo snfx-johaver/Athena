@@ -276,6 +276,18 @@ check('the transcribe route asks for the evidence', function () {
   );
 });
 
+check('the final transcript is deterministic and biased toward literal short corrections', function () {
+  assert.ok(
+    /name="task"\\r\\n\\r\\ntranscribe/.test(serverSrc)
+      && /name="temperature"\\r\\n\\r\\n0/.test(serverSrc),
+    'the route is not explicitly requesting deterministic transcription'
+  );
+  assert.ok(
+    /Preserve exact wording[\s\S]*never mind; cancel; stop/.test(serverSrc),
+    'the Whisper vocabulary context does not protect common short corrections'
+  );
+});
+
 check('the route applies the verdict rather than forwarding raw text', function () {
   assert.ok(/assessTranscription\(data\)/.test(serverSrc));
   assert.ok(

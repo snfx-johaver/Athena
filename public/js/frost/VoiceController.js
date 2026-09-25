@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=8';
+import { VOICE_CONFIG } from './config.js?v=9';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=3';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=4';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the

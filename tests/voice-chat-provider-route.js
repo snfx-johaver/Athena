@@ -52,6 +52,8 @@ const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public', 'js', 'admin.js'), 'u
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
 const FROST_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+const FROST_CONFIG_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'config.js'), 'utf8');
 const VC_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
 
@@ -408,6 +410,18 @@ ok(/this\.isMcpEnabled = callbacks\.isMcpEnabled \|\| \(\(\) => false\)/.test(VC
 ok(/isMcpEnabled: \(\) => \{[^]*?frost-mcp-toggle[^]*?aria-checked[^]*?=== 'true'/.test(FROST_JS),
   'the voice controller reads the same visible MCP switch as typed chat',
   'a second hidden flag would let the two input paths drift apart again');
+
+for (const [surface, source] of [['typed', APP_JS], ['spoken', FROST_CONFIG_JS]]) {
+  ok(/Address (?:Joris|him) as "Sir"/.test(source),
+    `${surface} Frost addresses the owner as Sir`);
+  ok(/discreet English butler/.test(source),
+    `${surface} Frost uses the same English-butler persona`);
+  ok(/every reply as short as possible/.test(source)
+      && /only a few words for simple confirmations/.test(source),
+    `${surface} Frost is explicitly bounded to terse replies`);
+  ok(/Do not repeat the request/.test(source) && /"feel free"/.test(source),
+    `${surface} Frost rejects repetitive stock pleasantries`);
+}
 
 ok(!/provider:/.test(VC_JS.slice(
   VC_JS.indexOf('CHAT_ENDPOINT'), VC_JS.indexOf('CHAT_ENDPOINT') + 1600)),
