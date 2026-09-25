@@ -115,6 +115,7 @@ const {
   contentChunk: mcpContentChunk,
   MCP_MAX_TOOL_ITERATIONS,
   runOpenAiToolLoop,
+  withMcpToolInstructions,
 } = require('./lib/mcpToolLoop');
 const {
   DEFAULT_MS_CLIENT_ID,
@@ -3881,7 +3882,9 @@ function mcpUpstreamChunks(resp) {
  */
 async function mcpUpstreamRequest(provider, options) {
   const { messages, tools, model, int, signal } = options;
-  const withTools = (body) => (tools && tools.length ? { ...body, tools } : body);
+  const withTools = (body) => (tools && tools.length
+    ? { ...body, tools, tool_choice: 'auto' }
+    : body);
 
   if (provider === 'openai') {
     const openaiModel = model || int.openaiModel || 'gpt-4o';
@@ -4096,7 +4099,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let result;
       try {
         result = await runOpenAiToolLoop({
-          messages: clean,
+          messages: withMcpToolInstructions(clean),
           tools,
           routes: catalogue.routes,
           requestUpstream,

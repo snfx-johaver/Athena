@@ -41,8 +41,10 @@
 
 const {
   MCP_MAX_TOOL_ITERATIONS,
+  MCP_TOOL_INSTRUCTIONS,
   executeToolCalls,
   runOpenAiToolLoop,
+  withMcpToolInstructions,
 } = require('../lib/mcpToolLoop');
 
 let pass = 0, fail = 0;
@@ -54,6 +56,19 @@ function ok(cond, name, detail) {
 const silent = { log() {}, warn() {}, error() {} };
 
 console.log('\nMCP tool loop\n');
+
+const instructed = withMcpToolInstructions([
+  { role: 'system', content: 'base' },
+  { role: 'user', content: 'turn on the lights' },
+]);
+ok(instructed.length === 3 && instructed[1].role === 'system',
+  'MCP instructions are inserted after the existing system prompt');
+ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the lights',
+  'adding MCP instructions preserves the user turn');
+ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
+  && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
+  && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS),
+  'generic light control uses the all-lights Home Assistant service without invented IDs');
 
 // --- fixtures ---------------------------------------------------------------
 

@@ -91,6 +91,8 @@ for (const provider of Object.keys(MCP_UNSUPPORTED_PROVIDERS)) {
 }
 ok(/provider === 'openai'/.test(builder), 'the builder does handle openai');
 ok(/provider === 'hermes'/.test(builder), 'the builder does handle hermes');
+ok(/tool_choice:\s*'auto'/.test(builder),
+  'OpenAI-compatible MCP requests explicitly allow automatic tool selection');
 
 // Anthropic's own endpoint must not appear in the MCP builder at all. It is a
 // different protocol; a stray reference would be the beginning of a half-wired
