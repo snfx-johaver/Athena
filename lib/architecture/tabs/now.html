@@ -156,12 +156,11 @@
       </div>
     </div>
     <div class="call bad">
-      <span class="cap">The split that answers your MCP question</span>
-      <b>snfx.nl has no MCP client at all.</b> The only occurrence of "mcp" in <span class="mono">server.js</span> is a
-      dashboard tab definition: <span class="mono">{ key: 'mcp', name: 'MCP', accent_color: '#00d4aa', … }</span>. So the
-      <b>LOCAL</b>, <b>OPENAI</b> and <b>ANTHROPIC</b> providers are raw model calls with no path to Home Assistant,
-      Postgres or WhatsApp. The one exception is the <b>OPENCLAW</b> provider — not because the app gained tools, but
-      because OpenClaw is an agent runtime holding its <b>own</b> nine MCP connections. See the Routing tab.
+      <span class="cap">Where tool access lives now</span>
+      <b>snfx.nl has a live MCP client and bounded tool loop.</b> LOCAL, OPENAI and HERMES can use the shared
+      <span class="mono">mcp-hub</span> when MCP is enabled. ANTHROPIC remains a raw model branch. OPENCLAW uses its own
+      agent runtime, which now reaches the same hub through one Streamable HTTP connection while retaining each agent's
+      <span class="mono">tools.allow</span>/<span class="mono">tools.deny</span> policy. See the Routing tab.
     </div>
   </div>
 
@@ -223,7 +222,7 @@
   <!-- ---------- MCP ---------- -->
   <div class="zone blue">
     <h2>▶ Tool plane — MCP</h2>
-    <div class="hint">Fully built and well isolated — but consumed by <b>three independent clients</b> that know nothing of each other.</div>
+    <div class="hint">Nine isolated upstream proxies, one shared hub, and policy enforced at each consumer.</div>
     <div class="grid g4">
       <div class="node b"><span class="dot" data-arch-node="mcp-proxies"></span><div class="t">9 × mcp-proxy <span class="port">:10510-18</span></div>
         <div class="d">One process per server, each with its own reconnect loop — a single shared process used to take every tool down at once. <b>This is the real tool plane.</b></div></div>
@@ -231,8 +230,8 @@
         <div class="d">Aggregator. <b>9 upstreams, 175 tools</b>, named <span class="mono">&lt;upstream&gt;__&lt;tool&gt;</span>, registry v17. Polls every 120 s because stateless HTTP upstreams never signal death.</div></div>
       <div class="node b"><span class="dot" data-arch-node="mcpo"></span><div class="t">mcpo <span class="port">:10502</span></div>
         <div class="d">OpenAPI bridge — how Open WebUI gets tools. Serves <b>7 of 9</b>; <span class="mono">network</span> and <span class="mono">protect</span> return <b>404</b>.</div></div>
-      <div class="node r"><span class="dot" data-arch-node="openclaw-direct" data-arch-caveat="1"></span><div class="t">openclaw — direct</div>
-        <div class="d">Its own <span class="mono">mcp.servers</span> block lists <b>all nine proxies by IP and port</b>. It <b>bypasses mcp-hub entirely</b> — including the 79 tools mcpo withholds.</div></div>
+      <div class="node b"><span class="dot" data-arch-node="openclaw-hub" data-arch-caveat="1"></span><div class="t">openclaw → hub</div>
+        <div class="d">One <span class="mono">streamable-http</span> server at <span class="mono">:10550/mcp</span>. The hub exposes all <b>175 tools</b>; per-agent allow/deny rules remain in OpenClaw.</div></div>
     </div>
     <div class="grid g5" style="margin-top:10px">
       <div class="node b"><div class="t">ollama · 3</div><div class="d">ai cluster</div></div>
@@ -242,30 +241,28 @@
       <div class="node b"><div class="t">media 12 · network 61 · protect 18</div><div class="d">media / unifi</div></div>
     </div>
     <div class="call bad">
-      <span class="cap">Policy lives in four places and they disagree</span>
+      <span class="cap">Transport is shared; policy remains consumer-specific</span>
       Tool exposure is decided <b>per consumer</b>, not centrally. mcpo withholds <span class="mono">network</span> and
-      <span class="mono">protect</span>; OpenClaw does not. And <b>mcp-hub enforces nothing</b> — it has no auth and no
+      <span class="mono">protect</span>; OpenClaw does not. The <b>mcp-hub enforces no scopes</b> — it has no auth and no
       scoping (<span class="mono">/consumers</span> and <span class="mono">/scopes</span> are 404, with an invented-path
       control returning 404 too, so the probe discriminates). Anything on the LAN that reaches
       <span class="mono">:10550</span> gets all 175 tools.
       <br><br>
-      <b>snfx.nl is now the fourth consumer</b> (<span class="mono">lib/mcpClient.js</span>, live in 5.28.0). Every model
-      provider can switch MCP on — except OpenClaw, which already holds the tools natively and is deliberately excluded
-      rather than double-wired. Its scoping granularity is <b>coarser than OpenClaw's</b>: a hub entry is
+      <b>snfx.nl is a hub consumer</b> through <span class="mono">lib/mcpClient.js</span>. LOCAL, OPENAI and HERMES can
+      switch MCP on; OpenClaw uses the hub through its own runtime and is deliberately excluded from the website toggle
+      rather than double-wired. The website's scoping granularity is <b>coarser than OpenClaw's</b>: a hub entry is
       <span class="mono">enabled</span> or not, so a provider with MCP on sees <i>every</i> tool that entry fronts.
       There is no per-tool deny list on this side. That is not a fault — it is the honest shape of a server-level toggle,
       and it is worth knowing before the surface grows.
     </div>
     <div class="call good">
-      <span class="cap">"Should OpenClaw just talk to mcp-hub instead of nine proxies?"</span>
-      <b>Not as it stands — and the reason is the opposite of what it looks like.</b> OpenClaw is currently the <i>only</i>
-      consumer that enforces real policy: its config gives <b>every agent its own</b>
+      <span class="cap">OpenClaw now uses mcp-hub without losing agent policy</span>
+      OpenClaw's config gives <b>every agent its own</b>
       <span class="mono">tools.allow</span>/<span class="mono">tools.deny</span> list — GRID may read Postgres but not
       <span class="mono">execute_sql</span>; HEARTH may read Home Assistant but not
-      <span class="mono">call_service_tool</span>; NEXUS LIFE is <span class="mono">deny:["*"]</span>. The hub has no
-      concept of a consumer, so routing through it would <b>flatten nine scoped agents into one unscoped client</b> —
-      and add a single point of failure in front of tools that currently survive it. Consolidate <i>after</i> the hub
-      learns per-consumer scopes, not before. That ordering is proposal ◆2 on the next tab.
+      <span class="mono">call_service_tool</span>; NEXUS LIFE is <span class="mono">deny:["*"]</span>. Those rules filter
+      names after the shared hub catalogue is loaded, so replacing nine transport entries with one hub entry did not
+      flatten the nine agent policies. Live validation reports one hub, nine upstreams and 175 available tools.
     </div>
   </div>
 

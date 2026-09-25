@@ -296,6 +296,55 @@
       + tally[k] + ' ' + k + '</span>').join('');
   }
 
+  function compactArchitecturePanel(panel) {
+    panel.querySelectorAll('.bus, .fwtie').forEach(el => el.remove());
+
+    panel.querySelectorAll('.call').forEach(call => {
+      if (call.closest('.arch-note')) return;
+      const cap = call.querySelector('.cap');
+      const details = document.createElement('details');
+      details.className = 'arch-note';
+      const summary = document.createElement('summary');
+      summary.textContent = cap ? cap.textContent.trim() : 'Context';
+      details.appendChild(summary);
+      call.replaceWith(details);
+      details.appendChild(call);
+    });
+
+    Array.from(panel.querySelectorAll('.zone')).reverse().forEach(zone => {
+      const heading = zone.querySelector(':scope > h2');
+      if (!heading) return;
+      const details = document.createElement('details');
+      details.className = 'arch-section ' + Array.from(zone.classList)
+        .filter(name => name !== 'zone').join(' ');
+      const summary = document.createElement('summary');
+      summary.textContent = heading.textContent.trim();
+      const body = document.createElement('div');
+      body.className = 'arch-section-body';
+      Array.from(zone.childNodes).forEach(child => {
+        if (child !== heading) body.appendChild(child);
+      });
+      details.append(summary, body);
+      zone.replaceWith(details);
+    });
+
+    panel.querySelectorAll('.fwrow').forEach(row => {
+      const label = row.querySelector(':scope > .fwlbl');
+      const body = row.querySelector(':scope > .fwbody');
+      if (!label || !body) return;
+      const details = document.createElement('details');
+      details.className = 'arch-section arch-framework-section';
+      const summary = document.createElement('summary');
+      const title = label.querySelector('b');
+      const count = label.querySelector('.cnt');
+      summary.textContent = (title ? title.textContent.trim() : 'Framework layer') +
+        (count ? ' · ' + count.textContent.trim() : '');
+      body.classList.add('arch-section-body');
+      details.append(summary, body);
+      row.replaceWith(details);
+    });
+  }
+
   function paintTab(host) {
     const t = state.topology;
     if (!t) return;
@@ -303,6 +352,7 @@
     const tab = t.tabs.filter(x => x.id === state.tab)[0] || t.tabs[0];
     if (!panel || !tab) return;
     panel.innerHTML = tab.html;
+    compactArchitecturePanel(panel);
     panel.setAttribute('aria-labelledby', 'arch-tab-' + tab.id);
     host.querySelectorAll('.arch-tab').forEach(b => {
       const on = b.dataset.archTab === tab.id;

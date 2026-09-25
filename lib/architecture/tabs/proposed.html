@@ -20,26 +20,24 @@
   </div>
 
   <div class="zone green">
-    <h2>◆ 2 — Make mcp-hub a policy layer, then give snfx.nl a tool plane</h2>
-    <div class="hint">Order matters. The hub aggregates but decides nothing; fix that first, then consolidate onto it.</div>
+    <h2>◆ 2 — Harden the shared MCP tool plane</h2>
+    <div class="hint">The client, tools toggle, bounded tool loop and OpenClaw hub migration are complete. Consumer scopes remain.</div>
     <div class="grid g4">
       <div class="node g"><div class="t">Per-consumer scopes in the hub <span class="tag new">NEW · FIRST</span></div>
         <div class="d">A token per client mapped to an allow-list. Today <span class="mono">/consumers</span> and <span class="mono">/scopes</span> are <b>404</b> — anything on the LAN that reaches <span class="mono">:10550</span> gets all 175 tools, including the 79 UniFi ones.</div></div>
-      <div class="node g"><div class="t">MCP client in server.js <span class="tag new">NEW</span></div>
-        <div class="d">One scoped client against the hub — not 9 proxies. This is the direct answer to "why can't I control Home Assistant from the chat".</div></div>
-      <div class="node g"><div class="t">Tools toggle <span class="tag new">NEW</span></div>
-        <div class="d">Stacked under the existing Search toggle, same state pattern: client flag → request field → server decision.</div></div>
-      <div class="node g"><div class="t">Tool-call loop <span class="tag new">NEW</span></div>
-        <div class="d">Ollama's native tool calling; bounded iterations and a per-turn deadline, mirroring the SearXNG deadline design.</div></div>
+      <div class="node g"><div class="t">MCP client in server.js <span class="tag chg">DONE</span></div>
+        <div class="d">LOCAL, OPENAI and HERMES can use one client against the shared hub.</div></div>
+      <div class="node g"><div class="t">Tools toggle <span class="tag chg">DONE</span></div>
+        <div class="d">Client flag → request field → provider gate, using the existing Search-toggle pattern.</div></div>
+      <div class="node g"><div class="t">Tool-call loop <span class="tag chg">DONE</span></div>
+        <div class="d">Native streaming tool calls with bounded iterations, deadlines and explicit automatic tool selection.</div></div>
     </div>
     <div class="call bad">
-      <span class="cap">What NOT to do — repointing OpenClaw at the hub</span>
-      It looks like tidy consolidation: nine config entries become one. But OpenClaw is the <b>only</b> consumer that
-      enforces real policy today — each of its nine agents carries its own
-      <span class="mono">tools.allow</span>/<span class="mono">tools.deny</span>. Routing it through a hub that has no
-      concept of a consumer would <b>flatten nine scoped agents into one unscoped client</b>, and put a single container
-      in front of tools that currently survive its death. <b>Do it only after the row above ships</b> — then OpenClaw
-      moves to the hub and keeps its scoping, because the hub finally has some.
+      <span class="cap">OpenClaw transport consolidation is complete</span>
+      Nine proxy entries are now one <span class="mono">streamable-http</span> hub entry. OpenClaw still applies each
+      agent's <span class="mono">tools.allow</span>/<span class="mono">tools.deny</span> rules to the names returned by
+      the hub, so transport consolidation did not erase agent policy. The remaining hardening work is hub authentication
+      and consumer scopes.
     </div>
     <div class="call good">
       <span class="cap">Why the rest is small</span>
@@ -110,13 +108,11 @@
     <h2>Sequencing</h2>
     <table>
       <tr><th>#</th><th>Step</th><th>Effort</th><th>Unlocks</th></tr>
-      <tr><td class="mono">1</td><td>MCP client + Tools toggle in snfx.nl</td><td>Small</td><td>The thing you actually asked for — Home Assistant from the chat</td></tr>
+      <tr><td class="mono">1</td><td>Hub auth + per-consumer scopes</td><td>Medium</td><td>Central policy for website, OpenClaw and future clients</td></tr>
       <tr><td class="mono">2</td><td>Ingress onto .1.5</td><td>Small</td><td>Closes the port-80 defect, removes a hop for all 12 vhosts</td></tr>
       <tr><td class="mono">3</td><td>Streaming TTS + warm XTTS</td><td>Medium</td><td>Biggest perceived latency win</td></tr>
       <tr><td class="mono">4</td><td>Silero VAD in browser</td><td>Medium</td><td>Reliable endpointing in a noisy room</td></tr>
-      <tr><td class="mono">5</td><td>Per-consumer scopes in mcp-hub</td><td>Medium</td><td>Makes the hub a policy layer — <b>precondition</b> for step 6</td></tr>
-      <tr><td class="mono">6</td><td>Repoint OpenClaw at the hub</td><td>Small</td><td>Only worth doing <b>after</b> step 5; before it, this is a downgrade</td></tr>
-      <tr><td class="mono">7</td><td>frost_net consolidation</td><td>Medium</td><td>Portability; removes static-IP coupling from 20+ configs</td></tr>
-      <tr><td class="mono">8</td><td>Voice spans + PITR + SOPS</td><td>Medium</td><td>Operability and recoverability</td></tr>
+      <tr><td class="mono">5</td><td>frost_net consolidation</td><td>Medium</td><td>Portability; removes static-IP coupling from 20+ configs</td></tr>
+      <tr><td class="mono">6</td><td>Voice spans + PITR + SOPS</td><td>Medium</td><td>Operability and recoverability</td></tr>
     </table>
   </div>

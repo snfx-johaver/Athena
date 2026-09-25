@@ -1,6 +1,6 @@
 <div class="bus">
-    <b>The question this answers:</b> what happens when you flip the provider in snfx.nl, and why
-    <b>LOCAL cannot touch your MCP tools</b>. Every line below was measured today — the provider list from
+    <b>The question this answers:</b> what happens when you flip the provider in snfx.nl, and which branches can use
+    <b>the shared MCP tools</b>. Every line below was measured — the provider list from
     <span class="mono">server.js</span>, the tool wiring from the live containers.
   </div>
 
@@ -79,7 +79,7 @@
       <text class="ns" x="877" y="538" text-anchor="middle">.5:10003 · WebSocket</text>
 
       <line class="bnd" x1="30" y1="600" x2="1410" y2="600"/>
-      <text class="bndt" x="1404" y="594" text-anchor="end">TOOL BOUNDARY — exactly one chat branch crosses it</text>
+      <text class="bndt" x="1404" y="594" text-anchor="end">TOOL BOUNDARY — MCP-enabled LOCAL / OPENAI / HERMES and OPENCLAW cross it</text>
 
       <rect class="nb" x="40" y="664" width="230" height="64" rx="10"/>
       <text class="nt" x="155" y="690" text-anchor="middle">Ad-hoc clients</text>
@@ -133,14 +133,16 @@
       <path class="ln" d="M689,412 V492" marker-end="url(#ah)"/>
       <path class="ln tool" d="M877,412 V492" marker-end="url(#ahx)"/>
 
-      <text class="lbl end" x="125" y="582" text-anchor="middle">no tools — raw completion</text>
-      <text class="lbl end" x="313" y="582" text-anchor="middle">no tools</text>
+      <text class="lbl acc" x="125" y="582" text-anchor="middle">MCP via hub when enabled</text>
+      <text class="lbl acc" x="313" y="582" text-anchor="middle">MCP via hub when enabled</text>
       <text class="lbl end" x="501" y="582" text-anchor="middle">no tools</text>
-      <text class="lbl end" x="689" y="582" text-anchor="middle">own agent · no home MCP</text>
+      <text class="lbl acc" x="689" y="582" text-anchor="middle">MCP via hub when enabled</text>
 
-      <path class="ln tool" d="M877,556 V812" marker-end="url(#ahx)" marker-start="url(#ahx)"/>
-      <text class="lbl acc" x="892" y="642">all 9 — direct</text>
-      <text class="lbl acc" x="892" y="659">agent → agent.wait</text>
+      <path class="ln tool" d="M877,556 V632 H440 V664" marker-end="url(#ahx)"/>
+      <text class="lbl acc" x="642" y="625">OpenClaw → one hub · 175 tools</text>
+      <path class="ln tool dash" d="M125,556 V620 H440 V664" marker-end="url(#ahx)"/>
+      <path class="ln tool dash" d="M313,556 V620 H440 V664" marker-end="url(#ahx)"/>
+      <path class="ln tool dash" d="M689,556 V620 H440 V664" marker-end="url(#ahx)"/>
 
       <!-- OpenClaw runtime: agents, per-agent scoping, and its model backbone -->
       <path class="ln tool" d="M930,556 V612 H1115 V620" marker-end="url(#ahx)"/>
@@ -158,11 +160,6 @@
       <text class="lbl blu" x="1135" y="772" text-anchor="end">models + nomic-embed-text</text>
       <text class="lbl blu" x="1135" y="788" text-anchor="end">same Ollama as the LOCAL branch</text>
 
-      <!-- measured absence: OpenClaw never references the hub -->
-      <path class="ln no" d="M440,664 V624 H846"/>
-      <text class="xg" x="643" y="632" text-anchor="middle">✕</text>
-      <text class="lbl end" x="643" y="614" text-anchor="middle">no link — 0 refs to :10550 in openclaw.json</text>
-
       <path class="ln" d="M270,696 H330" marker-end="url(#ah)"/>
       <path class="ln" d="M440,728 V812" marker-end="url(#ah)" marker-start="url(#ah)"/>
       <text class="lbl" x="452" y="775">all 9</text>
@@ -172,7 +169,7 @@
       <text class="lbl" x="732" y="775">7 of 9</text>
 
       <path class="ln dash" d="M980,65 H950 V128 H18 V520 H40" marker-end="url(#ah)"/>
-      <text class="lbl" x="150" y="122">Open WebUI chat → Ollama (no tools either)</text>
+      <text class="lbl" x="150" y="122">Open WebUI chat → Ollama; tools arrive separately via mcpo</text>
 
       <path class="ln" d="M126,916 V978" marker-end="url(#ah)"/>
       <path class="ln" d="M271,916 V978" marker-end="url(#ah)"/>
@@ -410,11 +407,10 @@
         <div class="d"><span class="mono">ttsProvider</span> and <span class="mono">sttProvider</span> are independent of the chat
           provider and default to <b>self-hosted</b>. Deliberate: moving to a cloud chat provider must not silently cost you your
           own cloned voice. <span class="mono">auto</span> is opt-in if you do want mirroring.</div></div>
-      <div class="node a"><div class="t">Four consumers, one set of proxies</div>
-        <div class="d">The nine proxies are shared by <b>four independent clients</b> that know nothing of each other:
-          mcp-hub (all 9), mcpo (7), OpenClaw (all 9 via its own config), and now <b>snfx.nl</b> via
-          <span class="mono">lib/mcpClient.js</span>. OpenClaw <b>does not use the hub</b> — and is the one provider in
-          snfx.nl for which MCP is <i>not</i> offered, because it already holds the tools natively.</div></div>
+      <div class="node a"><div class="t">Shared transport, separate consumers</div>
+        <div class="d">The nine proxies feed mcp-hub (all 9), mcpo exposes 7 to Open WebUI, OpenClaw loads all 175 tools
+          through the hub, and <b>snfx.nl</b> uses <span class="mono">lib/mcpClient.js</span> for LOCAL, OPENAI and HERMES.
+          OpenClaw is not offered the website MCP toggle because its runtime already owns that tool path.</div></div>
       <div class="node r"><div class="t">The 79-tool asymmetry</div>
         <div class="d">Open WebUI cannot reach <span class="mono">network</span> or <span class="mono">protect</span> — mcpo
           answers <b>404</b> for both. The OpenClaw branch in snfx.nl <b>can</b>. Same browser, different picker value, and your

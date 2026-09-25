@@ -507,6 +507,38 @@ async function main() {
       'runtime inventory has no useful disclosure label');
   });
 
+  check('every architecture tab is compacted into functional disclosures', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.ok(/function compactArchitecturePanel\(panel\)/.test(src),
+      'the shared tab compactor is missing');
+    assert.ok(/panel\.querySelectorAll\('\.zone'\)/.test(src),
+      'ordinary architecture sections are not compacted');
+    assert.ok(/panel\.querySelectorAll\('\.fwrow'\)/.test(src),
+      'framework layers are not compacted');
+    assert.ok(/panel\.querySelectorAll\('\.call'\)/.test(src),
+      'secondary explanatory blocks are not moved behind disclosures');
+    assert.ok(/compactArchitecturePanel\(panel\)/.test(src),
+      'the compactor is defined but never applied');
+  });
+
+  check('architecture content reflects the live shared MCP routes', () => {
+    const tabsDir = path.join(ROOT, 'lib/architecture/tabs');
+    const tabs = fs.readdirSync(tabsDir)
+      .filter(name => name.endsWith('.html'))
+      .map(name => fs.readFileSync(path.join(tabsDir, name), 'utf8'))
+      .join('\n');
+    assert.ok(!/LOCAL cannot touch your MCP tools/i.test(tabs),
+      'routing still claims LOCAL cannot use MCP');
+    assert.ok(!/OpenClaw does not use the hub/i.test(tabs),
+      'routing still claims OpenClaw bypasses the hub');
+    assert.ok(!/0 refs?(?:erences)? to :10550/i.test(tabs),
+      'architecture still reports the old zero-reference OpenClaw measurement');
+    assert.ok(/OpenClaw now uses one[\s\S]*mcp-hub/i.test(tabs),
+      'the current OpenClaw hub route is not documented');
+    assert.ok(/LOCAL, OPENAI and HERMES can use the shared/i.test(tabs),
+      'the MCP-capable website providers are not documented');
+  });
+
   check('the cache age is carried on every described snapshot', () => {
     // Stale data must be able to say so. A reading with no age is a reading
     // the page cannot caveat.

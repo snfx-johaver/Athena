@@ -11,8 +11,8 @@
       <tr><td>mcp-hub has no scoping</td><td class="mono">/consumers, /scopes = 404</td><td><b>Control:</b> invented path also 404, and <span class="mono">/tools</span>, <span class="mono">/clusters</span> = 200</td></tr>
       <tr><td>mcp-hub has no auth</td><td class="mono">healthz answers unauthenticated</td><td>No header sent; full upstream list returned</td></tr>
       <tr><td>mcpo withholds two servers</td><td class="mono">network, protect → 404</td><td>7 of 9 reachable; 79 tools never reach Open WebUI</td></tr>
-      <tr><td>OpenClaw → hub</td><td class="mono">0 references</td><td><b>Control:</b> <span class="mono">10510</span> matches 1× in the same file, so the search discriminates</td></tr>
-      <tr><td>OpenClaw → proxies</td><td class="mono">all 9, by IP and port</td><td><span class="mono">mcp.servers.*.url</span> in <span class="mono">openclaw.json</span></td></tr>
+      <tr><td>OpenClaw → hub</td><td class="mono">1 server · streamable-http</td><td><span class="mono">openclaw mcp doctor/status/probe hub</span>; probe returned 175 tools</td></tr>
+      <tr><td>OpenClaw → proxies</td><td class="mono">through hub · 9/9 upstreams</td><td><span class="mono">mcp.servers.hub.url</span> in <span class="mono">openclaw.json</span></td></tr>
       <tr><td>OpenClaw → Ollama</td><td class="mono">http://192.168.1.5:10000</td><td><span class="mono">models.providers.ollama.baseUrl</span></td></tr>
       <tr><td>OpenClaw models</td><td class="mono">qwen3.6:27b → qwen3:8b</td><td>131 072 / 40 960 context; <span class="mono">nomic-embed-text</span> for memory</td></tr>
       <tr><td>OpenClaw agents</td><td class="mono">9 entries</td><td>main · fast · CURATOR · GRID · HEARTH · SENTINEL/KEEPER/FORGE/NEXUS-LIFE</td></tr>
@@ -88,6 +88,6 @@
       <b>·</b> Tool count is <b>175</b>, not 176.<br>
       <b>·</b> There are <b>9</b> proxies, not 8 — and the ninth is deployed separately.<br>
       <b>·</b> The deployed <span class="mono">AGENTS.md</span> restricting OpenClaw to CURATOR/GRID/HEARTH is <b>stale</b>: the live config runs <span class="mono">forge-life</span>, <span class="mono">keeper-life</span>, <span class="mono">nexus-life</span> and <span class="mono">sentinel-life</span> as well. The config is the source of truth; the document needs updating.<br>
-      <b>·</b> OpenClaw's relationship to mcp-hub is <b>none</b> — measured, with a control.
+      <b>·</b> OpenClaw now uses one <span class="mono">mcp-hub</span> connection and retains all nine per-agent policy sets.
     </div>
   </div>

@@ -395,6 +395,63 @@
 .arch-tab:hover { color: var(--f-ink); }
 .arch-tab.is-active { color: var(--f-accent); border-bottom-color: var(--f-accent); }
 
+/* ---- focused tab content ------------------------------------------------ */
+
+.arch-panel {
+  display: grid;
+  gap: 7px;
+}
+.arch-section {
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius-sm);
+  background: var(--f-deep);
+  overflow: clip;
+}
+.arch-section > summary {
+  padding: 10px 12px;
+  color: var(--f-ink);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.arch-section > summary:hover { color: var(--f-accent); }
+.arch-section[open] > summary {
+  border-bottom: 1px solid var(--f-edge);
+  color: var(--f-accent);
+}
+.arch-section-body {
+  padding: 10px;
+  overflow-x: auto;
+}
+.arch-section-body > .hint {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.arch-note {
+  margin-top: 8px;
+  border-top: 1px solid var(--f-edge);
+  padding-top: 6px;
+}
+.arch-note > summary {
+  width: fit-content;
+  color: var(--f-faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+.arch-note > .call { margin-top: 7px; }
+.arch-panel .node,
+.arch-panel .step,
+.arch-panel .chip,
+.arch-panel .side,
+.arch-panel .fwgrp { padding: 6px 8px; }
+.arch-panel svg.wire {
+  max-height: 68vh;
+}
+
 /* ---- zones and nodes ----------------------------------------------------- */
 
 .arch-root .zone {
