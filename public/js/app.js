@@ -1512,7 +1512,7 @@
 
   function kometaUnconfigured(what, where) {
     return '<div class="kmt-empty">' +
-      '<h4>Kometa is not configured on this host</h4>' +
+      '<h4>Curator is not configured on this host</h4>' +
       '<p>' + escapeHtml(what) + ' is not present here, so there is nothing to show. ' +
       'This is expected on a local checkout — the files live on the NAS.</p>' +
       (where ? '<p class="kmt-empty-path"><code>' + escapeHtml(where) + '</code></p>' : '') +
@@ -1559,11 +1559,13 @@
 
   function kometaRenderPeople() {
     if (kometaState.configured === false) {
-      return kometaUnconfigured('The Kometa people file', kometaState.peoplePath);
+      return kometaUnconfigured('The Curator people source', kometaState.peoplePath);
     }
     return '<p class="kmt-hint">' +
-        'Saved changes are picked up by Kometa\u2019s next scheduled run at <strong>' + KOMETA_RUN_TIME + '</strong>. ' +
-        'There is no run-now button: triggering Kometa needs Docker socket access, which this site deliberately does not have.' +
+        'Saved changes are picked up by Curator\u2019s next scheduled metadata run at <strong>' +
+        KOMETA_RUN_TIME + '</strong>. ' +
+        'There is no run-now button: triggering the metadata engine needs Docker socket access, ' +
+        'which this site deliberately does not have.' +
       '</p>' +
       kometaNotice() +
       '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
@@ -1585,7 +1587,7 @@
 
   function kometaRenderActivity() {
     if (kometaState.logsConfigured === false) {
-      return kometaUnconfigured('The Kometa log directory', kometaState.logsPath);
+      return kometaUnconfigured('The Curator activity source', kometaState.logsPath);
     }
     const data = kometaState.logData;
     const stats = (data && data.stats) || null;
@@ -1620,7 +1622,7 @@
         (data ? '<span class="kmt-meta">' + escapeHtml(String(data.lines.length)) + ' of ' +
           escapeHtml(String(data.totalLines)) + ' lines</span>' : '') +
       '</div>' +
-      '<div class="kmt-log" role="log" aria-label="Kometa log tail" tabindex="0">' + lines + '</div>';
+      '<div class="kmt-log" role="log" aria-label="Curator activity log" tabindex="0">' + lines + '</div>';
   }
 
   // ---- KOMETA GALAXY ----
@@ -2226,10 +2228,10 @@
     return head +
       '<p class="kmt-hint">How large a constellation is drawn is how many items the collection ' +
         'holds' + (largest ? ', relative to the largest in this run (' + largest + ' items)' : '') +
-        '. That count is Kometa\u2019s own end-of-run summary \u2014 items kept plus items added \u2014 ' +
+        '. That count comes from Curator\u2019s source run summary \u2014 items kept plus items added \u2014 ' +
         'not the number of log lines. A dashed ring means the summary recorded no count for that ' +
         'collection, and it is drawn at the base size rather than guessed at. ' +
-        'Every star is one event Kometa logged: a start, a finish, or an error ' +
+        'Every star is one event the source run logged: a start, a finish, or an error ' +
         'or warning recorded in between. Size and colour say which kind. ' +
         'How long a collection ran is in its detail panel' +
         (longest ? '; the longest in this run took ' + kometaGalaxyDuration(longest) : '') +
@@ -2661,7 +2663,8 @@
           ? ' Blocks not present in the file were left untouched: ' + data.skipped.join(', ') + '.'
           : '';
         kometaSetNotice('ok',
-          'Saved. Kometa applies this on its next scheduled run at ' + KOMETA_RUN_TIME + '.' + skipped,
+          'Saved. Curator applies this on its next scheduled metadata run at ' +
+          KOMETA_RUN_TIME + '.' + skipped,
           data.backup ? 'Backup: ' + data.backup : '');
       }
     } catch (e) {

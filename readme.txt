@@ -379,7 +379,7 @@ F. 3D SCENE (public/js/scene.js)
 - Mobile detection: reduced pixel ratio & geometry LOD
 - Responsive camera
 
-G. KOMETA (authOnly section, template "kometa")
+G. CURATOR (authOnly section, internal template key "kometa")
 ------------------------------------------------
 Replaces the standalone `kometa-web` container, which ran on NAS port 8008 with
 no authentication of any kind. Two tabs, both behind requireAuth:

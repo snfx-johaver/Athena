@@ -1048,8 +1048,8 @@
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
     kometa: {
-      title: '<p>Kometa</p>',
-      body: '<p>This section renders itself from the Kometa API — this body is not displayed.</p>',
+      title: '<p>Curator</p>',
+      body: '<p>This section renders the Curator workspace — this body is not displayed.</p>',
     },
     architecture: {
       title: '<p>Architecture</p>',
