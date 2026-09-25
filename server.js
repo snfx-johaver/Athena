@@ -173,6 +173,19 @@ const globalLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
+  // A galaxy load fetches one authenticated poster per movie. Counting those
+  // image responses against the same pool as HTML navigation lets a legitimate
+  // owner exhaust the website itself by opening the galaxy twice. Poster
+  // traffic has its own bounded pool below; it must not lock out `/`.
+  skip: (req) => req.path === '/api/kometa/plex/poster',
+});
+
+const plexPosterLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Plex poster rate limit reached, please try again later' },
 });
 
 const authLimiter = rateLimit({
@@ -1986,7 +1999,7 @@ app.get('/api/kometa/plex/items', requireAuth, async (req, res) => {
 // into every browser history, every Referer header and every screenshot of this
 // page. The `path` parameter is attacker-controlled by construction, so it is
 // checked against an allowlist in lib/plex.js before any request is made.
-app.get('/api/kometa/plex/poster', requireAuth, async (req, res) => {
+app.get('/api/kometa/plex/poster', requireAuth, plexPosterLimiter, async (req, res) => {
   const thumb = String(req.query.path || '');
   if (!plex.isSafeThumbPath(thumb)) {
     return res.status(400).json({ error: 'Refused poster path' });

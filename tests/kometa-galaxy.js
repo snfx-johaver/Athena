@@ -902,6 +902,12 @@ for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kome
 }
 const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
 const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
+ok(/skip:\s*\(req\)\s*=>\s*req\.path\s*===\s*'\/api\/kometa\/plex\/poster'/.test(serverSrc),
+  'poster fan-out does not consume the global navigation rate-limit pool');
+ok(/const plexPosterLimiter = rateLimit\(\{[\s\S]{0,220}?max:\s*5000/.test(serverSrc),
+  'poster traffic remains bounded in its own pool');
+ok(/app\.get\('\/api\/kometa\/plex\/poster',\s*requireAuth,\s*plexPosterLimiter,/.test(serverSrc),
+  'the dedicated poster limiter runs only after authentication');
 // Asserted structurally, not by mere presence: an earlier draft of this check
 // only looked for the string "isSafeThumbPath" in the route body, and a planted
 // `if (false && !plex.isSafeThumbPath(thumb))` sailed straight past it. The
@@ -1382,9 +1388,10 @@ ok(!/plex/i.test(cspBlock),
     globalThis.fetch = realFetch;
 
     // --- the route does not claim a complete search it did not perform ---
+    const itemsRouteStart = serverSrc.indexOf("'/api/kometa/plex/items'");
     const itemsRoute = serverSrc.slice(
-      serverSrc.indexOf("'/api/kometa/plex/items'"),
-      serverSrc.indexOf("'/api/kometa/plex/poster'"));
+      itemsRouteStart,
+      serverSrc.indexOf("app.get('/api/kometa/plex/poster'", itemsRouteStart));
     ok(/searchComplete:\s*!found\.partial/.test(itemsRoute),
       'a "not found" answer reports whether the whole library was actually searched');
     ok(/unreadableSections/.test(itemsRoute),
