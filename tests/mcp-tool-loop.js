@@ -67,7 +67,8 @@ ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the light
   'adding MCP instructions preserves the user turn');
 ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
-  && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS),
+  && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
+  && /explicitly verifies the new state/.test(MCP_TOOL_INSTRUCTIONS),
   'generic light control uses the all-lights Home Assistant service without invented IDs');
 
 // --- fixtures ---------------------------------------------------------------
@@ -308,6 +309,89 @@ function harness(responses, options = {}) {
     logger: silent,
   });
   ok(big[0].content.length <= 20000, 'a huge tool result is truncated', String(big[0].content.length));
+
+  {
+    let executed = false;
+    const refused = await executeToolCalls([
+      {
+        id: 'invented',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office","action":"turn_on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => {
+        executed = true;
+        return { ok: true, isError: false, text: 'done' };
+      },
+      logger: silent,
+      knownEntityIds: new Set(),
+    });
+    ok(executed === false, 'an invented Home Assistant entity is NEVER executed');
+    ok(/has not been verified/.test(refused[0].content),
+      'the model is told to search for the real entity before acting');
+  }
+
+  {
+    const knownEntityIds = new Set();
+    await executeToolCalls([
+      { id: 'search', name: 'homeassistant__search_entities_tool', arguments: '{"query":"office joris"}' },
+    ], {
+      routes: { homeassistant__search_entities_tool: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => ({
+        ok: true,
+        isError: false,
+        text: '{"results":[{"entity_id":"light.office_joris","state":"off"}]}',
+      }),
+      logger: silent,
+      knownEntityIds,
+    });
+    ok(knownEntityIds.has('light.office_joris'),
+      'a Home Assistant search result verifies the real entity ID');
+
+    const calls = [];
+    const acted = await executeToolCalls([
+      {
+        id: 'action',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office_joris","action":"turn_on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name) => {
+        calls.push(name);
+        if (name === 'homeassistant__get_entity') {
+          return { ok: true, isError: false, text: '{"entity_id":"light.office_joris","state":"on"}' };
+        }
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+      logger: silent,
+      knownEntityIds,
+    });
+    ok(calls.join(',') === 'homeassistant__entity_action,homeassistant__get_entity',
+      'a state-changing action is followed by a real state read');
+    ok(acted[0].content === 'Verified: light.office_joris is on.',
+      'success is reported only from the observed post-action state');
+  }
+
+  {
+    const mismatch = await executeToolCalls([
+      {
+        id: 'action',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office_joris","action":"turn_on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name) => name === 'homeassistant__get_entity'
+        ? { ok: true, isError: false, text: '{"entity_id":"light.office_joris","state":"off"}' }
+        : { ok: true, isError: false, text: '{"success":true}' },
+      logger: silent,
+      knownEntityIds: new Set(['light.office_joris']),
+    });
+    ok(/was not verified/.test(mismatch[0].content),
+      'a mismatched post-action state is an error, not success-shaped text');
+  }
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
