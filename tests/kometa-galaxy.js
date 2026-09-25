@@ -935,6 +935,12 @@ ok(/matchMedia\(\s*'\(prefers-reduced-motion: reduce\)'\s*\)/.test(g3dCode),
   'the camera flight actually queries prefers-reduced-motion rather than only mentioning it');
 ok(/wireframe:\s*true/.test(g3dSrc),
   'a missing poster becomes a hollow wireframe frame, not an opaque stand-in panel');
+ok(/this\.frameAll\(\);/.test(g3dCode) && /frameAll\(\)\s*\{/.test(g3dCode),
+  'the 3D renderer fits the initial camera to the galaxy it actually built');
+for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
+  ok(new RegExp(method + '\\([^)]*\\)\\s*\\{').test(g3dCode),
+    `the 3D renderer exposes the ${method} camera control`);
+}
 
 // ---- an empty title list: measured zero vs never asked ----
 // This module cannot be imported here (ES module, needs THREE), so the real
@@ -1366,6 +1372,35 @@ ok(!/plex/i.test(cspBlock),
       'the galaxy no longer depends on collection names from the latest Kometa run');
     ok(/galaxy3D:\s*true/.test(appSrc),
       'the navigable 3D movie view is the default rather than a hidden opt-in');
+    const mergeSrc = sliceFunction(appSrc, 'kometaGalaxyMergeLibraries');
+    ok(mergeSrc, 'the Plex-library merge function was located');
+    const mergeLibraries = new Function(mergeSrc + '\nreturn kometaGalaxyMergeLibraries;')();
+    const merged = mergeLibraries([
+      { name: 'Movies', items: [
+        { ratingKey: '1', title: 'Alien' },
+        { ratingKey: '2', title: 'Aliens' },
+      ] },
+      { name: 'Movies Dutch', items: [
+        { ratingKey: '1', title: 'Alien' },
+        { ratingKey: '3', title: 'Borgman' },
+      ] },
+    ]);
+    eq(merged.length, 1,
+      'multiple Plex movie libraries become one galaxy rather than separate spheres');
+    same(merged[0].items.map((item) => item.title), ['Alien', 'Aliens', 'Borgman'],
+      'the one galaxy de-duplicates titles by Plex rating key');
+    eq(merged[0].items[2].library, 'Movies Dutch',
+      'each merged title keeps the Plex library it came from for search results');
+    for (const control of ['rotate-left', 'rotate-right', 'zoom-in', 'zoom-out', 'center']) {
+      ok(appSrc.includes(`data-kmt-galaxy-control="${control}"`),
+        `the visible camera controls include ${control}`);
+    }
+    ok(/kometaState\.tab === 'galaxy' && nextTab !== 'galaxy'[\s\S]{0,100}kometaGalaxyDeactivate/.test(appSrc),
+      'leaving the Galaxy tab disposes its renderer and loaded Plex data');
+    ok(/MutationObserver/.test(appSrc) && /kometaGalaxyIsOpen/.test(appSrc),
+      'hiding the Kometa section also deactivates the galaxy');
+    ok(/visibilitychange/.test(appSrc) && /document\.visibilityState/.test(appSrc),
+      'a background browser tab does not keep the galaxy active');
     const mount3d = sliceFunction(appSrc, 'kometaGalaxyMount3D');
     const mountedPath = mount3d
       ? mount3d.slice(0, mount3d.indexOf('} catch (err)'))

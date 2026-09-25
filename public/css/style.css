@@ -6324,6 +6324,17 @@ body.blog-reader-open .blog-card {
    no intrinsic size and would otherwise collapse to zero and render nothing --
    which looks exactly like a renderer that failed. */
 .kmt-galaxy.is-3d { display: block; }
+.kmt-galaxy-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.kmt-galaxy-controls .kmt-btn {
+  min-width: 86px;
+  font-variant-numeric: tabular-nums;
+}
 .kmt-galaxy-canvas {
   display: block;
   width: 100%;

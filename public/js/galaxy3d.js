@@ -224,6 +224,7 @@ export class Galaxy3D {
     this.unrendered = new Map();
 
     this.tween = null;
+    this.home = null;
     this.running = false;
     this.reducedMotion = window.matchMedia
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -244,11 +245,9 @@ export class Galaxy3D {
   /**
    * Build the sky.
    *
-   * `collections` is the log-derived list: name, itemCount, and (when Plex
-   * answered) an `items` array of titles. A collection whose titles could not
-   * be read still gets a cluster, sized by the log's item count, with every
-   * panel artless -- because "we know it holds 47 things but we could not read
-   * which" is a different and honest state.
+   * `collections` is a list of groups with names and Plex title arrays. The
+   * movie view normally passes one deduplicated group so the whole library is
+   * one navigable galaxy rather than one disconnected sphere per Plex section.
    */
   build(collections, budget) {
     this.clear();
@@ -298,7 +297,7 @@ export class Galaxy3D {
         const mesh = new THREE.Mesh(PANEL, this.missingMaterial);
         mesh.position.copy(titleOffset(col.name, i, count));
         mesh.userData.title = item ? item.title : null;
-        mesh.userData.collection = col.name;
+        mesh.userData.collection = item && item.library ? item.library : col.name;
         group.add(mesh);
         rendered++;
 
@@ -317,7 +316,7 @@ export class Galaxy3D {
           const key = item.title.toLowerCase();
           if (!this.index.has(key)) this.index.set(key, []);
           this.index.get(key).push({
-            title: item.title, collection: col.name, mesh,
+            title: item.title, collection: item.library || col.name, mesh,
           });
         }
       }
@@ -330,7 +329,7 @@ export class Galaxy3D {
           const it = items[i];
           if (it && it.title) {
             this.unrendered.set(it.title.toLowerCase(), {
-              title: it.title, collection: col.name,
+              title: it.title, collection: it.library || col.name,
             });
           }
         }
@@ -340,6 +339,7 @@ export class Galaxy3D {
     });
 
     this.resize();
+    this.frameAll();
     return {
       collections: total,
       rendered,
@@ -349,6 +349,67 @@ export class Galaxy3D {
       posterBudget,
       budgetApplied: artRequested >= posterBudget,
     };
+  }
+
+  frameAll() {
+    const box = new THREE.Box3().setFromObject(this.scene);
+    if (box.isEmpty()) return;
+
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const radius = Math.max(1, sphere.radius);
+    const verticalFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const fitHeight = radius / Math.tan(verticalFov / 2);
+    const fitWidth = fitHeight / Math.max(0.25, this.camera.aspect);
+    const distance = Math.max(fitHeight, fitWidth) * 1.18;
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() < 0.001) direction.set(0, 0, 1);
+    direction.normalize();
+
+    this.controls.target.copy(sphere.center);
+    this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
+    this.camera.near = Math.max(0.1, distance / 1000);
+    this.camera.far = Math.max(4000, distance + radius * 20);
+    this.camera.updateProjectionMatrix();
+    this.controls.minDistance = Math.max(2, radius * 0.12);
+    this.controls.maxDistance = Math.max(200, radius * 25);
+    this.controls.update();
+    this.home = {
+      position: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+    };
+  }
+
+  resetView() {
+    if (!this.home) {
+      this.frameAll();
+      return;
+    }
+    this.tween = null;
+    this.camera.position.copy(this.home.position);
+    this.controls.target.copy(this.home.target);
+    this.controls.update();
+  }
+
+  zoomBy(factor) {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const distance = THREE.MathUtils.clamp(
+      offset.length() * factor,
+      this.controls.minDistance,
+      this.controls.maxDistance,
+    );
+    if (offset.lengthSq() < 0.001) offset.set(0, 0, 1);
+    this.camera.position.copy(this.controls.target)
+      .add(offset.normalize().multiplyScalar(distance));
+    this.tween = null;
+    this.controls.update();
+  }
+
+  rotateBy(angle) {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.tween = null;
+    this.controls.update();
   }
 
   /**
