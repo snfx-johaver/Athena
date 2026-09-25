@@ -492,9 +492,35 @@ async function setupVoice() {
     clockTitle.textContent = 'Clock';
     clockPanel.appendChild(clockTitle);
 
+    const clockLayout = document.createElement('div');
+    clockLayout.className = 'frost-cc-clock-layout';
+    clockPanel.appendChild(clockLayout);
+
+    const analogClock = document.createElement('div');
+    analogClock.className = 'frost-cc-analog-clock';
+    analogClock.setAttribute('aria-hidden', 'true');
+    for (let mark = 0; mark < 12; mark++) {
+      const tick = document.createElement('span');
+      tick.className = mark % 3 === 0
+        ? 'frost-cc-clock-mark frost-cc-clock-mark-major'
+        : 'frost-cc-clock-mark';
+      tick.style.setProperty('--clock-mark-angle', `${mark * 30}deg`);
+      analogClock.appendChild(tick);
+    }
+    const hourHand = document.createElement('span');
+    hourHand.className = 'frost-cc-clock-hand frost-cc-clock-hour';
+    const minuteHand = document.createElement('span');
+    minuteHand.className = 'frost-cc-clock-hand frost-cc-clock-minute';
+    const secondHand = document.createElement('span');
+    secondHand.className = 'frost-cc-clock-hand frost-cc-clock-second';
+    const clockPin = document.createElement('span');
+    clockPin.className = 'frost-cc-clock-pin';
+    analogClock.append(hourHand, minuteHand, secondHand, clockPin);
+    clockLayout.appendChild(analogClock);
+
     const clockKv = document.createElement('dl');
     clockKv.className = 'frost-cc-kv';
-    clockPanel.appendChild(clockKv);
+    clockLayout.appendChild(clockKv);
 
     function clockRow(label) {
       const dt = document.createElement('dt');
@@ -510,6 +536,12 @@ async function setupVoice() {
 
     function renderClock() {
       const now = new Date();
+      const seconds = now.getSeconds();
+      const minutes = now.getMinutes() + seconds / 60;
+      const hours = (now.getHours() % 12) + minutes / 60;
+      hourHand.style.transform = `rotate(${hours * 30}deg)`;
+      minuteHand.style.transform = `rotate(${minutes * 6}deg)`;
+      secondHand.style.transform = `rotate(${seconds * 6}deg)`;
       clockRows.time.set(now.toLocaleTimeString());
       clockRows.date.set(now.toLocaleDateString(undefined, {
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',

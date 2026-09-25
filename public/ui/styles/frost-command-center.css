@@ -413,6 +413,106 @@
   margin: 0 0 8px;
 }
 
+.frost-cc-clock-layout {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.frost-cc-clock-layout .frost-cc-kv {
+  flex: 1;
+  min-width: 0;
+}
+
+.frost-cc-analog-clock {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex: 0 0 72px;
+  border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--border));
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 58%),
+    var(--card-bg);
+  box-shadow:
+    inset 0 0 16px color-mix(in srgb, var(--accent) 16%, transparent),
+    0 0 8px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 0 24px color-mix(in srgb, var(--accent) 18%, transparent);
+  animation: frost-cc-clock-glow 4s ease-in-out infinite;
+}
+
+.frost-cc-clock-mark {
+  --clock-mark-length: 4px;
+  position: absolute;
+  left: calc(50% - 1px);
+  top: 4px;
+  width: 2px;
+  height: var(--clock-mark-length);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 46%, transparent);
+  transform-origin: 1px 32px;
+  transform: rotate(var(--clock-mark-angle));
+}
+
+.frost-cc-clock-mark-major {
+  --clock-mark-length: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.frost-cc-clock-hand {
+  position: absolute;
+  left: calc(50% - 1px);
+  bottom: 50%;
+  width: 2px;
+  border-radius: 999px 999px 2px 2px;
+  transform-origin: 50% 100%;
+}
+
+.frost-cc-clock-hour {
+  height: 18px;
+  width: 3px;
+  left: calc(50% - 1.5px);
+  background: var(--text);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--text) 50%, transparent);
+}
+
+.frost-cc-clock-minute {
+  height: 25px;
+  background: color-mix(in srgb, var(--accent) 75%, var(--text));
+  box-shadow: 0 0 7px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.frost-cc-clock-second {
+  height: 28px;
+  width: 1px;
+  left: calc(50% - 0.5px);
+  background: var(--frost-accent, #ff4f9a);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--frost-accent, #ff4f9a) 80%, transparent);
+}
+
+.frost-cc-clock-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: 2px solid var(--card-bg);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, transparent);
+  transform: translate(-50%, -50%);
+}
+
+@keyframes frost-cc-clock-glow {
+  0%, 100% {
+    filter: brightness(0.92);
+  }
+  50% {
+    filter: brightness(1.12);
+  }
+}
+
 /* --------------------------------------------------------------------------
    Header (spec 268-272): voice state, realtime connection, measured latency,
    assistant state.
@@ -776,6 +876,7 @@
    -------------------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
+  .frost-cc-analog-clock { animation: none; }
   .frost-cc-active .frost-cc-surface,
   .frost-cc-active .frost-cc-scrim,
   .frost-cc-active .frost-cc-state::before {

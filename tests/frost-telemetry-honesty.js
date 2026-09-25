@@ -76,6 +76,23 @@ check('CONTROL: stripping comments left Frost.js intact', function () {
   );
 });
 
+check('the Clock panel renders a real analogue face beside the digital rows', function () {
+  assert.ok(frostCode.includes("clockLayout.className = 'frost-cc-clock-layout'"));
+  assert.ok(frostCode.includes("analogClock.className = 'frost-cc-analog-clock'"));
+  assert.ok(frostCode.includes('analogClock.append(hourHand, minuteHand, secondHand, clockPin)'));
+  assert.ok(frostCode.includes('clockLayout.appendChild(clockKv)'));
+});
+
+check('renderClock drives all three hands from the same Date as the digital time', function () {
+  const clockSrc = extract(frostCode, 'renderClock');
+  assert.ok(clockSrc, 'renderClock not found');
+  assert.ok(/hourHand\.style\.transform/.test(clockSrc));
+  assert.ok(/minuteHand\.style\.transform/.test(clockSrc));
+  assert.ok(/secondHand\.style\.transform/.test(clockSrc));
+  assert.strictEqual((clockSrc.match(/new Date\(\)/g) || []).length, 1,
+    'analogue and digital clocks must not read different Date instances');
+});
+
 const refreshSrc = extract(frostCode, 'refreshSiteTelemetry');
 const formatUptimeSrc = extract(frostCode, 'formatUptime');
 
