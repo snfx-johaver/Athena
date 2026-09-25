@@ -550,6 +550,138 @@ async function setupVoice() {
 
     railLeft.appendChild(clockPanel);
 
+    // ---- Weather widget ------------------------------------------------
+    //
+    // Built now, attached only after the authenticated weather endpoint
+    // returns. That keeps a disabled widget out of the rail entirely and
+    // avoids a permanent loading card when the command centre is never opened.
+    // The endpoint itself caches Open-Meteo responses; this surface only asks
+    // while it is visible.
+    const weatherPanel = document.createElement('section');
+    weatherPanel.className = 'frost-cc-panel frost-cc-weather';
+
+    const weatherHead = document.createElement('div');
+    weatherHead.className = 'frost-cc-weather-head';
+    const weatherTitle = document.createElement('h2');
+    weatherTitle.className = 'frost-cc-title';
+    weatherTitle.textContent = 'Weather';
+    const weatherFreshness = document.createElement('span');
+    weatherFreshness.className = 'frost-cc-weather-freshness';
+    weatherHead.append(weatherTitle, weatherFreshness);
+
+    const weatherLocation = document.createElement('div');
+    weatherLocation.className = 'frost-cc-weather-location';
+
+    const weatherCurrent = document.createElement('div');
+    weatherCurrent.className = 'frost-cc-weather-current';
+    const weatherIcon = document.createElement('div');
+    weatherIcon.className = 'frost-cc-weather-icon';
+    weatherIcon.setAttribute('aria-hidden', 'true');
+    const weatherNow = document.createElement('div');
+    weatherNow.className = 'frost-cc-weather-now';
+    const weatherTemp = document.createElement('div');
+    weatherTemp.className = 'frost-cc-weather-temp';
+    const weatherCondition = document.createElement('div');
+    weatherCondition.className = 'frost-cc-weather-condition';
+    const weatherFeels = document.createElement('div');
+    weatherFeels.className = 'frost-cc-weather-feels';
+    weatherNow.append(weatherTemp, weatherCondition, weatherFeels);
+    weatherCurrent.append(weatherIcon, weatherNow);
+
+    const weatherMetrics = document.createElement('div');
+    weatherMetrics.className = 'frost-cc-weather-metrics';
+    const weatherHumidity = document.createElement('span');
+    const weatherWind = document.createElement('span');
+    weatherMetrics.append(weatherHumidity, weatherWind);
+
+    const weatherForecast = document.createElement('div');
+    weatherForecast.className = 'frost-cc-weather-forecast';
+
+    weatherPanel.append(
+      weatherHead,
+      weatherLocation,
+      weatherCurrent,
+      weatherMetrics,
+      weatherForecast,
+    );
+
+    function attachWeather() {
+      if (weatherPanel.isConnected) return;
+      railLeft.insertBefore(weatherPanel, sitePanel);
+    }
+
+    function renderWeather(data) {
+      if (!data || data.enabled === false) {
+        if (weatherPanel.isConnected) weatherPanel.remove();
+        return false;
+      }
+      const current = data.current || {};
+      weatherPanel.setAttribute('data-weather', String(current.condition || 'unknown').toLowerCase());
+      weatherLocation.textContent = String(data.location || '');
+      weatherIcon.textContent = String(current.icon || '◌');
+      weatherTemp.textContent = Number.isFinite(current.temperatureC)
+        ? `${current.temperatureC}°`
+        : '—';
+      weatherCondition.textContent = String(current.condition || 'Weather unavailable');
+      weatherFeels.textContent = Number.isFinite(current.apparentC)
+        ? `Feels like ${current.apparentC}°C`
+        : '';
+      weatherHumidity.textContent = Number.isFinite(current.humidityPercent)
+        ? `💧 ${current.humidityPercent}%`
+        : '💧 —';
+      weatherWind.textContent = Number.isFinite(current.windKmh)
+        ? `↝ ${current.windKmh} km/h`
+        : '↝ —';
+      weatherFreshness.textContent = data.stale ? 'cached' : 'live';
+      weatherFreshness.setAttribute('data-stale', data.stale ? 'true' : 'false');
+
+      weatherForecast.replaceChildren();
+      for (const day of Array.isArray(data.days) ? data.days.slice(0, 5) : []) {
+        const item = document.createElement('div');
+        item.className = 'frost-cc-weather-day';
+        item.title = String(day.condition || '');
+
+        const name = document.createElement('span');
+        name.className = 'frost-cc-weather-day-name';
+        const date = new Date(`${day.date}T12:00:00`);
+        name.textContent = Number.isNaN(date.getTime())
+          ? ''
+          : date.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2);
+
+        const icon = document.createElement('span');
+        icon.className = 'frost-cc-weather-day-icon';
+        icon.textContent = String(day.icon || '◌');
+
+        const temps = document.createElement('span');
+        temps.className = 'frost-cc-weather-day-temps';
+        temps.textContent = `${day.maxC}° ${day.minC}°`;
+
+        const rain = document.createElement('span');
+        rain.className = 'frost-cc-weather-day-rain';
+        rain.textContent = `💧${day.precipitationPercent}%`;
+
+        item.append(name, icon, temps, rain);
+        weatherForecast.appendChild(item);
+      }
+      attachWeather();
+      return true;
+    }
+
+    function renderWeatherError() {
+      weatherPanel.setAttribute('data-weather', 'unavailable');
+      weatherLocation.textContent = 'Forecast unavailable';
+      weatherIcon.textContent = '◌';
+      weatherTemp.textContent = '—';
+      weatherCondition.textContent = 'Could not refresh';
+      weatherFeels.textContent = '';
+      weatherHumidity.textContent = '💧 —';
+      weatherWind.textContent = '↝ —';
+      weatherFreshness.textContent = 'offline';
+      weatherFreshness.setAttribute('data-stale', 'true');
+      weatherForecast.replaceChildren();
+      attachWeather();
+    }
+
     // ---- Site telemetry panel -------------------------------------------
     //
     // Same honesty rule as the Service panel above: every field comes from
@@ -909,6 +1041,7 @@ async function setupVoice() {
       surface, scrim, state,
       micMeter, wakeMeter, linkMeter, replyMeter, thinkMeter,
       rows, siteRows, renderClock,
+      renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
     };
   }
@@ -1326,6 +1459,22 @@ async function setupVoice() {
     }
   }
 
+  async function refreshWeather() {
+    if (!surfaceEls) return null;
+    try {
+      const response = await fetch('/api/frost/weather', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`weather HTTP ${response.status}`);
+      const data = await response.json();
+      const visible = surfaceEls.renderWeather(data);
+      if (!visible) return null;
+      const minutes = Number(data.refreshMinutes);
+      return Number.isFinite(minutes) ? Math.min(180, Math.max(5, minutes)) : 30;
+    } catch (err) {
+      surfaceEls.renderWeatherError();
+      return 5;
+    }
+  }
+
   if (surfaceEls) {
     // Polling runs only while the command centre is actually on screen.
     //
@@ -1338,6 +1487,9 @@ async function setupVoice() {
     // -- and is torn down the same way: started when the surface becomes the
     // active mode, cleared when it stops being.
     let clockTimer = null;
+    let weatherTimer = null;
+    let weatherActive = false;
+    let weatherGeneration = 0;
 
     const startStatus = () => {
       if (statusTimer !== null) return;
@@ -1367,15 +1519,36 @@ async function setupVoice() {
       clockTimer = null;
     };
 
+    const runWeather = async (generation) => {
+      if (!weatherActive || generation !== weatherGeneration) return;
+      const minutes = await refreshWeather();
+      if (!weatherActive || generation !== weatherGeneration || minutes === null) return;
+      weatherTimer = setTimeout(() => runWeather(generation), minutes * 60 * 1000);
+    };
+    const startWeather = () => {
+      if (weatherActive) return;
+      weatherActive = true;
+      weatherGeneration += 1;
+      runWeather(weatherGeneration);
+    };
+    const stopWeather = () => {
+      weatherActive = false;
+      weatherGeneration += 1;
+      if (weatherTimer !== null) clearTimeout(weatherTimer);
+      weatherTimer = null;
+    };
+
     modes.onChange((mode) => {
       const active = mode === 'command-center';
       surfaceEls.surface.setAttribute('aria-hidden', active ? 'false' : 'true');
       if (active) {
         startStatus();
         startClock();
+        startWeather();
       } else {
         stopStatus();
         stopClock();
+        stopWeather();
       }
     });
 

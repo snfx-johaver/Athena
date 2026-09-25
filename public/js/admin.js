@@ -3032,6 +3032,12 @@
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
       document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
+      document.getElementById('int-weather-enabled').checked = data.weatherEnabled !== false;
+      document.getElementById('int-weather-location').value = data.weatherLocation || 'Naarden, Netherlands';
+      document.getElementById('int-weather-latitude').value = data.weatherLatitude || '52.29583';
+      document.getElementById('int-weather-longitude').value = data.weatherLongitude || '5.1625';
+      document.getElementById('int-weather-timezone').value = data.weatherTimezone || 'Europe/Amsterdam';
+      document.getElementById('int-weather-refresh').value = data.weatherRefreshMinutes || '30';
       // Empty when unset, so the field shows the placeholder (1500) rather
       // than a number the operator never chose. `|| ''` is safe here because
       // 0 is not a legal value -- the server floor is 500.
@@ -3418,6 +3424,12 @@
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
       voiceChatProvider: document.getElementById('int-voice-chat-provider').value,
+      weatherEnabled: document.getElementById('int-weather-enabled').checked,
+      weatherLocation: document.getElementById('int-weather-location').value.trim(),
+      weatherLatitude: document.getElementById('int-weather-latitude').value.trim(),
+      weatherLongitude: document.getElementById('int-weather-longitude').value.trim(),
+      weatherTimezone: document.getElementById('int-weather-timezone').value.trim(),
+      weatherRefreshMinutes: document.getElementById('int-weather-refresh').value.trim(),
       // Sent as the raw trimmed string. Deliberately NOT parsed here: the
       // server is the only validator, so a browser that disagrees about what
       // counts as a number cannot smuggle a value past the range check or

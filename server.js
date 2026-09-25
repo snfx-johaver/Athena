@@ -85,6 +85,13 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
+const {
+  applyWeatherUpdate,
+  buildForecastUrl,
+  normalizeForecastPayload,
+  resolveWeatherConfig,
+  weatherCacheKey,
+} = require('./lib/weather');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
 const { getHermesStatus } = require('./lib/hermesAgent');
@@ -367,6 +374,12 @@ function defaultIntegrations(settings = {}) {
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
+    weatherEnabled: true,
+    weatherLocation: 'Naarden, Netherlands',
+    weatherLatitude: '52.29583',
+    weatherLongitude: '5.1625',
+    weatherTimezone: 'Europe/Amsterdam',
+    weatherRefreshMinutes: '30',
     // MCP hub. Every flag off and no servers configured, so a deployment that
     // upgrades into this build behaves exactly as it did before -- the tool
     // path cannot activate until somebody ticks a box in the admin panel.
@@ -2070,6 +2083,44 @@ app.get('/api/settings/public', (req, res) => {
   });
 });
 
+const weatherForecastCache = new Map();
+
+app.get('/api/frost/weather', requireAuth, async (req, res) => {
+  const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(normalized), ...(normalized.integrations || {}) };
+  const config = resolveWeatherConfig(integrations);
+  res.set('Cache-Control', 'private, no-store');
+  if (!config.enabled) return res.json({ enabled: false });
+
+  const key = weatherCacheKey(config);
+  const now = Date.now();
+  const cached = weatherForecastCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return res.json({ ...cached.data, stale: false });
+  }
+
+  try {
+    const upstream = await fetch(buildForecastUrl(config), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!upstream.ok) throw new Error(`weather upstream HTTP ${upstream.status}`);
+    const data = normalizeForecastPayload(await upstream.json(), config, now);
+    weatherForecastCache.clear();
+    weatherForecastCache.set(key, {
+      data,
+      expiresAt: now + config.refreshMinutes * 60 * 1000,
+    });
+    return res.json({ ...data, stale: false });
+  } catch (err) {
+    logger.warn('weather', 'Forecast refresh failed', { message: err.message }, req.ip);
+    if (cached && cached.data) {
+      return res.json({ ...cached.data, stale: true });
+    }
+    return res.status(502).json({ error: 'Weather forecast is temporarily unavailable' });
+  }
+});
+
 // SEO: Sitemap
 app.get('/sitemap.xml', (req, res) => {
   const content = readJSON('content.json') || {};
@@ -3282,6 +3333,20 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if ('voiceChatProvider' in body) {
     const p = String(body.voiceChatProvider || '').trim().toLowerCase();
     updated.voiceChatProvider = VOICE_CHAT_PROVIDER_VALUES.includes(p) ? p : '';
+  }
+  if ([
+    'weatherEnabled',
+    'weatherLocation',
+    'weatherLatitude',
+    'weatherLongitude',
+    'weatherTimezone',
+    'weatherRefreshMinutes',
+  ].some(key => key in body)) {
+    try {
+      Object.assign(updated, applyWeatherUpdate(updated, body));
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
   }
   // Coerced with === true rather than Boolean() so a stray truthy string from
   // a hand-made request cannot switch streaming on; only a real JSON `true`

@@ -513,6 +513,185 @@
   }
 }
 
+.frost-cc-weather {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    linear-gradient(145deg,
+      color-mix(in srgb, var(--accent) 10%, var(--card-bg)),
+      var(--card-bg) 58%,
+      color-mix(in srgb, var(--frost-accent, #ff4f9a) 8%, var(--card-bg)));
+}
+
+.frost-cc-weather::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -45% -20%;
+  background:
+    radial-gradient(circle at 28% 42%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 28%),
+    radial-gradient(circle at 72% 60%, color-mix(in srgb, var(--frost-accent, #ff4f9a) 13%, transparent), transparent 24%);
+  animation: frost-cc-weather-drift 12s ease-in-out infinite alternate;
+}
+
+.frost-cc-weather-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frost-cc-weather-head .frost-cc-title {
+  margin-bottom: 0;
+}
+
+.frost-cc-weather-freshness {
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.frost-cc-weather-freshness[data-stale='true'] {
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+.frost-cc-weather-location {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frost-cc-weather-current {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 10px 0 8px;
+}
+
+.frost-cc-weather-icon {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  flex: 0 0 58px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow:
+    inset 0 0 18px color-mix(in srgb, var(--accent) 12%, transparent),
+    0 0 18px color-mix(in srgb, var(--accent) 18%, transparent);
+  font-size: 2rem;
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent) 42%, transparent));
+  animation: frost-cc-weather-float 4.5s ease-in-out infinite;
+}
+
+.frost-cc-weather-now {
+  min-width: 0;
+}
+
+.frost-cc-weather-temp {
+  font-family: var(--font-mono);
+  font-size: 2rem;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--text);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.frost-cc-weather-condition {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--text);
+}
+
+.frost-cc-weather-feels {
+  margin-top: 2px;
+  font-size: 0.65rem;
+  color: var(--muted);
+}
+
+.frost-cc-weather-metrics {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 0 9px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.frost-cc-weather-forecast {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.frost-cc-weather-day {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 2px;
+  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card-bg) 80%, transparent);
+  transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+
+.frost-cc-weather-day:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--card-bg));
+}
+
+.frost-cc-weather-day-name,
+.frost-cc-weather-day-temps,
+.frost-cc-weather-day-rain {
+  font-family: var(--font-mono);
+  font-size: 0.57rem;
+  white-space: nowrap;
+}
+
+.frost-cc-weather-day-name {
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.frost-cc-weather-day-icon {
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.frost-cc-weather-day-temps {
+  color: var(--text);
+}
+
+.frost-cc-weather-day-rain {
+  color: color-mix(in srgb, var(--accent) 65%, var(--muted));
+}
+
+@keyframes frost-cc-weather-float {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-4px) rotate(2deg); }
+}
+
+@keyframes frost-cc-weather-drift {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to { transform: translate3d(3%, 2%, 0) scale(1.06); }
+}
+
 /* --------------------------------------------------------------------------
    Header (spec 268-272): voice state, realtime connection, measured latency,
    assistant state.
@@ -876,7 +1055,9 @@
    -------------------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .frost-cc-analog-clock { animation: none; }
+  .frost-cc-analog-clock,
+  .frost-cc-weather::before,
+  .frost-cc-weather-icon { animation: none; }
   .frost-cc-active .frost-cc-surface,
   .frost-cc-active .frost-cc-scrim,
   .frost-cc-active .frost-cc-state::before {
