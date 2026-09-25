@@ -1897,7 +1897,10 @@ app.get('/api/kometa/plex/library', requireAuth, async (req, res) => {
       name: library.name,
       order,
       itemCount: library.itemCount,
-      items: library.items,
+      items: library.items.map((item) => ({
+        ...item,
+        plexUrl: plex.plexWatchUrl(result.machineIdentifier, item.ratingKey),
+      })),
       plexMatched: true,
       plexSearchComplete: true,
       plexTruncated: library.truncated,
@@ -1911,6 +1914,7 @@ app.get('/api/kometa/plex/library', requireAuth, async (req, res) => {
       partial: result.partial,
       unreadableSections: result.unreadable.map((section) => section.title || section.key),
       maxLibraryItems: plex.MAX_ITEMS_PER_LIBRARY,
+      watchLinksAvailable: Boolean(result.machineIdentifier),
     });
   } catch (err) {
     if (err.code === 'PLEX_UNCONFIGURED') {

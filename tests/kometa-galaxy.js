@@ -1310,13 +1310,22 @@ ok(!/plex/i.test(cspBlock),
     {
       const calls = stub({
         '/library/sections': SECTIONS,
-        '/library/sections/1/all?type=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+        '/identity': { body: { MediaContainer: {
+          machineIdentifier: '0123456789abcdef',
+        } } },
+        '/library/sections/1/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
           { ratingKey: '3613', title: 'Alien', type: 'movie', year: 1979,
-            thumb: '/library/metadata/3613/thumb/1788317699' },
+            summary: 'A commercial crew encounters an unknown lifeform.',
+            duration: 7000000, contentRating: '16', audienceRating: 8.5,
+            thumb: '/library/metadata/3613/thumb/1788317699',
+            Collection: [{ tag: 'Alien Collection' }],
+            Genre: [{ tag: 'Science Fiction' }],
+            Director: [{ tag: 'Ridley Scott' }] },
           { ratingKey: '3614', title: 'Aliens', type: 'movie', year: 1986,
-            thumb: '/library/metadata/3614/thumb/1788317700' },
+            thumb: '/library/metadata/3614/thumb/1788317700',
+            Collection: [{ tag: 'Alien Collection' }] },
         ] } } },
-        '/library/sections/3/all?type=1': { body: { MediaContainer: { totalSize: 1, Metadata: [
+        '/library/sections/3/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 1, Metadata: [
           { ratingKey: '9001', title: 'Borgman', type: 'movie', year: 2013,
             thumb: '/library/metadata/9001/thumb/1788317799' },
         ] } } },
@@ -1328,6 +1337,22 @@ ok(!/plex/i.test(cspBlock),
         'the galaxy groups movies by the Plex library names the user sees');
       same(out.libraries[0].items.map((item) => item.title), ['Alien', 'Aliens'],
         'movie titles come directly from the Plex section, not from a Kometa run');
+      same(out.libraries[0].items[0].collections, ['Alien Collection'],
+        'Plex collection membership is carried with each movie for clustering');
+      eq(out.libraries[0].items[0].summary,
+        'A commercial crew encounters an unknown lifeform.',
+        'basic movie details are carried in the bounded library response');
+      same(out.libraries[0].items[0].genres, ['Science Fiction'],
+        'Plex genre tags are preserved for the detail panel');
+      same(out.libraries[0].items[0].directors, ['Ridley Scott'],
+        'Plex director tags are preserved for the detail panel');
+      eq(out.machineIdentifier, '0123456789abcdef',
+        'the server identity is returned separately so the route can build Plex links');
+      eq(plexLib.plexWatchUrl(out.machineIdentifier, '3613'),
+        'https://app.plex.tv/desktop/#!/server/0123456789abcdef/details?key=%2Flibrary%2Fmetadata%2F3613',
+        'watch links target Plex Web without exposing the Plex token');
+      eq(plexLib.plexWatchUrl('https://attacker.example', '3613'), null,
+        'an invalid server identity cannot become a watch-link injection');
       ok(!calls.some((call) => call.includes('/sections/4/all')),
         'show libraries are not requested for the movie galaxy');
       ok(!calls.some((call) => call.includes('/sections/5/all')),
@@ -1337,11 +1362,11 @@ ok(!/plex/i.test(cspBlock),
     {
       stub({
         '/library/sections': SECTIONS,
-        '/library/sections/1/all?type=1': { body: { MediaContainer: { totalSize: 27, Metadata: [
+        '/library/sections/1/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 27, Metadata: [
           { ratingKey: '3613', title: 'Alien', type: 'movie',
             thumb: '/library/metadata/3613/thumb/1788317699' },
         ] } } },
-        '/library/sections/3/all?type=1': { status: 500 },
+        '/library/sections/3/all?type=1&includeCollections=1': { status: 500 },
       });
       const out = await plexLib.plexMovieLibraries(PLEX_ENV);
       eq(out.libraries.length, 1,
@@ -1391,6 +1416,24 @@ ok(!/plex/i.test(cspBlock),
       'the one galaxy de-duplicates titles by Plex rating key');
     eq(merged[0].items[2].library, 'Movies Dutch',
       'each merged title keeps the Plex library it came from for search results');
+    ok(/plexWatchUrl\(result\.machineIdentifier,\s*item\.ratingKey\)/.test(serverSrc),
+      'the authenticated route builds each Plex watch link from validated server data');
+    ok(appSrc.includes('data-kmt-movie-panel="1"'),
+      'the 3D galaxy renders a dedicated movie detail side panel');
+    ok(sliceFunction(appSrc, 'kometaGalaxyMoviePanel'),
+      'the movie detail renderer is in the Kometa module scope, not trapped inside the library merge');
+    ok(appSrc.includes('data-kmt-movie-close="1"'),
+      'the movie detail side panel has an explicit close control');
+    ok(appSrc.includes('Open in Plex'),
+      'the movie detail panel exposes the validated Plex watch link');
+    ok(/parsed\.protocol !== 'https:'[\s\S]{0,180}parsed\.hostname !== plexHost/.test(appSrc),
+      'the client revalidates the server-provided Plex link before rendering it');
+    ok(g3dSrc.includes('new THREE.LineSegments'),
+      'movies sharing a Plex collection are visibly linked');
+    ok(g3dSrc.includes('FOCUS_FADE') && g3dSrc.includes('focusedCollection'),
+      'collection focus fades unrelated titles instead of hiding them');
+    ok(g3dSrc.includes('this.raycaster.intersectObjects(this.meshes, false)'),
+      'movie posters are picked through the renderer rather than overlay hitboxes');
     for (const control of ['rotate-left', 'rotate-right', 'zoom-in', 'zoom-out', 'center']) {
       ok(appSrc.includes(`data-kmt-galaxy-control="${control}"`),
         `the visible camera controls include ${control}`);

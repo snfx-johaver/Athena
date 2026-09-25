@@ -57,6 +57,8 @@ const POSTER_BUDGET = 1200;
 const POSTER_CONCURRENCY = 6;
 
 const CAMERA_TWEEN_MS = 1100;
+const FOCUS_FADE = 0.18;
+const FOCUS_SCALE = 1.22;
 
 // One shared geometry and one shared "no artwork" material for every panel.
 // Per-object geometry is what turns a few thousand quads into a memory problem.
@@ -199,8 +201,11 @@ class PosterLoader {
 }
 
 export class Galaxy3D {
-  constructor(canvas) {
+  constructor(canvas, options) {
     this.canvas = canvas;
+    this.onSelect = options && typeof options.onSelect === 'function'
+      ? options.onSelect
+      : null;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.scene = new THREE.Scene();
@@ -222,6 +227,12 @@ export class Galaxy3D {
     // be able to tell a visitor "it is there, it is just not on screen" rather
     // than reporting no match and being wrong.
     this.unrendered = new Map();
+    this.meshes = [];
+    this.collectionLines = [];
+    this.focusedCollection = null;
+    this.raycaster = new THREE.Raycaster();
+    this.pointer = new THREE.Vector2();
+    this.pointerDown = null;
 
     this.tween = null;
     this.home = null;
@@ -230,7 +241,21 @@ export class Galaxy3D {
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     this._onResize = () => this.resize();
+    this._onPointerDown = (event) => {
+      this.pointerDown = { x: event.clientX, y: event.clientY };
+    };
+    this._onPointerUp = (event) => {
+      if (!this.pointerDown || event.button !== 0) return;
+      const moved = Math.hypot(
+        event.clientX - this.pointerDown.x,
+        event.clientY - this.pointerDown.y,
+      );
+      this.pointerDown = null;
+      if (moved <= 5) this.pick(event);
+    };
     window.addEventListener('resize', this._onResize);
+    canvas.addEventListener('pointerdown', this._onPointerDown);
+    canvas.addEventListener('pointerup', this._onPointerUp);
   }
 
   resize() {
@@ -292,33 +317,97 @@ export class Galaxy3D {
       group.position.copy(centre);
       group.userData.collection = col.name;
 
-      for (let i = 0; i < count; i++) {
-        const item = items[i] || null;
-        const mesh = new THREE.Mesh(PANEL, this.missingMaterial);
-        mesh.position.copy(titleOffset(col.name, i, count));
-        mesh.userData.title = item ? item.title : null;
-        mesh.userData.collection = item && item.library ? item.library : col.name;
-        group.add(mesh);
-        rendered++;
+      const buckets = new Map();
+      if (items.length) {
+        items.forEach((item) => {
+          const names = Array.isArray(item.collections)
+            ? item.collections.map(name => String(name || '').trim()).filter(Boolean)
+            : [];
+          const primary = names[0] || '';
+          if (!buckets.has(primary)) buckets.set(primary, []);
+          buckets.get(primary).push(item);
+        });
+      } else if (count) {
+        buckets.set('', Array.from({ length: count }, () => null));
+      }
 
-        if (item && item.thumb && artRequested < posterBudget) {
-          artRequested++;
-          this.loader.request(item.thumb, (texture) => {
-            mesh.material = new THREE.MeshBasicMaterial({
-              map: texture, transparent: false,
+      const namedBuckets = [...buckets.entries()].filter(([name]) => name);
+      const namedIndexes = new Map(namedBuckets.map(([name], index) => [name, index]));
+      const clusterRadius = Math.max(7, 3.2 * Math.cbrt(Math.max(1, count)));
+      const links = new Map();
+
+      [...buckets.entries()].forEach(([clusterName, clusterItems], clusterIndex) => {
+        const clusterPosition = clusterName
+          ? clusterCentre(namedIndexes.get(clusterName), Math.max(1, namedBuckets.length), clusterRadius)
+          : new THREE.Vector3();
+
+        clusterItems.forEach((item, itemIndex) => {
+          const mesh = new THREE.Mesh(PANEL, this.missingMaterial);
+          const local = clusterName
+            ? titleOffset(clusterName, itemIndex, clusterItems.length).multiplyScalar(0.52)
+            : titleOffset(col.name, itemIndex, Math.max(1, clusterItems.length));
+          mesh.position.copy(clusterPosition).add(local);
+          mesh.userData.title = item ? item.title : null;
+          mesh.userData.library = item && item.library ? item.library : col.name;
+          mesh.userData.collections = item && Array.isArray(item.collections)
+            ? item.collections.slice()
+            : [];
+          mesh.userData.item = item;
+          mesh.userData.visualOpacity = 1;
+          mesh.userData.visualScale = 1;
+          mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, material) => {
+            material.opacity = mesh.userData.visualOpacity;
+            material.transparent = true;
+            material.depthWrite = mesh.userData.visualOpacity > 0.5;
+          };
+          group.add(mesh);
+          this.meshes.push(mesh);
+          rendered++;
+
+          if (item && item.thumb && artRequested < posterBudget) {
+            artRequested++;
+            this.loader.request(item.thumb, (texture) => {
+              mesh.material = new THREE.MeshBasicMaterial({
+                map: texture, transparent: true,
+              });
             });
-          });
-        } else {
-          artless++;
-        }
+          } else {
+            artless++;
+          }
 
-        if (item && item.title) {
-          const key = item.title.toLowerCase();
-          if (!this.index.has(key)) this.index.set(key, []);
-          this.index.get(key).push({
-            title: item.title, collection: item.library || col.name, mesh,
-          });
+          if (item && item.title) {
+            const key = item.title.toLowerCase();
+            if (!this.index.has(key)) this.index.set(key, []);
+            this.index.get(key).push({
+              title: item.title, collection: item.library || col.name, mesh, item,
+            });
+            for (const name of mesh.userData.collections) {
+              if (!links.has(name)) links.set(name, []);
+              links.get(name).push(mesh);
+            }
+          }
+        });
+      });
+
+      for (const [name, members] of links) {
+        if (members.length < 2) continue;
+        const points = [];
+        const hub = members[0].position;
+        for (let i = 1; i < members.length; i++) {
+          points.push(hub.clone(), members[i].position.clone());
         }
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const material = new THREE.LineBasicMaterial({
+          color: 0x8d86ff,
+          transparent: true,
+          opacity: 0.18,
+          depthWrite: false,
+        });
+        const line = new THREE.LineSegments(geometry, material);
+        line.userData.collection = name;
+        line.userData.visualOpacity = 0.18;
+        group.add(line);
+        this.collectionLines.push(line);
       }
 
       // Titles Plex reported that this build chose not to draw. Recorded so the
@@ -380,6 +469,7 @@ export class Galaxy3D {
   }
 
   resetView() {
+    this.clearFocus();
     if (!this.home) {
       this.frameAll();
       return;
@@ -438,14 +528,14 @@ export class Galaxy3D {
 
     const exact = this.index.get(q);
     if (exact && exact.length === 1) {
-      this.flyTo(exact[0].mesh);
+      this.focusForMesh(exact[0].mesh);
       return { status: 'found', matches: exact.map(m => ({ title: m.title, collection: m.collection })) };
     }
     if (exact && exact.length > 1) {
       // Several titles with the same name -- a remake, or the same film in two
       // collections. The camera goes to the first and the caller is told there
       // are others, rather than picking one and pretending it was unambiguous.
-      this.flyTo(exact[0].mesh);
+      this.focusForMesh(exact[0].mesh);
       return {
         status: 'multiple',
         matches: exact.map(m => ({ title: m.title, collection: m.collection })),
@@ -458,11 +548,11 @@ export class Galaxy3D {
       if (partial.length > 24) break;
     }
     if (partial.length === 1) {
-      this.flyTo(partial[0].mesh);
+      this.focusForMesh(partial[0].mesh);
       return { status: 'found', matches: partial.map(m => ({ title: m.title, collection: m.collection })) };
     }
     if (partial.length > 1) {
-      this.flyTo(partial[0].mesh);
+      this.focusForMesh(partial[0].mesh);
       return {
         status: 'multiple',
         matches: partial.map(m => ({ title: m.title, collection: m.collection })),
@@ -514,6 +604,78 @@ export class Galaxy3D {
     };
   }
 
+  focusForMesh(mesh) {
+    const names = mesh && Array.isArray(mesh.userData.collections)
+      ? mesh.userData.collections
+      : [];
+    if (!names.length) {
+      this.clearFocus();
+      this.flyTo(mesh);
+      return;
+    }
+    this.focusCollection(names[0]);
+  }
+
+  focusCollection(name) {
+    const collection = String(name || '').trim();
+    if (!collection) {
+      this.clearFocus();
+      return;
+    }
+    const members = this.meshes.filter(mesh =>
+      Array.isArray(mesh.userData.collections) &&
+      mesh.userData.collections.includes(collection));
+    if (!members.length) return;
+    this.focusedCollection = collection;
+
+    const box = new THREE.Box3();
+    const point = new THREE.Vector3();
+    for (const mesh of members) {
+      mesh.getWorldPosition(point);
+      box.expandByPoint(point);
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() < 0.001) direction.set(0, 0, 1);
+    const distance = Math.max(8, sphere.radius * 3.2);
+    const destination = sphere.center.clone()
+      .add(direction.normalize().multiplyScalar(distance));
+
+    if (this.reducedMotion) {
+      this.camera.position.copy(destination);
+      this.controls.target.copy(sphere.center);
+      this.controls.update();
+      this.tween = null;
+      return;
+    }
+    this.tween = {
+      fromPos: this.camera.position.clone(),
+      toPos: destination,
+      fromTarget: this.controls.target.clone(),
+      toTarget: sphere.center.clone(),
+      start: performance.now(),
+      duration: CAMERA_TWEEN_MS,
+    };
+  }
+
+  clearFocus() {
+    this.focusedCollection = null;
+  }
+
+  pick(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObjects(this.meshes, false)[0];
+    if (!hit || !hit.object || !hit.object.userData.item) return;
+    this.focusForMesh(hit.object);
+    if (this.onSelect) this.onSelect(hit.object.userData.item);
+  }
+
   start() {
     if (this.running) return;
     this.running = true;
@@ -525,6 +687,25 @@ export class Galaxy3D {
         this.camera.position.lerpVectors(this.tween.fromPos, this.tween.toPos, e);
         this.controls.target.lerpVectors(this.tween.fromTarget, this.tween.toTarget, e);
         if (t >= 1) this.tween = null;
+      }
+      for (const mesh of this.meshes) {
+        const focused = !this.focusedCollection ||
+          mesh.userData.collections.includes(this.focusedCollection);
+        const opacityTarget = focused ? 1 : FOCUS_FADE;
+        const scaleTarget = this.focusedCollection && focused ? FOCUS_SCALE : 1;
+        mesh.userData.visualOpacity +=
+          (opacityTarget - mesh.userData.visualOpacity) * 0.12;
+        mesh.userData.visualScale +=
+          (scaleTarget - mesh.userData.visualScale) * 0.12;
+        mesh.scale.setScalar(mesh.userData.visualScale);
+      }
+      for (const line of this.collectionLines) {
+        const opacityTarget = !this.focusedCollection
+          ? 0.18
+          : (line.userData.collection === this.focusedCollection ? 0.78 : 0.025);
+        line.userData.visualOpacity +=
+          (opacityTarget - line.userData.visualOpacity) * 0.12;
+        line.material.opacity = line.userData.visualOpacity;
       }
       // Panels face the camera. Without this a quad seen edge-on disappears,
       // which reads as a missing film rather than as a flat object.
@@ -550,11 +731,18 @@ export class Galaxy3D {
         if (obj.isMesh && obj.material && obj.material !== this.missingMaterial) {
           obj.material.dispose();
         }
+        if (obj.isLine) {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) obj.material.dispose();
+        }
       });
       this.scene.remove(child);
     }
     this.index.clear();
     this.unrendered.clear();
+    this.meshes.length = 0;
+    this.collectionLines.length = 0;
+    this.focusedCollection = null;
   }
 
   dispose() {
@@ -565,6 +753,8 @@ export class Galaxy3D {
     this.controls.dispose();
     this.renderer.dispose();
     window.removeEventListener('resize', this._onResize);
+    this.canvas.removeEventListener('pointerdown', this._onPointerDown);
+    this.canvas.removeEventListener('pointerup', this._onPointerUp);
   }
 }
 

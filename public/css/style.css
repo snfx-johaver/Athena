@@ -6324,6 +6324,11 @@ body.blog-reader-open .blog-card {
    no intrinsic size and would otherwise collapse to zero and render nothing --
    which looks exactly like a renderer that failed. */
 .kmt-galaxy.is-3d { display: block; }
+.kmt-galaxy-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+}
 .kmt-galaxy-controls {
   display: flex;
   flex-wrap: wrap;
@@ -6346,6 +6351,105 @@ body.blog-reader-open .blog-card {
   cursor: grab;
 }
 .kmt-galaxy-canvas:active { cursor: grabbing; }
+.kmt-movie-panel {
+  position: absolute;
+  inset: 12px 12px 12px auto;
+  z-index: 3;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(360px, calc(100% - 24px));
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--kmt-accent) 45%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--kmt-surface-raised) 94%, transparent);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px);
+  animation: kmt-movie-panel-in 240ms ease-out both;
+}
+.kmt-movie-panel[hidden] { display: none; }
+.kmt-movie-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  cursor: pointer;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+.kmt-movie-close:hover,
+.kmt-movie-close:focus-visible { background: rgba(0, 0, 0, 0.86); }
+.kmt-movie-poster {
+  display: block;
+  width: 100%;
+  height: min(38vh, 330px);
+  object-fit: cover;
+  background: rgba(0, 0, 0, 0.45);
+}
+.kmt-movie-poster.is-missing {
+  border-bottom: 1px solid var(--border);
+  background:
+    linear-gradient(135deg, transparent 48%, rgba(141, 134, 255, 0.3) 49% 51%, transparent 52%),
+    rgba(0, 0, 0, 0.45);
+}
+.kmt-movie-copy {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+.kmt-movie-title {
+  margin: 0 36px 12px 0;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 1.05rem;
+}
+.kmt-movie-kvs { margin: 0 0 12px; }
+.kmt-movie-kv {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.kmt-movie-kv dt {
+  color: var(--muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.kmt-movie-kv dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.74rem;
+  text-align: right;
+}
+.kmt-movie-summary {
+  margin: 12px 0;
+  color: var(--text);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+.kmt-movie-summary.is-muted,
+.kmt-movie-link-note { color: var(--muted); }
+.kmt-movie-watch {
+  display: inline-flex;
+  justify-content: center;
+  width: 100%;
+  text-decoration: none;
+}
+.kmt-movie-link-note {
+  margin: 12px 0 0;
+  font-size: 0.7rem;
+}
+@keyframes kmt-movie-panel-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
 .kmt-galaxy-search { flex: 1 1 220px; min-width: 0; }
 .kmt-galaxy-search .kmt-input { width: 100%; }
 /* The search notice keeps its place in the layout even when empty, so an answer
@@ -6416,6 +6520,7 @@ body.blog-reader-open .blog-card {
 @media (prefers-reduced-motion: reduce) {
   .kmt-galaxy-star { animation: none; }
   .kmt-galaxy-camera { transition: none; }
+  .kmt-movie-panel { animation: none; }
 }
 
 @media (max-width: 768px) {
@@ -6426,4 +6531,12 @@ body.blog-reader-open .blog-card {
   .kmt-select { flex: 1 1 100%; }
   .kmt-meta { margin-left: 0; }
   .kmt-galaxy { grid-template-columns: minmax(0, 1fr); }
+  .kmt-movie-panel {
+    inset: auto 8px 8px;
+    width: auto;
+    max-height: calc(100% - 16px);
+    grid-template-columns: 112px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .kmt-movie-poster { height: 100%; min-height: 220px; }
 }

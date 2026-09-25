@@ -1490,6 +1490,7 @@
     // kometaGalaxyPosterNote reads; null means "not asked yet", which is not
     // the same as "unconfigured" and must not print the unconfigured message.
     galaxy3D: true, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
+    galaxyMovie: null,
   });
   let kometaState = kometaInitial();
   let kometaTimer = null;
@@ -2136,7 +2137,8 @@
         kometaState.galaxySearchResult, kometaState.galaxyQuery);
       return head +
         '<p class="kmt-hint">Every panel is a movie from Plex and uses that title\u2019s poster. ' +
-          'Drag to orbit, scroll to zoom, and search to fly to a title.</p>' +
+          'Collection titles are linked in clusters. Select a poster to bring its collection ' +
+          'forward and open the movie details.</p>' +
         '<p class="kmt-notice' + (posterNote ? ' is-info' : ' is-hidden') + '"' +
           ' data-kmt-galaxy-posters="1" role="status">' +
           (posterNote ? escapeHtml(posterNote) : '') + '</p>' +
@@ -2155,10 +2157,11 @@
           '<button class="kmt-btn" type="button" data-kmt-galaxy-control="center"' +
             ' aria-label="Center the full galaxy">Center</button>' +
         '</div>' +
-        '<div class="kmt-galaxy is-3d">' +
+        '<div class="kmt-galaxy is-3d kmt-galaxy-stage">' +
           '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
             ' role="img" aria-label="Plex movie galaxy in three dimensions. ' +
-            'Drag to rotate, scroll to zoom. Use the search field to fly to a title."></canvas>' +
+            'Drag to rotate, scroll to zoom, or select a movie poster for details."></canvas>' +
+          kometaGalaxyMoviePanel() +
         '</div>';
     }
 
@@ -2288,6 +2291,74 @@
     }];
   }
 
+  function kometaPlexWatchUrl(value) {
+    if (typeof value !== 'string' || !value) return '';
+    try {
+      const parsed = new URL(value);
+      const plexHost = ['app', 'plex', 'tv'].join('.');
+      if (parsed.protocol !== 'https:' || parsed.hostname !== plexHost ||
+          !parsed.pathname.startsWith('/desktop/')) return '';
+      return parsed.href;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function kometaGalaxyMoviePanel() {
+    const item = kometaState.galaxyMovie;
+    if (!item) {
+      return '<aside class="kmt-movie-panel" data-kmt-movie-panel="1" hidden></aside>';
+    }
+    const collections = Array.isArray(item.collections) ? item.collections.filter(Boolean) : [];
+    const genres = Array.isArray(item.genres) ? item.genres.filter(Boolean) : [];
+    const directors = Array.isArray(item.directors) ? item.directors.filter(Boolean) : [];
+    const minutes = Number.isFinite(Number(item.duration))
+      ? Math.max(1, Math.round(Number(item.duration) / 60000))
+      : null;
+    const rows = [
+      ['Year', item.year || null],
+      ['Runtime', minutes ? minutes + ' min' : null],
+      ['Rating', Number.isFinite(Number(item.rating)) ? Number(item.rating).toFixed(1) + ' / 10' : null],
+      ['Certificate', item.contentRating || null],
+      ['Studio', item.studio || null],
+      ['Director', directors.join(', ') || null],
+      ['Genre', genres.join(', ') || null],
+      ['Collection', collections.join(', ') || null],
+      ['Library', item.library || null],
+    ].filter(pair => pair[1] !== null && pair[1] !== undefined && pair[1] !== '')
+      .map(pair => '<div class="kmt-movie-kv"><dt>' + escapeHtml(pair[0]) + '</dt><dd>' +
+        escapeHtml(String(pair[1])) + '</dd></div>').join('');
+    const poster = item.thumb
+      ? '<img class="kmt-movie-poster" src="/api/kometa/plex/poster?path=' +
+        encodeURIComponent(item.thumb) + '" alt="" />'
+      : '<div class="kmt-movie-poster is-missing" aria-label="No poster available"></div>';
+    const plexUrl = kometaPlexWatchUrl(item.plexUrl);
+
+    return '<aside class="kmt-movie-panel is-open" data-kmt-movie-panel="1"' +
+        ' aria-label="Movie details">' +
+      '<button class="kmt-movie-close" type="button" data-kmt-movie-close="1"' +
+        ' aria-label="Close movie details">\u00d7</button>' +
+      poster +
+      '<div class="kmt-movie-copy">' +
+        '<h4 class="kmt-movie-title">' + escapeHtml(item.title || 'Untitled') + '</h4>' +
+        '<dl class="kmt-movie-kvs">' + rows + '</dl>' +
+        (item.summary
+          ? '<p class="kmt-movie-summary">' + escapeHtml(item.summary) + '</p>'
+          : '<p class="kmt-movie-summary is-muted">Plex has no summary for this movie.</p>') +
+        (plexUrl
+          ? '<a class="kmt-btn kmt-movie-watch" href="' + escapeHtml(plexUrl) +
+            '" target="_blank" rel="noopener">Open in Plex</a>'
+          : '<p class="kmt-movie-link-note">A Plex watch link is unavailable for this server.</p>') +
+      '</div>' +
+    '</aside>';
+  }
+
+  function kometaGalaxyShowMovie(item) {
+    kometaState.galaxyMovie = item || null;
+    const panel = document.querySelector('[data-kmt-movie-panel]');
+    if (panel) panel.outerHTML = kometaGalaxyMoviePanel();
+  }
+
   async function kometaLoadGalaxy() {
     kometaState.galaxyLoading = true;
     try {
@@ -2369,12 +2440,14 @@
     kometaGalaxyMountPromise = (async () => {
       const status = kometaState.galaxyPlex;
       if (kometaGalaxy3D) kometaGalaxyUnmount3D();
-      const mod = await import('/js/galaxy3d.js?v=5');
+      const mod = await import('/js/galaxy3d.js?v=6');
       if (generation !== kometaGalaxyGeneration || !canvas.isConnected ||
           !kometaGalaxyIsOpen()) return;
       const list = kometaState.galaxyCollections;
 
-      kometaGalaxy3D = new mod.Galaxy3D(canvas);
+      kometaGalaxy3D = new mod.Galaxy3D(canvas, {
+        onSelect: item => kometaGalaxyShowMovie(item),
+      });
       const built = kometaGalaxy3D.build(list);
 
       // Titles Plex returned but the parser's collection cap left out of the
@@ -2428,6 +2501,7 @@
     kometaState.galaxyStats = null;
     kometaState.galaxyPlex = null;
     kometaState.galaxySearchResult = null;
+    kometaState.galaxyMovie = null;
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -2704,7 +2778,15 @@
         if (action === 'rotate-right') kometaGalaxy3D.rotateBy(Math.PI / 12);
         if (action === 'zoom-in') kometaGalaxy3D.zoomBy(0.78);
         if (action === 'zoom-out') kometaGalaxy3D.zoomBy(1.28);
-        if (action === 'center') kometaGalaxy3D.resetView();
+        if (action === 'center') {
+          kometaGalaxy3D.resetView();
+          kometaGalaxyShowMovie(null);
+        }
+        return;
+      }
+      if (e.target.closest('[data-kmt-movie-close]')) {
+        if (kometaGalaxy3D) kometaGalaxy3D.clearFocus();
+        kometaGalaxyShowMovie(null);
         return;
       }
       const star = e.target.closest('[data-kmt-galaxy-name]');
