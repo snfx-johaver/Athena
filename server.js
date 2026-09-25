@@ -1883,7 +1883,44 @@ app.get('/api/kometa/plex/status', requireAuth, (req, res) => {
     configured: status.configured,
     missing: status.missing,
     maxItems: plex.MAX_ITEMS_PER_COLLECTION,
+    maxLibraryItems: plex.MAX_ITEMS_PER_LIBRARY,
   });
+});
+
+// The movie galaxy comes from Plex itself, grouped by movie library section.
+// It is intentionally independent of Kometa's latest run: an overlays-only
+// Kometa run must not erase a healthy Plex library from this view.
+app.get('/api/kometa/plex/library', requireAuth, async (req, res) => {
+  try {
+    const result = await plex.plexMovieLibraries();
+    const libraries = result.libraries.map((library, order) => ({
+      name: library.name,
+      order,
+      itemCount: library.itemCount,
+      items: library.items,
+      plexMatched: true,
+      plexSearchComplete: true,
+      plexTruncated: library.truncated,
+    }));
+    res.json({
+      configured: true,
+      libraries,
+      totalMovies: libraries.reduce((total, library) => total + library.itemCount, 0),
+      truncated: libraries.some((library) => library.plexTruncated),
+      truncatedLibraries: libraries.filter((library) => library.plexTruncated).length,
+      partial: result.partial,
+      unreadableSections: result.unreadable.map((section) => section.title || section.key),
+      maxLibraryItems: plex.MAX_ITEMS_PER_LIBRARY,
+    });
+  } catch (err) {
+    if (err.code === 'PLEX_UNCONFIGURED') {
+      return res.status(503).json({
+        error: 'Plex is not configured', configured: false, missing: err.missing,
+      });
+    }
+    logger.error('app', 'Plex movie library failed', { message: err.message }, req.ip);
+    res.status(502).json({ error: 'Failed to read movie libraries from Plex' });
+  }
 });
 
 // The titles inside one collection, each with its own poster path.

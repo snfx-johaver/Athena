@@ -1489,7 +1489,7 @@
     // The 3D layer. `galaxyPlex` holds the poster/Plex status object that
     // kometaGalaxyPosterNote reads; null means "not asked yet", which is not
     // the same as "unconfigured" and must not print the unconfigured message.
-    galaxy3D: false, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
+    galaxy3D: true, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
   });
   let kometaState = kometaInitial();
   let kometaTimer = null;
@@ -1855,17 +1855,17 @@
         // exists, and it is not on screen. Saying "no match" here would be a
         // lie, and doing nothing at all would be worse.
         text: '\u201c' + m.title + '\u201d is in ' +
-          (m.collection ? m.collection : 'this run\u2019s data') +
+          (m.collection ? m.collection : 'the Plex library data') +
           ' but is not drawn in the current sky, so there is nothing to fly to. ' +
           'It was left out by one of the limits named above \u2014 raise the limit or ' +
-          'narrow the run to bring it into view.',
+          'narrow the sky to bring it into view.',
       };
     }
 
     return {
       tone: 'warn',
       text: 'Nothing in this sky matches \u201c' + q + '\u201d. ' +
-        'Only titles Plex returned for the collections in this run are searchable.',
+        'Only movies returned from readable Plex movie libraries are searchable.',
     };
   }
 
@@ -1915,15 +1915,12 @@
         : 'PLEX_URL and PLEX_TOKEN';
       return 'Cover art is off because ' + missing + ' ' +
         (status.missing && status.missing.length === 1 ? 'is' : 'are') +
-        ' not set. Collections are still sized by how much they hold, from the run log. ' +
-        'Every title is drawn as an empty frame because no artwork was requested \u2014 ' +
-        'not because the artwork is missing from Plex.';
+        ' not set. The movie galaxy cannot be loaded until Plex is configured.';
     }
     if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {
-      return status.searchIncomplete + ' of the collections in this run could not be looked up ' +
-        'completely: at least one Plex library section did not answer, so those titles may exist ' +
-        'and simply be unreadable right now. They are drawn as empty frames \u2014 but that is ' +
-        'NOT evidence that Plex has no artwork for them, only that we could not ask.';
+      return status.searchIncomplete + ' Plex movie ' +
+        (status.searchIncomplete === 1 ? 'library could' : 'libraries could') +
+        ' not be read, so this galaxy is incomplete.';
     }
     if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex > 0) {
       return status.emptyInPlex + ' of the collections in this run are recorded in the log as ' +
@@ -2094,17 +2091,13 @@
   }
 
   function kometaRenderGalaxy() {
-    if (kometaState.galaxyConfigured === false) {
-      return kometaUnconfigured('The Kometa log directory', kometaState.galaxyPath);
-    }
     if (kometaState.galaxyLoading && !kometaState.galaxyLoaded) {
-      return '<p class="kmt-hint">Reading the run log\u2026</p>';
+      return '<p class="kmt-hint">Reading movie libraries from Plex\u2026</p>';
     }
-    if (kometaState.galaxyLoaded && !kometaState.galaxyLog) {
+    if (kometaState.galaxyConfigured === false) {
       return '<div class="kmt-empty">' +
-        '<h4>No Kometa run log yet</h4>' +
-        '<p>The log directory is present but holds no log Kometa has written. ' +
-        'There is nothing to map until a run has happened.</p></div>';
+        '<h4>Plex is not configured</h4>' +
+        '<p>Set <code>PLEX_URL</code> and <code>PLEX_TOKEN</code> to build the movie galaxy.</p></div>';
     }
 
     const list = kometaState.galaxyCollections;
@@ -2113,8 +2106,7 @@
 
     const head = '<div class="kmt-galaxy-bar">' +
       '<span class="kmt-galaxy-scope">' +
-        escapeHtml(kometaState.galaxyLog || '\u2014') + ' \u2014 ' +
-        count + ' collection' + (count === 1 ? '' : 's') +
+        'Plex \u2014 ' + count + ' movie ' + (count === 1 ? 'library' : 'libraries') +
       '</span>' +
       '<label class="kmt-galaxy-search">' +
         '<span class="sr-only">Search for a title</span>' +
@@ -2122,21 +2114,33 @@
           ' data-kmt-galaxy-search="1" autocomplete="off"' +
           ' value="' + escapeHtml(kometaState.galaxyQuery || '') + '" />' +
       '</label>' +
-      '<button class="kmt-btn" type="button" data-kmt-galaxy-3d="1"' +
-        ' aria-pressed="' + (kometaState.galaxy3D ? 'true' : 'false') + '">' +
-        (kometaState.galaxy3D ? 'Flat view' : '3D view') +
-      '</button>' +
       '<button class="kmt-btn" type="button" data-kmt-galaxy-refresh="1">Refresh</button>' +
     '</div>';
 
     if (!count) {
-      // Zero is a real answer here, not a failure. An overlays-only run builds
-      // no collections at all, and an empty sky is the honest picture of that.
       return head + '<div class="kmt-empty">' +
-        '<h4>This run built no collections</h4>' +
-        '<p>Kometa announced no collections in <code>' + escapeHtml(kometaState.galaxyLog || '') +
-        '</code>. An overlays-only run builds none, and that is what an empty sky means here — ' +
-        'not a map that failed to load.</p></div>';
+        '<h4>Plex returned no movies</h4>' +
+        '<p>No readable Plex section of type <code>movie</code> contained a title.</p></div>';
+    }
+
+    if (kometaState.galaxy3D) {
+      const posterNote = kometaGalaxyPosterNote(kometaState.galaxyPlex);
+      const searchNote = kometaGalaxySearchNotice(
+        kometaState.galaxySearchResult, kometaState.galaxyQuery);
+      return head +
+        '<p class="kmt-hint">Every panel is a movie from Plex and uses that title\u2019s poster. ' +
+          'Drag to orbit, scroll to zoom, and search to fly to a title.</p>' +
+        '<p class="kmt-notice' + (posterNote ? ' is-info' : ' is-hidden') + '"' +
+          ' data-kmt-galaxy-posters="1" role="status">' +
+          (posterNote ? escapeHtml(posterNote) : '') + '</p>' +
+        '<p class="kmt-notice' + (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
+          ' data-kmt-galaxy-searchnote="1" role="status" aria-live="polite">' +
+          (searchNote ? escapeHtml(searchNote.text) : '') + '</p>' +
+        '<div class="kmt-galaxy is-3d">' +
+          '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
+            ' role="img" aria-label="Plex movie galaxy in three dimensions. ' +
+            'Drag to rotate, scroll to zoom. Use the search field to fly to a title."></canvas>' +
+        '</div>';
     }
 
     const longest = kometaGalaxyLongest(list);
@@ -2217,20 +2221,13 @@
       '<p class="kmt-notice' + (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
         ' data-kmt-galaxy-searchnote="1" role="status" aria-live="polite">' +
         (searchNote ? escapeHtml(searchNote.text) : '') + '</p>' +
-      (kometaState.galaxy3D
-        ? '<div class="kmt-galaxy is-3d">' +
-            '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
-              ' role="img" aria-label="Kometa collection map in three dimensions. ' +
-              'Drag to rotate, scroll to zoom. Use the search field to fly to a title."></canvas>' +
-            kometaGalaxyDetail() +
-          '</div>'
-        : '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
-            '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
-              ' role="group" aria-label="Kometa collection map" preserveAspectRatio="xMidYMid meet">' +
-              '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
-            '</svg>' +
-            kometaGalaxyDetail() +
-          '</div>');
+      '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
+        '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
+          ' role="group" aria-label="Plex movie library map" preserveAspectRatio="xMidYMid meet">' +
+          '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
+        '</svg>' +
+        kometaGalaxyDetail() +
+      '</div>';
   }
 
   // The camera is a plain transform on the whole sky rather than a viewBox
@@ -2248,16 +2245,34 @@
   async function kometaLoadGalaxy() {
     kometaState.galaxyLoading = true;
     try {
-      const res = await kometaFetch('/api/kometa/collections');
-      if (!res.ok) { kometaSetNotice('error', 'Could not load the collection map.'); return; }
-      const data = await res.json();
+      const res = await kometaFetch('/api/kometa/plex/library');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        kometaState.galaxyConfigured = data.configured !== false;
+        kometaState.galaxyPlex = {
+          configured: data.configured !== false,
+          missing: Array.isArray(data.missing) ? data.missing : [],
+        };
+        kometaState.galaxyLoaded = true;
+        if (data.configured !== false) {
+          kometaSetNotice('error', 'Could not load movie libraries from Plex.');
+        }
+        return;
+      }
       kometaState.galaxyConfigured = data.configured !== false;
-      kometaState.galaxyPath = data.path || '';
-      kometaState.galaxyLog = data.name || '';
-      kometaState.galaxyCollections = Array.isArray(data.collections) ? data.collections : [];
-      kometaState.galaxyStats = data.stats || null;
+      kometaState.galaxyLog = 'Plex';
+      kometaState.galaxyCollections = Array.isArray(data.libraries) ? data.libraries : [];
+      kometaState.galaxyStats = { totalMovies: Number(data.totalMovies) || 0 };
       kometaState.galaxyTruncated = data.truncated === true;
-      kometaState.galaxyMaxCollections = data.maxCollections || 0;
+      kometaState.galaxyMaxCollections = data.maxLibraryItems || 0;
+      kometaState.galaxyPlex = {
+        configured: true,
+        missing: [],
+        searchIncomplete: Array.isArray(data.unreadableSections)
+          ? data.unreadableSections.length
+          : 0,
+      };
+      kometaState.galaxyPlex.searchIncomplete += Number(data.truncatedLibraries) || 0;
       // A name that is no longer in the sky must not stay selected, or the
       // detail panel would describe a constellation that is not drawn.
       if (kometaState.galaxySelected &&
@@ -2266,7 +2281,7 @@
       }
       kometaState.galaxyLoaded = true;
     } catch (e) {
-      kometaSetNotice('error', 'Could not load the collection map.');
+      kometaSetNotice('error', 'Could not load movie libraries from Plex.');
     } finally {
       kometaState.galaxyLoading = false;
     }
@@ -2274,63 +2289,19 @@
 
   // ---- the 3D layer ----
   //
-  // Loaded on demand. The flat SVG galaxy stays the default and costs nothing
-  // extra; the WebGL module and its Three.js import are only fetched when a
-  // visitor actually asks for 3D. That keeps the page's cost where it was for
-  // anyone who never presses the button.
+  // Loaded when the Galaxy tab opens. Keeping the renderer in its own module
+  // still avoids paying the WebGL setup cost anywhere else on the site.
   let kometaGalaxy3D = null;
   let kometaGalaxySearchTimer = null;
-
-  async function kometaGalaxyLoadPlex() {
-    try {
-      const res = await kometaFetch('/api/kometa/plex/status');
-      if (!res.ok) return null;
-      return await res.json();
-    } catch (e) {
-      return null;
-    }
-  }
 
   async function kometaGalaxyMount3D() {
     const canvas = document.querySelector('[data-kmt-galaxy-canvas]');
     if (!canvas) return;
     try {
-      const mod = await import('/js/galaxy3d.js?v=3');
-      const status = await kometaGalaxyLoadPlex();
+      const status = kometaState.galaxyPlex;
+      if (kometaGalaxy3D) kometaGalaxyUnmount3D();
+      const mod = await import('/js/galaxy3d.js?v=4');
       const list = kometaState.galaxyCollections;
-
-      // Titles come from Plex, per collection. With Plex unconfigured this
-      // whole loop is skipped and every cluster is built from the log's item
-      // count alone -- the right number of panels, all of them artless, and
-      // the page says why.
-      if (status && status.configured) {
-        for (const col of list) {
-          try {
-            const res = await kometaFetch('/api/kometa/plex/items?collection=' +
-              encodeURIComponent(col.name));
-            if (!res.ok) {
-              // A collection we could not look up is NOT a collection with no
-              // art. It goes down the same "could not ask" path as an unreadable
-              // section, so the note reports a lookup failure rather than
-              // claiming Plex answered and had nothing.
-              col.plexSearchComplete = false;
-              continue;
-            }
-            const data = await res.json();
-            col.items = Array.isArray(data.items) ? data.items : [];
-            col.plexMatched = data.matched === true;
-            // False only when Plex answered but could not read part of itself.
-            // Kept distinct from plexMatched: "not in Plex" and "we could not
-            // look everywhere" are different facts and the note below must not
-            // report the second as the first.
-            col.plexSearchComplete = data.searchComplete !== false;
-            col.plexTruncated = data.truncated === true;
-          } catch (e) {
-            // Same reasoning as the !res.ok branch: unanswered is not artless.
-            col.plexSearchComplete = false;
-          }
-        }
-      }
 
       kometaGalaxy3D = new mod.Galaxy3D(canvas);
       const built = kometaGalaxy3D.build(list);
@@ -2343,10 +2314,17 @@
       }
 
       kometaState.galaxyPlex = Object.assign({}, status || { configured: false, missing: [] }, built, {
-        searchIncomplete: list.filter(c => c.plexSearchComplete === false).length,
+        searchIncomplete: status && Number.isFinite(status.searchIncomplete)
+          ? status.searchIncomplete
+          : 0,
       });
       kometaGalaxy3D.start();
-      kometaPaint();
+      const note = document.querySelector('[data-kmt-galaxy-posters]');
+      const text = kometaGalaxyPosterNote(kometaState.galaxyPlex);
+      if (note) {
+        note.className = 'kmt-notice' + (text ? ' is-info' : ' is-hidden');
+        note.textContent = text || '';
+      }
     } catch (err) {
       // A WebGL failure is reported, not swallowed into an empty black box.
       kometaState.galaxy3D = false;
@@ -2362,7 +2340,6 @@
       kometaGalaxy3D.dispose();
       kometaGalaxy3D = null;
     }
-    kometaState.galaxyPlex = null;
   }
 
   function kometaGalaxyRunSearch() {
@@ -2392,6 +2369,9 @@
       await kometaLoadGalaxy();
     }
     kometaPaint();
+    if (kometaState.galaxy3D && kometaState.galaxyCollections.length) {
+      await kometaGalaxyMount3D();
+    }
   }
 
   function kometaGalaxySelect(name) {
@@ -2612,16 +2592,9 @@
       // cursor every 30 seconds is not navigable, and the underlying log only
       // changes once a day. Refreshing is an explicit act.
       if (e.target.closest('[data-kmt-galaxy-refresh]')) {
+        kometaGalaxyUnmount3D();
         kometaState.galaxyLoaded = false;
         kometaShowGalaxy();
-        return;
-      }
-      if (e.target.closest('[data-kmt-galaxy-3d]')) {
-        kometaState.galaxy3D = !kometaState.galaxy3D;
-        kometaState.galaxySearchResult = null;
-        kometaShowGalaxy();
-        if (kometaState.galaxy3D) kometaGalaxyMount3D();
-        else kometaGalaxyUnmount3D();
         return;
       }
       const star = e.target.closest('[data-kmt-galaxy-name]');

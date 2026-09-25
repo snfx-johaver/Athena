@@ -703,11 +703,11 @@ ok(/kometaState\.galaxyCollections/.test(galaxyCode),
 const renderSrc = sliceFunction(appSrc, 'kometaRenderGalaxy');
 ok(renderSrc && renderSrc.length > 500, 'kometaRenderGalaxy was located');
 ok(/galaxyConfigured === false/.test(renderSrc || ''),
-  'an unconfigured host renders the shared not-configured block, not an empty sky');
-ok(/kometaUnconfigured\(/.test(renderSrc || ''),
-  'and it reuses the existing unconfigured renderer rather than inventing a second message');
-ok(/built no collections/.test(renderSrc || ''),
-  'a run that built nothing says so explicitly instead of rendering a blank box');
+  'an unconfigured Plex host renders a configuration message, not an empty sky');
+ok(/Plex is not configured/.test(renderSrc || ''),
+  'the configuration message names Plex rather than blaming the Kometa log');
+ok(/Plex returned no movies/.test(renderSrc || ''),
+  'a readable Plex server with no movies says so explicitly instead of rendering a blank box');
 
 const detailSrc = sliceFunction(appSrc, 'kometaGalaxyDetail');
 ok(detailSrc && detailSrc.length > 400, 'kometaGalaxyDetail was located');
@@ -832,8 +832,8 @@ eq(posterNote({ configured: true, rendered: 40, artless: 0, budgetApplied: false
 const unconf = posterNote({ configured: false, missing: ['PLEX_TOKEN'] });
 ok(unconf.includes('PLEX_TOKEN'),
   'an unconfigured Plex NAMES the variable that is missing', unconf);
-ok(/not because the artwork is missing/i.test(unconf),
-  'an unconfigured Plex distinguishes "never asked" from "asked and got nothing"', unconf);
+ok(/cannot be loaded/i.test(unconf),
+  'an unconfigured Plex says the galaxy cannot load rather than drawing invented empty frames', unconf);
 
 const artless = posterNote({ configured: true, rendered: 120, artless: 17, budgetApplied: false });
 ok(artless.includes('17') && artless.includes('120'),
@@ -1300,6 +1300,54 @@ ok(!/plex/i.test(cspBlock),
       eq(out.total, 0, 'and its total is reported as a real zero');
     }
 
+    // --- the galaxy reads movie libraries directly, independent of Kometa ---
+    {
+      const calls = stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/all?type=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+          { ratingKey: '3613', title: 'Alien', type: 'movie', year: 1979,
+            thumb: '/library/metadata/3613/thumb/1788317699' },
+          { ratingKey: '3614', title: 'Aliens', type: 'movie', year: 1986,
+            thumb: '/library/metadata/3614/thumb/1788317700' },
+        ] } } },
+        '/library/sections/3/all?type=1': { body: { MediaContainer: { totalSize: 1, Metadata: [
+          { ratingKey: '9001', title: 'Borgman', type: 'movie', year: 2013,
+            thumb: '/library/metadata/9001/thumb/1788317799' },
+        ] } } },
+      });
+      const out = await plexLib.plexMovieLibraries(PLEX_ENV);
+      eq(out.libraries.length, 2,
+        'each Plex movie section becomes one galaxy library');
+      same(out.libraries.map((library) => library.name), ['HN-Movies', 'HN-Movies Dutch'],
+        'the galaxy groups movies by the Plex library names the user sees');
+      same(out.libraries[0].items.map((item) => item.title), ['Alien', 'Aliens'],
+        'movie titles come directly from the Plex section, not from a Kometa run');
+      ok(!calls.some((call) => call.includes('/sections/4/all')),
+        'show libraries are not requested for the movie galaxy');
+      ok(!calls.some((call) => call.includes('/sections/5/all')),
+        'music libraries are not requested for the movie galaxy');
+      eq(out.partial, false, 'two readable movie libraries produce a complete galaxy');
+    }
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/all?type=1': { body: { MediaContainer: { totalSize: 27, Metadata: [
+          { ratingKey: '3613', title: 'Alien', type: 'movie',
+            thumb: '/library/metadata/3613/thumb/1788317699' },
+        ] } } },
+        '/library/sections/3/all?type=1': { status: 500 },
+      });
+      const out = await plexLib.plexMovieLibraries(PLEX_ENV);
+      eq(out.libraries.length, 1,
+        'one unreadable movie library does not discard the library that answered');
+      eq(out.libraries[0].truncated, true,
+        'a Plex total larger than the returned rows is reported as truncated');
+      eq(out.partial, true,
+        'an unreadable movie library marks the whole galaxy partial');
+      eq(out.unreadable[0].title, 'HN-Movies Dutch',
+        'the partial result names the movie library that could not be read');
+    }
+
     globalThis.fetch = realFetch;
 
     // --- the route does not claim a complete search it did not perform ---
@@ -1311,14 +1359,19 @@ ok(!/plex/i.test(cspBlock),
     ok(/unreadableSections/.test(itemsRoute),
       'a partial search names the sections it could not read');
 
-    // --- a failed lookup is recorded as unanswered, not as artless ---
-    const fetchLoop = appSrc.slice(
-      appSrc.indexOf("'/api/kometa/plex/items?collection='"),
-      appSrc.indexOf('kometaGalaxy3D = new mod.Galaxy3D'));
-    eq((fetchLoop.match(/col\.plexSearchComplete = false/g) || []).length, 2,
-      'both failure paths on the item lookup -- a bad response and a thrown error -- mark the search incomplete');
-    ok(!/continue;\s*\n\s*const data/.test(fetchLoop),
-      'a failed lookup no longer falls through silently, leaving the collection to be reported as artless');
+    // --- the client reads the library payload directly ---
+    ok(appSrc.includes("kometaFetch('/api/kometa/plex/library')"),
+      'the galaxy client asks Plex for movie libraries directly');
+    ok(!appSrc.includes("'/api/kometa/plex/items?collection='"),
+      'the galaxy no longer depends on collection names from the latest Kometa run');
+    ok(/galaxy3D:\s*true/.test(appSrc),
+      'the navigable 3D movie view is the default rather than a hidden opt-in');
+    const mount3d = sliceFunction(appSrc, 'kometaGalaxyMount3D');
+    const mountedPath = mount3d
+      ? mount3d.slice(0, mount3d.indexOf('} catch (err)'))
+      : '';
+    ok(mountedPath && !/kometaPaint\(\)/.test(mountedPath),
+      'mounting WebGL does not repaint away the canvas it just attached to');
 
     // --- the page does not report an unread section as missing artwork ---
     const incomplete = posterNote({

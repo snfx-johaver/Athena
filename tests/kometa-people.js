@@ -386,7 +386,7 @@ while ((m = ROUTE_RE.exec(serverSrc)) !== null) {
   routes.push({ method: m[1], route: m[2], middleware: m[3] });
 }
 
-eq(routes.length, 8, 'all eight Kometa routes are found in server.js');
+eq(routes.length, 9, 'all nine Kometa routes are found in server.js');
 same(routes.map((r) => `${r.method.toUpperCase()} ${r.route}`), [
   'GET /api/kometa/people',
   'PUT /api/kometa/people',
@@ -394,9 +394,10 @@ same(routes.map((r) => `${r.method.toUpperCase()} ${r.route}`), [
   'GET /api/kometa/logs/:name',
   'GET /api/kometa/collections',
   'GET /api/kometa/plex/status',
+  'GET /api/kometa/plex/library',
   'GET /api/kometa/plex/items',
   'GET /api/kometa/plex/poster',
-], 'the Kometa surface is exactly these eight routes -- a ninth needs a hardening assertion too');
+], 'the Kometa surface is exactly these nine routes -- a tenth needs a hardening assertion too');
 
 for (const r of routes) {
   ok(/\brequireAuth\b/.test(r.middleware),
