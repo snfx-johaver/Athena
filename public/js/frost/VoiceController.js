@@ -2,6 +2,7 @@ import { VOICE_CONFIG } from './config.js?v=9';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
 import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=4';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
+import { normalizeVoiceTranscript } from './voiceTranscript.js?v=1';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -1257,8 +1258,9 @@ export class VoiceController {
 
       case 'conversation.item.input_audio_transcription.completed':
         if (event.transcript) {
-          console.log('[Frost] User said:', event.transcript);
-          this.onTranscript(event.transcript);
+          const transcript = normalizeVoiceTranscript(event.transcript);
+          console.log('[Frost] User said:', transcript);
+          this.onTranscript(transcript);
         }
         break;
 
@@ -2217,7 +2219,8 @@ export class VoiceController {
       }, { timeoutMs: 15000, maxRetries: 2 });
 
       const data = await res.json();
-      const text = (data.text || '').trim();
+      const rawText = (data.text || '').trim();
+      const text = normalizeVoiceTranscript(rawText);
       const transcribeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transcribeStarted;
 
       this._setState('isProcessing', false);
@@ -2286,10 +2289,14 @@ export class VoiceController {
       if (data.speech || this._turnAcoustics) {
         console.log('[Frost] Accepted turn — acoustic evidence:',
           JSON.stringify({ server: data.speech || null, client: this._turnAcoustics || null }),
-          'text:', JSON.stringify(text));
+          'text:', JSON.stringify(rawText));
       }
       this._turnAcoustics = null;
 
+      if (text !== rawText) {
+        console.log('[Frost] Normalized known voice name:',
+          JSON.stringify(rawText), '->', JSON.stringify(text));
+      }
       console.log('[Frost] Transcript:', text);
       recordVoiceActivity('transcribe', 'Transcribe', text, transcribeMs, true);
 

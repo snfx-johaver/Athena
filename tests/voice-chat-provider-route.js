@@ -56,6 +56,8 @@ const FROST_CONFIG_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'config.js'), 'utf8');
 const VC_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+const VOICE_TRANSCRIPT_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'voiceTranscript.js'), 'utf8');
 
 const {
   resolveEffectiveVoiceChatRoute,
@@ -392,6 +394,27 @@ eq(chatFailure.providerProse('made-up'), 'made-up',
 // ---------------------------------------------------------------------------
 console.log('\n7. the voice client');
 // ---------------------------------------------------------------------------
+
+{
+  const transcriptSandbox = {};
+  vm.runInNewContext(
+    VOICE_TRANSCRIPT_JS.replace('export function normalizeVoiceTranscript',
+      'function normalizeVoiceTranscript')
+      + '\nthis.normalizeVoiceTranscript = normalizeVoiceTranscript;',
+    transcriptSandbox,
+  );
+  const normalize = transcriptSandbox.normalizeVoiceTranscript;
+  eq(normalize('Office Doris.'), 'Office Joris.',
+    'the measured Doris transcription resolves to Office Joris');
+  eq(normalize('Turn off the lights in Office Eurus.'),
+    'Turn off the lights in Office Joris.',
+    'the measured Eurus transcription resolves to Office Joris');
+  eq(normalize('Call Doris in the office.'), 'Call Doris in the office.',
+    'ordinary uses of the name Doris are not globally rewritten');
+  eq(normalize('Turn off the lights in Office North.'),
+    'Turn off the lights in Office North.',
+    'unrelated Home Assistant area names remain untouched');
+}
 
 ok(/surface: 'voice'/.test(VC_JS),
   'VoiceController declares surface: "voice" on its chat request',
