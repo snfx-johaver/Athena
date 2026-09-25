@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=47';
+import { VoiceController } from './VoiceController.js?v=48';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=8';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -1469,6 +1469,12 @@ async function setupVoice() {
   let lastPreListenerState = null;
 
   const voiceController = new VoiceController(VOICE_CONFIG, {
+    isMcpEnabled: () => {
+      const toggle = panel.querySelector('.frost-mcp-toggle');
+      return !!toggle
+        && toggle.style.display !== 'none'
+        && toggle.getAttribute('aria-checked') === 'true';
+    },
     onStateChange: (state) => {
       // Mode first, and outside the statusEl guard. The status element is
       // optional; the mode is not, and hanging it off `if (!statusEl) return`

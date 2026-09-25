@@ -422,6 +422,10 @@ export class VoiceController {
     this.onError = callbacks.onError || (() => {});
     this.onWakeWord = callbacks.onWakeWord || (() => {});
     this.onAudioLevel = callbacks.onAudioLevel || null;
+    // Read at dispatch time, not construction time: the user can arm or disarm
+    // tools between spoken turns. The callback is owned by the surface that
+    // renders the switch, so the request cannot drift from the visible state.
+    this.isMcpEnabled = callbacks.isMcpEnabled || (() => false);
     // Every completed pre-listener transcription attempt, matched or not.
     // Separate from onPartialTranscript, which belongs to a conversation turn
     // already in progress -- these fire while the panel is CLOSED and nothing
@@ -2367,6 +2371,7 @@ export class VoiceController {
           // inferred from the absent `provider` key: see the reasoning at the
           // `surface === 'voice'` branch in server.js.
           surface: 'voice',
+          mcp: this.isMcpEnabled() === true,
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 

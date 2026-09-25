@@ -50,6 +50,8 @@ const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public', 'admin', 'index.html'), 'utf8');
 const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public', 'js', 'admin.js'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
+const FROST_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'), 'utf8');
 const VC_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
 
@@ -392,6 +394,20 @@ console.log('\n7. the voice client');
 ok(/surface: 'voice'/.test(VC_JS),
   'VoiceController declares surface: "voice" on its chat request',
   'without this the server cannot route the turn and the change is inert');
+
+ok(/mcp: this\.isMcpEnabled\(\) === true/.test(VC_JS),
+  'VoiceController sends the live MCP toggle state on spoken turns',
+  'without this Tools can visibly be ON while the voice request silently\n      '
+  + 'takes the plain-model path');
+
+ok(/this\.isMcpEnabled = callbacks\.isMcpEnabled \|\| \(\(\) => false\)/.test(VC_JS),
+  'voice MCP defaults off when the surface provides no toggle reader',
+  'a missing callback must never arm Home Assistant, messaging, network or\n      '
+  + 'camera tools by default');
+
+ok(/isMcpEnabled: \(\) => \{[^]*?frost-mcp-toggle[^]*?aria-checked[^]*?=== 'true'/.test(FROST_JS),
+  'the voice controller reads the same visible MCP switch as typed chat',
+  'a second hidden flag would let the two input paths drift apart again');
 
 ok(!/provider:/.test(VC_JS.slice(
   VC_JS.indexOf('CHAT_ENDPOINT'), VC_JS.indexOf('CHAT_ENDPOINT') + 1600)),
