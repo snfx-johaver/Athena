@@ -330,13 +330,17 @@
         + '<button type="button" class="arch-refresh">Refresh now</button>'
       + '</div>'
       + '<div class="arch-figures"></div>'
-      + '<div class="arch-lists"></div>'
       + '<div class="arch-tabstrip" role="tablist">'
         + t.tabs.map(x => '<button type="button" class="arch-tab" role="tab"'
           + ' id="arch-tab-' + esc(x.id) + '" aria-selected="false"'
           + ' data-arch-tab="' + esc(x.id) + '">' + esc(x.label) + '</button>').join('')
       + '</div>'
       + '<div class="arch-panel" role="tabpanel"></div>'
+      + '<details class="arch-inventory">'
+        + '<summary>Runtime inventory'
+          + '<span>Speakers, models and MCP upstreams</span></summary>'
+        + '<div class="arch-lists"></div>'
+      + '</details>'
       + '</div>';
   }
 

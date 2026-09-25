@@ -321,7 +321,28 @@
 .arch-fig-nores { color: var(--f-amber); font-weight: 600; }
 .arch-fig-n { font-size: 12.5px; color: var(--f-faint); margin-top: 5px; font-style: italic; }
 
-.arch-lists { display: grid; gap: 7px; margin-bottom: 12px; }
+.arch-inventory {
+  margin-top: 18px;
+  border-top: 1px solid var(--f-edge);
+  padding-top: 10px;
+}
+.arch-inventory summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: fit-content;
+  color: var(--f-dim);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.arch-inventory summary:hover { color: var(--f-ink); }
+.arch-inventory summary span {
+  color: var(--f-faint);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.arch-lists { display: grid; gap: 7px; margin-top: 10px; }
 .arch-list {
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
@@ -357,7 +378,7 @@
   gap: 4px;
   flex-wrap: wrap;
   border-bottom: 1px solid var(--f-edge);
-  margin-bottom: 16px;
+  margin: 0 0 16px;
 }
 .arch-tab {
   font-family: var(--font);

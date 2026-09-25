@@ -479,6 +479,34 @@ async function main() {
     assert.ok(/\/api\/architecture\/status/.test(src), 'the renderer must go through the server');
   });
 
+  check('architecture navigation follows the counter figures before secondary inventory', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const shell = src.slice(src.indexOf('function shell('), src.indexOf('async function doRefresh'));
+    const ordered = ['arch-figures', 'arch-tabstrip', 'arch-panel', 'arch-inventory', 'arch-lists'];
+    const hasOrder = text => {
+      const positions = ordered.map(name => text.indexOf(name));
+      return positions.every((position, index) =>
+        position >= 0 && (index === 0 || position > positions[index - 1]));
+    };
+    assert.ok(hasOrder(shell),
+    'figures, navigation, active panel and secondary inventory are not in the intended order');
+
+    assert.ok(!hasOrder(
+      'arch-figures arch-lists arch-tabstrip arch-panel arch-inventory'
+    ),
+    'control: the order check accepts inventory placed before navigation');
+  });
+
+  check('runtime inventory is collapsed by default', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.ok(src.includes('<details class="arch-inventory">'),
+      'runtime inventory is not a disclosure');
+    assert.ok(!/<details class="arch-inventory"\s+open/.test(src),
+      'runtime inventory is expanded by default');
+    assert.ok(/<summary>Runtime inventory/.test(src),
+      'runtime inventory has no useful disclosure label');
+  });
+
   check('the cache age is carried on every described snapshot', () => {
     // Stale data must be able to say so. A reading with no age is a reading
     // the page cannot caveat.
