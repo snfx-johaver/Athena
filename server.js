@@ -4426,14 +4426,6 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     const parts = [
       `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${modelName}\r\n`,
       `--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${lang}\r\n`,
-      `--${boundary}\r\nContent-Disposition: form-data; name="task"\r\n\r\ntranscribe\r\n`,
-      `--${boundary}\r\nContent-Disposition: form-data; name="temperature"\r\n\r\n0\r\n`,
-      // Whisper's prompt is vocabulary/style context, not an instruction to
-      // answer the speaker. Bias it toward literal short corrections that are
-      // otherwise easily normalised into a semantically similar farewell.
-      `--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n`
-        + 'Verbatim English speech. Preserve exact wording. Common short commands and corrections include: '
-        + 'never mind; cancel; stop; yes; no; turn on the lights; turn off the lights.\r\n',
       // Ask for the acoustic evidence, not just the words.
       //
       // Without this Whisper returns its short form -- `{ text }` and nothing

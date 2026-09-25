@@ -276,15 +276,12 @@ check('the transcribe route asks for the evidence', function () {
   );
 });
 
-check('the final transcript is deterministic and biased toward literal short corrections', function () {
+check('the final transcript leaves Whisper decoding controls untouched', function () {
   assert.ok(
-    /name="task"\\r\\n\\r\\ntranscribe/.test(serverSrc)
-      && /name="temperature"\\r\\n\\r\\n0/.test(serverSrc),
-    'the route is not explicitly requesting deterministic transcription'
-  );
-  assert.ok(
-    /Preserve exact wording[\s\S]*never mind; cancel; stop/.test(serverSrc),
-    'the Whisper vocabulary context does not protect common short corrections'
+    !/name="temperature"\\r\\n/.test(serverSrc)
+      && !/name="prompt"\\r\\n/.test(serverSrc)
+      && !/name="task"\\r\\n/.test(serverSrc),
+    'custom decoder controls changed production silence confidence and let filler through the acoustic gate'
   );
 });
 
