@@ -59,7 +59,10 @@ check('widget routes are authenticated and widget writes are CSRF protected', ()
 });
 
 check('browser routes are separate from chat and preserve request-scoped providers', () => {
-  assert.match(server, /app\.post\('\/api\/frost\/browser\/tasks', aiLimiter, requireAuth, verifyCsrf,/);
+  const limiterDefinition = server.indexOf('const browserTaskLimiter = rateLimit({');
+  const browserRoute = server.indexOf("app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf,");
+  assert.ok(limiterDefinition >= 0, 'browser task limiter must be defined');
+  assert.ok(browserRoute > limiterDefinition, 'browser task limiter must be initialized before route registration');
   assert.match(server, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth,/);
   assert.match(server, /let provider;\s*if \('provider' in req\.body\)/);
 });

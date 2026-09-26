@@ -156,6 +156,13 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
 const browserTasks = createBrowserTaskClient();
 const activeBrowserTasks = new Map();
+const browserTaskLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many browser task requests, please slow down' },
+});
 
 const browserTaskExpiryTimer = setInterval(() => {
   const now = Date.now();
@@ -1492,7 +1499,7 @@ function browserTaskOwner(req) {
 // does not read or mutate the selected chat provider, model or MCP toggle; the
 // worker uses its own bounded local planner and can therefore never make a
 // LOCAL/OpenClaw switch appear to succeed while silently routing elsewhere.
-app.post('/api/frost/browser/tasks', aiLimiter, requireAuth, verifyCsrf, async (req, res) => {
+app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf, async (req, res) => {
   const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
   if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
   const owner = browserTaskOwner(req);
