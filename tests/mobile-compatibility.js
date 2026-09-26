@@ -7,6 +7,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const site = read('public/css/style.css');
+const index = read('public/index.html');
 const admin = read('public/css/admin.css');
 const frost = read('public/ui/styles/frost-command-center.css');
 const architecture = read('public/apps/architecture/architecture.css');
@@ -43,6 +44,22 @@ check('login and reader controls have 44px targets', () => {
 
 check('long contact links fit and wrap on narrow phones', () => {
   assert.match(site, /@media \(max-width: 480px\)[^]*?\.contact-links a\s*\{[^}]*max-width:\s*100%[^}]*overflow-wrap:\s*anywhere/);
+});
+
+check('the social scheduler releases intrinsic widths on phones', () => {
+  assert.match(site, /\.social-main,[^]*?\.social-formatter-preview\s*\{[^}]*min-width:\s*0/);
+  assert.match(site, /@media \(max-width: 768px\)[^]*?\.social-stats-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.match(site, /@media \(max-width: 768px\)[^]*?\.social-picker-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+  assert.match(site, /@media \(max-width: 768px\)[^]*?\.social-recent-item \.content\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
+check('scheduler icon controls and fields are labelled', () => {
+  assert.match(index, /id="socialCalPrev" aria-label="Previous month"/);
+  assert.match(index, /id="socialCalNext" aria-label="Next month"/);
+  assert.match(index, /id="socialRemoveImg"[^>]*aria-label="Remove uploaded image"/);
+  for (const id of ['socialPostTitle', 'socialPostLinkedInUrl', 'socialPickDate', 'socialPickTime', 'socialFileInput']) {
+    assert.match(index, new RegExp(`id="${id}"[^>]*aria-label=`), `${id} lacks an accessible name`);
+  }
 });
 
 check('Frost keeps safe areas and usable controls on phones', () => {

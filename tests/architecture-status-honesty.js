@@ -569,6 +569,22 @@ async function main() {
       'the current OpenClaw hub route is not documented');
     assert.ok(/LOCAL, OPENAI and HERMES can use the shared/i.test(tabs),
       'the MCP-capable website providers are not documented');
+    assert.ok(!/registry v\d+/i.test(tabs),
+      'an ephemeral hub registry generation is frozen into a static architecture view');
+    assert.ok(!/40 containers|42 containers|19 of 40|35 of 42/i.test(tabs),
+      'stale container or Docker-network counts remain in the architecture views');
+    assert.ok(!/HSTS preload/i.test(tabs),
+      'the architecture claims preload while the measured max-age is below one year');
+    assert.ok(!/Withheld from every chat UI|never bridged to a chat UI/i.test(tabs),
+      'tool exposure is still described as global instead of consumer-specific');
+    assert.ok(!/agent loop[\s\S]{0,80}does not exist|MCP client in server\.js|app needs a client/i.test(tabs),
+      'a completed snfx.nl MCP client or tool loop is still presented as missing');
+    assert.ok(/6 local MCP processes — no network hub by design/i.test(tabs),
+      'Scout local MCP processes are not distinguished from the Frost hub');
+    assert.ok(/HTTP port 80[\s\S]{0,120}200 DSM page/i.test(tabs),
+      'the unresolved HTTP redirect defect is not documented with current evidence');
+    assert.ok(/5\.29\.17/.test(tabs),
+      'the current deployed application version is absent from the evidence register');
   });
 
   check('the cache age is carried on every described snapshot', () => {

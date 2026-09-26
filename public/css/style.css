@@ -4292,6 +4292,19 @@ body.blog-reader-open .blog-card {
   gap: 32px;
   margin-top: 32px;
 }
+.social-main,
+.social-sidebar,
+.social-composer,
+.social-recent,
+.social-calendar,
+.social-accounts-mini,
+.social-composer-editor,
+.linkedin-formatter,
+.linkedin-formatter-editor,
+.social-formatter-meta,
+.social-formatter-preview {
+  min-width: 0;
+}
 @media (max-width: 900px) {
   .social-layout { grid-template-columns: 1fr; }
 }
@@ -5115,6 +5128,108 @@ body.blog-reader-open .blog-card {
 .social-status-dot.green { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,0.5); }
 .social-status-dot.yellow { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.5); }
 .social-status-dot.red { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.5); }
+
+@media (max-width: 768px) {
+  .section-social {
+    min-height: 100dvh;
+  }
+
+  .social-layout {
+    gap: 16px;
+    margin-top: 16px;
+  }
+
+  .social-stats-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .social-stat-card,
+  .social-composer,
+  .social-recent,
+  .social-calendar,
+  .social-accounts-mini {
+    padding: 16px;
+  }
+
+  .social-formatter-meta {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .social-formatter-meta .linkedin-formatter-count {
+    align-self: flex-start;
+  }
+
+  .social-formatter-meta .social-btn-secondary,
+  .social-schedule-btn,
+  .social-btn-upload,
+  .social-composer-actions > button {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .social-picker-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .social-picker-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .social-picker-quick,
+  .social-targets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  }
+
+  .social-quick-btn,
+  .social-target-check,
+  .social-cal-nav {
+    min-height: 44px;
+  }
+
+  .social-target-check {
+    justify-content: center;
+  }
+
+  .social-upload-row,
+  .social-composer-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .social-recent-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .social-recent-item .content {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .social-recent-item .status-badge {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .social-cal-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  .social-cal-day,
+  .social-cal-cell {
+    min-width: 0;
+    padding-inline: 2px;
+  }
+}
 
 /* ============================================
    FROST COMMAND CENTER

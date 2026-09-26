@@ -2,13 +2,13 @@
     <b>Design intent:</b> keep everything that already earns its place — the two-layer VAD, the single-flight TTS queue,
     the per-upstream MCP isolation — and remove the remaining structural weaknesses: the <b>host-IP hairpin</b> and the
     <b>cross-machine ingress</b>. The third weakness on the original list, the <b>missing tool path into snfx.nl</b>,
-    is <b>closed</b>: <span class="mono">lib/mcpClient.js</span> shipped in 5.28.0 and is live. What it changes is
+    is <b>closed</b>: <span class="mono">lib/mcpClient.js</span> shipped in 5.28.0 and remains live in 5.29.17. What it changes is
     listed in ◆2 — it removes a gap and sharpens an existing one. Nothing below requires new hardware.
   </div>
 
   <div class="zone violet">
     <h2>◆ 1 — One internal network, real service names</h2>
-    <div class="hint">Measured on the running host: <b>19 of 40 containers sit alone</b> in a network of their own and meet their peers over the host IP.</div>
+    <div class="hint">Rechecked 25 September 2026: <b>18 single-container networks</b>, six shared networks and three host-networked containers. Most service-to-service traffic still uses the host IP.</div>
     <div class="grid g3">
       <div class="node v"><div class="t">frost_net <span class="tag new">NEW</span></div>
         <div class="d">One user-defined bridge. Services address each other as <span class="mono">http://ollama:11434</span>, <span class="mono">http://whisper:8000</span> — no host hairpin, no published port needed for internal traffic.</div></div>
@@ -25,7 +25,7 @@
     <div class="grid g4">
       <div class="node g"><div class="t">Per-consumer scopes in the hub <span class="tag new">NEW · FIRST</span></div>
         <div class="d">A token per client mapped to an allow-list. Today <span class="mono">/consumers</span> and <span class="mono">/scopes</span> are <b>404</b> — anything on the LAN that reaches <span class="mono">:10550</span> gets all 175 tools, including the 79 UniFi ones.</div></div>
-      <div class="node g"><div class="t">MCP client in server.js <span class="tag chg">DONE</span></div>
+      <div class="node g"><div class="t">MCP client in lib/mcpClient.js <span class="tag chg">DONE</span></div>
         <div class="d">LOCAL, OPENAI and HERMES can use one client against the shared hub.</div></div>
       <div class="node g"><div class="t">Tools toggle <span class="tag chg">DONE</span></div>
         <div class="d">Client flag → request field → provider gate, using the existing Search-toggle pattern.</div></div>
@@ -43,9 +43,8 @@
       <span class="cap">Why the rest is small</span>
       The hub already runs, namespaces tools as <span class="mono">&lt;upstream&gt;__&lt;tool&gt;</span> — the same
       convention OpenClaw already uses — health-polls upstreams and exposes <span class="mono">/clusters</span>. The app
-      needs a client and a UI switch: the same shape as the Search toggle you already shipped. And the deny rules can be
-      lifted verbatim from OpenClaw's config, which already keeps <span class="mono">whatsapp__*</span> and
-      <span class="mono">signal__*</span> away from the agents that should not have them.
+      client, UI switch and bounded tool loop are already shipped. What remains is central authentication and a consumer
+      scope model so website, OpenClaw and future clients do not all receive the same catalogue.
     </div>
   </div>
 

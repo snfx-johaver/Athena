@@ -46,7 +46,7 @@
   <link rel="stylesheet" href="/ui/styles/components.css?v=1" />
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=38" />
+  <link rel="stylesheet" href="/css/style.css?v=39" />
   <!-- Every rule inside is scoped under .frost-cc-active, which is only ever
        written when the server-side flag is on. Loading it unconditionally is
        deliberate: injecting the link at enable time would make turning the
@@ -331,12 +331,15 @@
                    written once and land in both places. LinkedIn itself has no
                    title field: the title is composed into the first line of the
                    outgoing text, which is exactly where LinkedIn shows it. -->
-              <input type="text" class="social-composer-field" id="socialPostTitle" maxlength="200"
-                     placeholder="Title" title="Post title" />
+              <input type="text" class="social-composer-field" id="socialPostTitle" name="socialPostTitle"
+                     maxlength="200" autocomplete="off" aria-label="Post title"
+                     placeholder="Title…" title="Post title" />
               <div class="social-composer-editor" id="socialPostEditor"></div>
               <textarea class="social-composer-text hidden" id="socialPostText" placeholder="What's on your mind?" rows="4"></textarea>
-              <input type="url" class="social-composer-field" id="socialPostLinkedInUrl" maxlength="500"
-                     placeholder="LinkedIn Post URL (filled in automatically once published)"
+              <input type="url" class="social-composer-field" id="socialPostLinkedInUrl"
+                     name="socialPostLinkedInUrl" maxlength="500" autocomplete="off"
+                     aria-label="LinkedIn post URL"
+                     placeholder="LinkedIn post URL (filled in automatically once published)…"
                      title="LinkedIn post URL" />
               <div class="linkedin-formatter-meta social-formatter-meta">
                 <span id="socialLinkedInCount" class="linkedin-formatter-count">0 / 3000</span>
@@ -362,8 +365,12 @@
                   </button>
                   <div class="social-schedule-picker hidden" id="socialSchedulePicker">
                     <div class="social-picker-row">
-                      <input type="date" id="socialPickDate" class="social-picker-input" title="Pick date" />
-                      <input type="time" id="socialPickTime" class="social-picker-input" value="09:00" title="Pick time" />
+                      <input type="date" id="socialPickDate" name="socialPickDate"
+                             class="social-picker-input" autocomplete="off"
+                             aria-label="Publication date" title="Pick date" />
+                      <input type="time" id="socialPickTime" name="socialPickTime"
+                             class="social-picker-input" value="09:00" autocomplete="off"
+                             aria-label="Publication time" title="Pick time" />
                     </div>
                     <div class="social-picker-quick">
                       <button type="button" class="social-quick-btn" data-offset="1">Tomorrow 9am</button>
@@ -379,10 +386,12 @@
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                     Add Image
                   </button>
-                  <input type="file" id="socialFileInput" accept="image/*" class="hidden" title="Upload media" />
+                  <input type="file" id="socialFileInput" name="socialFileInput" accept="image/*"
+                         class="hidden" aria-label="Upload post image" title="Upload media" />
                   <div class="social-upload-preview hidden" id="socialUploadPreview">
                     <img id="socialPreviewImg" alt="preview" />
-                    <button type="button" class="social-upload-remove" id="socialRemoveImg">✕</button>
+                    <button type="button" class="social-upload-remove" id="socialRemoveImg"
+                            aria-label="Remove uploaded image">✕</button>
                   </div>
                 </div>
               </div>
@@ -413,9 +422,9 @@
           <div class="social-sidebar">
             <div class="social-calendar" id="socialCalendar">
               <div class="social-cal-header">
-                <button class="social-cal-nav" id="socialCalPrev">‹</button>
+                <button class="social-cal-nav" id="socialCalPrev" aria-label="Previous month">‹</button>
                 <span class="social-cal-month" id="socialCalMonth"></span>
-                <button class="social-cal-nav" id="socialCalNext">›</button>
+                <button class="social-cal-nav" id="socialCalNext" aria-label="Next month">›</button>
               </div>
               <div class="social-cal-grid" id="socialCalGrid">
                 <!-- Generated dynamically -->

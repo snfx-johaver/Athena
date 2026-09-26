@@ -122,7 +122,7 @@
               <div class="chip r"><b>AMD 9950X</b><span class="p">192.168.1.5</span><span>16c/32t · 64 GB DDR5 ECC · 2.5 GbE</span></div>
               <div class="chip r"><b>RTX PRO 4500 Blackwell</b><span>32 GB — inference + Plex transcode</span></div>
               <div class="chip r"><b>NVMe</b><span>990 Pro 2 TB + SN850X 4 TB</span></div>
-              <div class="chip a"><b>Roles</b><span>42 containers · all AI · agent plane</span></div>
+              <div class="chip a"><b>Roles</b><span>41 containers · all AI · agent plane</span></div>
             </div>
           </div>
           <div class="side work">
@@ -150,7 +150,8 @@
     </div>
 
     <div class="fwtie"><div class="tx"><span class="ar">↕</span>
-      <b>Public traffic never reaches the Unraid first.</b> It lands on the Synology's nginx and is proxied inward — verified: <span class="mono">Host: snfx.nl</span> on <span class="mono">192.168.1.2</span> returns the 301 and the HSTS header.
+      <b>Public traffic never reaches the Unraid first.</b> It lands on the Synology's nginx and is proxied inward.
+      HTTPS apex currently returns the expected 301 and HSTS header; plain HTTP still serves the DSM landing page instead of redirecting.
     </div></div>
 
     <!-- L1 ------------------------------------------------------------ -->
@@ -234,7 +235,7 @@
           <div class="side priv">
             <div class="st">Boundary 2 — ingress (Synology nginx)</div>
             <div class="chips">
-              <div class="chip b"><b>12 vhosts</b><span>apex → www 301 · HSTS preload</span></div>
+              <div class="chip b"><b>12 vhosts</b><span>HTTPS apex → www 301 · HSTS max-age 15768000</span></div>
               <div class="chip b"><b>Origin allowlist</b><span>exact match, 2 hosts</span></div>
               <div class="chip b"><b>Signed WS session</b><span>2 routes · per-IP cap</span></div>
               <div class="chip r"><b>Catch-all is DSM</b><span>494-byte landing page, not a 301</span></div>
@@ -244,7 +245,7 @@
             <div class="st">Boundary 3 — tool exposure</div>
             <div class="chips">
               <div class="chip g"><b>mcpo bridges 7 of 9</b><span>ha · media · ollama · pg · searxng · signal · whatsapp</span></div>
-              <div class="chip r"><b>Withheld from every chat UI</b><span><span class="p">network</span> 61 + <span class="p">protect</span> 18 = 79 tools</span></div>
+              <div class="chip r"><b>Withheld only from Open WebUI</b><span><span class="p">network</span> 61 + <span class="p">protect</span> 18 = 79 tools; OpenClaw and MCP-enabled snfx.nl can reach them</span></div>
               <div class="chip r"><b>Never on the work side</b><span>no home-lab MCP in Scout — script refuses</span></div>
             </div>
           </div>
@@ -264,8 +265,8 @@
     </div>
 
     <div class="fwtie"><div class="tx"><span class="ar">↕</span>
-      <b>The one deliberate policy decision in the estate:</b> the two most dangerous clusters are reachable by the hub but
-      never bridged to a chat UI.
+      <b>Tool policy is consumer-specific:</b> mcpo keeps the two most dangerous clusters out of Open WebUI, while
+      OpenClaw applies per-agent allow/deny rules and snfx.nl currently uses a coarser server-level MCP toggle.
     </div></div>
 
     <!-- L3 ------------------------------------------------------------ -->
@@ -310,7 +311,7 @@
             <div class="chip c"><b>frost_memory</b><span>private home context · HEARTH · Scout cannot read</span></div>
             <div class="chip v"><b>scout_memory</b><span>work context · Frost cannot read</span></div>
             <div class="chip a"><b>joris_core</b><span>approved shared identity only · read-only to both</span></div>
-            <div class="chip r ghost"><b>snfx.nl agent loop</b><span>does not exist — see Proposed</span></div>
+            <div class="chip g"><b>snfx.nl bounded MCP loop</b><span>live for LOCAL · OPENAI · HERMES via <span class="p">lib/mcpClient.js</span></span></div>
           </div>
         </div>
       </div>
@@ -331,7 +332,7 @@
         <div class="fwgrp">
           <div class="gt">Private aggregation — Frost side</div>
           <div class="chips">
-            <div class="chip c"><b>mcp-hub</b><span class="p">.5:10550</span><span>9/9 ready · 175 tools · registry v17 · 120 s poll</span></div>
+            <div class="chip c"><b>mcp-hub</b><span class="p">.5:10550</span><span>9/9 ready · 175 tools · live registry generation above · 120 s poll</span></div>
             <div class="chip c"><b>mcpo</b><span class="p">.5:10502</span><span>MCP → OpenAPI for Open WebUI</span></div>
           </div>
         </div>
@@ -351,7 +352,7 @@
             </div>
           </div>
           <div class="side work">
-            <div class="st">Scout MCP servers — local process, no hub</div>
+            <div class="st">Scout MCP servers — trusted work-side capture, not live-probed here</div>
             <div class="chips">
               <div class="chip v"><b>msx-mcp</b><span>25 tools · Dataverse</span><span class="p">microsoftsales.crm.dynamics.com</span></div>
               <div class="chip v"><b>powerbi-modeling</b><span>21 tools · <b>--read-only</b></span></div>
@@ -366,7 +367,7 @@
           <div class="gt">Why they are built so differently</div>
           <div class="chips">
             <div class="chip a"><b>Frost: one hub, 9 processes</b><span>a shared proxy used to die when any single upstream failed</span></div>
-            <div class="chip a"><b>Scout: no hub at all</b><span>each server is a local command — nothing listens on the network</span></div>
+            <div class="chip a"><b>Scout: no network hub by design</b><span>each server is a local command in a separate trust domain; this is not Frost's shared hub</span></div>
           </div>
         </div>
       </div>
@@ -459,8 +460,9 @@
     <div class="hint">Everything above is drawn as if the layers connect cleanly. Physically they do not.</div>
     <div class="grid g3">
       <div class="node a"><div class="t">No service mesh</div>
-        <div class="d">~35 of 42 containers sit <b>alone</b> in their own Docker network. Calls leave the host and come back in
-          via <span class="mono">192.168.1.5</span> + a published port.</div></div>
+        <div class="d">Rechecked 25 September 2026: <b>18 single-container networks</b>, six shared networks and three
+          host-networked containers. Most cross-service calls still leave the bridge and return through
+          <span class="mono">192.168.1.5</span> + a published port.</div></div>
       <div class="node a"><div class="t">Two DNS hops, estate-wide</div>
         <div class="d"><span class="mono">redis:6379</span> and <span class="mono">http://xtts:8020</span>. Every other arrow
           on every layer above is a hairpin through a <b>hard-coded IP</b>.</div></div>

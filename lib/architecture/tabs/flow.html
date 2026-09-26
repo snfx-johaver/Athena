@@ -358,12 +358,12 @@
         <div class="d"><span class="mono">LOCAL</span> posted straight to Ollama <span class="mono">:10000</span>. Ollama returns
           text. Nothing in between could decide to call Home Assistant — so the lamp never moved.</div></div>
       <div class="node g"><div class="t">OPENCLAW was the only branch with tools</div>
-        <div class="d">Not because snfx.nl gave it any, but because <b>OpenClaw is itself an agent runtime</b> holding its own
-          nine MCP connections. snfx.nl hands over the turn and waits for the result.</div></div>
+        <div class="d">Not because snfx.nl gave it any, but because <b>OpenClaw is itself an agent runtime</b>. It previously
+          held nine proxy connections and now uses one shared hub connection; snfx.nl hands over the turn and waits for the result.</div></div>
     </div>
     <div class="call good">
-      <span class="cap">Resolved in 5.28.0 — <span class="mono">lib/mcpClient.js</span>, live now</span>
-      Every model provider can now switch MCP on, so <b>LOCAL can move the lamp</b>. OpenClaw is the one provider
+      <span class="cap">Resolved since 5.28.0 — rechecked on deployed 5.29.17</span>
+      LOCAL, OPENAI and HERMES can switch MCP on, so <b>LOCAL can move the lamp</b>. OpenClaw is the one provider
       deliberately <i>not</i> offered the toggle — it already holds the tools natively, and double-wiring it would put two
       tool paths behind one turn. The transport was built against the measured hub, not a spec: <span class="mono">initialize</span>
       returns <b>no</b> <span class="mono">mcp-session-id</span>, so there is no session to keep alive and none is invented;

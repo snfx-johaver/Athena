@@ -10,13 +10,15 @@
   <div class="bus">
     <b>Two machines, not one.</b> The <b>Synology .2</b> terminates TLS for all 12 vhosts, holds 117 TB of storage and runs
     the *arr stack on <span class="mono">8001–8007</span>; Home Assistant is a <b>VM on it</b> at <span class="mono">.4</span>.
-    The <b>Unraid .5</b> runs <b>40 containers</b> and the only GPU. So a request enters on one box and is served by another.<br><br>
+    The <b>Unraid .5</b> runs <b>41 containers</b> and the only GPU. So a request enters on one box and is served by another.<br><br>
     <b>Network reality inside .5:</b> almost every container sits in its <b>own</b> Docker network, reaching the others by
-    <b>hairpinning through 192.168.1.5</b> and a published port. Measured: <b>19 networks hold exactly one container</b>;
-    only five hold more than one —
+    <b>hairpinning through 192.168.1.5</b> and a published port. Rechecked 25 September 2026:
+    <b>18 networks hold exactly one container</b>; six hold more than one —
     <span class="mono">mcp-proxy_default</span> (<b>8</b>), <span class="mono">observability_net</span> (4),
-    <span class="mono">acp_net</span> (2), <span class="mono">snfx-online_default</span> (app+redis),
+    <span class="mono">acp_net</span> (2), <span class="mono">kometa_default</span> (2),
+    <span class="mono">snfx-online_default</span> (app+redis),
     <span class="mono">voice-xtts_default</span> (adapter→xtts, the one real DNS hop: <span class="mono">http://xtts:8020</span>).
+    Three more containers use host networking.
     Note the 8: the <b>ninth proxy, <span class="mono">media</span>, is deployed separately</b> in
     <span class="mono">mcp-media_default</span> — which is why its URL is <span class="mono">:10516/mcp</span> and not
     <span class="mono">:1051X/servers/&lt;name&gt;/mcp</span> like the other eight.
@@ -227,7 +229,7 @@
       <div class="node b"><span class="dot" data-arch-node="mcp-proxies"></span><div class="t">9 × mcp-proxy <span class="port">:10510-18</span></div>
         <div class="d">One process per server, each with its own reconnect loop — a single shared process used to take every tool down at once. <b>This is the real tool plane.</b></div></div>
       <div class="node b"><span class="dot" data-arch-node="mcp-hub"></span><div class="t">mcp-hub <span class="port">:10550</span></div>
-        <div class="d">Aggregator. <b>9 upstreams, 175 tools</b>, named <span class="mono">&lt;upstream&gt;__&lt;tool&gt;</span>, registry v17. Polls every 120 s because stateless HTTP upstreams never signal death.</div></div>
+        <div class="d">Aggregator. <b>9 upstreams, 175 tools</b>, named <span class="mono">&lt;upstream&gt;__&lt;tool&gt;</span>. The process-local registry generation is shown in the live counter above instead of frozen here. Polls every 120 s because stateless HTTP upstreams never signal death.</div></div>
       <div class="node b"><span class="dot" data-arch-node="mcpo"></span><div class="t">mcpo <span class="port">:10502</span></div>
         <div class="d">OpenAPI bridge — how Open WebUI gets tools. Serves <b>7 of 9</b>; <span class="mono">network</span> and <span class="mono">protect</span> return <b>404</b>.</div></div>
       <div class="node b"><span class="dot" data-arch-node="openclaw-hub" data-arch-caveat="1"></span><div class="t">openclaw → hub</div>
@@ -269,12 +271,12 @@
   <!-- ---------- WORK SIDE ---------- -->
   <div class="zone violet">
     <h2>▶ The other half — Scout on the work side</h2>
-    <div class="hint">Same identity, different trust domain. None of it runs on either NAS.</div>
+    <div class="hint">Same identity, different trust domain. None of it runs on either NAS; these work-side facts come from the latest trusted Scout capture and cannot be live-probed from this page.</div>
     <div class="grid g4">
       <div class="node v"><span class="dot" data-arch-node="scout-runtime"></span><div class="t">Scout runtime</div>
         <div class="d">Runs on Windows endpoints — laptop, two Cloud PCs, desktop. Config <span class="mono">~/.copilot/m-mcp-servers.json</span>; the top-level key <b>must</b> be <span class="mono">mcpServers</span>.</div></div>
-      <div class="node v"><span class="dot" data-arch-node="scout-mcp-servers"></span><div class="t">6 MCP servers, no hub</div>
-        <div class="d"><span class="mono">msx-mcp</span> 25 · <span class="mono">powerbi-modeling</span> 21 read-only · <span class="mono">playwright</span> 22 · <span class="mono">filesystem</span> 14 · <span class="mono">powerbi-remote</span> 4 · <span class="mono">azure_devops</span>. Each is a local process — nothing listens on a network.</div></div>
+      <div class="node v"><span class="dot" data-arch-node="scout-mcp-servers"></span><div class="t">6 local MCP processes — no network hub by design</div>
+        <div class="d"><span class="mono">msx-mcp</span> 25 · <span class="mono">powerbi-modeling</span> 21 read-only · <span class="mono">playwright</span> 22 · <span class="mono">filesystem</span> 14 · <span class="mono">powerbi-remote</span> 4 · <span class="mono">azure_devops</span>. This is Scout's separate work-side architecture, not a missing link in Frost.</div></div>
       <div class="node v"><span class="dot" data-arch-node="cloud-inference"></span><div class="t">Cloud inference</div>
         <div class="d">Anthropic Claude, OpenAI, Azure Speech (<span class="mono">en-GB-OliverNeural</span>) and Azure Fast STT. <b>No local GPU</b> — if the internet drops, Scout stops entirely.</div></div>
       <div class="node a"><span class="dot" data-arch-node="acp-boundary"></span><div class="t">The boundary</div>
