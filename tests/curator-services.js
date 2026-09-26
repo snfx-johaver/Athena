@@ -272,7 +272,7 @@ async function main() {
     }
   });
 
-  await check('the browser boundary has no direct Radarr or Sonarr mutation path', () => {
+  await check('the browser boundary exposes only validated Radarr mutations and keeps Sonarr read-only', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.match(app, /kometaFetch\('\/api\/curator\/overview'/);
@@ -292,20 +292,25 @@ async function main() {
     assert.match(server, /plex\.plexTvLibraries\(\)/);
     assert.match(server, /Promise\.allSettled\(\[plex\.plexMovieLibraries\(\), plex\.plexTvLibraries\(\)\]\)/);
     assert.match(server, /tvLibraries:\s*tv\s*\?\s*tv\.libraries\.length\s*:\s*null/);
-    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/curator\/(?:radarr|sonarr)/);
-    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/definitions/);
+    assert.match(server, /app\.post\('\/api\/curator\/radarr\/import-lists', requireAuth, verifyCsrf/);
+    assert.match(server, /app\.post\('\/api\/curator\/radarr\/sync', requireAuth, verifyCsrf/);
+    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/curator\/sonarr/);
+    assert.match(server, /app\.put\('\/api\/kometa\/definitions\/editor\/:id', requireAuth, verifyCsrf/);
     assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/people-metrics/);
     assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/plex\/collection-index/);
   });
 
-  await check('compose exposes workit definitions read-only and only the People file read-write', () => {
+  await check('compose permits atomic workit renames while the checked-in manifest gates writes', () => {
     const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
-    assert.match(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:ro/);
-    assert.match(compose, /\$\{KOMETA_WORKIT_FILE:[^}]+\}:\/app\/kometa\/workit\/MovieDefaultCollection-People\.yml:rw/);
+    assert.match(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:rw/);
     assert.match(compose, /\$\{KOMETA_CONFIG_FILE:[^}]+\}:\/app\/kometa\/config\.yml:ro/);
-    assert.doesNotMatch(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:rw/);
+    assert.doesNotMatch(compose, /\/app\/kometa\/workit\/[^:\n]+:rw/);
     assert.match(compose, /KOMETA_WORKIT_DIR=\/app\/kometa\/workit/);
     assert.match(compose, /KOMETA_CONFIG_FILE=\/app\/kometa\/config\.yml/);
+    const manifest = JSON.parse(fs.readFileSync(
+      path.join(__dirname, '..', 'config', 'kometa-manager-manifest.json'), 'utf8'
+    ));
+    assert.equal(Object.keys(manifest.definitions).length, 9);
   });
 
   await check('Curator mobile controls and one-column operational layouts are explicit', () => {

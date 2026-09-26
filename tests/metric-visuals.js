@@ -65,10 +65,10 @@ check('all changed visual assets advance their cache versions', () => {
   for (const [html, asset, minimum] of [
     [adminHtml, 'admin.css', 26],
     [adminHtml, 'admin.js', 67],
-    [siteHtml, 'style.css', 44],
+    [siteHtml, 'style.css', 46],
     [siteHtml, 'frost-command-center.css', 15],
     [siteHtml, 'tubeqr.css', 3],
-    [tubeqrHtml, 'style.css', 44],
+    [tubeqrHtml, 'style.css', 46],
     [tubeqrHtml, 'tubeqr.css', 3],
   ]) {
     const match = html.match(new RegExp(`${asset.replace(/\./g, '\\.')}\\?v=(\\d+)`));

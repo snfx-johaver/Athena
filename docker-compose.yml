@@ -28,9 +28,9 @@
 # belong in .env. tests/compose-db-endpoint.js fails the build if a database
 # endpoint reappears here.
 #
-# Five more values follow that same rule and are supplied by .env: BIND_ADDR,
-# KOMETA_CONFIG_FILE, KOMETA_WORKIT_DIR, KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR.
-# A bind address and a host path are
+# Four more values follow that same rule and are supplied by .env: BIND_ADDR,
+# KOMETA_CONFIG_FILE, KOMETA_WORKIT_DIR and KOMETA_LOGS_DIR. A bind address and
+# a host path are
 # endpoints in exactly the sense PG_HOST was -- which interface a machine
 # listens on, and where a directory lives on its disk, are properties of that
 # machine and of nothing else. They differ only in how they fail.
@@ -54,12 +54,8 @@
 #                    error names a stray colon rather than the variable.
 #   any stand-in     Docker CREATES a missing host side rather than refusing.
 #                    For the logs directory that quietly yields an empty dir;
-#                    for the people file -- which must be a FILE -- it yields a
-#                    DIRECTORY where the app expects YAML, and readFile then
-#                    fails EISDIR instead of ENOENT. server.js treats ENOENT as
-#                    "not configured on this host" and renders a calm empty
-#                    state; EISDIR falls through to a 500. So a stand-in path
-#                    would MANUFACTURE the one failure the app already handles.
+#                    for config.yml -- which must be a FILE -- it yields a
+#                    DIRECTORY where the app expects YAML.
 #
 # There is therefore nothing good to default to, and ${VAR:?} stops
 # `docker compose config` before anything is created, naming the variable that
@@ -98,6 +94,9 @@ services:
     volumes:
       # Persistent JSON data (users, posts, content, settings)
       - ./data:/app/data
+      # Shared queue only; the web writes fixed job records and the isolated
+      # runner consumes them. This submount contains no application settings.
+      - kometa-runner-state:/app/data/kometa-runner
       # Uploaded media. RUNTIME USER CONTENT, and the only reason it needs a
       # line here is that the Dockerfile carries `COPY public/ ./public/`: an
       # image uploaded through the admin UI is written inside the container, and
@@ -137,12 +136,12 @@ services:
       # resets the ownership above: re-apply the chown after a deploy, or keep
       # the path out of the extraction.
       - ./public/uploads:/app/public/uploads
-      # Kometa: exactly one writable file -- the people YAML the Kometa page edits.
-      # Curator inventories and validates all top-level YAML definitions through
-      # this read-only mount. The one People file is overlaid read-write below;
-      # nothing else in workit can be mutated by the web process.
-      - "${KOMETA_WORKIT_DIR:?required -- host path to Kometa's workit directory. No default is safe here; see the header.}:/app/kometa/workit:ro"
-      - "${KOMETA_WORKIT_FILE:?required -- host path to MovieDefaultCollection-People.yml. No default is safe here; see the header.}:/app/kometa/workit/MovieDefaultCollection-People.yml:rw"
+      # Kometa definitions are mounted as one writable directory because an
+      # atomic rename cannot replace an individual bind-mounted file on Linux.
+      # The web process still resolves writes exclusively through the checked-in
+      # nine-file manifest, rejects symlinks/escapes, and never accepts a path
+      # from the browser.
+      - "${KOMETA_WORKIT_DIR:?required -- host path to Kometa's workit directory. No default is safe here; see the header.}:/app/kometa/workit:rw"
       - "${KOMETA_CONFIG_FILE:?required -- host path to Kometa's config.yml. No default is safe here; see the header.}:/app/kometa/config.yml:ro"
       # Dedicated writable poster directory. The web process can replace only
       # existing direct-child PNG files after decode, dimension, and hash checks.
@@ -169,12 +168,13 @@ services:
       # inventory has the same host/container split. Pinning both here is
       # the same "topology belongs in this file" rule as REDIS_HOST: the value
       # is declared by this file's own volumes: block and is correct in every
-      # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such line
-      # -- server.js already defaults them to the targets used above.
+      # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such
+      # topology override; their container paths are stable.
       - KOMETA_LOGS_DIR=/app/kometa/logs
       - KOMETA_WORKIT_DIR=/app/kometa/workit
       - KOMETA_CONFIG_FILE=/app/kometa/config.yml
       - KOMETA_SEPARATOR_DIR=/app/kometa/separator-posters
+      - KOMETA_JOB_DIR=/app/data/kometa-runner
 
     depends_on:
       redis:
@@ -338,6 +338,36 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+  # The only component with Docker access. The web process communicates by
+  # writing fixed-kind job records to the shared state directory; it never sees
+  # the socket and never accepts command strings or arguments from a browser.
+  kometa-runner:
+    build: ./apps/kometa-runner
+    container_name: snfx-kometa-runner
+    restart: unless-stopped
+    environment:
+      - KOMETA_JOB_DIR=/state
+      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-media-kometa-schedule}
+      - KOMETA_JOB_TIMEOUT_MS=${KOMETA_JOB_TIMEOUT_MS:-21600000}
+    volumes:
+      - kometa-runner-state:/state
+      - /var/run/docker.sock:/var/run/docker.sock
+    stop_grace_period: 30s
+    pids_limit: 64
+    mem_limit: 128m
+    mem_reservation: 32m
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
 
   # Isolated browser runtime. It is deliberately not a general-purpose agent:
   # no Docker socket, no host mounts, no MCP/Home Assistant credentials and no
@@ -441,3 +471,4 @@ services:
 
 volumes:
   redis-data:
+  kometa-runner-state:

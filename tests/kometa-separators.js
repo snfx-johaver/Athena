@@ -92,7 +92,8 @@ async function main() {
     assert.match(server, /app\.put\(\s*'\/api\/kometa\/separators\/:filename',\s*requireAuth,\s*verifyCsrf/);
     assert.match(server, /Cache-Control', 'no-store/);
     assert.match(compose, /\$\{KOMETA_SEPARATOR_DIR:[^}]+\}:\/app\/kometa\/separator-posters:rw/);
-    assert.doesNotMatch(compose, /snfx-online:[\s\S]{0,5000}\/var\/run\/docker\.sock/);
+    const webService = compose.split(/^  kometa-runner:/m)[0];
+    assert.doesNotMatch(webService, /\/var\/run\/docker\.sock/);
   });
 
   console.log(`\npassed ${passed}   failed 0\n`);

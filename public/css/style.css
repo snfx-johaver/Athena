@@ -6479,6 +6479,139 @@ body.blog-reader-open .blog-card {
   opacity: .55;
   pointer-events: none;
 }
+.kmt-search-form,
+.kmt-radarr-create,
+.kmt-import-card form {
+  display: grid;
+  gap: .75rem;
+}
+.kmt-search-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 1rem 0;
+}
+.kmt-person-results,
+.kmt-import-grid,
+.kmt-job-grid {
+  display: grid;
+  gap: .75rem;
+}
+.kmt-person-result,
+.kmt-definition-button {
+  display: grid;
+  gap: .2rem;
+  width: 100%;
+  padding: .8rem;
+  border: 1px solid rgba(125, 211, 252, .16);
+  border-radius: 12px;
+  color: var(--text);
+  text-align: left;
+  background: rgba(255, 255, 255, .035);
+  cursor: pointer;
+}
+.kmt-person-result:hover,
+.kmt-definition-button:hover,
+.kmt-definition-button.is-active {
+  border-color: rgba(125, 211, 252, .52);
+  background: rgba(125, 211, 252, .08);
+}
+.kmt-person-result small,
+.kmt-definition-button small,
+.kmt-job small,
+.kmt-import-card small { color: var(--muted); }
+.kmt-radarr-create {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid rgba(74, 222, 128, .22);
+  border-radius: 14px;
+}
+.kmt-radarr-create label,
+.kmt-import-card label {
+  display: grid;
+  gap: .35rem;
+  color: var(--muted);
+  font-size: .78rem;
+}
+.kmt-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.kmt-check-row label { display: flex; align-items: center; gap: .35rem; }
+.kmt-filmography { list-style: none; margin: 0; padding: 0; }
+.kmt-film {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+.kmt-film > span:first-child { display: grid; gap: .2rem; }
+.kmt-film small { color: var(--muted); }
+.kmt-film-status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
+.kmt-film-status em {
+  padding: .2rem .45rem;
+  border-radius: 999px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, .05);
+  font-size: .68rem;
+  font-style: normal;
+}
+.kmt-film-status em.is-owned {
+  color: #86efac;
+  background: rgba(34, 197, 94, .12);
+}
+.kmt-import-card,
+.kmt-job,
+.kmt-run-actions > article {
+  padding: .9rem;
+  border: 1px solid rgba(125, 211, 252, .16);
+  border-radius: 14px;
+  background: rgba(7, 16, 32, .68);
+}
+.kmt-import-card header,
+.kmt-job header {
+  display: flex;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.kmt-import-card header > div { display: grid; gap: .15rem; }
+.kmt-import-card details { margin-top: .75rem; }
+.kmt-import-card summary { cursor: pointer; color: #7dd3fc; }
+.kmt-import-card form { margin-top: .75rem; }
+.kmt-yaml-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, .34fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+.kmt-definition-menu { display: grid; align-content: start; gap: .5rem; }
+.kmt-yaml-editor {
+  width: 100%;
+  min-height: 56vh;
+  resize: vertical;
+  padding: .85rem;
+  border: 1px solid rgba(125, 211, 252, .2);
+  border-radius: 12px;
+  color: #dbeafe;
+  background: #050b16;
+  font: .78rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 2;
+}
+.kmt-yaml-diff {
+  max-height: 48vh;
+  overflow: auto;
+  padding: .85rem;
+  border-radius: 12px;
+  color: #dbeafe;
+  background: #030712;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kmt-run-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.kmt-doc-links { display: flex; flex-wrap: wrap; gap: .65rem; }
 .kmt-item {
   display: flex;
   align-items: center;
@@ -7084,6 +7217,13 @@ body.blog-reader-open .blog-card {
   .kmt-collection-head { align-items: stretch; flex-direction: column; }
   .kmt-services,
   .kmt-ops-grid { grid-template-columns: 1fr; }
+  .kmt-poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+  .kmt-search-form,
+  .kmt-yaml-layout,
+  .kmt-run-actions { grid-template-columns: 1fr; }
+  .kmt-film { flex-direction: column; }
+  .kmt-film-status { justify-content: flex-start; }
+  .kmt-yaml-editor { min-height: 48vh; }
   .kmt-request { align-items: start; }
   .kmt-lists { grid-template-columns: 1fr; }
   .kmt-collection-head .kmt-input { width: 100%; min-height: 44px; }

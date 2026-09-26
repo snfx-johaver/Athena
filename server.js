@@ -1808,18 +1808,17 @@ app.delete('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res
 // LAN. Everything below is behind requireAuth, and every write is behind
 // verifyCsrf as well.
 //
-// NOT PORTED, deliberately: the original's "Run now" button and its busy
-// indicator. Both drove Kometa through the Docker socket, and a bind-mounted
-// Docker socket is root on the host. That was a defensible trade for a LAN-only
-// box and is not one for an internet-facing site, so there is no run trigger,
-// no status endpoint and no Docker dependency here. Kometa applies changes on
-// its own schedule (KOMETA_TIME=05:00) and the UI says so, so the absent button
-// reads as a design decision rather than a broken feature.
+// Run requests are file-backed records containing one of two fixed kinds. A
+// separate runner owns the Docker socket and maps those kinds to fixed argv;
+// this web process never receives the socket or browser-supplied commands.
 const kometaPeople = require('./lib/kometaPeople');
 const kometaLog = require('./lib/kometaLog');
 const kometaDefinitions = require('./lib/kometaDefinitions');
 const kometaConfig = require('./lib/kometaConfig');
 const kometaSeparators = require('./lib/kometaSeparators');
+const kometaDefinitionsEditor = require('./lib/kometaDefinitionsEditor');
+const kometaJobs = require('./lib/kometaJobs');
+const curatorManager = require('./lib/curatorManager');
 const plex = require('./lib/plex');
 const readline = require('readline');
 
@@ -1833,6 +1832,7 @@ const KOMETA_LOGS_DIR = process.env.KOMETA_LOGS_DIR || '/app/kometa/logs';
 const KOMETA_WORKIT_DIR = process.env.KOMETA_WORKIT_DIR || path.dirname(KOMETA_PEOPLE_FILE);
 const KOMETA_CONFIG_FILE = process.env.KOMETA_CONFIG_FILE || '/app/kometa/config.yml';
 const KOMETA_SEPARATOR_DIR = process.env.KOMETA_SEPARATOR_DIR || '/app/kometa/separator-posters';
+const KOMETA_JOB_DIR = process.env.KOMETA_JOB_DIR || '/app/data/kometa-runner';
 const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').trim() || null;
 // --- Deliberate change from the original, which wrote backups next to the
 // source file. The container is granted write access to the single YAML file
@@ -1841,12 +1841,33 @@ const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').tr
 // directory, which it already owns. ---
 const KOMETA_BACKUP_DIR = process.env.KOMETA_BACKUP_DIR || '/app/data/kometa-backups';
 const KOMETA_SEPARATOR_HISTORY_DIR = path.join(KOMETA_BACKUP_DIR, 'separator-posters');
+const KOMETA_DEFINITION_HISTORY_DIR = path.join(KOMETA_BACKUP_DIR, 'definitions');
 const KOMETA_BACKUP_KEEP = 10;
+
+function curatorManagerError(res, err, fallback) {
+  const status = err.code === 'CURATOR_UNCONFIGURED' ? 503
+    : err.code === 'CURATOR_CONFIRMATION_REQUIRED' || err.code === 'KOMETA_JOB_CONFIRMATION' ? 428
+      : err.code === 'CURATOR_INVALID_INPUT' || err.code === 'KOMETA_JOB_INVALID' ? 400
+        : err.code === 'CURATOR_STALE_OPTION' || err.code === 'KOMETA_JOB_CONFLICT' ? 409
+          : err.code === 'KOMETA_DEFINITION_STALE' ? 409
+            : err.code === 'KOMETA_DEFINITION_EXPECTED_SHA' ? 428
+              : err.code === 'KOMETA_DEFINITION_UNKNOWN' ? 404
+                : err.code === 'KOMETA_DEFINITION_INVALID' ||
+                  err.code === 'KOMETA_DEFINITION_ROOT' ? 422
+                  : err.code === 'KOMETA_DEFINITION_TOO_LARGE' ? 413
+                    : err.code === 'ENOENT' ? 404
+                      : 502;
+  res.status(status).json({
+    error: status >= 500 ? fallback : err.message,
+    ...(err.actualSha256 ? { actualSha256: err.actualSha256 } : {}),
+  });
+}
 
 function kometaBackupStamp(date = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
+  const ms = String(date.getMilliseconds()).padStart(3, '0');
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-` +
-    `${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
+    `${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}-${ms}`;
 }
 
 // Copy the current file aside, then prune to the newest KOMETA_BACKUP_KEEP.
@@ -1856,7 +1877,7 @@ async function kometaBackup(sourceText) {
   await mkdir(KOMETA_BACKUP_DIR, { recursive: true });
   const base = path.basename(KOMETA_PEOPLE_FILE);
   const target = path.join(KOMETA_BACKUP_DIR, `${base}.${kometaBackupStamp()}.bak`);
-  await writeFile(target, sourceText, 'utf8');
+  await kometaDefinitionsEditor.atomicWrite(target, sourceText);
 
   const prefix = `${base}.`;
   const entries = (await fs.promises.readdir(KOMETA_BACKUP_DIR))
@@ -1874,7 +1895,11 @@ app.get('/api/kometa/people', requireAuth, async (req, res) => {
   res.set('Vary', 'Cookie');
   try {
     const text = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
-    res.json({ configured: true, ...kometaPeople.readPeople(text) });
+    res.json({
+      configured: true,
+      sha256: kometaDefinitionsEditor.sha256(text),
+      ...kometaPeople.readPeople(text),
+    });
   } catch (err) {
     if (err.code === 'ENOENT') {
       return res.json({ configured: false, actors: [], directors: [], path: KOMETA_PEOPLE_FILE });
@@ -1910,32 +1935,55 @@ app.put('/api/kometa/people', requireAuth, verifyCsrf, async (req, res) => {
   }
 
   try {
-    const original = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
-    const { text, written, skipped } = kometaPeople.setPeople(original, payload);
-    const backup = await kometaBackup(original);
-    await writeFile(KOMETA_PEOPLE_FILE, text, 'utf8');
+    const result = await kometaDefinitionsEditor.withFileLock(KOMETA_PEOPLE_FILE, async () => {
+      const original = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
+      const currentSha256 = kometaDefinitionsEditor.sha256(original);
+      const expectedSha256 = String(body.expectedSha256 || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
+        const error = new Error('A valid expected SHA-256 is required');
+        error.status = 428;
+        throw error;
+      }
+      if (expectedSha256 !== currentSha256) {
+        const error = new Error('People definition changed on disk; reload before saving');
+        error.status = 409;
+        error.actualSha256 = currentSha256;
+        throw error;
+      }
+      const { text, written, skipped } = kometaPeople.setPeople(original, payload);
+      const backup = await kometaBackup(original);
+      await kometaDefinitionsEditor.atomicWrite(KOMETA_PEOPLE_FILE, text);
+      return { backup, sha256: kometaDefinitionsEditor.sha256(text), written, skipped };
+    });
 
     dal.audit.log(req.session.username, 'kometa.people.write', {
-      actors: written.actors ? written.actors.length : null,
-      directors: written.directors ? written.directors.length : null,
-      skipped,
+      actors: result.written.actors ? result.written.actors.length : null,
+      directors: result.written.directors ? result.written.directors.length : null,
+      skipped: result.skipped,
     }, req.ip);
 
     res.json({
       success: true,
-      backup,
+      backup: result.backup,
+      sha256: result.sha256,
       counts: {
-        actors: written.actors ? written.actors.length : null,
-        directors: written.directors ? written.directors.length : null,
+        actors: result.written.actors ? result.written.actors.length : null,
+        directors: result.written.directors ? result.written.directors.length : null,
       },
       // Non-empty when a collection or key was missing from the file, in which
       // case that block was left exactly as it was. Surfaced rather than
       // swallowed so a partial application is visible in the UI.
-      skipped,
+      skipped: result.skipped,
     });
   } catch (err) {
     if (err.code === 'ENOENT') {
       return res.status(503).json({ error: 'Kometa is not configured on this host', configured: false });
+    }
+    if (err.status === 428 || err.status === 409) {
+      return res.status(err.status).json({
+        error: err.message,
+        ...(err.actualSha256 ? { actualSha256: err.actualSha256 } : {}),
+      });
     }
     logger.error('app', 'Kometa people write failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to write the people file' });
@@ -2398,6 +2446,300 @@ app.get('/api/kometa/config-summary', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/kometa/definitions/editor', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json({ definitions: await kometaDefinitionsEditor.list(KOMETA_WORKIT_DIR) });
+  } catch (err) {
+    logger.error('app', 'Kometa editor manifest failed', { message: err.message }, req.ip);
+    res.status(503).json({ error: 'Kometa definitions are unavailable' });
+  }
+});
+
+app.get('/api/kometa/definitions/editor/:id', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json(await kometaDefinitionsEditor.read(KOMETA_WORKIT_DIR, req.params.id));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa definition could not be read');
+  }
+});
+
+app.post('/api/kometa/definitions/editor/:id/preview', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    res.json(await kometaDefinitionsEditor.preview(
+      KOMETA_WORKIT_DIR,
+      req.params.id,
+      String(req.body && req.body.content || '')
+    ));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa definition preview failed');
+  }
+});
+
+app.put('/api/kometa/definitions/editor/:id', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const result = await kometaDefinitionsEditor.save(
+      KOMETA_WORKIT_DIR,
+      KOMETA_DEFINITION_HISTORY_DIR,
+      req.params.id,
+      String(req.body && req.body.content || ''),
+      String(req.body && req.body.expectedSha256 || '').toLowerCase()
+    );
+    dal.audit.log(req.session.username, 'kometa.definition.write', {
+      id: result.id,
+      previousSha256: result.previousSha256,
+      sha256: result.sha256,
+      snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+      changed: result.changed,
+    }, req.ip);
+    res.json({
+      success: true,
+      id: result.id,
+      sha256: result.sha256,
+      changed: result.changed,
+      snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+    });
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa definition could not be saved');
+  }
+});
+
+app.get('/api/curator/tmdb/search', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const key = await curatorManager.readTmdbKey(KOMETA_CONFIG_FILE);
+    res.json({ results: await curatorManager.searchPeople(req.query.q, key) });
+  } catch (err) {
+    curatorManagerError(res, err, 'TMDb person search failed');
+  }
+});
+
+app.get('/api/curator/tmdb/person/:id/filmography', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  const radarr = curatorManager.radarrConfig(integrations, process.env);
+  const seerr = curatorServices.resolveServiceConfig('seerr', integrations, process.env);
+  try {
+    const key = await curatorManager.readTmdbKey(KOMETA_CONFIG_FILE);
+    if (!key) {
+      const error = new Error('TMDb is not configured');
+      error.code = 'CURATOR_UNCONFIGURED';
+      throw error;
+    }
+    const [plexResult, radarrResult] = await Promise.allSettled([
+      plex.plexMovieLibraries(),
+      radarr.configured ? curatorManager.radarrRequest(radarr, '/movie') : Promise.reject(
+        Object.assign(new Error('Radarr is not configured'), { code: 'CURATOR_UNCONFIGURED' })
+      ),
+    ]);
+    const plexMovies = plexResult.status === 'fulfilled'
+      ? plexResult.value.libraries.flatMap((library) => library.items)
+      : null;
+    const radarrMovies = radarrResult.status === 'fulfilled' && Array.isArray(radarrResult.value)
+      ? radarrResult.value : null;
+    const result = await curatorManager.personFilmography(
+      req.params.id,
+      key,
+      plexMovies,
+      radarrMovies,
+      seerr
+    );
+    res.json({
+      ...result,
+      sources: {
+        plex: plexMovies ? 'available' : 'unavailable',
+        radarr: radarrMovies ? 'available' : (radarr.configured ? 'unavailable' : 'unconfigured'),
+        seerr: seerr.configured ? 'queried' : 'unconfigured',
+      },
+    });
+  } catch (err) {
+    curatorManagerError(res, err, 'TMDb filmography could not be compared');
+  }
+});
+
+app.get('/api/curator/radarr/options', requireAuth, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    res.json(await curatorManager.radarrOptions(
+      curatorManager.radarrConfig(integrations, process.env)
+    ));
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr options could not be read');
+  }
+});
+
+app.get('/api/curator/radarr/import-lists', requireAuth, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    res.json({ lists: await curatorManager.listRadarrImportLists(
+      curatorManager.radarrConfig(integrations, process.env)
+    ) });
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import lists could not be read');
+  }
+});
+
+app.post('/api/curator/radarr/import-lists', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.createRadarrPersonList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.create', {
+      id: result && result.id,
+      name: result && result.name,
+      personId: Number(req.body && req.body.personId),
+    }, req.ip);
+    res.status(201).json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be created');
+  }
+});
+
+app.put('/api/curator/radarr/import-lists/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.mutateRadarrImportList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.params.id,
+      'update',
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.update', {
+      id: result.id,
+      name: result.name,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be updated');
+  }
+});
+
+app.post('/api/curator/radarr/import-lists/:id/toggle', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.mutateRadarrImportList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.params.id,
+      'toggle',
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.toggle', {
+      id: result.id,
+      enabled: result.enabled,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be toggled');
+  }
+});
+
+app.delete('/api/curator/radarr/import-lists/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.mutateRadarrImportList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.params.id,
+      'delete',
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.delete', {
+      id: result.id,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be deleted');
+  }
+});
+
+app.post('/api/curator/radarr/sync', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.syncRadarr(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.body && req.body.confirm
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.sync', {
+      commandId: result && result.id,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import-list sync could not be started');
+  }
+});
+
+app.get('/api/kometa/jobs', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  try {
+    res.json({ configured: true, jobs: await kometaJobs.list(KOMETA_JOB_DIR) });
+  } catch (err) {
+    logger.error('app', 'Kometa job list failed', { message: err.message }, req.ip);
+    res.status(503).json({ configured: false, jobs: [], error: 'Kometa runner state is unavailable' });
+  }
+});
+
+app.post('/api/kometa/jobs', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const job = await kometaJobs.create(
+      KOMETA_JOB_DIR,
+      String(req.body && req.body.kind || ''),
+      req.body && req.body.confirm
+    );
+    dal.audit.log(req.session.username, 'kometa.job.queued', {
+      id: job.id,
+      kind: job.kind,
+    }, req.ip);
+    res.status(202).json(job);
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job could not be queued');
+  }
+});
+
+app.get('/api/kometa/jobs/:id', requireAuth, async (req, res) => {
+  try {
+    res.json(await kometaJobs.read(KOMETA_JOB_DIR, req.params.id));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job could not be read');
+  }
+});
+
+app.get('/api/kometa/jobs/:id/log', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  try {
+    res.json(await kometaJobs.log(KOMETA_JOB_DIR, req.params.id));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job log could not be read');
+  }
+});
+
+app.post('/api/kometa/jobs/:id/cancel', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const job = await kometaJobs.cancel(KOMETA_JOB_DIR, req.params.id);
+    dal.audit.log(req.session.username, 'kometa.job.cancel', {
+      id: job.id,
+      kind: job.kind,
+      running: job.cancelRequested,
+    }, req.ip);
+    res.json(job);
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job could not be canceled');
+  }
+});
+
 app.get('/api/curator/overview', requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
@@ -2480,9 +2822,9 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
       kometa,
       boundaries: {
         requestFrontDoor: 'seerr',
-        radarrMode: 'read-only',
+        radarrMode: 'tmdb-person-import-lists',
         sonarrMode: 'read-only',
-        kometaRunActions: false,
+        kometaRunActions: true,
       },
   });
 });

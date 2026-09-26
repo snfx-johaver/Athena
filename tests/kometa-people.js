@@ -386,11 +386,13 @@ while ((m = ROUTE_RE.exec(serverSrc)) !== null) {
   routes.push({ method: m[1], route: m[2], middleware: m[3] });
 }
 
-eq(routes.length, 13, 'all thirteen Kometa routes are found in server.js');
+eq(routes.length, 24, 'all directly declared Kometa routes are found in server.js');
 same(routes.map((r) => `${r.method.toUpperCase()} ${r.route}`), [
   'GET /api/kometa/people',
   'PUT /api/kometa/people',
   'GET /api/kometa/people-metrics',
+  'GET /api/kometa/separators',
+  'GET /api/kometa/separators/:filename',
   'GET /api/kometa/logs',
   'GET /api/kometa/logs/:name',
   'GET /api/kometa/collections',
@@ -398,10 +400,19 @@ same(routes.map((r) => `${r.method.toUpperCase()} ${r.route}`), [
   'GET /api/kometa/plex/collection-index',
   'GET /api/kometa/definitions',
   'GET /api/kometa/config-summary',
+  'GET /api/kometa/definitions/editor',
+  'GET /api/kometa/definitions/editor/:id',
+  'POST /api/kometa/definitions/editor/:id/preview',
+  'PUT /api/kometa/definitions/editor/:id',
+  'GET /api/kometa/jobs',
+  'POST /api/kometa/jobs',
+  'GET /api/kometa/jobs/:id',
+  'GET /api/kometa/jobs/:id/log',
+  'POST /api/kometa/jobs/:id/cancel',
   'GET /api/kometa/plex/library',
   'GET /api/kometa/plex/items',
   'GET /api/kometa/plex/poster',
-], 'the Kometa surface is exactly these thirteen routes -- a fourteenth needs a hardening assertion too');
+], 'the directly parsed Kometa surface is exact; the multiline separator PUT is guarded separately');
 
 for (const r of routes) {
   ok(/\brequireAuth\b/.test(r.middleware),

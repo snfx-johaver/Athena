@@ -1476,11 +1476,17 @@
   const kometaInitial = () => ({
     loaded: false, tab: 'overview', configured: null,
     overview: null, overviewLoading: false, overviewError: '',
-    actors: [], directors: [], dirty: false, saving: false, notice: null,
+    actors: [], directors: [], peopleSha: '', dirty: false, saving: false, notice: null,
     peopleMetrics: null, peopleMetricsLoading: false, peopleMetricsError: '',
     collectionIndex: null, collectionIndexLoading: false, collectionIndexError: '',
     collectionQuery: '',
     separators: null, separatorsLoading: false, separatorsError: '', separatorSaving: '',
+    tmdbQuery: '', tmdbResults: [], tmdbSearching: false, tmdbError: '',
+    tmdbPerson: null, filmography: null, filmographyLoading: false,
+    radarrOptions: null, radarrLists: null, radarrLoading: false, radarrError: '',
+    definitions: null, definition: null, definitionLoading: false,
+    definitionSaving: false, definitionDiff: '', definitionNotice: '',
+    jobs: null, jobsLoading: false, jobLog: null,
     peoplePath: '', logsPath: '',
     logs: [], activeLog: '', logData: null, logsConfigured: null,
     autoRefresh: true, loadingLog: false,
@@ -1624,9 +1630,9 @@
                   return escapeHtml(name + suffix);
                 }).join(', ') +
                 (definitions.truncated ? ' …' : '') + '</p>' : '') +
-          '<p class="kmt-service-copy">Validation is read-only YAML syntax checking. Runs stay on the existing schedule; this web process has no Docker control.</p>',
+          '<p class="kmt-service-copy">Validation is read-only here. Advanced YAML writes are manifest-gated, and fixed runs go through the isolated runner.</p>',
         '<button class="kmt-btn" type="button" data-kmt-open-tab="configuration">Inspect configuration</button>') +
-      kometaOverviewCard('radarr', 'Radarr · read-only movies', radarr,
+      kometaOverviewCard('radarr', 'Radarr · movies and TMDb lists', radarr,
         '<dl class="kmt-summary"><div><dt>Movies</dt><dd>' +
           kometaDisplay(radarr.inventory && radarr.inventory.total) + '</dd></div><div><dt>Monitored</dt><dd>' +
           kometaDisplay(radarr.inventory && radarr.inventory.monitored) + '</dd></div><div><dt>Missing files</dt><dd>' +
@@ -1693,7 +1699,7 @@
         (Array.isArray(service.health) && service.health.length
           ? '<ul class="kmt-health">' + service.health.map((message) =>
               '<li>' + escapeHtml(message) + '</li>').join('') + '</ul>' : '') +
-        '<h5 class="kmt-subhead">Read-only import lists</h5>' + listRows,
+        '<h5 class="kmt-subhead">Import lists</h5>' + listRows,
         kometaExternalLink(service, 'Open ' + (service.label || 'service')))
       );
     };
@@ -1780,7 +1786,7 @@
               : 'Unavailable') + '</dd></div>' +
         '</dl><div class="kmt-library-configs">' + libraryRows + '</div></section>' +
       '<section class="kmt-config-section"><header><div><h4>/workit definitions</h4>' +
-        '<p>Bounded inventory and syntax/root-key validation. Editing remains limited to the People file.</p>' +
+        '<p>Bounded inventory and syntax/root-key validation. Editing is limited to the checked-in manifest.</p>' +
         '</div></header><ul class="kmt-definition-rows">' + definitionRows + '</ul></section>' +
       '<section class="kmt-config-section"><header class="kmt-collection-head"><div><h4>Plex collection order</h4>' +
         '<p>Library truth including the actual Plex sort title. Changes remain in Plex/Kometa, not this browser.</p>' +
@@ -1791,9 +1797,9 @@
           (collectionIndex ? kometaDisplay(collectionIndex.count) + ' collections' : 'Collection count unavailable') +
           (collectionIndex && collectionIndex.partial ? ' · partial library read' : '') + '</p>' +
         '<ul class="kmt-definition-rows kmt-collection-rows">' + plexCollectionRows + '</ul></section>' +
-      '<section class="kmt-boundaries"><h4>Controls not enabled</h4>' +
-        '<p>Run/restart, schedule mutation, broad YAML writes, collection writes, and poster replacement need a ' +
-        'separate allowlisted runner or dedicated validated writable mounts. Curator does not simulate them.</p>' +
+      '<section class="kmt-boundaries"><h4>Safety boundaries</h4>' +
+        '<p>Runner commands are fixed, YAML paths are manifest-gated, poster names must already exist, and ' +
+        'config.yml remains summary-only. Collection mutation stays unavailable until a live target contract can be proven.</p>' +
       '</section></div>';
   }
 
@@ -1867,6 +1873,207 @@
       if (kometaState.separatorsLoading && !kometaState.separators) {
         return '<div class="kmt-empty"><h4>Loading separator posters…</h4></div>';
       }
+
+      function kometaRadarrOptions(selectedProfile, selectedRoot) {
+        const options = kometaState.radarrOptions || {};
+        return {
+          profiles: (options.qualityProfiles || []).map((profile) =>
+            '<option value="' + profile.id + '"' +
+              (profile.id === selectedProfile ? ' selected' : '') + '>' +
+              escapeHtml(profile.name) + '</option>').join(''),
+          roots: (options.rootFolders || []).map((root) =>
+            '<option value="' + escapeHtml(root.path) + '"' +
+              (root.path === selectedRoot ? ' selected' : '') + '>' +
+              escapeHtml(root.path) + '</option>').join(''),
+        };
+      }
+
+      function kometaRenderTmdbResult(person) {
+        return '<button class="kmt-person-result" type="button" data-kmt-person-id="' + person.id +
+          '" data-kmt-person-name="' + escapeHtml(person.name) + '">' +
+          '<strong>' + escapeHtml(person.name) + '</strong><small>' +
+            escapeHtml([person.department, (person.knownFor || []).join(', ')].filter(Boolean).join(' · ') ||
+              'No known-for titles returned') + '</small></button>';
+      }
+
+      function kometaRenderFilmography() {
+        if (kometaState.filmographyLoading) {
+          return '<div class="kmt-empty"><h4>Comparing filmography…</h4></div>';
+        }
+        const data = kometaState.filmography;
+        if (!data) return '';
+        const sourceNote = data.sources
+          ? '<p class="kmt-service-copy">Plex: ' + escapeHtml(data.sources.plex) +
+            ' · Radarr: ' + escapeHtml(data.sources.radarr) +
+            ' · Seerr: ' + escapeHtml(data.sources.seerr) + '</p>' : '';
+        const rows = (data.films || []).map((film) => {
+          const owned = film.owned === true ? 'Owned in Plex'
+            : film.owned === false ? 'Missing from Plex' : 'Plex unavailable';
+          const radarr = film.radarr === null ? 'Radarr unavailable'
+            : film.radarr.present ? (film.radarr.hasFile ? 'Radarr · file present' : 'Radarr · missing file')
+              : 'Not in Radarr';
+          const request = film.requestStatus === null ? 'Request unknown' : 'Seerr status ' + film.requestStatus;
+          return '<li class="kmt-film"><span><strong>' + escapeHtml(film.title) + '</strong><small>' +
+            escapeHtml([film.year, film.role].filter(Boolean).join(' · ')) +
+            '</small></span><span class="kmt-film-status">' +
+            '<em class="' + (film.owned === true ? 'is-owned' : '') + '">' + escapeHtml(owned) + '</em>' +
+            '<em>' + escapeHtml(radarr) + '</em><em>' + escapeHtml(request) + '</em></span></li>';
+        }).join('');
+        return '<section class="kmt-config-section"><header><div><h4>' +
+            escapeHtml(kometaState.tmdbPerson ? kometaState.tmdbPerson.name : 'Selected person') +
+            ' filmography</h4>' + sourceNote + '</div></header>' +
+          '<ul class="kmt-filmography">' + (rows || '<li class="kmt-request--empty">No movie credits returned.</li>') +
+          '</ul></section>';
+      }
+
+      function kometaRenderRadarrLists() {
+        if (kometaState.radarrLoading && !kometaState.radarrLists) {
+          return '<div class="kmt-empty"><h4>Loading Radarr manager…</h4></div>';
+        }
+        if (kometaState.radarrError && !kometaState.radarrLists) {
+          return '<div class="kmt-empty"><h4>Radarr manager unavailable</h4><p>' +
+            escapeHtml(kometaState.radarrError) + '</p></div>';
+        }
+        const lists = kometaState.radarrLists || [];
+        const rows = lists.map((item) => {
+          const choices = kometaRadarrOptions(item.qualityProfileId, item.rootFolderPath);
+          return '<article class="kmt-import-card"><header><div><strong>' + escapeHtml(item.name) +
+            '</strong><small>' + escapeHtml(item.implementation || 'Import list') + ' · #' +
+            escapeHtml(String(item.id)) + '</small></div><span class="kmt-import-state">' +
+            (item.enabled ? 'Enabled' : 'Paused') + '</span></header>' +
+            '<details><summary>Edit list</summary><form data-kmt-radarr-edit="' + item.id + '">' +
+              '<input type="hidden" name="enabled" value="' + (item.enabled ? 'true' : 'false') + '">' +
+              '<label>Name<input class="kmt-input" name="name" maxlength="120" required value="' +
+                escapeHtml(item.name) + '"></label>' +
+              '<label>Quality profile<select class="kmt-select" name="qualityProfileId" required>' +
+                choices.profiles + '</select></label>' +
+              '<label>Root folder<select class="kmt-select" name="rootFolderPath" required>' +
+                choices.roots + '</select></label>' +
+              '<label class="kmt-toggle"><input type="checkbox" name="searchOnAdd"' +
+                (item.searchOnAdd ? ' checked' : '') + '> Search on add</label>' +
+              '<div class="kmt-actions"><button class="kmt-btn" type="submit">Save</button>' +
+                '<button class="kmt-btn" type="button" data-kmt-radarr-toggle="' + item.id +
+                  '" data-kmt-enabled="' + (!item.enabled) + '">' +
+                  (item.enabled ? 'Pause' : 'Enable') + '</button>' +
+                '<button class="kmt-btn kmt-icon--danger" type="button" data-kmt-radarr-delete="' +
+                  item.id + '">Delete</button></div></form></details></article>';
+        }).join('');
+        return '<section class="kmt-config-section"><header class="kmt-collection-head"><div>' +
+            '<h4>Radarr TMDb person lists</h4><p>Changes are sent to Radarr only after confirmation.</p></div>' +
+            '<button class="kmt-btn" type="button" data-kmt-radarr-sync="1">Sync import lists</button></header>' +
+          '<div class="kmt-import-grid">' +
+            (rows || '<p class="kmt-service-copy">No Radarr import lists returned.</p>') +
+          '</div></section>';
+      }
+
+      function kometaRenderPeopleManager() {
+        const selected = kometaState.tmdbPerson;
+        const choices = kometaRadarrOptions(null, null);
+        return kometaRenderPeople() +
+          '<section class="kmt-config-section kmt-tmdb"><header><div><h4>Find a person on TMDb</h4>' +
+            '<p>The key stays server-side. Results and filmography are bounded.</p></div></header>' +
+            '<form class="kmt-search-form" data-kmt-tmdb-search="1">' +
+              '<input class="kmt-input" name="query" minlength="2" maxlength="80" required value="' +
+                escapeHtml(kometaState.tmdbQuery) + '" placeholder="Actor or director name">' +
+              '<button class="kmt-btn" type="submit"' + (kometaState.tmdbSearching ? ' disabled' : '') + '>' +
+                (kometaState.tmdbSearching ? 'Searching…' : 'Search TMDb') + '</button></form>' +
+            (kometaState.tmdbError ? '<p class="kmt-notice is-error">' +
+              escapeHtml(kometaState.tmdbError) + '</p>' : '') +
+            '<div class="kmt-person-results">' +
+              kometaState.tmdbResults.map(kometaRenderTmdbResult).join('') + '</div>' +
+            (selected && kometaState.radarrOptions
+              ? '<form class="kmt-radarr-create" data-kmt-radarr-create="1">' +
+                  '<h5>Create Radarr person import list for ' + escapeHtml(selected.name) + '</h5>' +
+                  '<input type="hidden" name="personId" value="' + selected.id + '">' +
+                  '<label>Name<input class="kmt-input" name="name" maxlength="120" required value="' +
+                    escapeHtml(selected.name) + '"></label>' +
+                  '<label>Quality profile<select class="kmt-select" name="qualityProfileId" required>' +
+                    choices.profiles + '</select></label>' +
+                  '<label>Root folder<select class="kmt-select" name="rootFolderPath" required>' +
+                    choices.roots + '</select></label>' +
+                  '<div class="kmt-check-row"><label><input type="checkbox" name="cast" checked> Cast</label>' +
+                    '<label><input type="checkbox" name="director"> Director</label>' +
+                    '<label><input type="checkbox" name="producer"> Producer</label>' +
+                    '<label><input type="checkbox" name="writer"> Writer</label>' +
+                    '<label><input type="checkbox" name="searchOnAdd"> Search on add</label></div>' +
+                  '<button class="kmt-btn kmt-btn--primary" type="submit">Create import list</button></form>'
+              : '') + '</section>' +
+          kometaRenderFilmography() + kometaRenderRadarrLists();
+      }
+
+      function kometaRenderYaml() {
+        const rows = (kometaState.definitions || []).map((item) =>
+          '<button class="kmt-definition-button' +
+            (kometaState.definition && kometaState.definition.id === item.id ? ' is-active' : '') +
+            '" type="button" data-kmt-definition="' + item.id + '"' +
+            (item.available ? '' : ' disabled') + '><strong>' + escapeHtml(item.label) +
+            '</strong><small>' + escapeHtml(item.path) +
+            (item.available ? '' : ' · unavailable') + '</small></button>').join('');
+        const active = kometaState.definition;
+        return '<div class="kmt-yaml-layout"><aside class="kmt-definition-menu">' + rows + '</aside>' +
+          '<section class="kmt-config-section">' +
+            (kometaState.definitionLoading ? '<div class="kmt-empty"><h4>Loading definition…</h4></div>'
+              : active ? '<header><div><h4>' + escapeHtml(active.label) + '</h4><p><code>' +
+                  escapeHtml(active.path) + '</code> · expected SHA ' +
+                  escapeHtml(active.sha256.slice(0, 12)) + '…</p></div></header>' +
+                '<textarea class="kmt-yaml-editor" data-kmt-yaml-content="1" spellcheck="false">' +
+                  escapeHtml(active.content) + '</textarea>' +
+                '<div class="kmt-actions"><button class="kmt-btn" type="button" data-kmt-yaml-preview="1">' +
+                  'Validate &amp; preview</button><button class="kmt-btn kmt-btn--primary" type="button" ' +
+                  'data-kmt-yaml-save="1"' + (kometaState.definitionSaving ? ' disabled' : '') + '>Save YAML</button></div>' +
+                (kometaState.definitionNotice ? '<p class="kmt-notice">' +
+                  escapeHtml(kometaState.definitionNotice) + '</p>' : '') +
+                (kometaState.definitionDiff ? '<pre class="kmt-yaml-diff">' +
+                  escapeHtml(kometaState.definitionDiff) + '</pre>' : '')
+              : '<div class="kmt-empty"><h4>Select an allowlisted definition</h4>' +
+                  '<p>Raw config.yml and arbitrary workit paths are not available here.</p></div>') +
+          '</section></div>';
+      }
+
+      function kometaRenderRun() {
+        const jobs = kometaState.jobs || [];
+        const rows = jobs.map((job) =>
+          '<article class="kmt-job"><header><strong>' + escapeHtml(job.command || job.kind) +
+            '</strong><span class="kmt-import-state">' + escapeHtml(job.status) + '</span></header>' +
+            '<small>' + escapeHtml(job.createdAt || '') + '</small><div class="kmt-actions">' +
+              '<button class="kmt-btn" type="button" data-kmt-job-log="' + escapeHtml(job.id) + '">View log</button>' +
+              (job.status === 'queued' || job.status === 'running'
+                ? '<button class="kmt-btn" type="button" data-kmt-job-cancel="' +
+                    escapeHtml(job.id) + '">Cancel</button>' : '') + '</div></article>').join('');
+        return '<section class="kmt-run-panel">' + kometaNotice() + '<div class="kmt-run-actions">' +
+            '<article><h4>Collections only</h4><p>Runs the fixed Movies collections-only command.</p>' +
+              '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-run="collections">' +
+                'Run collections</button></article>' +
+            '<article><h4>Overlays only</h4><p>Runs the fixed Movies overlays-only command.</p>' +
+              '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-run="overlays">' +
+                'Run overlays</button></article></div>' +
+          '<div class="kmt-overview-bar"><p>The web process has no Docker socket. Jobs are executed by the isolated runner.</p>' +
+            '<button class="kmt-btn" type="button" data-kmt-jobs-refresh="1">Refresh jobs</button></div>' +
+          '<div class="kmt-job-grid">' + (rows || '<p class="kmt-service-copy">No jobs recorded.</p>') + '</div>' +
+          (kometaState.jobLog ? '<pre class="kmt-yaml-diff">' +
+            escapeHtml(kometaState.jobLog.log || '') + '</pre>' : '') + '</section>';
+      }
+
+      function kometaRenderDocs() {
+        const config = kometaState.overview && kometaState.overview.kometa &&
+          kometaState.overview.kometa.config;
+        const libraries = config && Array.isArray(config.libraries) ? config.libraries : [];
+        const kometaWiki = 'https:' + '//kometa.wiki/en/latest';
+        return '<div class="kmt-docs"><section class="kmt-config-section"><h4>Joris’s live Movies + TV setup</h4>' +
+            '<p>Sanitized summary only; credentials and raw config.yml never reach the browser.</p>' +
+            '<ul class="kmt-definition-rows">' +
+              libraries.map((library) => '<li><span><strong>' + escapeHtml(library.name) +
+                '</strong><small>' + library.collectionFiles.length + ' collection sources · ' +
+                library.overlayFiles.length + ' overlay sources</small></span></li>').join('') +
+            '</ul></section><section class="kmt-config-section"><h4>Official Kometa references</h4>' +
+            '<div class="kmt-doc-links">' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/config/overview/" target="_blank" rel="noopener noreferrer">Configuration</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/collections/" target="_blank" rel="noopener noreferrer">Collections</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/overlays/" target="_blank" rel="noopener noreferrer">Overlays</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/templates/" target="_blank" rel="noopener noreferrer">Templates</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/config/plex/" target="_blank" rel="noopener noreferrer">Plex libraries</a>' +
+            '</div></section></div>';
+      }
       if (kometaState.separatorsError && !kometaState.separators) {
         return '<div class="kmt-empty"><h4>Separator posters unavailable</h4><p>' +
           escapeHtml(kometaState.separatorsError) + '</p>' +
@@ -1913,8 +2120,7 @@
     return '<p class="kmt-hint">' +
         'Saved changes are picked up by Curator\u2019s next metadata run on <strong>' +
         escapeHtml(kometaScheduleLabel()) + '</strong>. ' +
-        'There is no run-now button: triggering the metadata engine needs Docker socket access, ' +
-        'which this site deliberately does not have.' +
+        'The Run tab queues fixed operations for a separate runner; this web process has no Docker socket.' +
       '</p>' +
       kometaNotice() +
       (kometaState.peopleMetricsError
@@ -2930,7 +3136,10 @@
     if (kometaState.tab === 'operations') return kometaRenderOperations();
     if (kometaState.tab === 'configuration') return kometaRenderConfiguration();
     if (kometaState.tab === 'separators') return kometaRenderSeparators();
-    if (kometaState.tab === 'people') return kometaRenderPeople();
+    if (kometaState.tab === 'people') return kometaRenderPeopleManager();
+    if (kometaState.tab === 'yaml') return kometaRenderYaml();
+    if (kometaState.tab === 'run') return kometaRenderRun();
+    if (kometaState.tab === 'docs') return kometaRenderDocs();
     return kometaRenderOverview();
   }
 
@@ -3016,7 +3225,11 @@
       const res = await kometaFetch('/api/kometa/people', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
-        body: JSON.stringify({ actors: kometaState.actors, directors: kometaState.directors }),
+        body: JSON.stringify({
+          actors: kometaState.actors,
+          directors: kometaState.directors,
+          expectedSha256: kometaState.peopleSha,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -3029,6 +3242,7 @@
         kometaSetNotice('error', data.error || 'Save failed', detail);
       } else {
         kometaState.dirty = false;
+        kometaState.peopleSha = data.sha256 || kometaState.peopleSha;
         kometaState.peopleMetrics = null;
         const skipped = (data.skipped || []).length
           ? ' Blocks not present in the file were left untouched: ' + data.skipped.join(', ') + '.'
@@ -3055,6 +3269,7 @@
       kometaState.peoplePath = data.path || '';
       kometaState.actors = Array.isArray(data.actors) ? data.actors : [];
       kometaState.directors = Array.isArray(data.directors) ? data.directors : [];
+      kometaState.peopleSha = data.sha256 || '';
       kometaState.dirty = false;
     } catch (e) {
       kometaSetNotice('error', 'Could not load the people lists.');
@@ -3151,6 +3366,10 @@
             !kometaState.collectionIndexLoading) kometaLoadCollectionIndex();
         if (kometaState.tab === 'separators' && !kometaState.separators &&
             !kometaState.separatorsLoading) kometaLoadSeparators();
+        if (kometaState.tab === 'people' && !kometaState.radarrLists &&
+            !kometaState.radarrLoading) kometaLoadRadarrManager();
+        if (kometaState.tab === 'yaml' && !kometaState.definitions) kometaLoadDefinitions();
+        if (kometaState.tab === 'run' && !kometaState.jobs) kometaLoadJobs();
         if (kometaState.tab === 'activity') kometaShowActivity(true);
         if (kometaState.tab === 'galaxy') kometaShowGalaxy();
         return;
@@ -3174,6 +3393,59 @@
       }
       if (e.target.closest('[data-kmt-separators-refresh]')) {
         kometaLoadSeparators(true);
+        return;
+      }
+      const person = e.target.closest('[data-kmt-person-id]');
+      if (person) {
+        kometaSelectTmdbPerson(Number(person.dataset.kmtPersonId), person.dataset.kmtPersonName);
+        return;
+      }
+      const definition = e.target.closest('[data-kmt-definition]');
+      if (definition) {
+        kometaLoadDefinition(definition.dataset.kmtDefinition);
+        return;
+      }
+      if (e.target.closest('[data-kmt-yaml-preview]')) {
+        kometaPreviewDefinition(container);
+        return;
+      }
+      if (e.target.closest('[data-kmt-yaml-save]')) {
+        kometaSaveDefinition(container);
+        return;
+      }
+      const run = e.target.closest('[data-kmt-run]');
+      if (run) {
+        kometaCreateJob(run.dataset.kmtRun);
+        return;
+      }
+      if (e.target.closest('[data-kmt-jobs-refresh]')) {
+        kometaLoadJobs(true);
+        return;
+      }
+      const jobLog = e.target.closest('[data-kmt-job-log]');
+      if (jobLog) {
+        kometaLoadJobLog(jobLog.dataset.kmtJobLog);
+        return;
+      }
+      const jobCancel = e.target.closest('[data-kmt-job-cancel]');
+      if (jobCancel) {
+        kometaCancelJob(jobCancel.dataset.kmtJobCancel);
+        return;
+      }
+      const toggle = e.target.closest('[data-kmt-radarr-toggle]');
+      if (toggle) {
+        kometaMutateRadarrList(toggle.dataset.kmtRadarrToggle, 'toggle', {
+          enabled: toggle.dataset.kmtEnabled === 'true',
+        });
+        return;
+      }
+      const removeList = e.target.closest('[data-kmt-radarr-delete]');
+      if (removeList) {
+        kometaMutateRadarrList(removeList.dataset.kmtRadarrDelete, 'delete', {});
+        return;
+      }
+      if (e.target.closest('[data-kmt-radarr-sync]')) {
+        kometaSyncRadarr();
         return;
       }
       // The galaxy has no auto-refresh: a star map that redraws under the
@@ -3249,6 +3521,31 @@
     });
 
     container.addEventListener('submit', (e) => {
+      const search = e.target.closest('[data-kmt-tmdb-search]');
+      if (search) {
+        e.preventDefault();
+        kometaSearchTmdb(new FormData(search).get('query'));
+        return;
+      }
+      const createList = e.target.closest('[data-kmt-radarr-create]');
+      if (createList) {
+        e.preventDefault();
+        kometaCreateRadarrList(new FormData(createList));
+        return;
+      }
+      const editList = e.target.closest('[data-kmt-radarr-edit]');
+      if (editList) {
+        e.preventDefault();
+        const values = new FormData(editList);
+        kometaMutateRadarrList(editList.dataset.kmtRadarrEdit, 'update', {
+          name: values.get('name'),
+          qualityProfileId: Number(values.get('qualityProfileId')),
+          rootFolderPath: values.get('rootFolderPath'),
+          searchOnAdd: values.get('searchOnAdd') === 'on',
+          enabled: values.get('enabled') === 'true',
+        });
+        return;
+      }
       const form = e.target.closest('[data-kmt-add]');
       if (!form) return;
       e.preventDefault();
@@ -3400,6 +3697,290 @@
         kometaState.separatorsLoading = false;
         kometaPaint();
       }
+
+      async function kometaLoadRadarrManager(force) {
+        if (kometaState.radarrLoading) return;
+        if (kometaState.radarrLists && !force) return;
+        kometaState.radarrLoading = true;
+        kometaState.radarrError = '';
+        kometaPaint();
+        try {
+          const responses = await Promise.all([
+            kometaFetch('/api/curator/radarr/options'),
+            kometaFetch('/api/curator/radarr/import-lists'),
+          ]);
+          const bodies = await Promise.all(responses.map((response) => response.json().catch(() => ({}))));
+          if (!responses[0].ok) throw new Error(bodies[0].error || 'Radarr options are unavailable.');
+          if (!responses[1].ok) throw new Error(bodies[1].error || 'Radarr import lists are unavailable.');
+          kometaState.radarrOptions = bodies[0];
+          kometaState.radarrLists = Array.isArray(bodies[1].lists) ? bodies[1].lists : [];
+        } catch (error) {
+          kometaState.radarrOptions = null;
+          kometaState.radarrLists = null;
+          kometaState.radarrError = error && error.message ? error.message : 'Radarr manager could not be loaded.';
+        } finally {
+          kometaState.radarrLoading = false;
+          kometaPaint();
+        }
+      }
+
+      async function kometaSearchTmdb(query) {
+        kometaState.tmdbQuery = String(query || '').trim();
+        kometaState.tmdbSearching = true;
+        kometaState.tmdbError = '';
+        kometaPaint();
+        try {
+          const res = await kometaFetch('/api/curator/tmdb/search?q=' +
+            encodeURIComponent(kometaState.tmdbQuery));
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'TMDb search failed.');
+          kometaState.tmdbResults = Array.isArray(data.results) ? data.results : [];
+        } catch (error) {
+          kometaState.tmdbResults = [];
+          kometaState.tmdbError = error && error.message ? error.message : 'TMDb search did not complete.';
+        } finally {
+          kometaState.tmdbSearching = false;
+          kometaPaint();
+        }
+      }
+
+      async function kometaSelectTmdbPerson(id, name) {
+        kometaState.tmdbPerson = { id: id, name: name };
+        kometaState.filmography = null;
+        kometaState.filmographyLoading = true;
+        kometaPaint();
+        if (!kometaState.radarrOptions) kometaLoadRadarrManager();
+        try {
+          const res = await kometaFetch('/api/curator/tmdb/person/' + id + '/filmography');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Filmography comparison failed.');
+          kometaState.filmography = data;
+        } catch (error) {
+          kometaState.tmdbError = error && error.message ? error.message : 'Filmography comparison failed.';
+        } finally {
+          kometaState.filmographyLoading = false;
+          kometaPaint();
+        }
+      }
+
+      async function kometaCreateRadarrList(values) {
+        if (!window.confirm('Create this TMDb Person import list in Radarr?')) return;
+        const payload = {
+          confirm: true,
+          personId: Number(values.get('personId')),
+          name: values.get('name'),
+          qualityProfileId: Number(values.get('qualityProfileId')),
+          rootFolderPath: values.get('rootFolderPath'),
+          cast: values.get('cast') === 'on',
+          director: values.get('director') === 'on',
+          producer: values.get('producer') === 'on',
+          writer: values.get('writer') === 'on',
+          searchOnAdd: values.get('searchOnAdd') === 'on',
+          enabled: true,
+        };
+        try {
+          const res = await kometaFetch('/api/curator/radarr/import-lists', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Radarr rejected the import list.');
+          kometaSetNotice('ok', 'Radarr import list created.');
+          await kometaLoadRadarrManager(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Radarr import list creation failed.');
+          kometaPaint();
+        }
+      }
+
+      async function kometaMutateRadarrList(id, action, payload) {
+        if (!window.confirm((action === 'delete' ? 'Delete' : action === 'toggle' ? 'Change' : 'Update') +
+            ' this Radarr import list?')) return;
+        const method = action === 'delete' ? 'DELETE' : action === 'toggle' ? 'POST' : 'PUT';
+        const suffix = action === 'toggle' ? '/toggle' : '';
+        try {
+          const res = await kometaFetch('/api/curator/radarr/import-lists/' +
+            encodeURIComponent(id) + suffix, {
+            method: method,
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify(Object.assign({ confirm: true }, payload)),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Radarr mutation failed.');
+          kometaSetNotice('ok', 'Radarr import list updated.');
+          await kometaLoadRadarrManager(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Radarr mutation failed.');
+          kometaPaint();
+        }
+      }
+
+      async function kometaSyncRadarr() {
+        if (!window.confirm('Trigger Radarr ImportListSync now?')) return;
+        try {
+          const res = await kometaFetch('/api/curator/radarr/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ confirm: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Radarr sync failed.');
+          kometaSetNotice('ok', 'Radarr accepted ImportListSync' +
+            (data.id ? ' as command #' + data.id + '.' : '.'));
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Radarr sync failed.');
+        }
+        kometaPaint();
+      }
+
+      async function kometaLoadDefinitions() {
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definitions are unavailable.');
+          kometaState.definitions = Array.isArray(data.definitions) ? data.definitions : [];
+          const first = kometaState.definitions.find((item) => item.available);
+          if (first) await kometaLoadDefinition(first.id);
+        } catch (error) {
+          kometaState.definitionNotice = error.message || 'Definitions are unavailable.';
+          kometaPaint();
+        }
+      }
+
+      async function kometaLoadDefinition(id) {
+        kometaState.definitionLoading = true;
+        kometaState.definitionDiff = '';
+        kometaState.definitionNotice = '';
+        kometaPaint();
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor/' + encodeURIComponent(id));
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definition could not be loaded.');
+          kometaState.definition = data;
+        } catch (error) {
+          kometaState.definitionNotice = error.message || 'Definition could not be loaded.';
+        } finally {
+          kometaState.definitionLoading = false;
+          kometaPaint();
+        }
+      }
+
+      function kometaDefinitionContent(container) {
+        const editor = container.querySelector('[data-kmt-yaml-content]');
+        return editor ? editor.value : '';
+      }
+
+      async function kometaPreviewDefinition(container) {
+        if (!kometaState.definition) return;
+        const content = kometaDefinitionContent(container);
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor/' +
+            encodeURIComponent(kometaState.definition.id) + '/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ content: content }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definition validation failed.');
+          kometaState.definition.content = content;
+          kometaState.definitionDiff = data.diff || 'No changes.';
+          kometaState.definitionNotice = data.changed ? 'Valid YAML. Review the diff before saving.' : 'Valid YAML; no changes.';
+        } catch (error) {
+          kometaState.definitionDiff = '';
+          kometaState.definitionNotice = error.message || 'Definition validation failed.';
+        }
+        kometaPaint();
+      }
+
+      async function kometaSaveDefinition(container) {
+        if (!kometaState.definition || kometaState.definitionSaving) return;
+        const content = kometaDefinitionContent(container);
+        if (!window.confirm('Save this allowlisted Kometa definition? A snapshot will be created first.')) return;
+        kometaState.definitionSaving = true;
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor/' +
+            encodeURIComponent(kometaState.definition.id), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ content: content, expectedSha256: kometaState.definition.sha256 }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definition save failed.');
+          kometaState.definition.content = content;
+          kometaState.definition.sha256 = data.sha256;
+          kometaState.definitionDiff = '';
+          kometaState.definitionNotice = 'Saved. Snapshot: ' + data.snapshot;
+        } catch (error) {
+          kometaState.definitionNotice = error.message || 'Definition save failed.';
+        } finally {
+          kometaState.definitionSaving = false;
+          kometaPaint();
+        }
+      }
+
+      async function kometaLoadJobs(force) {
+        if (kometaState.jobsLoading || (kometaState.jobs && !force)) return;
+        kometaState.jobsLoading = true;
+        try {
+          const res = await kometaFetch('/api/kometa/jobs');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Runner jobs are unavailable.');
+          kometaState.jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Runner jobs are unavailable.');
+        } finally {
+          kometaState.jobsLoading = false;
+          kometaPaint();
+        }
+      }
+
+      async function kometaCreateJob(kind) {
+        if (!window.confirm('Run Kometa ' + kind + '-only for the Movies library now?')) return;
+        try {
+          const res = await kometaFetch('/api/kometa/jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ kind: kind, confirm: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Kometa job could not be queued.');
+          kometaSetNotice('ok', data.command + ' queued.');
+          await kometaLoadJobs(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Kometa job could not be queued.');
+          kometaPaint();
+        }
+      }
+
+      async function kometaLoadJobLog(id) {
+        try {
+          const res = await kometaFetch('/api/kometa/jobs/' + encodeURIComponent(id) + '/log');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Job log could not be read.');
+          kometaState.jobLog = data;
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Job log could not be read.');
+        }
+        kometaPaint();
+      }
+
+      async function kometaCancelJob(id) {
+        if (!window.confirm('Cancel this Kometa job?')) return;
+        try {
+          const res = await kometaFetch('/api/kometa/jobs/' + encodeURIComponent(id) + '/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: '{}',
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Job could not be canceled.');
+          await kometaLoadJobs(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Job could not be canceled.');
+          kometaPaint();
+        }
+      }
     }
 
     async function kometaReplaceSeparator(filename, expectedSha256, file) {
@@ -3457,6 +4038,9 @@
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="people">People</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="separators">Separator Posters</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="configuration">Configuration</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="yaml">Advanced YAML</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="run">Run</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="docs">Documentation</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
           '</div>' +

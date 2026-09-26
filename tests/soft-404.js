@@ -587,6 +587,7 @@ async function checkLive(src) {
   // another file stream to a harness that tears servers down eagerly; the bytes
   // are identical either way.
   const indexHtml = readOrEmpty(INDEX_PATH);
+  const notFoundHtml = readOrEmpty(PAGE_PATH);
   for (const route of routes) {
     if (route === '/') app.get(route, (req, res) => res.type('html').send(indexHtml));
     else app.get(route, (req, res) => res.type('html').send('<!DOCTYPE html>page'));
@@ -602,7 +603,7 @@ async function checkLive(src) {
 
   app.use((req, res) => {
     if (path.extname(req.path)) return res.status(404).end();
-    res.status(404).sendFile(PAGE_PATH);
+    res.status(404).type('html').send(notFoundHtml);
   });
 
   console.log('\n  must-pass: a fix that 404s these is worse than the bug');
@@ -728,7 +729,7 @@ async function checkControls(src) {
   brokenApp.get('/', (req, res) => res.send('home'));
   brokenApp.use((req, res) => {
     if (path.extname(req.path)) return res.status(404).end();
-    res.sendFile(INDEX_PATH); // the original defect, verbatim
+    res.type('html').send(readOrEmpty(INDEX_PATH));
   });
   const soft = await request(brokenApp, 'GET', '/zzz-no-such-path-9182');
   eq(soft.status, 200, 'CONTROL D: the pre-fix handler really does soft-404 (reproducing the bug)');

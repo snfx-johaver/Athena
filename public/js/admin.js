@@ -349,7 +349,7 @@
   // ---- INTEGRATION GROUPS ----
   const integrationGroupCopy = {
     assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
-    media: 'Plex-backed Curator connections with Seerr-first requests and read-only Arr visibility.',
+    media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
     tools: 'Search, MCP tool hubs, and server-side architecture health probes.',
     identity: 'Authentication, analytics, and shared queue state.',
   };

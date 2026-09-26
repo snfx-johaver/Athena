@@ -1003,7 +1003,7 @@
           <!-- Curator media services -->
           <div class="content-block" data-integration-section="media">
             <h3>🎬 Curator media services</h3>
-            <p class="block-desc">Plex remains the owned-library source of truth. Seerr is the only request front door. Radarr and Sonarr are queried read-only for inventory, queue, health, and sync diagnostics; Curator never adds titles to either service.</p>
+            <p class="block-desc">Plex remains the owned-library source of truth. Curator can manage validated TMDb Person import lists in Radarr; Sonarr remains read-only. Credentials stay server-side.</p>
             <div class="integration-status" id="int-curator-status"></div>
             <div class="curator-service-list">
               <div class="curator-service-row">
@@ -1674,7 +1674,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=70"></script>
+  <script src="/js/admin.js?v=71"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1809,7 +1809,7 @@
             <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
           </div>
           <span class="template-name">Curator</span>
-          <span class="template-desc">Plex truth, Seerr requests, Kometa curation &amp; read-only operations</span>
+          <span class="template-desc">Plex truth, TMDb people, Radarr lists, Kometa YAML, posters &amp; runs</span>
         </div>
         <div class="template-card" data-template="architecture">
           <div class="template-preview template-preview--cards">

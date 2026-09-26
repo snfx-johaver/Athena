@@ -275,7 +275,7 @@ for (const sentinel of ['www.googletagmanager.com', 'cdn.jsdelivr.net', 'fonts.g
 // The false positives that must NOT be treated as subresources. Named
 // explicitly so that a future loosening of the matchers fails loudly here
 // rather than quietly widening the policy.
-for (const metadata of ['snfx.nl', 'schema.org', 'yourdomain.com', 'www.w3.org']) {
+for (const metadata of ['kometa.wiki', 'snfx.nl', 'schema.org', 'yourdomain.com', 'www.w3.org']) {
   ok(!scanned.has(metadata), `${metadata} is not mistaken for a fetched subresource`,
     'this URL is metadata or example text, not a request -- the CSP must not be widened for it');
 }

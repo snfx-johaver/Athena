@@ -21,7 +21,7 @@
 // The Kometa half is the other direction: those two host paths exist only on
 // the NAS, so writing them literally into a tracked file makes a checkout that
 // is not the NAS either mount the wrong thing or create it. Both now come from
-// .env -- BIND_ADDR, KOMETA_WORKIT_FILE, KOMETA_LOGS_DIR -- which the deployed
+// .env -- BIND_ADDR, KOMETA_WORKIT_DIR, KOMETA_LOGS_DIR -- which the deployed
 // .env already carries, so the resolved config is byte-identical to what is
 // running today. The point, as with the PG_* endpoint before it, is not the
 // values: it is where they come from.
@@ -174,7 +174,7 @@ if (fs.existsSync(COMPOSE_PATH)) {
 
     const kometaMounts = app.volumes.filter((v) => /\/app\/kometa\//.test(v));
     eq(kometaMounts.length, 4, 'all Kometa mounts are present',
-      `expected config, workit directory, people file overlay and logs directory, found ${kometaMounts.length}:\n`
+      `expected config, workit, separator-poster and logs mounts, found ${kometaMounts.length}:\n`
       + `      ${kometaMounts.join('\n      ') || '(none)'}`);
 
     // The headline guard: NAS-only paths must not be baked into a tracked file.
@@ -183,11 +183,10 @@ if (fs.existsSync(COMPOSE_PATH)) {
         `the mount "${mount.slice(0, 48)}${mount.length > 48 ? '\u2026' : ''}" carries no /mnt/user/appdata literal`,
         '/mnt/user/appdata exists only on the NAS. Written here, every other checkout either\n'
         + '      mounts the wrong thing or has Docker CREATE the path -- and for a file mount that\n'
-        + '      means a DIRECTORY where the app expects YAML. Use ${KOMETA_WORKIT_FILE} and\n'
+        + '      means a DIRECTORY where the app expects YAML. Use ${KOMETA_WORKIT_DIR} and\n'
         + '      ${KOMETA_LOGS_DIR}; the deployed .env already carries both.');
     }
 
-    const workit = kometaMounts.find((v) => /MovieDefaultCollection-People\.yml/.test(v)) || '';
     const workitDirectory = kometaMounts.find((v) => /:\/app\/kometa\/workit:/.test(v)) || '';
     const config = kometaMounts.find((v) => /:\/app\/kometa\/config\.yml:/.test(v)) || '';
     const logs = kometaMounts.find((v) => /:\/app\/kometa\/logs/.test(v)) || '';
@@ -196,8 +195,6 @@ if (fs.existsSync(COMPOSE_PATH)) {
       'the Kometa config mount takes its host path from KOMETA_CONFIG_FILE');
     eq(/^\$\{KOMETA_WORKIT_DIR[:?]/.test(workitDirectory), true,
       'the workit directory mount takes its host path from KOMETA_WORKIT_DIR');
-    eq(/^\$\{KOMETA_WORKIT_FILE[:?]/.test(workit), true,
-      'the people file mount takes its host path from KOMETA_WORKIT_FILE');
     eq(/^\$\{KOMETA_LOGS_DIR[:?]/.test(logs), true,
       'the logs mount takes its host path from KOMETA_LOGS_DIR');
 
@@ -208,26 +205,18 @@ if (fs.existsSync(COMPOSE_PATH)) {
       'KOMETA_CONFIG_FILE is required with an explanatory message, not defaulted');
     eq(/^\$\{KOMETA_WORKIT_DIR:\?[^}]+\}/.test(workitDirectory), true,
       'KOMETA_WORKIT_DIR is required with an explanatory message, not defaulted');
-    eq(/^\$\{KOMETA_WORKIT_FILE:\?[^}]+\}/.test(workit), true,
-      'KOMETA_WORKIT_FILE is required with an explanatory message, not defaulted',
-      'use ${KOMETA_WORKIT_FILE:?...}. A default path that does not exist is CREATED by\n'
-      + '      Docker as a directory, and readFile then fails EISDIR instead of ENOENT -- a 500\n'
-      + '      instead of the calm "not configured on this host" state the app already has.');
     eq(/^\$\{KOMETA_LOGS_DIR:\?[^}]+\}/.test(logs), true,
       'KOMETA_LOGS_DIR is required with an explanatory message, not defaulted');
 
-    // Access modes are part of the security posture, not incidental: the app
-    // gets exactly one writable file and cannot touch the rest of Kometa.
+    // The whole directory must be writable because Linux rejects atomic rename
+    // over an individual file bind mount. The checked-in manifest is the write
+    // boundary and is exercised separately by tests/kometa-manager.js.
     eq(/:ro$/.test(config), true, 'the Kometa config is mounted read-only');
-    eq(/:ro$/.test(workitDirectory), true,
-      'the workit directory is mounted read-only for inventory and validation');
-    eq(/:rw$/.test(workit), true, 'the people file is mounted read-write (the page edits it)');
+    eq(/:rw$/.test(workitDirectory), true,
+      'the workit directory is writable so approved saves can use atomic rename');
     eq(/:ro$/.test(logs), true, 'the logs directory is mounted read-only (the page only displays it)',
       'the Kometa page never writes logs. A read-write mount here would hand the container\n'
       + '      write access to Kometa\'s own log directory for no reason.');
-    eq(/:\/app\/kometa\/workit\/MovieDefaultCollection-People\.yml:/.test(workit), true,
-      'the people file is mounted as a single FILE, not its parent directory',
-      'mounting config/workit/ would grant write access to every collection file in it.');
 
     // ---------------------------------------------------------------------
     // The name collision. KOMETA_LOGS_DIR is a HOST path in .env and a
@@ -268,7 +257,7 @@ if (fs.existsSync(COMPOSE_PATH)) {
 // a dead end for whoever hits it.
 if (fs.existsSync(ENV_EXAMPLE_PATH)) {
   const envExample = fs.readFileSync(ENV_EXAMPLE_PATH, 'utf8');
-  for (const key of ['BIND_ADDR', 'KOMETA_CONFIG_FILE', 'KOMETA_WORKIT_DIR', 'KOMETA_WORKIT_FILE', 'KOMETA_LOGS_DIR']) {
+  for (const key of ['BIND_ADDR', 'KOMETA_CONFIG_FILE', 'KOMETA_WORKIT_DIR', 'KOMETA_LOGS_DIR']) {
     eq(new RegExp(`^${key}=`, 'm').test(envExample), true, `${key} is documented in .env.example`,
       `docker-compose.yml reads ${key}, so a checkout needs to be told it exists.`);
   }

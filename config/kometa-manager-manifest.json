@@ -1,0 +1,49 @@
+{
+  "definitions": {
+    "movie-separators": {
+      "label": "Movie custom separators",
+      "path": "MovieCustom-Separators.yml",
+      "requiredAny": ["collections", "templates"]
+    },
+    "movie-audio-overlays": {
+      "label": "Movie audio overlays",
+      "path": "MovieCustomOverlays-AudioNL.yml",
+      "requiredAny": ["overlays", "templates"]
+    },
+    "movie-resolution-overlays": {
+      "label": "Movie resolution overlays",
+      "path": "MovieCustomOverlays-Resolution.yml",
+      "requiredAny": ["overlays", "templates"]
+    },
+    "movie-subtitle-overlays": {
+      "label": "Movie subtitle overlays",
+      "path": "MovieCustomOverlays-Subtitle.yml",
+      "requiredAny": ["overlays", "templates"]
+    },
+    "movie-audio-collections": {
+      "label": "Movie audio collections",
+      "path": "MovieDefaultCollection-AudioNL.yml",
+      "requiredAny": ["collections", "dynamic_collections", "templates"]
+    },
+    "movie-people": {
+      "label": "Movie people collections",
+      "path": "MovieDefaultCollection-People.yml",
+      "requiredAny": ["collections", "dynamic_collections", "templates"]
+    },
+    "template-languages": {
+      "label": "Language templates",
+      "path": "templates/languages.yml",
+      "requiredAny": ["templates", "external_templates"]
+    },
+    "template-playlist": {
+      "label": "Playlist templates",
+      "path": "templates/playlist.yml",
+      "requiredAny": ["templates", "external_templates"]
+    },
+    "template-core": {
+      "label": "Core templates",
+      "path": "templates/templates.yml",
+      "requiredAny": ["templates", "external_templates"]
+    }
+  }
+}

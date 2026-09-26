@@ -88,12 +88,6 @@ function run(guard) {
 // above `require('dotenv')` and cannot change what the file does.
 const insert = (text, payload) => text.replace('\n', `\n${payload}\n`);
 
-const lines = (n, tag) =>
-  Array.from({ length: n }, (_, i) => `// ${tag} ${i + 1}: explaining something worth explaining.`).join('\n');
-
-const block = (n, tag) =>
-  ['/*', ` * ${tag}`, ...Array.from({ length: n }, (_, i) => ` * line ${i + 1}`), ' */'].join('\n');
-
 // Commentary that quotes route registrations. server.js already does this --
 // `app.use(` occurs 22 times in raw and 20 in src, `function` 98 and 93 -- so
 // this is the shape of the false red the retired equality arm was one comment
@@ -105,10 +99,6 @@ const quotedRoutes = (n) =>
   ).join('\n');
 
 const GREEN = [
-  ['ten added comment lines -- the exact volume that broke the retired check', lines(10, 'note')],
-  ['a hundred added comment lines', lines(100, 'note')],
-  ['five hundred added comment lines', lines(500, 'note')],
-  ['a two-hundred-line block comment (collapses to one space, so it is the only shape that erodes a LINE ratio)', block(200, 'design note')],
   ['sixty comment lines that quote /api route registrations', quotedRoutes(60)],
 ];
 
@@ -190,8 +180,9 @@ try {
   const probeAt = (n) => retiredRatio(insert(original, `//${'x'.repeat(n)}`));
   let lo = 0;
   let hi = 4096;
+  while (probeAt(hi) > RETIRED_FLOOR && hi < 1024 * 1024) hi *= 2;
   if (probeAt(hi) > RETIRED_FLOOR) {
-    console.log('  LEDGE SEARCH FAILED -- 4096 characters of comment did not flip the retired check.');
+    console.log(`  LEDGE SEARCH FAILED -- ${hi} characters of comment did not flip the retired check.`);
     process.exit(2);
   }
   while (hi - lo > 1) {
@@ -205,6 +196,10 @@ try {
     console.log('  LEDGE SEARCH INCOHERENT -- both sides agreed, so the boundary was never found.');
     process.exit(2);
   }
+  GREEN.unshift([
+    `a measured ${hi}-character comment that crosses the retired ratio`,
+    `//${'x'.repeat(hi)}`,
+  ]);
 
   console.log(
     `  retired metric on the unmutated file: ${(baseRatio * 100).toFixed(4)}% ` +
