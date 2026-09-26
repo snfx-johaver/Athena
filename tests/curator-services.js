@@ -191,6 +191,8 @@ async function main() {
         '  Movies:',
         '    collection_files:',
         '      - file: config/workit/MovieDefaultCollection-People.yml',
+        '      - url: https://curator-user:curator-password@example.test/collections.yml?token=query-secret#fragment',
+        '      - https://string-user:string-password@example.test/shared.yml?apikey=string-secret',
         '    overlay_files:',
         '      - default: resolution',
         '    operations:',
@@ -209,8 +211,18 @@ async function main() {
       assert.deepStrictEqual(result.libraries[0].operations, ['mass_genre_update']);
       assert.strictEqual(result.integrations.plex, true);
       assert.strictEqual(result.integrations.tmdb, true);
-      assert.ok(!JSON.stringify(result).includes('secret-token'));
-      assert.ok(!JSON.stringify(result).includes('secret-key'));
+      assert.deepStrictEqual(result.libraries[0].collectionFiles, [
+        'file: config/workit/MovieDefaultCollection-People.yml',
+        'url: https://example.test/collections.yml',
+        'https://example.test/shared.yml',
+      ]);
+      const serialized = JSON.stringify(result);
+      for (const secret of [
+        'secret-token', 'secret-key', 'curator-user', 'curator-password',
+        'query-secret', 'fragment', 'string-user', 'string-password', 'string-secret',
+      ]) {
+        assert.ok(!serialized.includes(secret), `${secret} must not reach the browser summary`);
+      }
     } finally {
       await fs.promises.rm(directory, { recursive: true, force: true });
     }
