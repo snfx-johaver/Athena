@@ -149,7 +149,7 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=13/);
   assert.match(index, /Frost\.js\?v=68/);
-  assert.match(adminHtml, /admin\.js\?v=63/);
+  assert.match(adminHtml, /admin\.js\?v=64/);
 });
 
 function layoutHarness(saved = {}) {
