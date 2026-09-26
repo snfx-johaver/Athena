@@ -80,7 +80,7 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 
 test('admin navigation assets are cache-busted together', () => {
   assert(html.includes('/css/admin.css?v=26'));
-  assert(html.includes('/js/admin.js?v=66'));
+  assert(html.includes('/js/admin.js?v=67'));
 });
 
 test('header uses the existing blue brand asset without an orange emoji or filter override', () => {

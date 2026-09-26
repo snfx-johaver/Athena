@@ -33,6 +33,11 @@ check('both Admin doughnuts use the shared glow plugin and motion preference', (
   assert.strictEqual((adminJs.match(/plugins: \[snfxChartGlow\]/g) || []).length, 2);
   assert.match(adminJs, /prefers-reduced-motion: reduce/);
   assert.strictEqual((adminJs.match(/animation: chartMotionAllowed/g) || []).length, 2);
+  assert.strictEqual((adminJs.match(/\bborderColor: 'transparent'/g) || []).length, 2);
+  assert.strictEqual((adminJs.match(/hoverBorderColor: 'transparent'/g) || []).length, 2);
+  assert.strictEqual((adminJs.match(/\bborderWidth: 0/g) || []).length, 2);
+  assert.strictEqual((adminJs.match(/hoverBorderWidth: 0/g) || []).length, 2);
+  assert.doesNotMatch(adminJs, /borderColor: 'rgba\(12, 12, 20/);
 });
 
 check('Admin rings, charts, and bars share glow and restrained animation', () => {
@@ -58,7 +63,7 @@ check('every ambient metric animation has a reduced-motion override', () => {
 
 check('all changed visual assets advance their cache versions', () => {
   assert.match(adminHtml, /admin\.css\?v=26/);
-  assert.match(adminHtml, /admin\.js\?v=66/);
+  assert.match(adminHtml, /admin\.js\?v=67/);
   assert.match(siteHtml, /style\.css\?v=43/);
   assert.match(siteHtml, /frost-command-center\.css\?v=15/);
   assert.match(siteHtml, /tubeqr\.css\?v=3/);

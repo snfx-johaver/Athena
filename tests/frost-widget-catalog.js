@@ -156,7 +156,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=15/);
   assert.match(index, /Frost\.js\?v=69/);
-  assert.match(adminHtml, /admin\.js\?v=66/);
+  assert.match(adminHtml, /admin\.js\?v=67/);
 });
 
 function layoutHarness(saved = {}) {
