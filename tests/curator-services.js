@@ -7,6 +7,8 @@ const path = require('path');
 const curator = require('../lib/curatorServices');
 const definitions = require('../lib/kometaDefinitions');
 const packageJson = require('../package.json');
+const kometaConfig = require('../lib/kometaConfig');
+const plex = require('../lib/plex');
 
 let pass = 0;
 function check(name, fn) {
@@ -82,6 +84,7 @@ async function main() {
       if (url.endsWith('/api/v3/system/status')) return response({ version: '5.0.0' });
       if (url.endsWith('/api/v3/queue/status')) return response({ totalCount: 0 });
       if (url.endsWith('/api/v3/health')) return response([]);
+      if (url.endsWith('/api/v3/importlist')) return response([]);
       if (url.endsWith('/api/v3/movie')) return response([]);
       if (url.endsWith('/api/v3/series')) return response([]);
       throw new Error(`Unexpected URL ${url}`);
@@ -129,6 +132,26 @@ async function main() {
     assert.strictEqual(curator.summarizeSonarrInventory([{ monitored: true }]).missingEpisodes, null);
   });
 
+  await check('arr import lists stay read-only and retain measured enabled states', () => {
+    assert.deepStrictEqual(curator.summarizeImportLists([
+      { id: 7, name: 'Kometa people', implementationName: 'TMDb Person', enable: true },
+      { id: 8, name: 'Paused list', implementation: 'TMDb List', enabled: false },
+    ]), {
+      count: 2,
+      items: [
+        {
+          id: 7, name: 'Kometa people', implementation: 'TMDb Person',
+          enabled: true, automaticAdd: null, searchOnAdd: null,
+        },
+        {
+          id: 8, name: 'Paused list', implementation: 'TMDb List',
+          enabled: false, automaticAdd: null, searchOnAdd: null,
+        },
+      ],
+      truncated: false,
+    });
+  });
+
   await check('workit inventory validates syntax without exposing definition contents', async () => {
     const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'snfx-workit-'));
     try {
@@ -159,26 +182,115 @@ async function main() {
     assert.strictEqual(result.invalid, null);
   });
 
+  await check('Kometa config summary exposes library wiring without credentials', async () => {
+    const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'snfx-kometa-config-'));
+    const file = path.join(directory, 'config.yml');
+    try {
+      await fs.promises.writeFile(file, [
+        'libraries:',
+        '  Movies:',
+        '    collection_files:',
+        '      - file: config/workit/MovieDefaultCollection-People.yml',
+        '    overlay_files:',
+        '      - default: resolution',
+        '    operations:',
+        '      mass_genre_update: tmdb',
+        'plex:',
+        '  url: http://plex.test:32400',
+        '  token: secret-token',
+        'tmdb:',
+        '  apikey: secret-key',
+        '',
+      ].join('\n'));
+      const result = await kometaConfig.inspectConfig(file);
+      assert.strictEqual(result.available, true);
+      assert.strictEqual(result.valid, true);
+      assert.strictEqual(result.libraryCount, 1);
+      assert.deepStrictEqual(result.libraries[0].operations, ['mass_genre_update']);
+      assert.strictEqual(result.integrations.plex, true);
+      assert.strictEqual(result.integrations.tmdb, true);
+      assert.ok(!JSON.stringify(result).includes('secret-token'));
+      assert.ok(!JSON.stringify(result).includes('secret-key'));
+    } finally {
+      await fs.promises.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  await check('Plex person metrics distinguish movie and TV counts and preserve partial failures', async () => {
+    const originalFetch = global.fetch;
+    const calls = [];
+    global.fetch = async (url) => {
+      calls.push(url);
+      const parsed = new URL(url);
+      if (parsed.pathname === '/library/sections') {
+        return response({ MediaContainer: { Directory: [
+          { key: '1', title: 'Movies', type: 'movie' },
+          { key: '4', title: 'TV Shows', type: 'show' },
+        ] } });
+      }
+      const name = parsed.searchParams.get('actor') || parsed.searchParams.get('director');
+      if (parsed.pathname.includes('/sections/1/all')) {
+        return response({ MediaContainer: { totalSize: name === 'Al Pacino' ? 8 : 2 } });
+      }
+      if (parsed.pathname.includes('/sections/4/all') && name === 'Al Pacino') {
+        return response({ MediaContainer: { totalSize: 1 } });
+      }
+      if (parsed.pathname.includes('/sections/4/all')) return response({}, 500);
+      throw new Error(`Unexpected Plex URL ${url}`);
+    };
+    try {
+      const result = await plex.plexPeopleMetrics({
+        actors: ['Al Pacino'],
+        directors: ['Christopher Nolan'],
+      }, { PLEX_URL: 'https://plex.test', PLEX_TOKEN: 'token' }, { force: true });
+      assert.deepStrictEqual(result.actors['Al Pacino'], {
+        movies: { count: 8, complete: true, unreadable: [] },
+        tv: { count: 1, complete: true, unreadable: [], unit: 'series' },
+        complete: true,
+      });
+      assert.strictEqual(result.directors['Christopher Nolan'].movies.count, 2);
+      assert.strictEqual(result.directors['Christopher Nolan'].tv.count, null);
+      assert.strictEqual(result.directors['Christopher Nolan'].tv.unit, 'episodes');
+      assert.strictEqual(result.directors['Christopher Nolan'].complete, false);
+      assert.strictEqual(result.state, 'degraded');
+      assert.ok(calls.some((url) => url.includes('type=2&actor=Al%20Pacino')));
+      assert.ok(calls.some((url) => url.includes('type=4&director=Christopher%20Nolan')));
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   await check('the browser boundary has no direct Radarr or Sonarr mutation path', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.match(app, /kometaFetch\('\/api\/curator\/overview'/);
+    assert.match(app, /kometaFetch\('\/api\/kometa\/people-metrics'/);
+    assert.match(app, /kometaFetch\('\/api\/kometa\/plex\/collection-index'/);
+    assert.match(app, /data-kmt-tab="configuration"/);
     assert.doesNotMatch(app, /\/api\/v3\/(movie|series|command)/);
+    assert.doesNotMatch(app, /\/api\/v3\/importlist/);
     assert.match(server, /app\.get\('\/api\/curator\/overview', requireAuth/);
     assert.match(server, /app\.get\('\/api\/kometa\/definitions', requireAuth/);
+    assert.match(server, /app\.get\('\/api\/kometa\/people-metrics', requireAuth/);
+    assert.match(server, /app\.get\('\/api\/kometa\/config-summary', requireAuth/);
+    assert.match(server, /app\.get\('\/api\/kometa\/plex\/collection-index', requireAuth/);
     assert.match(server, /plex\.plexTvLibraries\(\)/);
     assert.match(server, /Promise\.allSettled\(\[plex\.plexMovieLibraries\(\), plex\.plexTvLibraries\(\)\]\)/);
     assert.match(server, /tvLibraries:\s*tv\s*\?\s*tv\.libraries\.length\s*:\s*null/);
     assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/curator\/(?:radarr|sonarr)/);
     assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/definitions/);
+    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/people-metrics/);
+    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/plex\/collection-index/);
   });
 
   await check('compose exposes workit definitions read-only and only the People file read-write', () => {
     const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
     assert.match(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:ro/);
     assert.match(compose, /\$\{KOMETA_WORKIT_FILE:[^}]+\}:\/app\/kometa\/workit\/MovieDefaultCollection-People\.yml:rw/);
+    assert.match(compose, /\$\{KOMETA_CONFIG_FILE:[^}]+\}:\/app\/kometa\/config\.yml:ro/);
     assert.doesNotMatch(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:rw/);
     assert.match(compose, /KOMETA_WORKIT_DIR=\/app\/kometa\/workit/);
+    assert.match(compose, /KOMETA_CONFIG_FILE=\/app\/kometa\/config\.yml/);
   });
 
   await check('Curator mobile controls and one-column operational layouts are explicit', () => {
@@ -186,6 +298,7 @@ async function main() {
     assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-tab\s*\{[^}]*min-height:\s*44px/);
     assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-btn\s*\{[^}]*min-height:\s*44px/);
     assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-ops-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+    assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-collection-head\s*\{[^}]*flex-direction:\s*column/);
   });
 
   console.log(`\npassed ${pass}   failed 0\n`);

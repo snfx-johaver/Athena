@@ -6334,6 +6334,41 @@ body.blog-reader-open .blog-card {
   font-size: 0.68rem;
   line-height: 1.4;
 }
+.kmt-subhead {
+  margin: 12px 0 0;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.kmt-import-lists,
+.kmt-definition-rows {
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0;
+}
+.kmt-import-lists li,
+.kmt-definition-rows li {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+.kmt-import-lists strong,
+.kmt-import-lists small,
+.kmt-definition-rows strong,
+.kmt-definition-rows small { display: block; }
+.kmt-import-lists strong,
+.kmt-definition-rows strong { color: var(--text); font-size: 0.7rem; }
+.kmt-import-lists small,
+.kmt-definition-rows small { margin-top: 2px; color: var(--muted); font-size: 0.64rem; }
+.kmt-import-state,
+.kmt-definition-state { flex: 0 0 auto; color: var(--muted); font-size: 0.65rem; text-align: right; }
+.kmt-definition-state.is-ok { color: var(--accent2); }
+.kmt-definition-state.is-error { color: var(--danger); max-width: 45%; }
 
 .kmt-empty {
   padding: 22px;
@@ -6411,7 +6446,95 @@ body.blog-reader-open .blog-card {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.kmt-item-person {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.kmt-person-metric {
+  color: var(--accent2);
+  font-family: var(--font);
+  font-size: 0.61rem;
+  letter-spacing: 0.02em;
+}
+.kmt-person-metric.is-loading,
+.kmt-person-metric.is-partial { color: var(--accent3); }
 .kmt-item-actions { display: flex; gap: 2px; flex: 0 0 auto; }
+
+.kmt-config-grid { display: grid; gap: 10px; }
+.kmt-config-section,
+.kmt-boundaries {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--kmt-surface-raised);
+}
+.kmt-config-section > header h4,
+.kmt-boundaries h4 {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.78rem;
+}
+.kmt-config-section > header p,
+.kmt-boundaries p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+.kmt-summary--wide {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  margin-top: 12px;
+}
+.kmt-summary--wide div {
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.2);
+}
+.kmt-library-configs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.kmt-library-config {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.18);
+}
+.kmt-library-config h5 { margin: 0 0 7px; color: var(--kmt-accent); font-size: 0.72rem; }
+.kmt-library-config p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 0.64rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.kmt-collection-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px;
+}
+.kmt-collection-head .kmt-input { width: min(280px, 100%); }
+.kmt-collection-rows {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 5px;
+}
+.kmt-collection-sort {
+  max-width: 50%;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.62rem;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .kmt-icon {
   appearance: none;
   width: 24px;
@@ -6892,11 +7015,13 @@ body.blog-reader-open .blog-card {
   }
   .kmt-workflow > span { transform: rotate(90deg); }
   .kmt-overview-bar,
-  .kmt-requests > header { align-items: stretch; flex-direction: column; }
+  .kmt-requests > header,
+  .kmt-collection-head { align-items: stretch; flex-direction: column; }
   .kmt-services,
   .kmt-ops-grid { grid-template-columns: 1fr; }
   .kmt-request { align-items: start; }
   .kmt-lists { grid-template-columns: 1fr; }
+  .kmt-collection-head .kmt-input { width: 100%; min-height: 44px; }
   .kmt-select { flex: 1 1 100%; }
   .kmt-meta { margin-left: 0; }
   .kmt-galaxy { grid-template-columns: minmax(0, 1fr); }

@@ -386,23 +386,32 @@ while ((m = ROUTE_RE.exec(serverSrc)) !== null) {
   routes.push({ method: m[1], route: m[2], middleware: m[3] });
 }
 
-eq(routes.length, 10, 'all ten Kometa routes are found in server.js');
+eq(routes.length, 13, 'all thirteen Kometa routes are found in server.js');
 same(routes.map((r) => `${r.method.toUpperCase()} ${r.route}`), [
   'GET /api/kometa/people',
   'PUT /api/kometa/people',
+  'GET /api/kometa/people-metrics',
   'GET /api/kometa/logs',
   'GET /api/kometa/logs/:name',
   'GET /api/kometa/collections',
   'GET /api/kometa/plex/status',
+  'GET /api/kometa/plex/collection-index',
   'GET /api/kometa/definitions',
+  'GET /api/kometa/config-summary',
   'GET /api/kometa/plex/library',
   'GET /api/kometa/plex/items',
   'GET /api/kometa/plex/poster',
-], 'the Kometa surface is exactly these ten routes -- an eleventh needs a hardening assertion too');
+], 'the Kometa surface is exactly these thirteen routes -- a fourteenth needs a hardening assertion too');
 
 for (const r of routes) {
   ok(/\brequireAuth\b/.test(r.middleware),
     `${r.method.toUpperCase()} ${r.route} carries requireAuth`);
+  const startupRegistration = new RegExp(
+    `^app\\.${r.method}\\(\\s*'${r.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`,
+    'm',
+  );
+  ok(startupRegistration.test(serverSrc),
+    `${r.method.toUpperCase()} ${r.route} is registered at startup, not inside another request handler`);
 }
 
 // --- CSRF is only meaningful on state change, but it is REQUIRED there: the

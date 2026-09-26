@@ -1097,7 +1097,9 @@ ok(!/plex/i.test(cspBlock),
     {
       const calls = stub({
         '/library/sections': SECTIONS,
-        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel', childCount: 47 }]),
+        '/library/sections/1/collections': meta([{
+          ratingKey: '10', title: 'Marvel', titleSort: '_!_100 Marvel', childCount: 47,
+        }]),
         '/library/sections/3/collections': meta([{ ratingKey: '30', title: 'Nederlands' }]),
         '/library/sections/4/collections': meta([]),
         '/library/sections/5/collections': meta([]),
@@ -1112,6 +1114,10 @@ ok(!/plex/i.test(cspBlock),
         'a key the server did not return is never requested -- real section keys are not contiguous');
       eq(out.collections.length, 2,
         'collections from every readable section are aggregated into one list');
+      eq(out.collections[0].sortTitle, '_!_100 Marvel',
+        'the actual Plex sort title is retained for collection-order diagnostics');
+      eq(out.collections[0].sectionTitle, 'HN-Movies',
+        'the collection index identifies the Plex library that owns each collection');
       eq(out.partial, false, 'a library where every section answered is not reported as partial');
       same(out.unreadable, [], 'a fully readable library names no unreadable section');
     }

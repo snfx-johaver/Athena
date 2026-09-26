@@ -382,7 +382,7 @@ F. 3D SCENE (public/js/scene.js)
 G. CURATOR (authOnly section, internal template key "kometa")
 ------------------------------------------------
 Replaces the standalone `kometa-web` container, which ran on NAS port 8008 with
-no authentication of any kind. Five tabs, all behind requireAuth:
+no authentication of any kind. Six tabs, all behind requireAuth:
 
   Overview  Truthful health and inventory summary across Plex, Seerr, Kometa,
             Radarr and Sonarr. Null/unavailable values stay labelled unavailable.
@@ -397,6 +397,12 @@ no authentication of any kind. Five tabs, all behind requireAuth:
             "<Kind>" include AND into "Top <Kind>" exclude, so the generic Top
             collection does not duplicate the per-person collections. Losing
             that mirroring silently produces duplicate Plex collections.
+            An explicit Plex coverage check adds measured movie plus TV-series
+            counts for actors and TV-episode counts for directors; failed
+            library reads stay unavailable/partial.
+  Configuration Read-only live config.yml summary plus bounded /workit YAML
+            syntax and root-key diagnostics, and a filterable Plex collection
+            index showing actual sort titles. Secrets and raw YAML stay server-side.
   Activity  Stat cards (last run status, last activity, errors, warnings,
             collections touched) plus a tailed log viewer.
   Galaxy    Plex-owned movie/library visualisation and Kometa collection run map.
@@ -404,9 +410,12 @@ no authentication of any kind. Five tabs, all behind requireAuth:
 Endpoints:
   GET /api/kometa/people        { configured, actors, directors }
   PUT /api/kometa/people        Validate -> back up -> write (requires CSRF)
+  GET /api/kometa/people-metrics Plex movie/TV coverage for saved people
   GET /api/kometa/logs          Available meta*.log files
   GET /api/kometa/logs/:name    Server-side tail + stats, computed in one pass
   GET /api/kometa/definitions   Bounded read-only workit YAML syntax inventory
+  GET /api/kometa/config-summary Sanitized live config.yml/library summary
+  GET /api/kometa/plex/collection-index Plex collection names, counts and sort titles
   GET /api/curator/overview     Aggregated Plex/Seerr/Kometa/Radarr/Sonarr state
 
 Deliberate omissions vs kometa-web:
@@ -423,7 +432,8 @@ are REJECTED with 400 and named back to the user — never silently dropped. The
 original wrote `indent + "- " + name` unescaped, so a name containing a newline
 injected arbitrary YAML.
 
-Config: KOMETA_PEOPLE_FILE, KOMETA_WORKIT_DIR, KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR,
+Config: KOMETA_PEOPLE_FILE, KOMETA_WORKIT_DIR, KOMETA_CONFIG_FILE,
+KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR,
 KOMETA_SCHEDULE_LABEL,
 PLEX_URL/TOKEN, SEERR_URL/API_KEY, RADARR_URL/API_KEY and SONARR_URL/API_KEY
 (see .env.example). Media service values may also be saved under Admin >
@@ -432,8 +442,9 @@ All optional — when the files are absent the API reports configured:false and 
 page renders a calm "not configured on this host" state, so a fresh clone, local
 `npm start` and CI are unaffected.
 
-Under Docker Compose the HOST side of the three mounts comes from .env as well
-(KOMETA_WORKIT_DIR, KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR), and all three ARE required — see the
+Under Docker Compose the HOST side of the four mounts comes from .env as well
+(KOMETA_CONFIG_FILE, KOMETA_WORKIT_DIR, KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR),
+and all four ARE required — see the
 docker-compose.yml header for why no default is safe for a bind mount. Note that
 KOMETA_LOGS_DIR carries both meanings: the host directory in .env, and the
 container path server.js reads. docker-compose.yml pins the container-side value
@@ -566,8 +577,8 @@ Services:
       LAN address. tests/compose-bind-address.js fails the build on a bare
       "9900:3000".
     - Healthcheck: wget /api/health every 30s (3 retries, 30s grace)
-    - Volumes: data/ (read-write), .env (read-only), plus three Kometa mounts
-      whose HOST paths come from .env (KOMETA_WORKIT_DIR read-only,
+    - Volumes: data/ (read-write), .env (read-only), plus four Kometa mounts
+      whose HOST paths come from .env (KOMETA_CONFIG_FILE and KOMETA_WORKIT_DIR read-only,
       KOMETA_WORKIT_FILE read-write as a single-file overlay, and KOMETA_LOGS_DIR
       read-only). All are REQUIRED with no default --
       Docker creates a missing host path rather than refusing, and for a file
@@ -932,6 +943,7 @@ snfx-online/
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
+    kometaConfig.js           Sanitized read-only Kometa config and library summary
     kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics

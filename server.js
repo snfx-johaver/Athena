@@ -1818,6 +1818,7 @@ app.delete('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res
 const kometaPeople = require('./lib/kometaPeople');
 const kometaLog = require('./lib/kometaLog');
 const kometaDefinitions = require('./lib/kometaDefinitions');
+const kometaConfig = require('./lib/kometaConfig');
 const plex = require('./lib/plex');
 const readline = require('readline');
 
@@ -1829,6 +1830,7 @@ const KOMETA_PEOPLE_FILE = process.env.KOMETA_PEOPLE_FILE
   || '/app/kometa/workit/MovieDefaultCollection-People.yml';
 const KOMETA_LOGS_DIR = process.env.KOMETA_LOGS_DIR || '/app/kometa/logs';
 const KOMETA_WORKIT_DIR = process.env.KOMETA_WORKIT_DIR || path.dirname(KOMETA_PEOPLE_FILE);
+const KOMETA_CONFIG_FILE = process.env.KOMETA_CONFIG_FILE || '/app/kometa/config.yml';
 const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').trim() || null;
 // --- Deliberate change from the original, which wrote backups next to the
 // source file. The container is granted write access to the single YAML file
@@ -1934,6 +1936,47 @@ app.put('/api/kometa/people', requireAuth, verifyCsrf, async (req, res) => {
     }
     logger.error('app', 'Kometa people write failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to write the people file' });
+  }
+});
+
+app.get('/api/kometa/people-metrics', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  const plexStatus = plex.plexStatus();
+  if (!plexStatus.configured) {
+    return res.status(503).json({
+      configured: false,
+      state: 'unconfigured',
+      missing: plexStatus.missing,
+      actors: {},
+      directors: {},
+    });
+  }
+  try {
+    const text = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
+    const people = kometaPeople.readPeople(text);
+    const metrics = await plex.plexPeopleMetrics(people, undefined, {
+      force: req.query.refresh === '1',
+    });
+    res.json(metrics);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      return res.status(503).json({
+        configured: false,
+        state: 'unconfigured',
+        actors: {},
+        directors: {},
+        error: 'The Kometa people file is not available',
+      });
+    }
+    logger.error('app', 'Kometa people metrics failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      configured: true,
+      state: 'unavailable',
+      actors: {},
+      directors: {},
+      error: 'Plex person coverage is unavailable',
+    });
   }
 });
 
@@ -2123,6 +2166,40 @@ app.get('/api/kometa/plex/status', requireAuth, (req, res) => {
   });
 });
 
+app.get('/api/kometa/plex/collection-index', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const result = await plex.plexCollections();
+    res.json({
+      configured: true,
+      state: result.partial ? 'degraded' : 'available',
+      collections: result.collections,
+      count: result.collections.length,
+      partial: result.partial,
+      unreadableSections: result.unreadable.map((section) => section.title || section.key),
+    });
+  } catch (err) {
+    if (err.code === 'PLEX_UNCONFIGURED') {
+      return res.status(503).json({
+        configured: false,
+        state: 'unconfigured',
+        collections: [],
+        count: null,
+        missing: err.missing,
+      });
+    }
+    logger.error('app', 'Plex collection index failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      configured: true,
+      state: 'unavailable',
+      collections: [],
+      count: null,
+      error: 'Plex collection inventory is unavailable',
+    });
+  }
+});
+
 async function curatorKometaStatus() {
     let entries;
     let logsAvailable = true;
@@ -2158,15 +2235,21 @@ async function curatorKometaStatus() {
       };
     }
 
-    const definitions = await kometaDefinitions.inspectDefinitions(KOMETA_WORKIT_DIR);
+    const [definitions, config] = await Promise.all([
+      kometaDefinitions.inspectDefinitions(KOMETA_WORKIT_DIR),
+      kometaConfig.inspectConfig(KOMETA_CONFIG_FILE),
+    ]);
 
     return {
-      configured: logsAvailable || definitions.available,
-      state: latestRun ? 'available' : (logsAvailable || definitions.available ? 'idle' : 'unconfigured'),
+      configured: logsAvailable || definitions.available || config.available,
+      state: latestRun
+        ? 'available'
+        : (logsAvailable || definitions.available || config.available ? 'idle' : 'unconfigured'),
       path: KOMETA_LOGS_DIR,
       schedule: KOMETA_SCHEDULE_LABEL,
       latestRun,
       definitions,
+      config,
     };
   }
 
@@ -2187,6 +2270,21 @@ app.get('/api/kometa/definitions', requireAuth, async (req, res) => {
       truncated: false,
       files: [],
       error: 'Kometa definitions are unavailable',
+    });
+  }
+});
+
+app.get('/api/kometa/config-summary', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const config = await kometaConfig.inspectConfig(KOMETA_CONFIG_FILE);
+    res.status(config.available ? 200 : 503).json(config);
+  } catch (err) {
+    logger.error('app', 'Kometa config inspection failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      available: false,
+      error: 'Kometa config summary is unavailable',
     });
   }
 });

@@ -1477,6 +1477,9 @@
     loaded: false, tab: 'overview', configured: null,
     overview: null, overviewLoading: false, overviewError: '',
     actors: [], directors: [], dirty: false, saving: false, notice: null,
+    peopleMetrics: null, peopleMetricsLoading: false, peopleMetricsError: '',
+    collectionIndex: null, collectionIndexLoading: false, collectionIndexError: '',
+    collectionQuery: '',
     peoplePath: '', logsPath: '',
     logs: [], activeLog: '', logData: null, logsConfigured: null,
     autoRefresh: true, loadingLog: false,
@@ -1585,6 +1588,7 @@
     const sonarr = data.sonarr || {};
     const latest = kometa.latestRun;
     const definitions = kometa.definitions;
+    const config = kometa.config;
 
     const cards =
       kometaOverviewCard('plex', 'Plex · library truth', plex,
@@ -1609,7 +1613,8 @@
           kometaDisplay(latest && latest.lastActivity) + '</dd></div><div><dt>Workit definitions</dt><dd>' +
           kometaDisplay(definitions && definitions.count) + '</dd></div><div><dt>Syntax valid</dt><dd>' +
           kometaDisplay(definitions && definitions.valid) + '</dd></div><div><dt>Syntax invalid</dt><dd>' +
-          kometaDisplay(definitions && definitions.invalid) + '</dd></div></dl>' +
+          kometaDisplay(definitions && definitions.invalid) + '</dd></div><div><dt>Configured libraries</dt><dd>' +
+          kometaDisplay(config && config.libraryCount) + '</dd></div></dl>' +
           (definitions && Array.isArray(definitions.files) && definitions.files.length
             ? '<p class="kmt-service-copy kmt-definition-list">' +
                 definitions.files.map(function (file) {
@@ -1619,7 +1624,7 @@
                 }).join(', ') +
                 (definitions.truncated ? ' …' : '') + '</p>' : '') +
           '<p class="kmt-service-copy">Validation is read-only YAML syntax checking. Runs stay on the existing schedule; this web process has no Docker control.</p>',
-        '<button class="kmt-btn" type="button" data-kmt-open-tab="activity">View run log</button>') +
+        '<button class="kmt-btn" type="button" data-kmt-open-tab="configuration">Inspect configuration</button>') +
       kometaOverviewCard('radarr', 'Radarr · read-only movies', radarr,
         '<dl class="kmt-summary"><div><dt>Movies</dt><dd>' +
           kometaDisplay(radarr.inventory && radarr.inventory.total) + '</dd></div><div><dt>Monitored</dt><dd>' +
@@ -1665,17 +1670,32 @@
       : '<li class="kmt-request kmt-request--empty">' +
           (requests ? 'No recent requests returned by Seerr.' : 'Recent requests unavailable.') + '</li>';
 
-    const arrCard = (service, missingLabel, missingValue) =>
+    const arrCard = (service, missingLabel, missingValue) => {
+      const importLists = service.importLists;
+      const listRows = importLists && Array.isArray(importLists.items) && importLists.items.length
+        ? '<ul class="kmt-import-lists">' + importLists.items.map((item) =>
+            '<li><span><strong>' + escapeHtml(item.name) + '</strong><small>' +
+              escapeHtml(item.implementation || 'Type unavailable') + '</small></span>' +
+              '<span class="kmt-import-state">' +
+                (item.enabled === true ? 'Enabled' : (item.enabled === false ? 'Paused' : 'Unavailable')) +
+              '</span></li>').join('') + '</ul>'
+        : '<p class="kmt-service-copy">' +
+            (importLists ? 'No import lists returned.' : 'Import-list visibility unavailable.') + '</p>';
+      return (
       kometaOverviewCard(service.id || '', service.label || 'Service', service,
         '<dl class="kmt-summary"><div><dt>Queue</dt><dd>' + kometaDisplay(service.queue) +
         '</dd></div><div><dt>Health messages</dt><dd>' +
         kometaDisplay(Array.isArray(service.health) ? service.health.length : null) +
         '</dd></div><div><dt>' + escapeHtml(missingLabel) + '</dt><dd>' +
-        kometaDisplay(missingValue) + '</dd></div></dl>' +
+        kometaDisplay(missingValue) + '</dd></div><div><dt>Import lists</dt><dd>' +
+        kometaDisplay(importLists && importLists.count) + '</dd></div></dl>' +
         (Array.isArray(service.health) && service.health.length
           ? '<ul class="kmt-health">' + service.health.map((message) =>
-              '<li>' + escapeHtml(message) + '</li>').join('') + '</ul>' : ''),
-        kometaExternalLink(service, 'Open ' + (service.label || 'service')));
+              '<li>' + escapeHtml(message) + '</li>').join('') + '</ul>' : '') +
+        '<h5 class="kmt-subhead">Read-only import lists</h5>' + listRows,
+        kometaExternalLink(service, 'Open ' + (service.label || 'service')))
+      );
+    };
 
     return '<div class="kmt-ops-grid">' +
       '<section class="kmt-requests"><header><div><h4>Recent Seerr requests</h4>' +
@@ -1689,12 +1709,117 @@
       '</div></div>';
   }
 
+  function kometaRenderConfiguration() {
+    const data = kometaState.overview;
+    if (!data) return kometaRenderOverview();
+    const kometa = data.kometa || {};
+    const config = kometa.config || {};
+    const definitions = kometa.definitions || {};
+    const libraries = Array.isArray(config.libraries) ? config.libraries : [];
+    const collectionIndex = kometaState.collectionIndex;
+    const allCollections = collectionIndex && Array.isArray(collectionIndex.collections)
+      ? collectionIndex.collections : null;
+    const collectionQuery = kometaState.collectionQuery.trim().toLocaleLowerCase();
+    const visibleCollections = allCollections
+      ? allCollections.filter((collection) => !collectionQuery ||
+          [collection.title, collection.sortTitle, collection.sectionTitle]
+            .some((value) => String(value || '').toLocaleLowerCase().includes(collectionQuery)))
+      : null;
+    const definitionRows = Array.isArray(definitions.files) && definitions.files.length
+      ? definitions.files.map((file) => '<li><span><strong>' + escapeHtml(file.name) +
+          '</strong><small>' +
+            (Array.isArray(file.keys) && file.keys.length
+              ? escapeHtml(file.keys.join(', ')) : 'No root keys reported') +
+          '</small></span><span class="kmt-definition-state ' +
+            (file.valid ? 'is-ok' : 'is-error') + '">' +
+            (file.valid ? 'Valid' : escapeHtml(file.error || 'Invalid')) +
+          '</span></li>').join('')
+      : '<li class="kmt-request--empty">No readable top-level YAML definitions.</li>';
+    const libraryRows = libraries.length
+      ? libraries.map((library) => '<article class="kmt-library-config">' +
+          '<header><h5>' + escapeHtml(library.name) + '</h5></header>' +
+          '<dl class="kmt-summary">' +
+            '<div><dt>Collection sources</dt><dd>' + library.collectionFiles.length + '</dd></div>' +
+            '<div><dt>Overlay sources</dt><dd>' + library.overlayFiles.length + '</dd></div>' +
+            '<div><dt>Operations</dt><dd>' + library.operations.length + '</dd></div>' +
+          '</dl>' +
+          (library.collectionFiles.length
+            ? '<p><strong>Collections:</strong> ' + escapeHtml(library.collectionFiles.join(', ')) + '</p>' : '') +
+          (library.overlayFiles.length
+            ? '<p><strong>Overlays:</strong> ' + escapeHtml(library.overlayFiles.join(', ')) + '</p>' : '') +
+        '</article>').join('')
+      : '<div class="kmt-empty"><h4>No Kometa libraries available</h4><p>' +
+          escapeHtml(config.error || 'Mount the live config.yml to inspect library wiring.') + '</p></div>';
+    const plexCollectionRows = visibleCollections && visibleCollections.length
+      ? visibleCollections.map((collection) => '<li><span><strong>' +
+          escapeHtml(collection.title) + '</strong><small>' +
+            escapeHtml(collection.sectionTitle || ('Section ' + collection.section)) +
+          '</small></span><span class="kmt-collection-sort">' +
+            escapeHtml(collection.sortTitle || 'No custom sort title') +
+            (collection.childCount === null ? '' : ' · ' + collection.childCount + ' items') +
+          '</span></li>').join('')
+      : '<li class="kmt-request--empty">' +
+          (kometaState.collectionIndexLoading ? 'Reading Plex collections\u2026'
+            : (kometaState.collectionIndexError || (allCollections
+              ? 'No collection matches this filter.' : 'Plex collection inventory not loaded.'))) +
+        '</li>';
+
+    return '<div class="kmt-config-grid">' +
+      '<section class="kmt-config-section"><header><div><h4>Live Kometa configuration</h4>' +
+        '<p>Read-only summary; credentials and raw YAML never reach the browser.</p></div></header>' +
+        '<dl class="kmt-summary kmt-summary--wide">' +
+          '<div><dt>Config syntax</dt><dd>' +
+            (config.available ? (config.valid ? 'Valid' : 'Invalid') : 'Unavailable') + '</dd></div>' +
+          '<div><dt>Libraries</dt><dd>' + kometaDisplay(config.libraryCount) + '</dd></div>' +
+          '<div><dt>Playlist sources</dt><dd>' +
+            kometaDisplay(Array.isArray(config.playlistFiles) ? config.playlistFiles.length : null) + '</dd></div>' +
+          '<div><dt>Plex / Radarr / Sonarr / TMDb</dt><dd>' +
+            (config.integrations
+              ? ['plex', 'radarr', 'sonarr', 'tmdb'].filter((key) => config.integrations[key]).length + ' / 4'
+              : 'Unavailable') + '</dd></div>' +
+        '</dl><div class="kmt-library-configs">' + libraryRows + '</div></section>' +
+      '<section class="kmt-config-section"><header><div><h4>/workit definitions</h4>' +
+        '<p>Bounded inventory and syntax/root-key validation. Editing remains limited to the People file.</p>' +
+        '</div></header><ul class="kmt-definition-rows">' + definitionRows + '</ul></section>' +
+      '<section class="kmt-config-section"><header class="kmt-collection-head"><div><h4>Plex collection order</h4>' +
+        '<p>Library truth including the actual Plex sort title. Changes remain in Plex/Kometa, not this browser.</p>' +
+        '</div><input class="kmt-input" type="search" data-kmt-collection-search="1" ' +
+          'value="' + escapeHtml(kometaState.collectionQuery) + '" placeholder="Filter collections\u2026" ' +
+          'aria-label="Filter Plex collections"></header>' +
+        '<p class="kmt-service-copy">' +
+          (collectionIndex ? kometaDisplay(collectionIndex.count) + ' collections' : 'Collection count unavailable') +
+          (collectionIndex && collectionIndex.partial ? ' · partial library read' : '') + '</p>' +
+        '<ul class="kmt-definition-rows kmt-collection-rows">' + plexCollectionRows + '</ul></section>' +
+      '<section class="kmt-boundaries"><h4>Controls not enabled</h4>' +
+        '<p>Run/restart, schedule mutation, broad YAML writes, collection writes, and poster replacement need a ' +
+        'separate allowlisted runner or dedicated validated writable mounts. Curator does not simulate them.</p>' +
+      '</section></div>';
+  }
+
   function kometaListMarkup(list) {
     const names = kometaState[list.kind];
-    const items = names.map((name, i) =>
-      '<li class="kmt-item" draggable="true" data-kmt-kind="' + list.kind + '" data-kmt-index="' + i + '">' +
+    const items = names.map((name, i) => {
+      const metrics = kometaState.peopleMetrics && kometaState.peopleMetrics[list.kind];
+      const metric = metrics && metrics[name];
+      let metricMarkup = '';
+      if (kometaState.peopleMetricsLoading) {
+        metricMarkup = '<span class="kmt-person-metric is-loading">Checking\u2026</span>';
+      } else if (metric) {
+        const movies = metric.movies && metric.movies.count;
+        const television = metric.tv && metric.tv.count;
+        const tvLabel = metric.tv && metric.tv.unit === 'episodes' ? 'TV episodes' : 'TV series';
+        const title = metric.complete ? 'Complete Plex coverage' : 'Partial Plex coverage';
+        metricMarkup = '<span class="kmt-person-metric' + (metric.complete ? '' : ' is-partial') +
+          '" title="' + title + '">Movies ' +
+          (movies === null || movies === undefined ? 'Unavailable' : escapeHtml(String(movies))) +
+          ' · ' + tvLabel + ' ' +
+          (television === null || television === undefined
+            ? 'Unavailable' : escapeHtml(String(television))) + '</span>';
+      }
+      return '<li class="kmt-item" draggable="true" data-kmt-kind="' + list.kind + '" data-kmt-index="' + i + '">' +
         '<span class="kmt-item-grip" aria-hidden="true">\u2630</span>' +
-        '<span class="kmt-item-name">' + escapeHtml(name) + '</span>' +
+        '<span class="kmt-item-person"><span class="kmt-item-name">' + escapeHtml(name) + '</span>' +
+          metricMarkup + '</span>' +
         '<span class="kmt-item-actions">' +
           '<button type="button" class="kmt-icon" data-kmt-move="up"' + (i === 0 ? ' disabled' : '') +
             ' aria-label="Move ' + escapeHtml(name) + ' up">\u2191</button>' +
@@ -1703,7 +1828,8 @@
           '<button type="button" class="kmt-icon kmt-icon--danger" data-kmt-remove="1"' +
             ' aria-label="Remove ' + escapeHtml(name) + '">\u00d7</button>' +
         '</span>' +
-      '</li>').join('');
+      '</li>';
+    }).join('');
 
     return '<section class="kmt-list" data-kmt-list="' + list.kind + '">' +
       '<header class="kmt-list-head">' +
@@ -1738,6 +1864,14 @@
         'which this site deliberately does not have.' +
       '</p>' +
       kometaNotice() +
+      (kometaState.peopleMetricsError
+        ? '<p class="kmt-notice is-error">' + escapeHtml(kometaState.peopleMetricsError) + '</p>' : '') +
+      '<div class="kmt-overview-bar"><p>Plex coverage reflects the currently saved people list.</p>' +
+        '<button class="kmt-btn" type="button" data-kmt-people-metrics="1"' +
+          (kometaState.peopleMetricsLoading ? ' disabled' : '') + '>' +
+          (kometaState.peopleMetricsLoading ? 'Checking Plex\u2026' :
+            (kometaState.peopleMetrics ? 'Refresh Plex coverage' : 'Check Plex coverage')) +
+        '</button></div>' +
       '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
       '<div class="kmt-actions">' +
         '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-save="1"' +
@@ -2742,6 +2876,7 @@
     if (kometaState.tab === 'galaxy') return kometaRenderGalaxy();
     if (kometaState.tab === 'activity') return kometaRenderActivity();
     if (kometaState.tab === 'operations') return kometaRenderOperations();
+    if (kometaState.tab === 'configuration') return kometaRenderConfiguration();
     if (kometaState.tab === 'people') return kometaRenderPeople();
     return kometaRenderOverview();
   }
@@ -2841,6 +2976,7 @@
         kometaSetNotice('error', data.error || 'Save failed', detail);
       } else {
         kometaState.dirty = false;
+        kometaState.peopleMetrics = null;
         const skipped = (data.skipped || []).length
           ? ' Blocks not present in the file were left untouched: ' + data.skipped.join(', ') + '.'
           : '';
@@ -2927,6 +3063,17 @@
     // Search runs on input, debounced. A camera flight per keystroke would be
     // unusable; waiting for Enter would make the feature feel broken.
     container.addEventListener('input', (e) => {
+      const collectionSearch = e.target.closest('[data-kmt-collection-search]');
+      if (collectionSearch) {
+        kometaState.collectionQuery = collectionSearch.value;
+        kometaPaint();
+        const again = container.querySelector('[data-kmt-collection-search]');
+        if (again) {
+          again.focus();
+          again.setSelectionRange(again.value.length, again.value.length);
+        }
+        return;
+      }
       const box = e.target.closest('[data-kmt-galaxy-search]');
       if (!box) return;
       kometaState.galaxyQuery = box.value;
@@ -2943,8 +3090,11 @@
         }
         kometaState.tab = nextTab;
         kometaPaint();
-        if ((kometaState.tab === 'overview' || kometaState.tab === 'operations') &&
+        if ((kometaState.tab === 'overview' || kometaState.tab === 'operations' ||
+             kometaState.tab === 'configuration') &&
             !kometaState.overview && !kometaState.overviewLoading) kometaLoadOverview();
+        if (kometaState.tab === 'configuration' && !kometaState.collectionIndex &&
+            !kometaState.collectionIndexLoading) kometaLoadCollectionIndex();
         if (kometaState.tab === 'activity') kometaShowActivity(true);
         if (kometaState.tab === 'galaxy') kometaShowGalaxy();
         return;
@@ -2954,10 +3104,16 @@
         kometaState.tab = openTab.dataset.kmtOpenTab;
         kometaPaint();
         if (kometaState.tab === 'activity') kometaShowActivity(true);
+        if (kometaState.tab === 'configuration' && !kometaState.overview) kometaLoadOverview();
+        if (kometaState.tab === 'configuration' && !kometaState.collectionIndex) kometaLoadCollectionIndex();
         return;
       }
       if (e.target.closest('[data-kmt-overview-refresh]')) {
         kometaLoadOverview(true);
+        return;
+      }
+      if (e.target.closest('[data-kmt-people-metrics]')) {
+        kometaLoadPeopleMetrics(true);
         return;
       }
       // The galaxy has no auto-refresh: a star map that redraws under the
@@ -3114,6 +3270,46 @@
       kometaState.overviewLoading = false;
       kometaPaint();
     }
+
+    async function kometaLoadPeopleMetrics(force) {
+      if (kometaState.peopleMetricsLoading) return;
+      kometaState.peopleMetricsLoading = true;
+      kometaState.peopleMetricsError = '';
+      kometaPaint();
+      try {
+        const res = await kometaFetch('/api/kometa/people-metrics' + (force ? '?refresh=1' : ''));
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Plex coverage is unavailable.');
+        kometaState.peopleMetrics = data;
+      } catch (error) {
+        kometaState.peopleMetrics = null;
+        kometaState.peopleMetricsError = error && error.message
+          ? error.message : 'Plex coverage could not be checked.';
+      } finally {
+        kometaState.peopleMetricsLoading = false;
+        kometaPaint();
+      }
+
+      async function kometaLoadCollectionIndex() {
+        if (kometaState.collectionIndexLoading) return;
+        kometaState.collectionIndexLoading = true;
+        kometaState.collectionIndexError = '';
+        kometaPaint();
+        try {
+          const res = await kometaFetch('/api/kometa/plex/collection-index');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Plex collections are unavailable.');
+          kometaState.collectionIndex = data;
+        } catch (error) {
+          kometaState.collectionIndex = null;
+          kometaState.collectionIndexError = error && error.message
+            ? error.message : 'Plex collections could not be loaded.';
+        } finally {
+          kometaState.collectionIndexLoading = false;
+          kometaPaint();
+        }
+      }
+    }
   }
 
   async function loadKometa(force) {
@@ -3129,6 +3325,7 @@
             '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="overview">Overview</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="operations">Operations</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="people">People</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="configuration">Configuration</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
           '</div>' +
