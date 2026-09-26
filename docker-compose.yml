@@ -28,8 +28,8 @@
 # belong in .env. tests/compose-db-endpoint.js fails the build if a database
 # endpoint reappears here.
 #
-# Three more values follow that same rule and are supplied by .env: BIND_ADDR,
-# KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR. A bind address and a host path are
+# Four more values follow that same rule and are supplied by .env: BIND_ADDR,
+# KOMETA_WORKIT_DIR, KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR. A bind address and a host path are
 # endpoints in exactly the sense PG_HOST was -- which interface a machine
 # listens on, and where a directory lives on its disk, are properties of that
 # machine and of nothing else. They differ only in how they fail.
@@ -137,9 +137,10 @@ services:
       # the path out of the extraction.
       - ./public/uploads:/app/public/uploads
       # Kometa: exactly one writable file -- the people YAML the Kometa page edits.
-      # The rest of Kometa's config stays out of reach on purpose. Backups are
-      # written to /app/data/kometa-backups (inside ./data), not beside the source,
-      # so the app never needs write access to the workit/ directory itself.
+      # Curator inventories and validates all top-level YAML definitions through
+      # this read-only mount. The one People file is overlaid read-write below;
+      # nothing else in workit can be mutated by the web process.
+      - "${KOMETA_WORKIT_DIR:?required -- host path to Kometa's workit directory. No default is safe here; see the header.}:/app/kometa/workit:ro"
       - "${KOMETA_WORKIT_FILE:?required -- host path to MovieDefaultCollection-People.yml. No default is safe here; see the header.}:/app/kometa/workit/MovieDefaultCollection-People.yml:rw"
       # Run logs are read-only: the page only ever displays them.
       - "${KOMETA_LOGS_DIR:?required -- host path to Kometa's logs directory. No default is safe here; see the header.}:/app/kometa/logs:ro"
@@ -157,12 +158,14 @@ services:
       # The mount TARGET from the volumes: block above, not a host path. .env
       # carries KOMETA_LOGS_DIR as the HOST directory for that mount, and .env
       # is also the env_file, so without this line the container would be told
-      # its logs live at a path that exists only on the NAS. Pinning it here is
+      # its logs live at a path that exists only on the NAS. The workit
+      # inventory has the same host/container split. Pinning both here is
       # the same "topology belongs in this file" rule as REDIS_HOST: the value
       # is declared by this file's own volumes: block and is correct in every
       # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such line
       # -- server.js already defaults them to the targets used above.
       - KOMETA_LOGS_DIR=/app/kometa/logs
+      - KOMETA_WORKIT_DIR=/app/kometa/workit
 
     depends_on:
       redis:

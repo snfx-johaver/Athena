@@ -540,7 +540,7 @@
         <div class="panel-header-sticky">
           <div>
             <h2>Integrations</h2>
-            <p class="panel-desc">Configure external service connections for AI, search, and authentication.</p>
+            <p class="panel-desc">Configure external service connections for media, AI, search, and authentication.</p>
           </div>
           <div class="panel-header-actions">
             <div id="integrations-status" class="status-msg"></div>
@@ -891,6 +891,51 @@
               <label for="int-hermes-timeout">Hermes timeout (ms)</label>
               <input type="number" id="int-hermes-timeout" class="input" min="1" max="30000" step="1" />
             </div>
+          </div>
+
+          <!-- Curator media services -->
+          <div class="content-block">
+            <h3>🎬 Curator media services</h3>
+            <p class="block-desc">Plex remains the owned-library source of truth. Seerr is the only request front door. Radarr and Sonarr are queried read-only for inventory, queue, health, and sync diagnostics; Curator never adds titles to either service.</p>
+            <div class="integration-status" id="int-curator-status"></div>
+            <div class="form-group">
+              <label for="int-seerr-url">Seerr base URL</label>
+              <input type="text" id="int-seerr-url" class="input" placeholder="https://seerr.example.com" />
+            </div>
+            <div class="form-group">
+              <label for="int-seerr-key">Seerr API key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-seerr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-seerr-key" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="int-radarr-url">Radarr base URL</label>
+                <input type="text" id="int-radarr-url" class="input" placeholder="http://server-host:7878" />
+              </div>
+              <div class="form-group">
+                <label for="int-radarr-key">Radarr API key</label>
+                <div class="input-secret-wrap">
+                  <input type="password" id="int-radarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                  <button type="button" class="btn-reveal" data-target="int-radarr-key" title="Show/hide">👁️</button>
+                </div>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="int-sonarr-url">Sonarr base URL</label>
+                <input type="text" id="int-sonarr-url" class="input" placeholder="http://server-host:8989" />
+              </div>
+              <div class="form-group">
+                <label for="int-sonarr-key">Sonarr API key</label>
+                <div class="input-secret-wrap">
+                  <input type="password" id="int-sonarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                  <button type="button" class="btn-reveal" data-target="int-sonarr-key" title="Show/hide">👁️</button>
+                </div>
+              </div>
+            </div>
+            <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. Keys are sent only from SNFX to the upstream API and are never returned to Curator.</small>
           </div>
 
           <!-- SearXNG -->
@@ -1570,7 +1615,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=63"></script>
+  <script src="/js/admin.js?v=64"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1705,7 +1750,7 @@
             <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
           </div>
           <span class="template-name">Curator</span>
-          <span class="template-desc">Plex curation, people, activity &amp; galaxy</span>
+          <span class="template-desc">Plex truth, Seerr requests, Kometa curation &amp; read-only operations</span>
         </div>
         <div class="template-card" data-template="architecture">
           <div class="template-preview template-preview--cards">

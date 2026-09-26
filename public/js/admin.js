@@ -3198,6 +3198,15 @@
       document.getElementById('int-hermes-key').value = '';
       document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
       document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
+      document.getElementById('int-seerr-url').value = data.seerrUrl || '';
+      document.getElementById('int-seerr-key').value = '';
+      document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
+      document.getElementById('int-radarr-url').value = data.radarrUrl || '';
+      document.getElementById('int-radarr-key').value = '';
+      document.getElementById('int-radarr-key').placeholder = data.radarrApiKey || '(not set)';
+      document.getElementById('int-sonarr-url').value = data.sonarrUrl || '';
+      document.getElementById('int-sonarr-key').value = '';
+      document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
 
       applyMcpToForm(data);
       document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
@@ -3215,6 +3224,7 @@
       const microsoftConfigured = data.msClientId && data.msAllowedEmail;
       updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
       updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
+      updateCuratorIntegrationStatus(data);
       updateRedisIntegrationStatus(data.redis);
 
       // Auto-connect to LocalAI and populate model dropdowns
@@ -3234,6 +3244,19 @@
       'int-arch-status',
       set ? 'configured' : 'not-configured',
       set ? `${set} of 4 overridden here, the rest from .env` : 'All four using .env defaults'
+    );
+  }
+
+  function updateCuratorIntegrationStatus(data) {
+    const services = [
+      data.seerrUrl && data.seerrApiKey,
+      data.radarrUrl && data.radarrApiKey,
+      data.sonarrUrl && data.sonarrApiKey,
+    ].filter(Boolean).length;
+    updateIntegrationStatus(
+      'int-curator-status',
+      services ? 'configured' : 'not-configured',
+      services ? `${services} of 3 services have an effective URL and key` : 'Not configured'
     );
   }
 
@@ -3576,6 +3599,12 @@
       hermesUrl: document.getElementById('int-hermes-url').value.trim(),
       hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
       hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
+      seerrUrl: document.getElementById('int-seerr-url').value.trim(),
+      seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
+      radarrUrl: document.getElementById('int-radarr-url').value.trim(),
+      radarrApiKey: document.getElementById('int-radarr-key').value.trim(),
+      sonarrUrl: document.getElementById('int-sonarr-url').value.trim(),
+      sonarrApiKey: document.getElementById('int-sonarr-key').value.trim(),
       mcpEnabledProviders: collectMcpProviders(),
       mcpDefaultEnabled: document.getElementById('int-mcp-default').checked,
       mcpServers: collectMcpServers(),
@@ -3592,6 +3621,9 @@
     if (!data.anthropicApiKey) delete data.anthropicApiKey;
     if (!data.openclawPassword) delete data.openclawPassword;
     if (!data.hermesApiKey) delete data.hermesApiKey;
+    if (!data.seerrApiKey) delete data.seerrApiKey;
+    if (!data.radarrApiKey) delete data.radarrApiKey;
+    if (!data.sonarrApiKey) delete data.sonarrApiKey;
 
     try {
       const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
@@ -3606,6 +3638,7 @@
         const microsoftConfigured = refreshed.msClientId && refreshed.msAllowedEmail;
         updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
+        updateCuratorIntegrationStatus(refreshed);
         updateRedisIntegrationStatus(refreshed.redis);
         updateArchIntegrationStatus(refreshed);
         // Re-rendered from the SAVED state, not from the form. New rows get the

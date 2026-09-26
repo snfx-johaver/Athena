@@ -1,0 +1,200 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const curator = require('../lib/curatorServices');
+const definitions = require('../lib/kometaDefinitions');
+
+let pass = 0;
+function check(name, fn) {
+  try {
+    const value = fn();
+    if (value && typeof value.then === 'function') {
+      return value.then(() => {
+        pass++;
+        console.log(`  ✓ ${name}`);
+      });
+    }
+    pass++;
+    console.log(`  ✓ ${name}`);
+    return Promise.resolve();
+  } catch (error) {
+    return Promise.reject(new Error(`${name}\n${error.stack || error.message}`));
+  }
+}
+
+async function main() {
+  console.log('\ncurator media services\n' + '─'.repeat(52));
+
+  await check('base URLs accept http(s), remove trailing slashes, and reject credentials', () => {
+    assert.strictEqual(curator.normalizeBaseUrl('https://seerr.example.test///'), 'https://seerr.example.test');
+    assert.strictEqual(curator.normalizeBaseUrl('http://192.0.2.10:7878/'), 'http://192.0.2.10:7878');
+    assert.strictEqual(curator.normalizeBaseUrl('https://user:pass@example.test'), '');
+    assert.strictEqual(curator.normalizeBaseUrl('file:///etc/passwd'), '');
+  });
+
+  await check('unconfigured services name missing settings instead of inventing healthy values', () => {
+    const config = curator.resolveServiceConfig('radarr', {}, {});
+    assert.strictEqual(config.configured, false);
+    assert.deepStrictEqual(config.missing, ['RADARR_URL', 'RADARR_API_KEY']);
+  });
+
+  await check('masked integration responses never disclose media API keys', () => {
+    const masked = curator.maskSecrets({
+      seerrApiKey: 'seerr-secret-value',
+      radarrApiKey: 'radarr-secret-value',
+      sonarrApiKey: 'tiny',
+    });
+    assert.strictEqual(masked.seerrApiKey, '••••••••alue');
+    assert.strictEqual(masked.radarrApiKey, '••••••••alue');
+    assert.strictEqual(masked.sonarrApiKey, '••••');
+    assert.ok(!JSON.stringify(masked).includes('secret'));
+  });
+
+  await check('saved updates reject malformed URLs and preserve masked secrets', () => {
+    assert.throws(
+      () => curator.applyIntegrationUpdates({}, { seerrUrl: 'javascript:alert(1)' }),
+      /Seerr URL must be/
+    );
+    const updated = curator.applyIntegrationUpdates(
+      { seerrApiKey: 'kept', radarrApiKey: 'old' },
+      { seerrApiKey: '••••••••kept', radarrApiKey: 'new', sonarrUrl: 'https://sonarr.test/' }
+    );
+    assert.strictEqual(updated.seerrApiKey, 'kept');
+    assert.strictEqual(updated.radarrApiKey, 'new');
+    assert.strictEqual(updated.sonarrUrl, 'https://sonarr.test');
+  });
+
+  await check('Seerr and arr calls use header credentials and read-only GET routes', async () => {
+    const calls = [];
+    const originalFetch = global.fetch;
+    global.fetch = async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith('/api/v1/status')) return response({ version: '2.0.0' });
+      if (url.includes('/api/v1/request?')) return response({ results: [] });
+      if (url.endsWith('/api/v3/system/status')) return response({ version: '5.0.0' });
+      if (url.endsWith('/api/v3/queue/status')) return response({ totalCount: 0 });
+      if (url.endsWith('/api/v3/health')) return response([]);
+      if (url.endsWith('/api/v3/movie')) return response([]);
+      if (url.endsWith('/api/v3/series')) return response([]);
+      throw new Error(`Unexpected URL ${url}`);
+    };
+    try {
+      const result = await curator.inspectMediaServices({
+        seerrUrl: 'https://seerr.test', seerrApiKey: 'seerr-key',
+        radarrUrl: 'https://radarr.test', radarrApiKey: 'radarr-key',
+        sonarrUrl: 'https://sonarr.test', sonarrApiKey: 'sonarr-key',
+      }, {});
+      assert.strictEqual(result.seerr.requestCount, 0);
+      assert.strictEqual(result.radarr.queue, 0);
+      assert.strictEqual(result.sonarr.queue, 0);
+      assert.ok(calls.length >= 10);
+      assert.ok(calls.every((call) => call.options.method === 'GET'));
+      assert.ok(calls.every((call) => call.options.headers['X-Api-Key']));
+      assert.ok(calls.every((call) => !call.url.includes('apiKey=') && !call.url.includes('apikey=')));
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  await check('unreachable configured services expose null metrics, not success-shaped zeroes', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = async () => { throw new Error('connection refused'); };
+    try {
+      const result = await curator.inspectArr({
+        id: 'radarr', label: 'Radarr', url: 'https://radarr.test',
+        apiKey: 'secret', configured: true, missing: [],
+      }, 'radarr');
+      assert.strictEqual(result.state, 'unavailable');
+      assert.strictEqual(result.queue, undefined);
+      assert.strictEqual(result.inventory, undefined);
+      assert.strictEqual(result.checkedAt, null);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  await check('inventory summaries preserve a measured zero and an unknown count as different states', () => {
+    assert.deepStrictEqual(curator.summarizeRadarrInventory([]), { total: 0, monitored: 0, missing: 0 });
+    assert.deepStrictEqual(curator.summarizeSonarrInventory([]), {
+      total: 0, monitored: 0, missingEpisodes: 0,
+    });
+    assert.strictEqual(curator.summarizeSonarrInventory([{ monitored: true }]).missingEpisodes, null);
+  });
+
+  await check('workit inventory validates syntax without exposing definition contents', async () => {
+    const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'snfx-workit-'));
+    try {
+      await fs.promises.writeFile(path.join(directory, 'valid.yml'), 'collections:\n  Space:\n    sort_title: _!_100\n');
+      await fs.promises.writeFile(path.join(directory, 'broken.yml'), 'collections:\n  - unclosed: [\n');
+      await fs.promises.writeFile(path.join(directory, 'notes.txt'), 'not a definition');
+      const result = await definitions.inspectDefinitions(directory);
+      assert.strictEqual(result.available, true);
+      assert.strictEqual(result.count, 2);
+      assert.strictEqual(result.checked, 2);
+      assert.strictEqual(result.valid, 1);
+      assert.strictEqual(result.invalid, 1);
+      assert.deepStrictEqual(
+        result.files.find((file) => file.name === 'valid.yml').keys,
+        ['collections']
+      );
+      assert.ok(result.files.every((file) => !Object.hasOwn(file, 'content')));
+    } finally {
+      await fs.promises.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  await check('missing workit storage is reported unavailable rather than as zero definitions', async () => {
+    const result = await definitions.inspectDefinitions(path.join(os.tmpdir(), 'snfx-workit-does-not-exist'));
+    assert.strictEqual(result.available, false);
+    assert.strictEqual(result.count, null);
+    assert.strictEqual(result.valid, null);
+    assert.strictEqual(result.invalid, null);
+  });
+
+  await check('the browser boundary has no direct Radarr or Sonarr mutation path', () => {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    assert.match(app, /kometaFetch\('\/api\/curator\/overview'/);
+    assert.doesNotMatch(app, /\/api\/v3\/(movie|series|command)/);
+    assert.match(server, /app\.get\('\/api\/curator\/overview', requireAuth/);
+    assert.match(server, /app\.get\('\/api\/kometa\/definitions', requireAuth/);
+    assert.match(server, /plex\.plexTvLibraries\(\)/);
+    assert.match(server, /Promise\.allSettled\(\[plex\.plexMovieLibraries\(\), plex\.plexTvLibraries\(\)\]\)/);
+    assert.match(server, /tvLibraries:\s*tv\s*\?\s*tv\.libraries\.length\s*:\s*null/);
+    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/curator\/(?:radarr|sonarr)/);
+    assert.doesNotMatch(server, /app\.(post|put|delete)\('\/api\/kometa\/definitions/);
+  });
+
+  await check('compose exposes workit definitions read-only and only the People file read-write', () => {
+    const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
+    assert.match(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:ro/);
+    assert.match(compose, /\$\{KOMETA_WORKIT_FILE:[^}]+\}:\/app\/kometa\/workit\/MovieDefaultCollection-People\.yml:rw/);
+    assert.doesNotMatch(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:rw/);
+    assert.match(compose, /KOMETA_WORKIT_DIR=\/app\/kometa\/workit/);
+  });
+
+  await check('Curator mobile controls and one-column operational layouts are explicit', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+    assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-tab\s*\{[^}]*min-height:\s*44px/);
+    assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-btn\s*\{[^}]*min-height:\s*44px/);
+    assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-ops-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+  });
+
+  console.log(`\npassed ${pass}   failed 0\n`);
+}
+
+function response(data, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => data,
+  };
+}
+
+main().catch((error) => {
+  console.error(`  ✗ ${error.message}`);
+  process.exit(1);
+});

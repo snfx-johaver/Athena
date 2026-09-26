@@ -382,8 +382,16 @@ F. 3D SCENE (public/js/scene.js)
 G. CURATOR (authOnly section, internal template key "kometa")
 ------------------------------------------------
 Replaces the standalone `kometa-web` container, which ran on NAS port 8008 with
-no authentication of any kind. Two tabs, both behind requireAuth:
+no authentication of any kind. Five tabs, all behind requireAuth:
 
+  Overview  Truthful health and inventory summary across Plex, Seerr, Kometa,
+            Radarr and Sonarr. Null/unavailable values stay labelled unavailable.
+            The workflow is explicit: request in Seerr, acquire in Radarr/Sonarr,
+            own/watch movies and series in Plex, curate in Kometa. Top-level
+            workit YAML files are syntax-checked without exposing their contents.
+  Operations Recent Seerr requests plus read-only Radarr/Sonarr queue, health,
+            monitored and missing-media summaries. Buttons only open the upstream
+            applications; there are no direct add/import request endpoints.
   People    Edit the Favourite Actors / Favourite Directors lists. Each list is
             mirrored into two YAML blocks on save — the favourites go into
             "<Kind>" include AND into "Top <Kind>" exclude, so the generic Top
@@ -391,19 +399,22 @@ no authentication of any kind. Two tabs, both behind requireAuth:
             that mirroring silently produces duplicate Plex collections.
   Activity  Stat cards (last run status, last activity, errors, warnings,
             collections touched) plus a tailed log viewer.
+  Galaxy    Plex-owned movie/library visualisation and Kometa collection run map.
 
 Endpoints:
   GET /api/kometa/people        { configured, actors, directors }
   PUT /api/kometa/people        Validate -> back up -> write (requires CSRF)
   GET /api/kometa/logs          Available meta*.log files
   GET /api/kometa/logs/:name    Server-side tail + stats, computed in one pass
+  GET /api/kometa/definitions   Bounded read-only workit YAML syntax inventory
+  GET /api/curator/overview     Aggregated Plex/Seerr/Kometa/Radarr/Sonarr state
 
 Deliberate omissions vs kometa-web:
   - No "Run now" button and no /api/status. The original triggered a container
     restart through the Docker socket, which is root-equivalent on the NAS. That
     was tolerable on a LAN-only port; it is not tolerable on an internet-facing
-    host. Kometa applies changes on its own scheduled run at 05:00 and the UI
-    says so, so the absent button does not read as a broken one.
+    host. Kometa applies changes on its externally managed schedule and the UI
+    only names that schedule when KOMETA_SCHEDULE_LABEL is configured.
 
 Name validation (lib/kometaPeople.js) is an allowlist, not a denylist: letters
 of any script, combining marks, digits, space, . ' ’ and -, first character must
@@ -412,17 +423,23 @@ are REJECTED with 400 and named back to the user — never silently dropped. The
 original wrote `indent + "- " + name` unescaped, so a name containing a newline
 injected arbitrary YAML.
 
-Config: KOMETA_PEOPLE_FILE, KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR (see .env.example).
+Config: KOMETA_PEOPLE_FILE, KOMETA_WORKIT_DIR, KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR,
+KOMETA_SCHEDULE_LABEL,
+PLEX_URL/TOKEN, SEERR_URL/API_KEY, RADARR_URL/API_KEY and SONARR_URL/API_KEY
+(see .env.example). Media service values may also be saved under Admin >
+Integrations; secrets are masked on reads and never sent to the Curator browser.
 All optional — when the files are absent the API reports configured:false and the
 page renders a calm "not configured on this host" state, so a fresh clone, local
 `npm start` and CI are unaffected.
 
-Under Docker Compose the HOST side of the two mounts comes from .env as well
-(KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR), and those two ARE required — see the
+Under Docker Compose the HOST side of the three mounts comes from .env as well
+(KOMETA_WORKIT_DIR, KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR), and all three ARE required — see the
 docker-compose.yml header for why no default is safe for a bind mount. Note that
 KOMETA_LOGS_DIR carries both meanings: the host directory in .env, and the
 container path server.js reads. docker-compose.yml pins the container-side value
 to the mount target so the host path cannot leak in through env_file.
+KOMETA_WORKIT_DIR is mounted read-only for inventory and syntax validation; the
+single People definition is overlaid read-write at its existing path.
 
 
 ================================================================================
@@ -549,9 +566,10 @@ Services:
       LAN address. tests/compose-bind-address.js fails the build on a bare
       "9900:3000".
     - Healthcheck: wget /api/health every 30s (3 retries, 30s grace)
-    - Volumes: data/ (read-write), .env (read-only), plus two Kometa mounts
-      whose HOST paths come from .env (KOMETA_WORKIT_FILE read-write, a single
-      file; KOMETA_LOGS_DIR read-only). Both are REQUIRED with no default --
+    - Volumes: data/ (read-write), .env (read-only), plus three Kometa mounts
+      whose HOST paths come from .env (KOMETA_WORKIT_DIR read-only,
+      KOMETA_WORKIT_FILE read-write as a single-file overlay, and KOMETA_LOGS_DIR
+      read-only). All are REQUIRED with no default --
       Docker creates a missing host path rather than refusing, and for a file
       mount that yields a directory where the app expects YAML.
     - Memory: 1GB limit, 256MB reservation
@@ -913,6 +931,8 @@ snfx-online/
     aiProvider.js             Resolves the configured AI provider display name
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
+    curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
+    kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     plex.js                   Read-only Plex client for the galaxy's titles & posters
@@ -1102,6 +1122,7 @@ snfx-online/
                               no font stack is left without a requested family
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
+    curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
     kometa-galaxy.js          Media Galaxy: per-collection names and events are
                               surfaced without changing the old count contract,

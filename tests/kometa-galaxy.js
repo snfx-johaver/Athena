@@ -1388,6 +1388,26 @@ ok(!/plex/i.test(cspBlock),
       eq(out.unreadable[0].title, 'HN-Movies Dutch',
         'the partial result names the movie library that could not be read');
     }
+    {
+      const calls = stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/4/all?type=2&includeCollections=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+          { ratingKey: '7001', title: 'Andor', type: 'show', year: 2022 },
+          { ratingKey: '7002', title: 'Severance', type: 'show', year: 2022 },
+        ] } } },
+      });
+      const out = await plexLib.plexTvLibraries(PLEX_ENV);
+      eq(out.libraries.length, 1,
+        'TV visibility reads Plex show sections without changing the movie galaxy');
+      eq(out.libraries[0].itemCount, 2,
+        'Plex series totals remain measured values');
+      same(out.libraries[0].items.map((item) => item.title), ['Andor', 'Severance'],
+        'TV titles come directly from the Plex show library');
+      ok(calls.some((call) => call.includes('/sections/4/all?type=2')),
+        'the Plex show endpoint is requested with the series media type');
+      ok(!calls.some((call) => call.includes('/sections/1/all')),
+        'movie sections are not requested while measuring TV visibility');
+    }
 
     globalThis.fetch = realFetch;
 

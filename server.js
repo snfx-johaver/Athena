@@ -36,6 +36,7 @@ const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
 const architectureService = require('./lib/architectureService');
 const architectureTopology = require('./lib/architecture/topology');
+const curatorServices = require('./lib/curatorServices');
 const {
   uploadExtension,
   sanitiseUploadFilename,
@@ -399,6 +400,12 @@ function defaultIntegrations(settings = {}) {
     hermesUrl: '',
     hermesApiKey: '',
     hermesTimeoutMs: '4000',
+    seerrUrl: process.env.SEERR_URL || '',
+    seerrApiKey: process.env.SEERR_API_KEY || '',
+    radarrUrl: process.env.RADARR_URL || '',
+    radarrApiKey: process.env.RADARR_API_KEY || '',
+    sonarrUrl: process.env.SONARR_URL || '',
+    sonarrApiKey: process.env.SONARR_API_KEY || '',
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
@@ -1810,6 +1817,7 @@ app.delete('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res
 // reads as a design decision rather than a broken feature.
 const kometaPeople = require('./lib/kometaPeople');
 const kometaLog = require('./lib/kometaLog');
+const kometaDefinitions = require('./lib/kometaDefinitions');
 const plex = require('./lib/plex');
 const readline = require('readline');
 
@@ -1820,6 +1828,8 @@ const readline = require('readline');
 const KOMETA_PEOPLE_FILE = process.env.KOMETA_PEOPLE_FILE
   || '/app/kometa/workit/MovieDefaultCollection-People.yml';
 const KOMETA_LOGS_DIR = process.env.KOMETA_LOGS_DIR || '/app/kometa/logs';
+const KOMETA_WORKIT_DIR = process.env.KOMETA_WORKIT_DIR || path.dirname(KOMETA_PEOPLE_FILE);
+const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').trim() || null;
 // --- Deliberate change from the original, which wrote backups next to the
 // source file. The container is granted write access to the single YAML file
 // and NOT to its parent directory, so a sibling backup would fail at exactly
@@ -2110,6 +2120,163 @@ app.get('/api/kometa/plex/status', requireAuth, (req, res) => {
     missing: status.missing,
     maxItems: plex.MAX_ITEMS_PER_COLLECTION,
     maxLibraryItems: plex.MAX_ITEMS_PER_LIBRARY,
+  });
+});
+
+async function curatorKometaStatus() {
+    let entries;
+    let logsAvailable = true;
+    try {
+      entries = [];
+      for (const candidate of (await fs.promises.readdir(KOMETA_LOGS_DIR)).filter(kometaLog.isValidLogName)) {
+        try {
+          const st = await fs.promises.stat(path.join(KOMETA_LOGS_DIR, candidate));
+          if (st.isFile()) entries.push({ name: candidate, mtime: st.mtimeMs });
+        } catch {}
+      }
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+        entries = [];
+        logsAvailable = false;
+      } else {
+        throw err;
+      }
+    }
+
+    entries.sort((a, b) => b.mtime - a.mtime);
+    let latestRun = null;
+    if (entries.length) {
+      const lines = (await readFile(path.join(KOMETA_LOGS_DIR, entries[0].name), 'utf8')).split(/\r?\n/);
+      const analyzed = kometaLog.analyze(lines);
+      latestRun = {
+        log: entries[0].name,
+        status: analyzed.stats.status,
+        lastActivity: analyzed.stats.lastActivity || null,
+        errors: analyzed.stats.errors,
+        warnings: analyzed.stats.warnings,
+        collections: analyzed.stats.collections,
+      };
+    }
+
+    const definitions = await kometaDefinitions.inspectDefinitions(KOMETA_WORKIT_DIR);
+
+    return {
+      configured: logsAvailable || definitions.available,
+      state: latestRun ? 'available' : (logsAvailable || definitions.available ? 'idle' : 'unconfigured'),
+      path: KOMETA_LOGS_DIR,
+      schedule: KOMETA_SCHEDULE_LABEL,
+      latestRun,
+      definitions,
+    };
+  }
+
+app.get('/api/kometa/definitions', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const definitions = await kometaDefinitions.inspectDefinitions(KOMETA_WORKIT_DIR);
+    res.status(definitions.available ? 200 : 503).json(definitions);
+  } catch (err) {
+    logger.error('app', 'Kometa definition inspection failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      available: false,
+      count: null,
+      checked: 0,
+      valid: null,
+      invalid: null,
+      truncated: false,
+      files: [],
+      error: 'Kometa definitions are unavailable',
+    });
+  }
+});
+
+app.get('/api/curator/overview', requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+
+    const plexStatus = plex.plexStatus();
+    const plexPromise = plexStatus.configured
+      ? Promise.allSettled([plex.plexMovieLibraries(), plex.plexTvLibraries()])
+        .then(([movieResult, tvResult]) => {
+          const movies = movieResult.status === 'fulfilled' ? movieResult.value : null;
+          const tv = tvResult.status === 'fulfilled' ? tvResult.value : null;
+          if (!movies && !tv) {
+            return {
+              configured: true,
+              state: 'unavailable',
+              url: plexStatus.baseUrl,
+              movieLibraries: null,
+              movies: null,
+              tvLibraries: null,
+              series: null,
+              partial: null,
+              unreadableSections: [],
+              detail: 'Plex movie and TV libraries could not be read',
+            };
+          }
+          return {
+            configured: true,
+            state: !movies || !tv || movies.partial || tv.partial ? 'degraded' : 'available',
+            url: plexStatus.baseUrl,
+            movieLibraries: movies ? movies.libraries.length : null,
+            movies: movies
+              ? movies.libraries.reduce((total, library) => total + library.itemCount, 0)
+              : null,
+            tvLibraries: tv ? tv.libraries.length : null,
+            series: tv
+              ? tv.libraries.reduce((total, library) => total + library.itemCount, 0)
+              : null,
+            partial: !movies || !tv || movies.partial || tv.partial,
+            unreadableSections: [
+              ...(movies ? movies.unreadable : []),
+              ...(tv ? tv.unreadable : []),
+            ].map((section) => section.title || section.key),
+            detail: !movies
+              ? 'Plex movie libraries could not be read'
+              : (!tv ? 'Plex TV libraries could not be read' : null),
+          };
+        })
+      : Promise.resolve({
+          configured: false,
+          state: 'unconfigured',
+          url: plexStatus.baseUrl,
+          missing: plexStatus.missing,
+          movieLibraries: null,
+          movies: null,
+          tvLibraries: null,
+          series: null,
+          partial: null,
+          unreadableSections: [],
+        });
+
+    const [plexResult, media, kometa] = await Promise.all([
+      plexPromise,
+      curatorServices.inspectMediaServices(integrations, process.env),
+      curatorKometaStatus().catch((err) => ({
+        configured: true,
+        state: 'unavailable',
+        latestRun: null,
+        definitions: null,
+        detail: err.message || 'Kometa status failed',
+      })),
+    ]);
+
+    res.json({
+      checkedAt: new Date().toISOString(),
+      plex: plexResult,
+      seerr: media.seerr,
+      radarr: media.radarr,
+      sonarr: media.sonarr,
+      kometa,
+      boundaries: {
+        requestFrontDoor: 'seerr',
+        radarrMode: 'read-only',
+        sonarrMode: 'read-only',
+        kometaRunActions: false,
+      },
   });
 });
 
@@ -3382,6 +3549,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       ? '••••••••' + masked.anthropicApiKey.slice(-4)
       : '••••';
   }
+  Object.assign(masked, curatorServices.maskSecrets(integrations));
   Object.assign(masked, maskGatewaySecrets(integrations));
   // Which providers CANNOT carry MCP tools, and why, served from the one place
   // that knows. The admin UI renders these reasons rather than holding its own
@@ -3582,6 +3750,13 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   // Same rejection rule as searxngUrl above; see applyEndpointUpdates in
   // lib/architectureService.js for why a typo must not be stored.
   architectureService.applyEndpointUpdates(body, updated);
+
+  try {
+    Object.assign(updated, curatorServices.applyIntegrationUpdates(updated, body));
+  } catch (err) {
+    if (err.code === 'CURATOR_INVALID_URL') return res.status(400).json({ error: err.message });
+    throw err;
+  }
 
   Object.assign(updated, applyGatewaySettings(updated, body));
 
