@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const curator = require('../lib/curatorServices');
 const definitions = require('../lib/kometaDefinitions');
+const packageJson = require('../package.json');
 
 let pass = 0;
 function check(name, fn) {
@@ -27,6 +28,10 @@ function check(name, fn) {
 
 async function main() {
   console.log('\ncurator media services\n' + '─'.repeat(52));
+
+  await check('YAML parser is a production dependency', () => {
+    assert.match(packageJson.dependencies && packageJson.dependencies.yaml || '', /^\^?2\./);
+  });
 
   await check('base URLs accept http(s), remove trailing slashes, and reject credentials', () => {
     assert.strictEqual(curator.normalizeBaseUrl('https://seerr.example.test///'), 'https://seerr.example.test');
