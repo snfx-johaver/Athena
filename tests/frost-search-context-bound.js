@@ -179,6 +179,8 @@ function converse(turns, searchEveryNth) {
     isStreaming: false,
     chatInFlight: false,
     isSearchEnabled: false,
+    interactionMode: 'direct',
+    currentProvider: 'local',
     sendBtn: { disabled: false },
     inputEl,
     messagesEl: makeEl(),
@@ -187,6 +189,9 @@ function converse(turns, searchEveryNth) {
     recordActivity() {},
     hideTyping() {},
     appendMessage() {},
+    isExplicitBrowserTask() { return false; },
+    startBrowserTask() {},
+    doAgentTask() {},
     chatFailureMessage() { return 'GENERIC FAILURE BUBBLE'; },
     renderSearchResults() { return '<ol>results</ol>'; },
     fetch() {

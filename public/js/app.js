@@ -8183,7 +8183,9 @@
       }
 
       function doAgentTask(objective) {
-        if (chatInFlight) return;
+        if (chatInFlight) {
+          return;
+        }
         chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
