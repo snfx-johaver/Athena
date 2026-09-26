@@ -393,7 +393,7 @@
 
 .frost-cc-widget-heading {
   min-height: 23px;
-  padding-right: 86px;
+  padding-right: 90px;
   cursor: grab;
   user-select: none;
 }
@@ -421,8 +421,8 @@
 .frost-cc-widget-control {
   display: grid;
   place-items: center;
-  width: 23px;
-  height: 23px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   border-radius: 6px;
@@ -432,6 +432,7 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     color 140ms ease,
     border-color 140ms ease,
@@ -1051,6 +1052,8 @@
   color: var(--text);
   font: inherit;
   cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 140ms ease, background 140ms ease;
 }
 
 .frost-cc-catalog-button:hover,
@@ -1081,6 +1084,7 @@
   background: color-mix(in srgb, var(--bg) 64%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  animation: frost-cc-catalog-fade 140ms ease-out;
 }
 
 .frost-cc-catalog-backdrop[hidden] {
@@ -1091,11 +1095,24 @@
   width: min(680px, 100%);
   max-height: min(760px, calc(100dvh - 48px));
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 90px;
   padding: 20px;
   border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
   border-radius: 18px;
   background: var(--bg);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+  animation: frost-cc-catalog-enter 160ms ease-out;
+}
+
+@keyframes frost-cc-catalog-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes frost-cc-catalog-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .frost-cc-catalog-head {
@@ -1151,6 +1168,7 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card-bg);
+  overflow-wrap: anywhere;
 }
 
 .frost-cc-catalog-item strong {
@@ -1342,6 +1360,13 @@
 }
 
 @media (max-width: 560px) {
+  .frost-cc-surface,
+  .frost-cc-surface.frost-cc-with-left,
+  .frost-cc-surface.frost-cc-with-right,
+  .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
+    grid-template-rows: max-content max-content max-content;
+  }
+
   .frost-cc-surface {
     gap: 10px;
     padding:
@@ -1364,7 +1389,17 @@
 
   .frost-cc-widget-heading {
     min-height: 44px;
-    padding-right: 148px;
+    padding-right: 0;
+    margin-bottom: 60px;
+  }
+
+  .frost-cc-widget-controls {
+    top: 68px;
+  }
+
+  .frost-cc-widget.is-minimized .frost-cc-widget-heading {
+    min-height: 44px;
+    margin-bottom: 60px;
   }
 
   .frost-cc-widget-control {
@@ -1528,7 +1563,12 @@
 
   .frost-cc-widget,
   .frost-cc-resource-fill,
-  .frost-cc-catalog-backdrop {
+  .frost-cc-catalog-backdrop,
+  .frost-cc-catalog,
+  .frost-cc-widget-control,
+  .frost-cc-catalog-button,
+  .frost-cc-catalog-item button,
+  .frost-cc-widget-link {
     transition-duration: 1ms;
     animation: none;
   }

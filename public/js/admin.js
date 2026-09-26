@@ -2639,9 +2639,13 @@
   });
 
   // ---- SETTINGS ----
+  let widgetsLoaded = false;
   async function loadWidgets() {
     const list = document.getElementById('widgets-list');
     if (!list) return;
+    const saveButton = document.getElementById('save-widgets-btn');
+    widgetsLoaded = false;
+    saveButton.disabled = true;
     try {
       const response = await fetch('/api/frost/widgets', {
         cache: 'no-store',
@@ -2653,6 +2657,9 @@
         throw new Error(failure.error || `HTTP ${response.status}`);
       }
       const data = await response.json();
+      if (!Array.isArray(data.enabled) || !Array.isArray(data.catalog)) {
+        throw new Error('Invalid widget catalogue response');
+      }
       const enabled = new Set(Array.isArray(data.enabled) ? data.enabled : []);
       const catalog = Array.isArray(data.catalog) ? data.catalog : [];
       const homeAssistantUrl = document.getElementById('widget-home-assistant-url');
@@ -2690,6 +2697,8 @@
       if (!catalog.length) {
         list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
       }
+      widgetsLoaded = true;
+      saveButton.disabled = false;
     } catch (error) {
       list.innerHTML = '<p class="status-msg error">Unable to load the widget catalogue.</p>';
     }
@@ -2698,6 +2707,11 @@
   document.getElementById('save-widgets-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('widgets-status');
     const button = document.getElementById('save-widgets-btn');
+    if (!widgetsLoaded) {
+      statusEl.textContent = 'Load the widget catalogue before saving. Reopen Widgets to retry.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
     const enabled = Array.from(document.querySelectorAll('#widgets-list [data-widget-id]:checked'))
       .map(input => input.dataset.widgetId);
     const homeAssistantUrl = document.getElementById('widget-home-assistant-url').value.trim();
@@ -2722,7 +2736,7 @@
       statusEl.textContent = `✕ ${error.message || 'Failed to save widgets. Check the values and try again.'}`;
       statusEl.className = 'status-msg error';
     } finally {
-      button.disabled = false;
+      button.disabled = !widgetsLoaded;
       setTimeout(() => { statusEl.textContent = ''; }, 4000);
     }
   });

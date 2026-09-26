@@ -1280,11 +1280,6 @@ async function setupVoice() {
         ['Admin safety', home.adminSafety],
         ['Windows open', valueOrUnavailable(home.windowsOpen)],
       ]);
-      if ((home.security !== null && home.security !== undefined)
-          || (home.adminSafety !== null && home.adminSafety !== undefined)) {
-        if (widgetManager) widgetManager.attach(securityPanel, 'right');
-        else securityPanel.dataset.widgetReady = 'true';
-      }
     }
 
     renderWidgetData({});
@@ -1347,10 +1342,20 @@ async function setupVoice() {
         const connected = parent === railLeft || parent === railRight;
         next[id] = {
           rail: connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail),
-          order: connected ? Array.from(parent.children).indexOf(panel) : (savedWidgetLayout[id]?.order ?? defaultOrder[id]),
+          order: savedWidgetLayout[id]?.order ?? defaultOrder[id],
           minimized: panel.classList.contains('is-minimized'),
           removed: !connected && savedWidgetLayout[id]?.removed === true,
         };
+      }
+      // Keep slots for detached cards so removal cannot give two cards the
+      // same order. Re-adding then restores position even across reloads.
+      for (const [railName, rail] of [['left', railLeft], ['right', railRight]]) {
+        const ordered = Array.from(rail.children).map(panel => panel.dataset.widgetId);
+        const detached = Object.keys(next)
+          .filter(id => next[id].rail === railName && !ordered.includes(id))
+          .sort((a, b) => next[a].order - next[b].order);
+        for (const id of detached) ordered.splice(Math.max(0, next[id].order), 0, id);
+        ordered.forEach((id, order) => { next[id].order = order; });
       }
       savedWidgetLayout = next;
       try {
@@ -1389,7 +1394,7 @@ async function setupVoice() {
       button.textContent = minimized ? '+' : '−';
       button.setAttribute('aria-label', minimized ? 'Expand widget' : 'Minimize widget');
       button.title = minimized ? 'Expand widget' : 'Minimize widget';
-      panel.setAttribute('aria-expanded', minimized ? 'false' : 'true');
+      button.setAttribute('aria-expanded', minimized ? 'false' : 'true');
     }
 
     function registerWidget(panel, id, rail) {
@@ -1397,6 +1402,7 @@ async function setupVoice() {
       panel.dataset.widgetId = id;
       panel.dataset.defaultRail = rail;
       const title = panel.querySelector('.frost-cc-title');
+      panel.setAttribute('aria-label', title ? title.textContent : id);
       if (title) {
         const heading = title.parentElement?.classList.contains('frost-cc-weather-head')
           ? title.parentElement
@@ -1408,6 +1414,8 @@ async function setupVoice() {
 
       const controls = document.createElement('div');
       controls.className = 'frost-cc-widget-controls';
+      controls.setAttribute('role', 'group');
+      controls.setAttribute('aria-label', `${title ? title.textContent : id} controls`);
       for (const [action, text, label] of [
         ['move-up', '↑', 'Move widget up'],
         ['move-down', '↓', 'Move widget down'],
@@ -1431,7 +1439,7 @@ async function setupVoice() {
     widgetManager = {
       attach(panel, fallbackRail) {
         panel.dataset.widgetReady = 'true';
-        placeWidget(panel, savedWidgetLayout[panel.dataset.widgetId]?.rail || fallbackRail);
+        placeWidget(panel, savedWidgetLayout[panel.dataset.widgetId]?.rail || panel.dataset.defaultRail || fallbackRail);
       },
       reconcile() {
         for (const [id, panel] of widgetRegistry.entries()) {
@@ -1449,7 +1457,6 @@ async function setupVoice() {
     weatherPanel.dataset.widgetReady = 'false';
     pulsePanel.dataset.widgetReady = 'false';
     actPanel.dataset.widgetReady = 'false';
-    securityPanel.dataset.widgetReady = 'false';
     registerWidget(clockPanel, 'clock', 'left');
     registerWidget(weatherPanel, 'weather', 'left');
     registerWidget(sitePanel, 'site', 'left');
@@ -1484,19 +1491,31 @@ async function setupVoice() {
     catalogClose.textContent = '×';
     const catalogList = document.createElement('div');
     catalogList.className = 'frost-cc-catalog-list';
+    const catalogStatus = document.createElement('p');
+    catalogStatus.className = 'frost-cc-empty-state';
+    catalogStatus.setAttribute('role', 'status');
+    const catalogHelp = document.createElement('p');
+    catalogHelp.className = 'frost-cc-empty-state';
+    catalogHelp.textContent = 'Drag a heading or use the arrow buttons to reorder widgets. At a column edge, an arrow moves the widget to the other column. Removed widgets keep their position when added again.';
+    let catalogLoaded = false;
+    let catalogError = '';
+    let catalogInertElements = [];
     catalogHead.append(catalogTitle, catalogClose);
-    catalogDialog.append(catalogHead, catalogList);
+    catalogDialog.append(catalogHead, catalogHelp, catalogStatus, catalogList);
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);
 
     function renderCatalog() {
+      const focusedId = document.activeElement?.dataset.catalogWidget;
       catalogList.replaceChildren();
+      catalogStatus.textContent = catalogError || (!catalogLoaded ? 'Loading widget catalogue…' : '');
       const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id));
       if (!available.length) {
         const empty = document.createElement('p');
         empty.className = 'frost-cc-empty-state';
-        empty.textContent = 'No widgets are enabled by the administrator.';
+        empty.textContent = catalogLoaded ? 'No widgets are enabled by the administrator.' : '';
         catalogList.appendChild(empty);
+        if (focusedId) catalogClose.focus();
         return;
       }
       const categories = new Map();
@@ -1528,16 +1547,26 @@ async function setupVoice() {
           button.dataset.catalogWidget = item.id;
           button.dataset.catalogAction = attached ? 'remove' : 'add';
           button.textContent = attached ? 'Remove' : 'Add';
-          button.disabled = attached && item.removable === false;
+          if (!attached && panel.dataset.widgetReady === 'false') button.textContent = 'Awaiting data';
+          button.setAttribute('aria-label', `${button.textContent} ${item.title || item.id}`);
+          button.disabled = (attached && item.removable === false)
+            || (!attached && panel.dataset.widgetReady === 'false');
           card.append(copy, button);
           group.appendChild(card);
         }
         catalogList.appendChild(group);
       }
+      if (focusedId) {
+        const replacement = Array.from(catalogList.querySelectorAll('[data-catalog-widget]'))
+          .find(button => button.dataset.catalogWidget === focusedId && !button.disabled);
+        (replacement || catalogClose).focus();
+      }
     }
 
     function closeCatalog(restoreFocus = true) {
       catalogBackdrop.hidden = true;
+      for (const element of catalogInertElements) element.inert = false;
+      catalogInertElements = [];
       catalogButton.setAttribute('aria-expanded', 'false');
       if (restoreFocus) catalogButton.focus();
     }
@@ -1545,8 +1574,12 @@ async function setupVoice() {
     function openCatalog() {
       renderCatalog();
       catalogBackdrop.hidden = false;
+      catalogInertElements = [...surface.children, ...document.body.children]
+        .filter(element => element !== surface && element !== catalogBackdrop && !element.inert);
+      for (const element of catalogInertElements) element.inert = true;
       catalogButton.setAttribute('aria-expanded', 'true');
       catalogClose.focus();
+      refreshWidgetCatalog();
     }
 
     catalogButton.addEventListener('click', openCatalog);
@@ -1556,6 +1589,8 @@ async function setupVoice() {
     });
     catalogDialog.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
         closeCatalog();
         return;
       }
@@ -1581,11 +1616,12 @@ async function setupVoice() {
       const panel = widgetRegistry.get(id);
       if (!panel) return;
       if (button.dataset.catalogAction === 'remove') {
+        persistWidgetLayout();
         panel.remove();
         savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: true };
       } else {
         savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
-        placeWidget(panel, panel.dataset.defaultRail);
+        placeWidget(panel);
       }
       persistWidgetLayout();
       refreshWidgetColumns();
@@ -1597,8 +1633,13 @@ async function setupVoice() {
         const response = await fetch('/api/frost/widgets', { cache: 'no-store' });
         if (!response.ok) throw new Error(`widget catalog HTTP ${response.status}`);
         const data = await response.json();
+        if (!Array.isArray(data.catalog) || !Array.isArray(data.enabled)) {
+          throw new Error('Invalid widget catalogue response');
+        }
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        catalogLoaded = true;
+        catalogError = '';
         for (const item of catalog) {
           const panel = widgetRegistry.get(item.id);
           if (!panel) continue;
@@ -1613,7 +1654,9 @@ async function setupVoice() {
       } catch (error) {
         // Keep the last known catalogue/layout. A failed policy read must not
         // reinterpret every locally arranged widget as disabled.
+        catalogError = 'Unable to refresh the widget catalogue. Close and reopen it to retry.';
       }
+      if (!catalogBackdrop.hidden) renderCatalog();
     }
 
     async function refreshWidgetData() {
@@ -1624,6 +1667,7 @@ async function setupVoice() {
       } catch (error) {
         renderWidgetData({});
       }
+      if (!catalogBackdrop.hidden) renderCatalog();
     }
 
     surface.addEventListener('click', (event) => {
@@ -1634,13 +1678,19 @@ async function setupVoice() {
       if (button.dataset.widgetAction === 'move-up') {
         const previous = panel.previousElementSibling;
         if (previous) panel.parentNode.insertBefore(panel, previous);
+        else if (panel.parentNode === railRight) railLeft.appendChild(panel);
         persistWidgetLayout();
+        refreshWidgetColumns();
+        button.focus();
         return;
       }
       if (button.dataset.widgetAction === 'move-down') {
         const next = panel.nextElementSibling;
         if (next) panel.parentNode.insertBefore(next, panel);
+        else if (panel.parentNode === railLeft) railRight.insertBefore(panel, railRight.firstElementChild);
         persistWidgetLayout();
+        refreshWidgetColumns();
+        button.focus();
         return;
       }
       setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));

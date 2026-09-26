@@ -147,9 +147,151 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=12/);
-  assert.match(index, /Frost\.js\?v=67/);
-  assert.match(adminHtml, /admin\.js\?v=62/);
+  assert.match(index, /frost-command-center\.css\?v=13/);
+  assert.match(index, /Frost\.js\?v=68/);
+  assert.match(adminHtml, /admin\.js\?v=63/);
 });
 
-console.log(`\n  ${checks} checks passed\n`);
+function layoutHarness(saved = {}) {
+  const makeRail = () => ({
+    children: [],
+    get childElementCount() { return this.children.length; },
+    insertBefore(panel, before) {
+      if (before === panel) return;
+      if (panel.parentNode) panel.remove();
+      const index = before ? this.children.indexOf(before) : this.children.length;
+      assert.ok(index >= 0, 'insertBefore target must belong to this rail');
+      this.children.splice(index, 0, panel);
+      panel.parentNode = this;
+    },
+    appendChild(panel) { this.insertBefore(panel, null); },
+  });
+  const railLeft = makeRail();
+  const railRight = makeRail();
+  const widgetRegistry = new Map(['clock', 'github', 'infrastructure'].map(id => [id, {
+    dataset: { widgetId: id, defaultRail: id === 'github' ? 'right' : 'left' },
+    classList: { contains: () => false },
+    parentNode: null,
+    remove() {
+      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+      this.parentNode = null;
+    },
+  }]));
+  let click;
+  let stored;
+  const layoutStart = frost.indexOf('    function widgetRail(panel)');
+  const layoutEnd = frost.indexOf('    function setWidgetMinimized(', layoutStart);
+  const actionStart = frost.indexOf("    catalogList.addEventListener('click'");
+  const actionEnd = frost.indexOf('    async function refreshWidgetCatalog()', actionStart);
+  assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
+  const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved',
+    `let savedWidgetLayout = saved;
+     const WIDGET_LAYOUT_KEY = 'test';
+     const enabledWidgetIds = new Set(widgetRegistry.keys());
+     const defaultOrder = { clock: 0, github: 0, infrastructure: 1 };
+     function renderCatalog() {}
+     ${frost.slice(layoutStart, layoutEnd)}
+     ${frost.slice(actionStart, actionEnd)}
+     return { placeWidget, persistWidgetLayout };`
+  )(widgetRegistry, railLeft, railRight,
+    { classList: { toggle() {} } },
+    { setItem(_key, value) { stored = JSON.parse(value); } },
+    { addEventListener(_name, handler) { click = handler; } }, saved);
+  return {
+    ...api, railLeft, railRight, widgetRegistry,
+    saved: () => stored,
+    order: rail => rail.children.map(panel => panel.dataset.widgetId),
+    action(id, action) {
+      const button = { dataset: { catalogWidget: id, catalogAction: action } };
+      click({ target: { closest: () => button } });
+    },
+  };
+}
+
+check('actual catalogue removal/re-add preserves a dragged rail and order across reload', () => {
+  const h = layoutHarness();
+  for (const id of ['github', 'clock', 'infrastructure']) h.railLeft.appendChild(h.widgetRegistry.get(id));
+  h.persistWidgetLayout(); // The drag/drop handler persists this exact DOM ordering.
+  h.action('github', 'remove');
+  const saved = h.saved();
+  assert.strictEqual(saved.github.rail, 'left');
+  assert.strictEqual(saved.github.removed, true);
+  assert.notStrictEqual(saved.github.order, saved.clock.order, 'removed and attached cards cannot share a slot');
+  h.action('github', 'add');
+  assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']);
+
+  const reloaded = layoutHarness(saved);
+  for (const panel of reloaded.widgetRegistry.values()) reloaded.placeWidget(panel);
+  assert.deepStrictEqual(reloaded.order(reloaded.railLeft), ['clock', 'infrastructure']);
+  reloaded.action('github', 'add');
+  assert.deepStrictEqual(reloaded.order(reloaded.railLeft), ['github', 'clock', 'infrastructure']);
+  assert.deepStrictEqual(reloaded.order(reloaded.railRight), []);
+});
+
+check('multiple removals restored in reverse order do not lose their reserved positions', () => {
+  const h = layoutHarness();
+  for (const id of ['github', 'clock', 'infrastructure']) h.railLeft.appendChild(h.widgetRegistry.get(id));
+  h.persistWidgetLayout();
+  h.action('github', 'remove');
+  h.action('clock', 'remove');
+  h.action('clock', 'add');
+  h.action('github', 'add');
+  assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']);
+});
+
+check('layout regression harness rejects the old detached-slot collision', () => {
+  const h = layoutHarness({
+    github: { rail: 'left', order: 0, removed: true },
+    clock: { rail: 'left', order: 0 },
+    infrastructure: { rail: 'left', order: 1 },
+  });
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  h.action('github', 'add');
+  assert.throws(() => assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']));
+});
+
+check('catalogue focus, unavailable states, and safe admin loading are wired', () => {
+  assert.match(frost, /\(replacement \|\| catalogClose\)\.focus\(\)/);
+  assert.match(frost, /catalogError = 'Unable to refresh the widget catalogue/);
+  assert.match(frost, /button\.setAttribute\('aria-expanded'/);
+  assert.match(frost, /element\.inert = true/);
+  assert.doesNotMatch(frost, /securityPanel\.dataset\.widgetReady = 'false'/);
+  assert.match(adminJs, /if \(!widgetsLoaded\) \{/);
+  assert.match(adminJs, /button\.disabled = !widgetsLoaded/);
+  assert.match(adminHtml, /id="save-widgets-btn" disabled/);
+});
+
+(async () => {
+  const start = adminJs.indexOf('  let widgetsLoaded = false;');
+  const end = adminJs.indexOf("  document.querySelector('.sidebar-link[data-panel=\"widgets\"]')", start);
+  assert.ok(start > 0 && end > start, 'Admin widget implementation extraction failed');
+  const requests = [];
+  let save;
+  const elements = {
+    'widgets-list': {},
+    'widgets-status': {},
+    'save-widgets-btn': { addEventListener(_name, handler) { save = handler; } },
+    'widget-home-assistant-url': { value: '' },
+  };
+  const load = new Function('document', 'fetch', 'headers', `${adminJs.slice(start, end)}; return loadWidgets;`)(
+    { getElementById: id => elements[id], querySelectorAll: () => [] },
+    async (url, options) => {
+      requests.push({ url, options });
+      return { ok: false, status: 503, json: async () => ({ error: 'Fixture unavailable' }) };
+    },
+    () => ({})
+  );
+  await load();
+  await save();
+  check('actual failed admin load cannot save an empty availability list', () => {
+    assert.strictEqual(elements['save-widgets-btn'].disabled, true);
+    assert.match(elements['widgets-list'].innerHTML, /Unable to load/);
+    assert.match(elements['widgets-status'].textContent, /Load the widget catalogue before saving/);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].options.method, undefined);
+  });
+  console.log(`\n  ${checks} checks passed\n`);
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

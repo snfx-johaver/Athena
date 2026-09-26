@@ -65,7 +65,8 @@ check('scheduler icon controls and fields are labelled', () => {
 check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /\.frost-cc-surface\s*\{[^}]*safe-area-inset-top/);
   assert.match(frost, /\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
-  assert.match(frost, /padding-right:\s*148px/);
+  assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-widget-heading\s*\{[^}]*padding-right:\s*0[^}]*margin-bottom:\s*60px/);
+  assert.match(frost, /@media \(max-width: 560px\)[^]*?grid-template-rows:\s*max-content max-content max-content/);
   assert.match(frost, /\.frost-cc-active \.frost-search-toggle,[^]*?\.frost-cc-active \.frost-panel > \.frost-close-btn\s*\{[^}]*min-height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*width:\s*100%[^}]*max-height:\s*100dvh/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog-item\s*\{[^}]*grid-template-columns:\s*1fr/);
