@@ -8219,10 +8219,13 @@
             '**' + (task.title || 'Agent task') + '**\n\nStatus: queued');
           var source = new EventSource('/api/frost/tasks/' + encodeURIComponent(task.id) + '/events/stream');
           var finished = false;
-          function finishTask() {
+          function finishTask(event) {
             if (finished) return;
             finished = true;
             source.close();
+            var terminalStatus = event && typeof event.type === 'string'
+              ? event.type.replace(/^task\./, '')
+              : 'finished';
             fetch('/api/frost/tasks/' + encodeURIComponent(task.id), { cache: 'no-store' })
               .then(function(r) { return r.json(); })
               .then(function(payload) {
@@ -8232,7 +8235,12 @@
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
                 taskMessage.innerHTML = formatMarkdown(body);
               })
-              .catch(function() {})
+              .catch(function() {
+                taskMessage.innerHTML = formatMarkdown(
+                  '**' + (task.title || 'Agent task') + '**\n\nStatus: '
+                  + terminalStatus + '\n\nFinal task details are unavailable.'
+                );
+              })
               .then(endChatTurn);
           }
           ['task.created', 'task.queued', 'task.started', 'task.progress',
@@ -8248,8 +8256,12 @@
             source.addEventListener(eventType, finishTask);
           });
           source.onerror = function() {
-            source.close();
-            finishTask();
+            if (!finished) {
+              taskMessage.innerHTML = formatMarkdown(
+                '**' + (task.title || 'Agent task')
+                + '**\n\nLive updates interrupted; reconnecting.'
+              );
+            }
           };
         }).catch(function(error) {
           hideTyping();

@@ -254,7 +254,10 @@ UPDATE frost_agents SET role_key = key WHERE role_key IS NULL;
 -- remain untouched, and customized text is not overwritten.
 UPDATE frost_agents SET
   tagline = REPLACE(tagline, '(Scout)', '(Copilot)')
-WHERE tagline LIKE '%(Scout)%';
+WHERE (key = 'nexus' AND tagline = 'Daily executive operations - work side (Scout)')
+   OR (key = 'sentinel' AND tagline = 'Systems, secrets and boundaries - work side (Scout)')
+   OR (key = 'forge' AND tagline = 'Design, creation and innovation - work side (Scout)')
+   OR (key = 'keeper' AND tagline = 'Memory and knowledge - work side (Scout)');
 
 -- Council seed. Order mirrors the local cockpit tab strip.
 --

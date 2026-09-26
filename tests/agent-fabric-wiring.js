@@ -39,6 +39,10 @@ check('schema block contains every durable entity and boot applies the block', (
   }
   assert.ok(server.includes("split('-- >>> AGENT FABRIC BEGIN')"));
   assert.ok(server.includes("split('-- <<< AGENT FABRIC END')"));
+  assert.ok(!schema.includes("WHERE tagline LIKE '%(Scout)%'"));
+  assert.ok(schema.includes(
+    "key = 'nexus' AND tagline = 'Daily executive operations - work side (Scout)'",
+  ));
 });
 
 check('agent API is authenticated, CSRF protected and rate limited on creation', () => {
@@ -48,6 +52,12 @@ check('agent API is authenticated, CSRF protected and rate limited on creation',
   assert.ok(router.includes("router.post('/tasks', writeLimiter"));
   assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));
   assert.ok(router.includes("Cache-Control', 'no-store"));
+  assert.ok(
+    router.indexOf('service.events.on(task.id, sendOrBuffer)')
+      < router.indexOf('const history = await repository.listEvents(task.id)'),
+    'SSE must subscribe before replay so lifecycle events cannot fall into a gap',
+  );
+  assert.ok(router.includes("router.param('taskId'"));
 });
 
 check('Direct and Agent modes are explicit and persisted independently', () => {
@@ -58,6 +68,8 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("fetch('/api/frost/tasks'"));
   assert.ok(app.includes("fetch('/api/ai/chat'"));
   assert.ok(app.includes("interactionMode === 'agent'"));
+  assert.ok(app.includes('Live updates interrupted; reconnecting.'));
+  assert.ok(!/source\.onerror\s*=\s*function\(\)\s*\{\s*source\.close\(\);\s*finishTask\(\)/.test(app));
 });
 
 check('Command Centre exposes durable agent task state', () => {
