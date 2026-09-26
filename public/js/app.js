@@ -1869,12 +1869,31 @@
       return kometaUnconfigured('The Curator people source', kometaState.peoplePath);
     }
 
-    function kometaRenderSeparators() {
-      if (kometaState.separatorsLoading && !kometaState.separators) {
-        return '<div class="kmt-empty"><h4>Loading separator posters…</h4></div>';
-      }
+    return '<p class="kmt-hint">' +
+        'Saved changes are picked up by Curator\u2019s next metadata run on <strong>' +
+        escapeHtml(kometaScheduleLabel()) + '</strong>. ' +
+        'The Run tab queues fixed operations for a separate runner; this web process has no Docker socket.' +
+      '</p>' +
+      kometaNotice() +
+      (kometaState.peopleMetricsError
+        ? '<p class="kmt-notice is-error">' + escapeHtml(kometaState.peopleMetricsError) + '</p>' : '') +
+      '<div class="kmt-overview-bar"><p>Plex counts load automatically for the currently saved people list.</p>' +
+        '<button class="kmt-btn" type="button" data-kmt-people-metrics="1"' +
+          (kometaState.peopleMetricsLoading ? ' disabled' : '') + '>' +
+          (kometaState.peopleMetricsLoading ? 'Checking Plex\u2026' : 'Refresh Plex counts') +
+        '</button></div>' +
+      '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
+      '<div class="kmt-actions">' +
+        '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-save="1"' +
+          (kometaState.saving || !kometaState.dirty ? ' disabled' : '') + '>' +
+          (kometaState.saving ? 'Saving\u2026' : 'Save') + '</button>' +
+        '<button class="kmt-btn" type="button" data-kmt-reload="1">Reload from file</button>' +
+        '<span class="kmt-dirty" aria-live="polite">' +
+          (kometaState.dirty ? 'Unsaved changes' : '') + '</span>' +
+      '</div>';
+  }
 
-      function kometaRadarrOptions(selectedProfile, selectedRoot) {
+  function kometaRadarrOptions(selectedProfile, selectedRoot) {
         const options = kometaState.radarrOptions || {};
         return {
           profiles: (options.qualityProfiles || []).map((profile) =>
@@ -1888,7 +1907,7 @@
         };
       }
 
-      function kometaRenderTmdbResult(person) {
+  function kometaRenderTmdbResult(person) {
         return '<button class="kmt-person-result" type="button" data-kmt-person-id="' + person.id +
           '" data-kmt-person-name="' + escapeHtml(person.name) + '">' +
           '<strong>' + escapeHtml(person.name) + '</strong><small>' +
@@ -1896,7 +1915,7 @@
               'No known-for titles returned') + '</small></button>';
       }
 
-      function kometaRenderFilmography() {
+  function kometaRenderFilmography() {
         if (kometaState.filmographyLoading) {
           return '<div class="kmt-empty"><h4>Comparing filmography…</h4></div>';
         }
@@ -1926,7 +1945,7 @@
           '</ul></section>';
       }
 
-      function kometaRenderRadarrLists() {
+  function kometaRenderRadarrLists() {
         if (kometaState.radarrLoading && !kometaState.radarrLists) {
           return '<div class="kmt-empty"><h4>Loading Radarr manager…</h4></div>';
         }
@@ -1966,7 +1985,7 @@
           '</div></section>';
       }
 
-      function kometaRenderPeopleManager() {
+  function kometaRenderPeopleManager() {
         const selected = kometaState.tmdbPerson;
         const choices = kometaRadarrOptions(null, null);
         return kometaRenderPeople() +
@@ -2001,7 +2020,7 @@
           kometaRenderFilmography() + kometaRenderRadarrLists();
       }
 
-      function kometaRenderYaml() {
+  function kometaRenderYaml() {
         const rows = (kometaState.definitions || []).map((item) =>
           '<button class="kmt-definition-button' +
             (kometaState.definition && kometaState.definition.id === item.id ? ' is-active' : '') +
@@ -2030,7 +2049,7 @@
           '</section></div>';
       }
 
-      function kometaRenderRun() {
+  function kometaRenderRun() {
         const jobs = kometaState.jobs || [];
         const rows = jobs.map((job) =>
           '<article class="kmt-job"><header><strong>' + escapeHtml(job.command || job.kind) +
@@ -2054,7 +2073,7 @@
             escapeHtml(kometaState.jobLog.log || '') + '</pre>' : '') + '</section>';
       }
 
-      function kometaRenderDocs() {
+  function kometaRenderDocs() {
         const config = kometaState.overview && kometaState.overview.kometa &&
           kometaState.overview.kometa.config;
         const libraries = config && Array.isArray(config.libraries) ? config.libraries : [];
@@ -2073,6 +2092,11 @@
               '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/templates/" target="_blank" rel="noopener noreferrer">Templates</a>' +
               '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/config/plex/" target="_blank" rel="noopener noreferrer">Plex libraries</a>' +
             '</div></section></div>';
+      }
+
+  function kometaRenderSeparators() {
+      if (kometaState.separatorsLoading && !kometaState.separators) {
+        return '<div class="kmt-empty"><h4>Loading separator posters…</h4></div>';
       }
       if (kometaState.separatorsError && !kometaState.separators) {
         return '<div class="kmt-empty"><h4>Separator posters unavailable</h4><p>' +
@@ -2117,29 +2141,6 @@
           : '<div class="kmt-empty"><h4>No separator posters found</h4>' +
               '<p>The mounted directory exists but has no direct-child PNG files.</p></div>');
     }
-    return '<p class="kmt-hint">' +
-        'Saved changes are picked up by Curator\u2019s next metadata run on <strong>' +
-        escapeHtml(kometaScheduleLabel()) + '</strong>. ' +
-        'The Run tab queues fixed operations for a separate runner; this web process has no Docker socket.' +
-      '</p>' +
-      kometaNotice() +
-      (kometaState.peopleMetricsError
-        ? '<p class="kmt-notice is-error">' + escapeHtml(kometaState.peopleMetricsError) + '</p>' : '') +
-      '<div class="kmt-overview-bar"><p>Plex counts load automatically for the currently saved people list.</p>' +
-        '<button class="kmt-btn" type="button" data-kmt-people-metrics="1"' +
-          (kometaState.peopleMetricsLoading ? ' disabled' : '') + '>' +
-          (kometaState.peopleMetricsLoading ? 'Checking Plex\u2026' : 'Refresh Plex counts') +
-        '</button></div>' +
-      '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
-      '<div class="kmt-actions">' +
-        '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-save="1"' +
-          (kometaState.saving || !kometaState.dirty ? ' disabled' : '') + '>' +
-          (kometaState.saving ? 'Saving\u2026' : 'Save') + '</button>' +
-        '<button class="kmt-btn" type="button" data-kmt-reload="1">Reload from file</button>' +
-        '<span class="kmt-dirty" aria-live="polite">' +
-          (kometaState.dirty ? 'Unsaved changes' : '') + '</span>' +
-      '</div>';
-  }
 
   function kometaStatCard(value, label, alert) {
     return '<div class="kmt-stat' + (alert ? ' is-alert' : '') + '">' +

@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const editor = require('../lib/kometaDefinitionsEditor');
 const jobs = require('../lib/kometaJobs');
 const manager = require('../lib/curatorManager');
@@ -21,6 +22,25 @@ function jsonResponse(data, status = 200) {
     status,
     text: async () => data === null ? '' : JSON.stringify(data),
   };
+}
+
+function extractNamedFunction(source, name) {
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  assert.notStrictEqual(start, -1, `${name} declaration is missing`);
+  const open = source.indexOf('{', start + marker.length);
+  assert.notStrictEqual(open, -1, `${name} body is missing`);
+  for (let end = open + 1; end < source.length; end++) {
+    if (source[end] !== '}') continue;
+    const candidate = source.slice(start, end + 1);
+    try {
+      new vm.Script(`(${candidate})`);
+      return { name, start, end: end + 1, source: candidate };
+    } catch {
+      // Keep looking until the complete declaration parses.
+    }
+  }
+  assert.fail(`${name} declaration is incomplete`);
 }
 
 async function main() {
@@ -200,6 +220,146 @@ async function main() {
     assert.match(runner, /const COMMANDS = Object\.freeze/);
     assert.match(runner, /MAX_LOG_BYTES = 5 \* 1024 \* 1024/);
     assert.doesNotMatch(runner, /\bshell:\s*true\b/);
+  });
+
+  await check('every Curator tab renderer is IIFE-scoped and executes its real branch', async () => {
+    const app = await fs.promises.readFile(
+      path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8'
+    );
+    const renderers = [
+      'kometaRenderOverview',
+      'kometaRenderOperations',
+      'kometaRenderConfiguration',
+      'kometaRenderPeople',
+      'kometaRenderSeparators',
+      'kometaRenderPeopleManager',
+      'kometaRenderYaml',
+      'kometaRenderRun',
+      'kometaRenderDocs',
+      'kometaRenderActivity',
+      'kometaRenderGalaxy',
+      'kometaRenderPanel',
+    ].map((name) => extractNamedFunction(app, name));
+    const helpers = [
+      'kometaRadarrOptions',
+      'kometaRenderTmdbResult',
+      'kometaRenderFilmography',
+      'kometaRenderRadarrLists',
+    ].map((name) => extractNamedFunction(app, name));
+
+    for (const declaration of renderers.concat(helpers)) {
+      const enclosing = renderers.concat(helpers).find((candidate) =>
+        candidate !== declaration &&
+        candidate.start < declaration.start &&
+        candidate.end > declaration.end
+      );
+      assert.strictEqual(
+        enclosing,
+        undefined,
+        `${declaration.name} is nested inside ${enclosing && enclosing.name}`
+      );
+    }
+
+    const state = {
+      tab: 'overview',
+      overviewLoading: false,
+      overviewError: null,
+      overview: {
+        plex: {},
+        seerr: { requests: [] },
+        kometa: {
+          latestRun: null,
+          definitions: { files: [] },
+          config: { libraries: [], playlistFiles: [], integrations: {} },
+        },
+        radarr: {},
+        sonarr: {},
+      },
+      configured: false,
+      peoplePath: '/app/kometa/workit/MovieDefaultCollection-People.yml',
+      peopleMetricsError: null,
+      peopleMetricsLoading: false,
+      saving: false,
+      dirty: false,
+      separatorsLoading: true,
+      separators: null,
+      separatorsError: null,
+      separatorSaving: null,
+      radarrOptions: null,
+      radarrLists: null,
+      radarrLoading: true,
+      radarrError: null,
+      tmdbPerson: null,
+      tmdbQuery: '',
+      tmdbSearching: false,
+      tmdbError: null,
+      tmdbResults: [],
+      filmographyLoading: false,
+      filmography: null,
+      definitions: [],
+      definition: null,
+      definitionLoading: false,
+      definitionSaving: false,
+      definitionNotice: '',
+      definitionDiff: '',
+      jobs: [],
+      jobLog: null,
+      collectionIndex: null,
+      collectionIndexLoading: false,
+      collectionIndexError: null,
+      collectionQuery: '',
+      logsConfigured: false,
+      logsPath: '/app/kometa/logs',
+      logs: [],
+      galaxyLoading: true,
+      galaxyLoaded: false,
+    };
+    const declarations = renderers.concat(helpers).map((item) => item.source).join('\n');
+    const sandbox = { result: null };
+    vm.createContext(sandbox);
+    vm.runInContext(`
+      let kometaState = ${JSON.stringify(state)};
+      const KOMETA_LISTS = [];
+      function escapeHtml(value) { return String(value == null ? '' : value); }
+      function kometaUnconfigured(what) {
+        return '<div class="kmt-empty"><h4>Curator is not configured</h4><p>' + escapeHtml(what) + '</p></div>';
+      }
+      function kometaDisplay(value) {
+        return value == null || value === '' ? 'Unavailable' : escapeHtml(value);
+      }
+      function kometaNotice() { return ''; }
+      function kometaScheduleLabel() { return 'the externally managed schedule'; }
+      function kometaServiceTone() { return 'muted'; }
+      function kometaServiceState() { return 'Unknown'; }
+      function kometaExternalLink() { return ''; }
+      function kometaOverviewCard(id, title, service, body, action) {
+        return '<article data-kmt-service="' + id + '"><h4>' + title + '</h4>' + body + (action || '') + '</article>';
+      }
+      function kometaRequestStatus(value) { return value == null ? 'Unavailable' : String(value); }
+      ${declarations}
+      result = function (tab) {
+        kometaState.tab = tab;
+        return kometaRenderPanel();
+      };
+    `, sandbox);
+
+    const expectations = new Map([
+      ['overview', 'kmt-workflow'],
+      ['operations', 'Recent Seerr requests'],
+      ['configuration', 'Live Kometa configuration'],
+      ['people', 'Find a person on TMDb'],
+      ['separators', 'Loading separator posters'],
+      ['yaml', 'Select an allowlisted definition'],
+      ['run', 'Collections only'],
+      ['docs', 'Official Kometa references'],
+      ['activity', 'Curator is not configured'],
+      ['galaxy', 'Reading movie libraries from Plex'],
+    ]);
+    for (const [tab, expected] of expectations) {
+      const markup = sandbox.result(tab);
+      assert.strictEqual(typeof markup, 'string', `${tab} renderer did not return markup`);
+      assert.match(markup, new RegExp(expected), `${tab} renderer returned the wrong panel`);
+    }
   });
 
   console.log(`\npassed ${passed}   failed 0\n`);
