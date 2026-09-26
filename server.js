@@ -126,6 +126,14 @@ const {
   withMcpToolInstructions,
 } = require('./lib/mcpToolLoop');
 const {
+  CATALOG: WIDGET_CATALOG,
+  normalizeHttpUrl: normalizeWidgetHttpUrl,
+  normalizeEnabled: normalizeWidgetIds,
+  publicCatalog: publicWidgetCatalog,
+} = require('./lib/widgetCatalog');
+const { buildWidgetData } = require('./lib/widgetData');
+const { createBrowserTaskClient } = require('./lib/browserTaskClient');
+const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
   getMicrosoftAuthConfig,
@@ -146,6 +154,18 @@ const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
+const browserTasks = createBrowserTaskClient();
+const activeBrowserTasks = new Map();
+
+const browserTaskExpiryTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [owner, task] of activeBrowserTasks) {
+    if (now - task.lastSeenAt <= 90_000) continue;
+    activeBrowserTasks.delete(owner);
+    browserTasks.stop(owner, task.id).catch(() => {});
+  }
+}, 30_000);
+browserTaskExpiryTimer.unref();
 
 // --- SECURITY: Trust first proxy (Synology reverse proxy) for correct IP detection ---
 app.set('trust proxy', 1);
@@ -1379,6 +1399,175 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({ load, queue, agents });
+});
+
+// Widget availability is server-owned. A removed local card and an
+// administrator-disabled feature are intentionally different states: local
+// removal is reversible in the catalogue, while an admin-disabled widget is
+// not offered to any client.
+app.get('/api/frost/widgets', requireAuth, (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({
+    catalog: publicWidgetCatalog(enabled),
+    enabled,
+    settings: {
+      homeAssistantUrl: normalizeWidgetHttpUrl(
+        settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
+      ),
+    },
+  });
+});
+
+app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
+  if (!req.body || !Array.isArray(req.body.enabled)) {
+    return res.status(400).json({ error: 'enabled must be an array of widget ids' });
+  }
+  const knownWidgetIds = new Set(WIDGET_CATALOG.map((item) => item.id));
+  const unknown = req.body.enabled
+    .map((value) => String(value || '').trim())
+    .filter((id) => id && !knownWidgetIds.has(id));
+  if (unknown.length) {
+    return res.status(400).json({ error: `Unknown widget id: ${unknown[0]}` });
+  }
+  const normalized = normalizeSettingsStore(readJSON('settings.json'));
+  const enabled = normalizeWidgetIds(req.body.enabled);
+  const currentWidgetSettings = normalized.settings.frostWidgets || {};
+  const rawHomeAssistantUrl = Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantUrl')
+    ? String(req.body.homeAssistantUrl || '').trim()
+    : String(currentWidgetSettings.homeAssistantUrl || '').trim();
+  const homeAssistantUrl = normalizeWidgetHttpUrl(rawHomeAssistantUrl);
+  if (rawHomeAssistantUrl && !homeAssistantUrl) {
+    return res.status(400).json({ error: 'Home Assistant URL must be an HTTP or HTTPS URL without embedded credentials' });
+  }
+  normalized.settings.frostWidgets = {
+    enabled,
+    homeAssistantUrl,
+  };
+  writeJSON('settings.json', normalized.settings);
+  dal.audit.log(req.session.username, 'frost.widgets.updated', { enabled }, req.ip);
+  res.json({ success: true, enabled });
+});
+
+app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
+  try {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = settings.integrations || {};
+    const payload = await buildWidgetData({
+      dataDir: DATA_DIR,
+      env: process.env,
+      username: req.session.username,
+      dal,
+      homeAssistant: {
+        servers: resolveMcpServers(integrations),
+        listTools: listMcpToolsCached,
+        callTool: callMcpTool,
+        homeUrl: settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
+          || integrations.homeAssistantUrl
+          || process.env.HOME_ASSISTANT_URL
+          || '',
+      },
+    });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    res.json(payload);
+  } catch (err) {
+    logger.error('app', 'Frost widget data failed', { message: err.message }, req.ip);
+    res.status(503).json({ error: 'Widget data is temporarily unavailable' });
+  }
+});
+
+function sendBrowserTaskResult(res, result) {
+  if (!result.ok) return res.status(result.status || 503).json({ error: result.error });
+  return res.status(result.status || 200).json(result.value);
+}
+
+function browserTaskOwner(req) {
+  return String(req.session && req.session.username || '');
+}
+
+// Browser tasks are deliberately separate from /api/ai/chat. Creating one
+// does not read or mutate the selected chat provider, model or MCP toggle; the
+// worker uses its own bounded local planner and can therefore never make a
+// LOCAL/OpenClaw switch appear to succeed while silently routing elsewhere.
+app.post('/api/frost/browser/tasks', aiLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
+  if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
+  const owner = browserTaskOwner(req);
+  const active = activeBrowserTasks.get(owner);
+  if (active) {
+    const existing = await browserTasks.get(owner, active.id);
+    const status = existing.ok && existing.value && existing.value.status;
+    if (status && !['completed', 'failed', 'stopped'].includes(status)) {
+      active.lastSeenAt = Date.now();
+      return res.status(409).json({ error: 'A browser task is already active', task: existing.value });
+    }
+    activeBrowserTasks.delete(owner);
+  }
+  const result = await browserTasks.create(owner, prompt);
+  if (result.ok) {
+    activeBrowserTasks.set(owner, { id: result.value.id, lastSeenAt: Date.now() });
+    dal.audit.log(owner, 'frost.browser.created', { taskId: result.value.id }, req.ip);
+  }
+  return sendBrowserTaskResult(res, result);
+});
+
+app.get('/api/frost/browser/tasks/:id', requireAuth, async (req, res) => {
+  const owner = browserTaskOwner(req);
+  const result = await browserTasks.get(owner, req.params.id);
+  if (result.ok) {
+    const active = activeBrowserTasks.get(owner);
+    if (active && active.id === req.params.id) {
+      active.lastSeenAt = Date.now();
+      if (['completed', 'failed', 'stopped'].includes(result.value.status)) {
+        activeBrowserTasks.delete(owner);
+      }
+    }
+  }
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/approval', requireAuth, verifyCsrf, async (req, res) => {
+  const result = await browserTasks.approve(browserTaskOwner(req), req.params.id, {
+    approvalId: String(req.body && req.body.approvalId || ''),
+    approved: req.body && req.body.approved === true,
+  });
+  if (result.ok) {
+    dal.audit.log(browserTaskOwner(req), 'frost.browser.approval', {
+      taskId: req.params.id,
+      approved: req.body && req.body.approved === true,
+    }, req.ip);
+  }
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/pause', requireAuth, verifyCsrf, async (req, res) => {
+  const result = await browserTasks.pause(browserTaskOwner(req), req.params.id, req.body && req.body.paused !== false);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/takeover', requireAuth, verifyCsrf, async (req, res) => {
+  const result = await browserTasks.takeover(browserTaskOwner(req), req.params.id, req.body && req.body.active !== false);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/manual', requireAuth, verifyCsrf, async (req, res) => {
+  const action = req.body && typeof req.body === 'object' ? req.body : {};
+  const result = await browserTasks.manual(browserTaskOwner(req), req.params.id, action);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (req, res) => {
+  const owner = browserTaskOwner(req);
+  const result = await browserTasks.stop(owner, req.params.id);
+  const active = activeBrowserTasks.get(owner);
+  if (active && active.id === req.params.id) activeBrowserTasks.delete(owner);
+  if (result.ok) dal.audit.log(owner, 'frost.browser.stopped', { taskId: req.params.id }, req.ip);
+  return sendBrowserTaskResult(res, result);
 });
 
 // ---- ARCHITECTURE PAGE ----

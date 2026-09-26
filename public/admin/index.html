@@ -91,6 +91,9 @@
         <a href="#" class="sidebar-link" data-panel="integrations">
           <span class="icon">🔌</span> Integrations
         </a>
+        <a href="#" class="sidebar-link" data-panel="widgets">
+          <span class="icon">🧩</span> Widgets
+        </a>
         <a href="#" class="sidebar-link" data-panel="database">
           <span class="icon">🗄️</span> Database
         </a>
@@ -1121,6 +1124,34 @@
         </div>
       </div>
 
+      <!-- Frost Widgets Panel -->
+      <div class="panel" id="panel-widgets">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Widgets</h2>
+            <p class="panel-desc">Choose which widgets are available in the Frost command-center catalogue. Personal placement, order, minimized state, and removal remain stored in each browser.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="widgets-status" class="status-msg" role="status" aria-live="polite"></div>
+            <button class="btn btn-primary" id="save-widgets-btn">💾 Save Widgets</button>
+          </div>
+        </div>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Frost widget catalogue</h3>
+            <p class="block-desc">Disabled widgets are removed from the user catalogue. Widget data is loaded only while the command center is visible.</p>
+            <div class="form-group">
+              <label for="widget-home-assistant-url">Home Assistant URL</label>
+              <input type="url" id="widget-home-assistant-url" name="widget-home-assistant-url" class="input" maxlength="500" autocomplete="off" placeholder="https://home.example.com/…" />
+              <p class="block-desc">Used only by the “Open Home Assistant” button. Live metrics continue to use the existing MCP Hub connection.</p>
+            </div>
+            <div id="widgets-list" class="settings-sections" aria-live="polite">
+              <p class="block-desc">Loading widget catalogue…</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Settings Panel -->
       <div class="panel" id="panel-settings">
         <h2>Settings</h2>
@@ -1539,7 +1570,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=61"></script>
+  <script src="/js/admin.js?v=62"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

@@ -6572,6 +6572,355 @@
       });
 
       // Send message
+      var activeBrowserTask = null;
+      var browserTaskPoll = null;
+      var browserTaskPanel = null;
+      var browserTaskBody = null;
+      var browserTaskImage = null;
+      var browserTaskLog = null;
+      var browserTaskApproval = null;
+      var browserTaskTakeover = null;
+      var browserTaskStatus = null;
+      var browserTaskResultReported = false;
+
+      function isExplicitBrowserTask(text) {
+        var value = String(text || '').trim();
+        if (/^\/browse(?:\s|$)/i.test(value) || /^browser\s*:/i.test(value)) return true;
+        if (/\b(?:use|open|start|launch)\s+(?:the\s+)?browser\b/i.test(value)) return true;
+        if (/\b(?:browse|visit|navigate\s+to)\b/i.test(value)
+            && /\b(?:web|website|site|page|https?:\/\/|www\.)\b/i.test(value)) return true;
+        return /\b(?:click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)
+          && /\b(?:website|site|page|browser|https?:\/\/|www\.)\b/i.test(value);
+      }
+
+      function browserTaskHeaders() {
+        return {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+        };
+      }
+
+      function ensureBrowserTaskPanel() {
+        if (browserTaskPanel) {
+          browserTaskPanel.hidden = false;
+          return browserTaskPanel;
+        }
+        browserTaskPanel = document.createElement('aside');
+        browserTaskPanel.className = 'frost-browser-console';
+        browserTaskPanel.setAttribute('role', 'dialog');
+        browserTaskPanel.setAttribute('aria-modal', 'false');
+        browserTaskPanel.setAttribute('aria-labelledby', 'frost-browser-console-title');
+
+        var header = document.createElement('header');
+        header.className = 'frost-browser-console-header';
+        header.tabIndex = 0;
+        header.setAttribute('aria-label', 'Move browser task window');
+        var heading = document.createElement('div');
+        var title = document.createElement('h2');
+        title.id = 'frost-browser-console-title';
+        title.textContent = 'Browser task';
+        browserTaskStatus = document.createElement('span');
+        browserTaskStatus.className = 'frost-browser-console-status';
+        browserTaskStatus.textContent = 'Ready';
+        browserTaskStatus.setAttribute('aria-live', 'polite');
+        heading.append(title, browserTaskStatus);
+
+        var controls = document.createElement('div');
+        controls.className = 'frost-browser-console-controls';
+        function control(label, action) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.dataset.browserAction = action;
+          button.setAttribute('aria-label', label + ' browser task');
+          return button;
+        }
+        controls.append(
+          control('Pause', 'pause'),
+          control('Take over', 'takeover'),
+          control('Minimize', 'minimize'),
+          control('Stop', 'stop'),
+          control('Close', 'close')
+        );
+        header.append(heading, controls);
+
+        browserTaskBody = document.createElement('div');
+        browserTaskBody.className = 'frost-browser-console-body';
+        var viewport = document.createElement('div');
+        viewport.className = 'frost-browser-console-viewport';
+        browserTaskImage = document.createElement('img');
+        browserTaskImage.alt = 'Current isolated browser view';
+        browserTaskImage.width = 1365;
+        browserTaskImage.height = 768;
+        browserTaskImage.hidden = true;
+        var empty = document.createElement('p');
+        empty.className = 'frost-browser-console-empty';
+        empty.textContent = 'Ask Frost to browse a website, or use “browser:” followed by a task.';
+        viewport.append(browserTaskImage, empty);
+
+        browserTaskApproval = document.createElement('div');
+        browserTaskApproval.className = 'frost-browser-console-approval';
+        browserTaskApproval.hidden = true;
+
+        browserTaskTakeover = document.createElement('form');
+        browserTaskTakeover.className = 'frost-browser-console-takeover';
+        browserTaskTakeover.hidden = true;
+        browserTaskTakeover.innerHTML =
+          '<label>Manual input<input type="text" name="browser-manual-input" maxlength="4000" autocomplete="off" placeholder="Type into the focused field…"></label>' +
+          '<button type="submit">Type</button>' +
+          '<button type="button" data-browser-key="Tab">Tab</button>' +
+          '<button type="button" data-browser-key="Enter">Enter</button>' +
+          '<button type="button" data-browser-key="Escape">Escape</button>';
+
+        browserTaskLog = document.createElement('ol');
+        browserTaskLog.className = 'frost-browser-console-log';
+        browserTaskLog.setAttribute('aria-live', 'polite');
+        browserTaskBody.append(viewport, browserTaskApproval, browserTaskTakeover, browserTaskLog);
+        browserTaskPanel.append(header, browserTaskBody);
+        document.body.appendChild(browserTaskPanel);
+
+        function moveBrowserPanel(left, top) {
+          var maxLeft = Math.max(0, window.innerWidth - browserTaskPanel.offsetWidth);
+          var maxTop = Math.max(0, window.innerHeight - browserTaskPanel.offsetHeight);
+          browserTaskPanel.style.left = Math.max(0, Math.min(maxLeft, left)) + 'px';
+          browserTaskPanel.style.top = Math.max(0, Math.min(maxTop, top)) + 'px';
+          browserTaskPanel.style.right = 'auto';
+          browserTaskPanel.style.bottom = 'auto';
+        }
+        header.addEventListener('pointerdown', function(event) {
+          if (event.target.closest('button') || window.matchMedia('(max-width: 700px)').matches) return;
+          var rect = browserTaskPanel.getBoundingClientRect();
+          var offsetX = event.clientX - rect.left;
+          var offsetY = event.clientY - rect.top;
+          header.setPointerCapture(event.pointerId);
+          browserTaskPanel.classList.add('is-dragging');
+          function move(moveEvent) {
+            moveBrowserPanel(moveEvent.clientX - offsetX, moveEvent.clientY - offsetY);
+          }
+          function finish() {
+            browserTaskPanel.classList.remove('is-dragging');
+            header.removeEventListener('pointermove', move);
+            header.removeEventListener('pointerup', finish);
+            header.removeEventListener('pointercancel', finish);
+          }
+          header.addEventListener('pointermove', move);
+          header.addEventListener('pointerup', finish);
+          header.addEventListener('pointercancel', finish);
+        });
+        header.addEventListener('keydown', function(event) {
+          if (event.target !== header || window.matchMedia('(max-width: 700px)').matches) return;
+          var directions = {
+            ArrowLeft: [-24, 0],
+            ArrowRight: [24, 0],
+            ArrowUp: [0, -24],
+            ArrowDown: [0, 24],
+          };
+          var delta = directions[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          var rect = browserTaskPanel.getBoundingClientRect();
+          moveBrowserPanel(rect.left + delta[0], rect.top + delta[1]);
+        });
+
+        controls.addEventListener('click', function(event) {
+          var button = event.target.closest('[data-browser-action]');
+          if (!button) return;
+          var action = button.dataset.browserAction;
+          if (action === 'minimize') {
+            var minimized = browserTaskBody.hidden;
+            browserTaskBody.hidden = !minimized;
+            button.textContent = minimized ? 'Minimize' : 'Expand';
+            return;
+          }
+          if (action === 'close') {
+            var closingTask = activeBrowserTask;
+            var closingActiveTask = closingTask
+              && ['completed', 'failed', 'stopped'].indexOf(closingTask.status) === -1;
+            if (closingActiveTask
+                && !window.confirm('Stop this browser task and close the browser window?')) return;
+            activeBrowserTask = null;
+            if (browserTaskPoll) {
+              clearInterval(browserTaskPoll);
+              browserTaskPoll = null;
+            }
+            browserTaskPanel.hidden = true;
+            if (closingActiveTask) {
+              fetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
+                method: 'POST',
+                headers: browserTaskHeaders(),
+                body: '{}',
+              }).catch(function() {});
+            }
+            return;
+          }
+          if (!activeBrowserTask) return;
+          if (action === 'pause') {
+            browserTaskCommand('pause', { paused: button.textContent !== 'Resume' });
+          } else if (action === 'takeover') {
+            browserTaskCommand('takeover', { active: !browserTaskTakeover || browserTaskTakeover.hidden });
+          } else if (action === 'stop') {
+            if (!window.confirm('Stop this browser task?')) return;
+            browserTaskCommand('stop', {});
+          }
+        });
+
+        browserTaskApproval.addEventListener('click', function(event) {
+          var button = event.target.closest('[data-browser-approval]');
+          if (!button || !activeBrowserTask) return;
+          browserTaskCommand('approval', {
+            approvalId: button.dataset.approvalId,
+            approved: button.dataset.browserApproval === 'approve',
+          });
+        });
+
+        browserTaskTakeover.addEventListener('submit', function(event) {
+          event.preventDefault();
+          var field = browserTaskTakeover.querySelector('input');
+          if (!field.value || !activeBrowserTask) return;
+          browserTaskCommand('manual', { type: 'type', text: field.value });
+          field.value = '';
+        });
+        browserTaskTakeover.addEventListener('click', function(event) {
+          var keyButton = event.target.closest('[data-browser-key]');
+          if (!keyButton || !activeBrowserTask) return;
+          browserTaskCommand('manual', { type: 'key', key: keyButton.dataset.browserKey });
+        });
+        browserTaskImage.addEventListener('click', function(event) {
+          if (!activeBrowserTask || browserTaskTakeover.hidden) return;
+          var rect = browserTaskImage.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          browserTaskCommand('manual', {
+            type: 'click',
+            x: Math.round((event.clientX - rect.left) * (1365 / rect.width)),
+            y: Math.round((event.clientY - rect.top) * (768 / rect.height)),
+          });
+        });
+        return browserTaskPanel;
+      }
+
+      function renderBrowserTask(task) {
+        ensureBrowserTaskPanel();
+        activeBrowserTask = task && task.id ? task : activeBrowserTask;
+        browserTaskStatus.textContent = task && task.status ? task.status.replace(/_/g, ' ') : 'Ready';
+        if (task && task.screenshot) {
+          browserTaskImage.src = task.screenshot;
+          browserTaskImage.hidden = false;
+          var empty = browserTaskPanel.querySelector('.frost-browser-console-empty');
+          if (empty) empty.hidden = true;
+        }
+        browserTaskLog.replaceChildren();
+        (task && Array.isArray(task.events) ? task.events.slice(-8) : []).forEach(function(item) {
+          var row = document.createElement('li');
+          row.textContent = item.message || item.type || 'Browser update';
+          browserTaskLog.appendChild(row);
+        });
+
+        var approval = task && task.pendingApproval;
+        browserTaskApproval.replaceChildren();
+        browserTaskApproval.hidden = !approval;
+        if (approval) {
+          var prompt = document.createElement('p');
+          prompt.textContent = (approval.description || approval.action) + '. ' + (approval.reason || '');
+          var approve = document.createElement('button');
+          approve.type = 'button';
+          approve.textContent = 'Approve once';
+          approve.dataset.browserApproval = 'approve';
+          approve.dataset.approvalId = approval.id;
+          var deny = document.createElement('button');
+          deny.type = 'button';
+          deny.textContent = 'Deny';
+          deny.dataset.browserApproval = 'deny';
+          deny.dataset.approvalId = approval.id;
+          browserTaskApproval.append(prompt, approve, deny);
+        }
+        browserTaskTakeover.hidden = !(task && task.takeover);
+        var pauseButton = browserTaskPanel.querySelector('[data-browser-action="pause"]');
+        if (pauseButton) pauseButton.textContent = task && task.status === 'paused' && !task.takeover ? 'Resume' : 'Pause';
+        var takeoverButton = browserTaskPanel.querySelector('[data-browser-action="takeover"]');
+        if (takeoverButton) takeoverButton.textContent = task && task.takeover ? 'Return control' : 'Take over';
+
+        window.dispatchEvent(new CustomEvent('frost:browser-task', {
+          detail: {
+            id: task && task.id,
+            title: task && task.title,
+            status: task && task.status,
+          },
+        }));
+      }
+
+      function browserTaskCommand(operation, payload) {
+        if (!activeBrowserTask) return Promise.resolve();
+        return fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
+          method: 'POST',
+          headers: browserTaskHeaders(),
+          body: JSON.stringify(payload || {}),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Browser command failed');
+            renderBrowserTask(body);
+            return body;
+          });
+        }).catch(function(error) {
+          browserTaskStatus.textContent = error.message || 'Browser command failed';
+        });
+      }
+
+      function pollBrowserTask() {
+        if (!activeBrowserTask) return;
+        fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id), { cache: 'no-store' })
+          .then(function(response) {
+            return response.json().then(function(body) {
+              if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
+              renderBrowserTask(body);
+              if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
+                clearInterval(browserTaskPoll);
+                browserTaskPoll = null;
+                if (!browserTaskResultReported) {
+                  browserTaskResultReported = true;
+                  var result = body.result || body.error || ('Browser task ' + body.status);
+                  appendMessage('assistant', 'Sir, ' + result);
+                  chatHistory.push({ role: 'assistant', content: 'Sir, ' + result });
+                }
+              }
+            });
+          }).catch(function(error) {
+            browserTaskStatus.textContent = error.message || 'Browser task unavailable';
+          });
+      }
+
+      function startBrowserTask(text) {
+        ensureBrowserTaskPanel();
+        browserTaskResultReported = false;
+        browserTaskStatus.textContent = 'Starting';
+        return fetch('/api/frost/browser/tasks', {
+          method: 'POST',
+          headers: browserTaskHeaders(),
+          body: JSON.stringify({ prompt: text }),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Browser task could not start');
+            renderBrowserTask(body);
+            appendMessage('assistant', 'I have opened the isolated browser, Sir.');
+            chatHistory.push({ role: 'assistant', content: 'I have opened the isolated browser, Sir.' });
+            if (browserTaskPoll) clearInterval(browserTaskPoll);
+            browserTaskPoll = setInterval(pollBrowserTask, 1500);
+            pollBrowserTask();
+          });
+        }).catch(function(error) {
+          browserTaskStatus.textContent = error.message || 'Browser task could not start';
+          appendMessage('assistant', 'I could not start the browser task, Sir: ' + (error.message || 'unavailable'));
+        });
+      }
+
+      window.addEventListener('frost:browser-task-launch', function() {
+        ensureBrowserTaskPanel();
+        inputEl.focus();
+        if (!inputEl.value) {
+          inputEl.value = 'Browser: ';
+          inputEl.dispatchEvent(new Event('input'));
+        }
+      });
+
       function sendMessage() {
         var text = inputEl.value.trim();
         if (!text || isStreaming) return;
@@ -6583,7 +6932,9 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (isSearchEnabled) {
+        if (isExplicitBrowserTask(text)) {
+          startBrowserTask(text);
+        } else if (isSearchEnabled) {
           doSearchThenChat(text);
         } else {
           doChat();

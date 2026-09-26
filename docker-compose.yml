@@ -151,6 +151,9 @@ services:
       - NODE_ENV=production
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      # Private compose-network endpoint. The browser worker has no host port
+      # and authenticates with a dedicated BROWSER_WORKER_TOKEN.
+      - BROWSER_WORKER_URL=http://browser-worker:3210
       # The mount TARGET from the volumes: block above, not a host path. .env
       # carries KOMETA_LOGS_DIR as the HOST directory for that mount, and .env
       # is also the env_file, so without this line the container would be told
@@ -287,6 +290,44 @@ services:
     # tests/compose-icon-label.js fails the build if either service loses this
     # label, or if the value goes empty -- getIcon() returns '' and falls back to
     # the placeholder without complaint -- or stops ending in .png.
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
+
+  # Isolated browser runtime. It is deliberately not a general-purpose agent:
+  # no Docker socket, no host mounts, no MCP/Home Assistant credentials and no
+  # published port. snfx-online owns authentication and task identity; this
+  # worker only receives one bounded browser job at a time over the private
+  # compose network.
+  browser-worker:
+    build: ./browser-worker
+    container_name: snfx-browser-worker
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3210
+      - BROWSER_WORKER_TOKEN=${BROWSER_WORKER_TOKEN:?required -- generate a dedicated random token for the private browser worker}
+      - BROWSER_LLM_BASE_URL=${LOCALAI_BASE_URL:?required -- browser tasks use the existing local AI endpoint}
+      - BROWSER_LLM_API_KEY=${LOCALAI_API_KEY:-}
+      - BROWSER_LLM_MODEL=${BROWSER_LLM_MODEL:-qwen3.6:27b}
+      - BROWSER_MAX_STEPS=${BROWSER_MAX_STEPS:-30}
+      - BROWSER_MAX_ACTIVE_JOBS=${BROWSER_MAX_ACTIVE_JOBS:-2}
+      - BROWSER_TASK_DEADLINE_MS=${BROWSER_TASK_DEADLINE_MS:-600000}
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/pwuser/.cache:size=64m,mode=0700,uid=1000,gid=1000
+    shm_size: 1gb
+    pids_limit: 256
+    mem_limit: 2g
+    mem_reservation: 512m
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
     labels:
       net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
 

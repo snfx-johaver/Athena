@@ -323,6 +323,13 @@ async function setupVoice() {
     const meters = document.createElement('div');
     meters.className = 'frost-cc-meters';
 
+    const catalogButton = document.createElement('button');
+    catalogButton.type = 'button';
+    catalogButton.className = 'frost-cc-catalog-button';
+    catalogButton.setAttribute('aria-haspopup', 'dialog');
+    catalogButton.setAttribute('aria-expanded', 'false');
+    catalogButton.textContent = 'Widgets';
+
     // Every meter starts hidden and is revealed by its first real value.
     //
     // This is the whole discipline of this header. A field that renders "--"
@@ -385,8 +392,11 @@ async function setupVoice() {
     const replyMeter = meter('reply', 'Response');
     const thinkMeter = meter('think', 'Processing');
 
+    const headerActions = document.createElement('div');
+    headerActions.className = 'frost-cc-header-actions';
+    headerActions.append(meters, catalogButton);
     header.appendChild(state);
-    header.appendChild(meters);
+    header.appendChild(headerActions);
     main.appendChild(header);
 
     // The chat panel becomes the command centre's content.
@@ -1023,6 +1033,270 @@ async function setupVoice() {
       rows.voice.set(text, Boolean(d.degraded));
     });
 
+    // ---- Catalogue-backed widgets --------------------------------------
+    const infrastructurePanel = document.createElement('section');
+    infrastructurePanel.className = 'frost-cc-panel frost-cc-infrastructure';
+    const infrastructureTitle = document.createElement('h2');
+    infrastructureTitle.className = 'frost-cc-title';
+    infrastructureTitle.textContent = 'Infrastructure';
+    const infrastructureBody = document.createElement('div');
+    infrastructureBody.className = 'frost-cc-infrastructure-grid';
+    const widgetDataChecked = document.createElement('div');
+    widgetDataChecked.className = 'frost-cc-data-checked';
+    widgetDataChecked.textContent = 'Checked: unavailable';
+    infrastructurePanel.append(infrastructureTitle, infrastructureBody, widgetDataChecked);
+
+    const githubPanel = document.createElement('section');
+    githubPanel.className = 'frost-cc-panel';
+    const githubTitle = document.createElement('h2');
+    githubTitle.className = 'frost-cc-title';
+    githubTitle.textContent = 'GitHub';
+    const githubBody = document.createElement('div');
+    githubBody.className = 'frost-cc-summary';
+    githubPanel.append(githubTitle, githubBody);
+
+    const homeAssistantPanel = document.createElement('section');
+    homeAssistantPanel.className = 'frost-cc-panel frost-cc-home-assistant';
+    const homeAssistantTitle = document.createElement('h2');
+    homeAssistantTitle.className = 'frost-cc-title';
+    homeAssistantTitle.textContent = 'Home Assistant';
+    const homeAssistantBody = document.createElement('div');
+    homeAssistantBody.className = 'frost-cc-summary';
+    const homeAssistantLink = document.createElement('a');
+    homeAssistantLink.className = 'frost-cc-widget-link';
+    homeAssistantLink.textContent = 'Open Home Assistant';
+    homeAssistantLink.target = '_blank';
+    homeAssistantLink.rel = 'noopener noreferrer';
+    homeAssistantLink.hidden = true;
+    homeAssistantPanel.append(homeAssistantTitle, homeAssistantBody, homeAssistantLink);
+
+    const browserTasksPanel = document.createElement('section');
+    browserTasksPanel.className = 'frost-cc-panel';
+    const browserTasksTitle = document.createElement('h2');
+    browserTasksTitle.className = 'frost-cc-title';
+    browserTasksTitle.textContent = 'Browser Tasks';
+    const browserTasksBody = document.createElement('div');
+    browserTasksBody.className = 'frost-cc-empty-state';
+    browserTasksBody.textContent = 'No browser task reported';
+    browserTasksBody.setAttribute('aria-live', 'polite');
+    const browserTaskLaunch = document.createElement('button');
+    browserTaskLaunch.type = 'button';
+    browserTaskLaunch.className = 'frost-cc-widget-link';
+    browserTaskLaunch.textContent = 'Launch browser task';
+    browserTaskLaunch.addEventListener('click', function() {
+      browserTasksBody.textContent = 'Launch requested';
+      browserTasksBody.dataset.state = 'requested';
+      window.dispatchEvent(new CustomEvent('frost:browser-task-launch'));
+    });
+    browserTasksPanel.append(browserTasksTitle, browserTasksBody, browserTaskLaunch);
+
+    const securityPanel = document.createElement('section');
+    securityPanel.className = 'frost-cc-panel';
+    const securityTitle = document.createElement('h2');
+    securityTitle.className = 'frost-cc-title';
+    securityTitle.textContent = 'System Security';
+    const securityBody = document.createElement('div');
+    securityBody.className = 'frost-cc-summary';
+    securityPanel.append(securityTitle, securityBody);
+
+    const sectionMetricsPanel = document.createElement('section');
+    sectionMetricsPanel.className = 'frost-cc-panel';
+    const sectionMetricsTitle = document.createElement('h2');
+    sectionMetricsTitle.className = 'frost-cc-title';
+    sectionMetricsTitle.textContent = 'Website Sections';
+    const sectionMetricsBody = document.createElement('div');
+    sectionMetricsBody.className = 'frost-cc-section-metrics';
+    sectionMetricsPanel.append(sectionMetricsTitle, sectionMetricsBody);
+
+    function valueOrUnavailable(value, suffix) {
+      return typeof value === 'number' && Number.isFinite(value)
+        ? `${Math.round(value)}${suffix || ''}`
+        : 'Unavailable';
+    }
+
+    function measuredValueOrUnavailable(value, suffix) {
+      return typeof value === 'number' && Number.isFinite(value)
+        ? `${value}${suffix || ''}`
+        : 'Unavailable';
+    }
+
+    function sectionMetricValue(value) {
+      if (value === null || value === undefined || value === '') return 'Unavailable';
+      if (typeof value === 'number' && !Number.isFinite(value)) return 'Unavailable';
+      return String(value);
+    }
+
+    function sectionMetricText(section) {
+      const metrics = Array.isArray(section.metrics) ? section.metrics : [];
+      if (section.id === 'social') {
+        return ['Scheduled', 'Published', 'Failed'].map(label => {
+          const metric = metrics.find(item => item
+            && String(item.label || '').toLowerCase() === label.toLowerCase());
+          const value = section.unavailable ? null : metric && metric.value;
+          return `${label}: ${sectionMetricValue(value)}`;
+        }).join(' · ');
+      }
+      if (section.unavailable) return 'Unavailable';
+      return metrics.length
+        ? metrics.map(item => {
+          const label = item && item.label ? String(item.label) : 'Metric';
+          return `${label}: ${sectionMetricValue(item && item.value)}`;
+        }).join(' · ')
+        : 'No metrics reported';
+    }
+
+    function summaryRows(container, entries) {
+      container.replaceChildren();
+      for (const [label, value] of entries) {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'frost-cc-summary-row';
+        const labelEl = document.createElement('span');
+        labelEl.className = 'frost-cc-summary-label';
+        labelEl.textContent = label;
+        const valueEl = document.createElement('span');
+        valueEl.className = 'frost-cc-summary-value';
+        if (value === null || value === undefined || value === '') {
+          valueEl.textContent = 'Unavailable';
+        } else if (Array.isArray(value)) {
+          valueEl.textContent = value.length ? value.map(String).join(', ') : 'None reported';
+        } else if (typeof value === 'object') {
+          valueEl.textContent = JSON.stringify(value);
+        } else {
+          valueEl.textContent = String(value);
+        }
+        rowEl.append(labelEl, valueEl);
+        container.appendChild(rowEl);
+      }
+    }
+
+    function renderInfrastructure(infrastructure) {
+      infrastructureBody.replaceChildren();
+      for (const [key, label] of [['unraid', 'Unraid'], ['synology', 'Synology']]) {
+        const data = infrastructure && infrastructure[key] || {};
+        const system = document.createElement('div');
+        system.className = 'frost-cc-system';
+        const heading = document.createElement('h3');
+        heading.textContent = label;
+        const metrics = document.createElement('div');
+        metrics.className = 'frost-cc-resource-list';
+        const definitions = key === 'unraid'
+          ? [['CPU', data.cpuPercent], ['GPU', data.gpuPercent], ['GPU memory', data.gpuMemoryPercent], ['Disk', data.diskPercent]]
+          : [['CPU', data.cpuPercent], ['Memory', data.memoryPercent], ['Disk', data.diskPercent]];
+        for (const [metricLabel, raw] of definitions) {
+          const metric = document.createElement('div');
+          metric.className = 'frost-cc-resource';
+          const top = document.createElement('div');
+          top.className = 'frost-cc-resource-head';
+          const name = document.createElement('span');
+          name.textContent = metricLabel;
+          const value = document.createElement('span');
+          value.textContent = valueOrUnavailable(raw, '%');
+          top.append(name, value);
+          const track = document.createElement('div');
+          track.className = 'frost-cc-resource-track';
+          const fill = document.createElement('span');
+          fill.className = 'frost-cc-resource-fill';
+          if (typeof raw === 'number' && Number.isFinite(raw)) {
+            fill.style.width = `${Math.max(0, Math.min(100, raw))}%`;
+          } else {
+            track.setAttribute('data-unavailable', 'true');
+          }
+          track.appendChild(fill);
+          metric.append(top, track);
+          metrics.appendChild(metric);
+        }
+        const uptime = document.createElement('div');
+        uptime.className = 'frost-cc-system-uptime';
+        uptime.textContent = `Uptime: ${formatUptime(data.uptimeSeconds) || 'Unavailable'}`;
+        system.append(heading, metrics, uptime);
+        infrastructureBody.appendChild(system);
+      }
+    }
+
+    function renderSectionMetrics(sections) {
+      sectionMetricsBody.replaceChildren();
+      const list = Array.isArray(sections) ? sections : [];
+      if (!list.length) {
+        const empty = document.createElement('div');
+        empty.className = 'frost-cc-empty-state';
+        empty.textContent = 'Section data unavailable';
+        sectionMetricsBody.appendChild(empty);
+        return;
+      }
+      for (const section of list) {
+        if (!section || typeof section !== 'object') continue;
+        const href = section.id === 'social' ? '/#social' : section.href;
+        const linked = typeof href === 'string' && /^\/(?!\/)/.test(href);
+        const card = document.createElement(linked ? 'a' : 'div');
+        card.className = 'frost-cc-section-card';
+        if (linked) card.href = href;
+        const title = document.createElement('strong');
+        title.textContent = section.title || section.id || 'Section';
+        const metrics = document.createElement('span');
+        metrics.textContent = sectionMetricText(section);
+        card.append(title, metrics);
+        sectionMetricsBody.appendChild(card);
+      }
+    }
+
+    function renderWidgetData(payload) {
+      const data = payload || {};
+      renderInfrastructure(data.infrastructure);
+      renderSectionMetrics(data.sections);
+      const checkedAt = typeof data.checkedAt === 'string' ? new Date(data.checkedAt) : null;
+      widgetDataChecked.textContent = checkedAt && !Number.isNaN(checkedAt.getTime())
+        ? `Checked ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        : 'Checked: unavailable';
+      const github = data.github || {};
+      summaryRows(githubBody, [
+        ['Status', github.status],
+        ['Repository', github.repository],
+        ['Pull requests', valueOrUnavailable(github.openPullRequests)],
+        ['Issues', valueOrUnavailable(github.openIssues)],
+        ['Workflow', github.workflowStatus],
+      ]);
+
+      const home = data.homeAssistant || {};
+      summaryRows(homeAssistantBody, [
+        ['Status', home.status],
+        ['Living room', measuredValueOrUnavailable(home.livingRoomTemperature, '°C')],
+        ['Lights on', valueOrUnavailable(home.lightsOn)],
+        ['Windows open', valueOrUnavailable(home.windowsOpen)],
+        ['Media', home.media],
+        ['People', home.people],
+        ['Energy', measuredValueOrUnavailable(home.energyWatts, ' W')],
+        ['Weather', home.weather],
+        ['Downloads', measuredValueOrUnavailable(home.downloadsMbps, ' Mbps')],
+      ]);
+      if (typeof home.url === 'string' && /^https?:\/\//i.test(home.url)) {
+        homeAssistantLink.href = home.url;
+        homeAssistantLink.hidden = false;
+      } else {
+        homeAssistantLink.removeAttribute('href');
+        homeAssistantLink.hidden = true;
+      }
+      summaryRows(securityBody, [
+        ['Security', home.security],
+        ['Admin safety', home.adminSafety],
+        ['Windows open', valueOrUnavailable(home.windowsOpen)],
+      ]);
+      if ((home.security !== null && home.security !== undefined)
+          || (home.adminSafety !== null && home.adminSafety !== undefined)) {
+        if (widgetManager) widgetManager.attach(securityPanel, 'right');
+        else securityPanel.dataset.widgetReady = 'true';
+      }
+    }
+
+    renderWidgetData({});
+
+    window.addEventListener('frost:browser-task', function(event) {
+      const detail = event && event.detail || {};
+      const status = detail.status || detail.state;
+      const label = detail.label || detail.title || 'Browser task';
+      browserTasksBody.textContent = status ? `${label}: ${status}` : String(label);
+      browserTasksBody.dataset.state = status ? String(status) : 'reported';
+    });
+
     // ---- Movable widget chrome -----------------------------------------
     //
     // Every command-centre card uses the same controls and one persisted
@@ -1038,12 +1312,22 @@ async function setupVoice() {
     }
 
     const widgetRegistry = new Map();
+    let catalog = [];
+    // Start closed rather than briefly exposing every locally constructed
+    // widget before the administrator-owned catalogue has loaded.
+    let enabledWidgetIds = new Set();
     const defaultOrder = {
       clock: 0,
       weather: 1,
       site: 2,
       service: 3,
       pulse: 4,
+      infrastructure: 5,
+      github: 6,
+      'home-assistant': 7,
+      'section-metrics': 0,
+      'browser-tasks': 1,
+      'system-security': 2,
       activity: 0,
     };
 
@@ -1065,6 +1349,7 @@ async function setupVoice() {
           rail: connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail),
           order: connected ? Array.from(parent.children).indexOf(panel) : (savedWidgetLayout[id]?.order ?? defaultOrder[id]),
           minimized: panel.classList.contains('is-minimized'),
+          removed: !connected && savedWidgetLayout[id]?.removed === true,
         };
       }
       savedWidgetLayout = next;
@@ -1077,6 +1362,9 @@ async function setupVoice() {
 
     function placeWidget(panel, requestedRail) {
       const id = panel.dataset.widgetId;
+      if (enabledWidgetIds && !enabledWidgetIds.has(id)) return;
+      if (savedWidgetLayout[id]?.removed === true) return;
+      if (panel.dataset.widgetReady === 'false') return;
       const saved = savedWidgetLayout[id] || {};
       const railName = requestedRail || saved.rail || panel.dataset.defaultRail;
       const target = railName === 'right' ? railRight : railLeft;
@@ -1120,14 +1408,20 @@ async function setupVoice() {
 
       const controls = document.createElement('div');
       controls.className = 'frost-cc-widget-controls';
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'frost-cc-widget-control';
-      button.dataset.widgetAction = 'toggle';
-      button.textContent = '−';
-      button.setAttribute('aria-label', 'Minimize widget');
-      button.title = 'Minimize widget';
-      controls.appendChild(button);
+      for (const [action, text, label] of [
+        ['move-up', '↑', 'Move widget up'],
+        ['move-down', '↓', 'Move widget down'],
+        ['toggle', '−', 'Minimize widget'],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'frost-cc-widget-control';
+        button.dataset.widgetAction = action;
+        button.textContent = text;
+        button.setAttribute('aria-label', label);
+        button.title = label;
+        controls.appendChild(button);
+      }
       panel.appendChild(controls);
       widgetRegistry.set(id, panel);
       setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
@@ -1136,22 +1430,219 @@ async function setupVoice() {
 
     widgetManager = {
       attach(panel, fallbackRail) {
+        panel.dataset.widgetReady = 'true';
         placeWidget(panel, savedWidgetLayout[panel.dataset.widgetId]?.rail || fallbackRail);
+      },
+      reconcile() {
+        for (const [id, panel] of widgetRegistry.entries()) {
+          if (!enabledWidgetIds || !enabledWidgetIds.has(id) || savedWidgetLayout[id]?.removed === true) {
+            if (panel.parentNode === railLeft || panel.parentNode === railRight) panel.remove();
+            continue;
+          }
+          if (panel.dataset.widgetReady === 'false') continue;
+          if (!panel.isConnected) placeWidget(panel);
+        }
+        refreshWidgetColumns();
       },
     };
 
+    weatherPanel.dataset.widgetReady = 'false';
+    pulsePanel.dataset.widgetReady = 'false';
+    actPanel.dataset.widgetReady = 'false';
+    securityPanel.dataset.widgetReady = 'false';
     registerWidget(clockPanel, 'clock', 'left');
     registerWidget(weatherPanel, 'weather', 'left');
     registerWidget(sitePanel, 'site', 'left');
     registerWidget(svcPanel, 'service', 'left');
     registerWidget(pulsePanel, 'pulse', 'left');
     registerWidget(actPanel, 'activity', 'right');
+    registerWidget(infrastructurePanel, 'infrastructure', 'left');
+    registerWidget(githubPanel, 'github', 'left');
+    registerWidget(homeAssistantPanel, 'home-assistant', 'left');
+    registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
+    registerWidget(browserTasksPanel, 'browser-tasks', 'right');
+    registerWidget(securityPanel, 'system-security', 'right');
+    widgetManager.reconcile();
+
+    const catalogBackdrop = document.createElement('div');
+    catalogBackdrop.className = 'frost-cc-catalog-backdrop';
+    catalogBackdrop.hidden = true;
+    const catalogDialog = document.createElement('section');
+    catalogDialog.className = 'frost-cc-catalog';
+    catalogDialog.setAttribute('role', 'dialog');
+    catalogDialog.setAttribute('aria-modal', 'true');
+    catalogDialog.setAttribute('aria-labelledby', 'frost-widget-catalog-title');
+    const catalogHead = document.createElement('div');
+    catalogHead.className = 'frost-cc-catalog-head';
+    const catalogTitle = document.createElement('h2');
+    catalogTitle.id = 'frost-widget-catalog-title';
+    catalogTitle.textContent = 'Widget catalogue';
+    const catalogClose = document.createElement('button');
+    catalogClose.type = 'button';
+    catalogClose.className = 'frost-cc-catalog-close';
+    catalogClose.setAttribute('aria-label', 'Close widget catalogue');
+    catalogClose.textContent = '×';
+    const catalogList = document.createElement('div');
+    catalogList.className = 'frost-cc-catalog-list';
+    catalogHead.append(catalogTitle, catalogClose);
+    catalogDialog.append(catalogHead, catalogList);
+    catalogBackdrop.appendChild(catalogDialog);
+    surface.appendChild(catalogBackdrop);
+
+    function renderCatalog() {
+      catalogList.replaceChildren();
+      const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id));
+      if (!available.length) {
+        const empty = document.createElement('p');
+        empty.className = 'frost-cc-empty-state';
+        empty.textContent = 'No widgets are enabled by the administrator.';
+        catalogList.appendChild(empty);
+        return;
+      }
+      const categories = new Map();
+      for (const item of available) {
+        const category = item.category || 'Other';
+        if (!categories.has(category)) categories.set(category, []);
+        categories.get(category).push(item);
+      }
+      for (const [category, items] of categories.entries()) {
+        const group = document.createElement('section');
+        group.className = 'frost-cc-catalog-group';
+        const heading = document.createElement('h3');
+        heading.textContent = category;
+        group.appendChild(heading);
+        for (const item of items) {
+          const panel = widgetRegistry.get(item.id);
+          if (!panel) continue;
+          const card = document.createElement('div');
+          card.className = 'frost-cc-catalog-item';
+          const copy = document.createElement('div');
+          const title = document.createElement('strong');
+          title.textContent = item.title || item.id;
+          const description = document.createElement('p');
+          description.textContent = item.description || '';
+          copy.append(title, description);
+          const button = document.createElement('button');
+          button.type = 'button';
+          const attached = panel.parentNode === railLeft || panel.parentNode === railRight;
+          button.dataset.catalogWidget = item.id;
+          button.dataset.catalogAction = attached ? 'remove' : 'add';
+          button.textContent = attached ? 'Remove' : 'Add';
+          button.disabled = attached && item.removable === false;
+          card.append(copy, button);
+          group.appendChild(card);
+        }
+        catalogList.appendChild(group);
+      }
+    }
+
+    function closeCatalog(restoreFocus = true) {
+      catalogBackdrop.hidden = true;
+      catalogButton.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) catalogButton.focus();
+    }
+
+    function openCatalog() {
+      renderCatalog();
+      catalogBackdrop.hidden = false;
+      catalogButton.setAttribute('aria-expanded', 'true');
+      catalogClose.focus();
+    }
+
+    catalogButton.addEventListener('click', openCatalog);
+    catalogClose.addEventListener('click', closeCatalog);
+    catalogBackdrop.addEventListener('click', (event) => {
+      if (event.target === catalogBackdrop) closeCatalog();
+    });
+    catalogDialog.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        closeCatalog();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(catalogDialog.querySelectorAll(
+        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+      ));
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+    catalogList.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-catalog-widget]');
+      if (!button) return;
+      const id = button.dataset.catalogWidget;
+      const panel = widgetRegistry.get(id);
+      if (!panel) return;
+      if (button.dataset.catalogAction === 'remove') {
+        panel.remove();
+        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: true };
+      } else {
+        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+        placeWidget(panel, panel.dataset.defaultRail);
+      }
+      persistWidgetLayout();
+      refreshWidgetColumns();
+      renderCatalog();
+    });
+
+    async function refreshWidgetCatalog() {
+      try {
+        const response = await fetch('/api/frost/widgets', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`widget catalog HTTP ${response.status}`);
+        const data = await response.json();
+        catalog = Array.isArray(data.catalog) ? data.catalog : [];
+        enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        for (const item of catalog) {
+          const panel = widgetRegistry.get(item.id);
+          if (!panel) continue;
+          if (item.defaultRail === 'left' || item.defaultRail === 'right') {
+            panel.dataset.defaultRail = item.defaultRail;
+            if (!savedWidgetLayout[item.id] && enabledWidgetIds.has(item.id)) {
+              placeWidget(panel, item.defaultRail);
+            }
+          }
+        }
+        widgetManager.reconcile();
+      } catch (error) {
+        // Keep the last known catalogue/layout. A failed policy read must not
+        // reinterpret every locally arranged widget as disabled.
+      }
+    }
+
+    async function refreshWidgetData() {
+      try {
+        const response = await fetch('/api/frost/widgets/data', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`widget data HTTP ${response.status}`);
+        renderWidgetData(await response.json());
+      } catch (error) {
+        renderWidgetData({});
+      }
+    }
 
     surface.addEventListener('click', (event) => {
       const button = event.target.closest('.frost-cc-widget-control');
       if (!button) return;
       const panel = button.closest('.frost-cc-widget');
       if (!panel) return;
+      if (button.dataset.widgetAction === 'move-up') {
+        const previous = panel.previousElementSibling;
+        if (previous) panel.parentNode.insertBefore(panel, previous);
+        persistWidgetLayout();
+        return;
+      }
+      if (button.dataset.widgetAction === 'move-down') {
+        const next = panel.nextElementSibling;
+        if (next) panel.parentNode.insertBefore(next, panel);
+        persistWidgetLayout();
+        return;
+      }
       setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
       persistWidgetLayout();
     });
@@ -1240,6 +1731,7 @@ async function setupVoice() {
       rows, siteRows, renderClock,
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
+      refreshWidgetCatalog, refreshWidgetData, closeCatalog,
     };
   }
 
@@ -1685,6 +2177,7 @@ async function setupVoice() {
     // active mode, cleared when it stops being.
     let clockTimer = null;
     let weatherTimer = null;
+    let widgetDataTimer = null;
     let weatherActive = false;
     let weatherGeneration = 0;
 
@@ -1734,6 +2227,17 @@ async function setupVoice() {
       if (weatherTimer !== null) clearTimeout(weatherTimer);
       weatherTimer = null;
     };
+    const startWidgetData = () => {
+      if (widgetDataTimer !== null) return;
+      surfaceEls.refreshWidgetCatalog();
+      surfaceEls.refreshWidgetData();
+      widgetDataTimer = setInterval(surfaceEls.refreshWidgetData, 45000);
+    };
+    const stopWidgetData = () => {
+      if (widgetDataTimer === null) return;
+      clearInterval(widgetDataTimer);
+      widgetDataTimer = null;
+    };
 
     modes.onChange((mode) => {
       const active = mode === 'command-center';
@@ -1742,10 +2246,13 @@ async function setupVoice() {
         startStatus();
         startClock();
         startWeather();
+        startWidgetData();
       } else {
+        surfaceEls.closeCatalog(false);
         stopStatus();
         stopClock();
         stopWeather();
+        stopWidgetData();
       }
     });
 

@@ -393,7 +393,7 @@
 
 .frost-cc-widget-heading {
   min-height: 23px;
-  padding-right: 34px;
+  padding-right: 86px;
   cursor: grab;
   user-select: none;
 }
@@ -1031,6 +1031,284 @@
    both rails are rendered as one stacked flow at that size.
    -------------------------------------------------------------------------- */
 
+.frost-cc-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.frost-cc-catalog-button,
+.frost-cc-catalog-close,
+.frost-cc-catalog-item button,
+.frost-cc-widget-link {
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--card-bg));
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.frost-cc-catalog-button:hover,
+.frost-cc-catalog-button:focus-visible,
+.frost-cc-catalog-close:hover,
+.frost-cc-catalog-close:focus-visible,
+.frost-cc-catalog-item button:hover,
+.frost-cc-catalog-item button:focus-visible,
+.frost-cc-widget-link:hover,
+.frost-cc-widget-link:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  outline-offset: 2px;
+}
+
+.frost-cc-catalog-item button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.frost-cc-catalog-backdrop {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 64%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.frost-cc-catalog-backdrop[hidden] {
+  display: none;
+}
+
+.frost-cc-catalog {
+  width: min(680px, 100%);
+  max-height: min(760px, calc(100dvh - 48px));
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+}
+
+.frost-cc-catalog-head {
+  position: sticky;
+  z-index: 1;
+  top: -20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: -20px -20px 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.frost-cc-catalog-head h2,
+.frost-cc-catalog-group h3,
+.frost-cc-system h3 {
+  margin: 0;
+}
+
+.frost-cc-catalog-close {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 1.5rem;
+}
+
+.frost-cc-catalog-list,
+.frost-cc-catalog-group {
+  display: grid;
+  gap: 10px;
+}
+
+.frost-cc-catalog-list {
+  gap: 20px;
+}
+
+.frost-cc-catalog-group h3 {
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.frost-cc-catalog-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card-bg);
+}
+
+.frost-cc-catalog-item strong {
+  display: block;
+  color: var(--text);
+}
+
+.frost-cc-catalog-item p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.frost-cc-infrastructure-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.frost-cc-system {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.frost-cc-system h3 {
+  font-size: 0.8rem;
+}
+
+.frost-cc-resource-list,
+.frost-cc-summary,
+.frost-cc-section-metrics {
+  display: grid;
+  gap: 7px;
+}
+
+.frost-cc-section-card {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.frost-cc-section-card:hover,
+.frost-cc-section-card:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
+  outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  outline-offset: 2px;
+}
+
+.frost-cc-section-card span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
+.frost-cc-resource-head,
+.frost-cc-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.72rem;
+}
+
+.frost-cc-resource-head span:first-child,
+.frost-cc-summary-label {
+  color: var(--muted);
+}
+
+.frost-cc-resource-head span:last-child,
+.frost-cc-summary-value {
+  color: var(--text);
+  font-family: var(--font-mono);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.frost-cc-resource-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 76%, transparent);
+}
+
+.frost-cc-resource-track[data-unavailable='true'] {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--border) 76%, transparent) 0 4px,
+    transparent 4px 8px
+  );
+}
+
+.frost-cc-resource-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.frost-cc-system-uptime,
+.frost-cc-empty-state,
+.frost-cc-data-checked {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.frost-cc-data-checked {
+  margin-top: 10px;
+  text-align: right;
+}
+
+.frost-cc-home-assistant .frost-cc-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.frost-cc-home-assistant .frost-cc-summary-row {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  text-align: center;
+}
+
+.frost-cc-home-assistant .frost-cc-summary-label,
+.frost-cc-home-assistant .frost-cc-summary-value {
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frost-cc-widget-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 12px;
+  text-decoration: none;
+}
+
+.frost-cc-widget-link[hidden] {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .frost-cc-surface,
   .frost-cc-surface.frost-cc-with-left,
@@ -1086,12 +1364,18 @@
 
   .frost-cc-widget-heading {
     min-height: 44px;
-    padding-right: 52px;
+    padding-right: 148px;
   }
 
   .frost-cc-widget-control {
     width: 44px;
     height: 44px;
+  }
+
+  .frost-cc-catalog-button,
+  .frost-cc-catalog-item button,
+  .frost-cc-widget-link {
+    min-height: 44px;
   }
 
   .frost-cc-active .frost-search-toggle,
@@ -1106,6 +1390,40 @@
   /* The header wraps to two lines on a phone rather than squeezing the state
      pill, which is the field that has to stay readable. */
   .frost-cc-header { align-items: flex-start; }
+  .frost-cc-header-actions { width: 100%; justify-content: space-between; }
+  .frost-cc-meters { min-width: 0; }
+
+  .frost-cc-catalog-backdrop {
+    align-items: end;
+    padding: 0;
+  }
+
+  .frost-cc-catalog {
+    width: 100%;
+    max-height: 100dvh;
+    min-height: min(82dvh, 680px);
+    padding:
+      20px
+      calc(16px + env(safe-area-inset-right, 0px))
+      calc(20px + env(safe-area-inset-bottom, 0px))
+      calc(16px + env(safe-area-inset-left, 0px));
+    border-radius: 18px 18px 0 0;
+  }
+
+  .frost-cc-catalog-head {
+    top: -20px;
+    margin-inline: calc(-16px - env(safe-area-inset-left, 0px));
+    padding-left: calc(16px + env(safe-area-inset-left, 0px));
+    padding-right: calc(16px + env(safe-area-inset-right, 0px));
+  }
+
+  .frost-cc-catalog-item {
+    grid-template-columns: 1fr;
+  }
+
+  .frost-cc-catalog-item button {
+    width: 100%;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -1204,6 +1522,13 @@
   .frost-cc-active .frost-cc-surface,
   .frost-cc-active .frost-cc-scrim,
   .frost-cc-active .frost-cc-state::before {
+    transition-duration: 1ms;
+    animation: none;
+  }
+
+  .frost-cc-widget,
+  .frost-cc-resource-fill,
+  .frost-cc-catalog-backdrop {
     transition-duration: 1ms;
     animation: none;
   }

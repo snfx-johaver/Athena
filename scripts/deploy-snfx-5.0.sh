@@ -86,6 +86,8 @@ fi
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
+BROWSER_CONTAINER="snfx-browser-worker"
+BROWSER_SERVICE="browser-worker"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
 LABEL="${DEPLOY_LABEL:-snfx-5.0}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -1143,7 +1145,16 @@ fi
 say "Building and starting"
 # ---------------------------------------------------------------------------
 
-docker compose up -d --build "$CONTAINER" \
+if ! grep -qE '^BROWSER_WORKER_TOKEN=.{32,}$' .env 2>/dev/null; then
+  BROWSER_WORKER_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  [ "${#BROWSER_WORKER_TOKEN}" -eq 64 ] ||
+    die "could not generate BROWSER_WORKER_TOKEN"
+  printf '\nBROWSER_WORKER_TOKEN=%s\n' "$BROWSER_WORKER_TOKEN" >> .env
+  chmod 600 .env 2>/dev/null || true
+  ok "generated dedicated browser-worker token"
+fi
+
+docker compose up -d --build "$CONTAINER" "$BROWSER_SERVICE" \
   || die "build or start failed. The previous image is preserved as
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
@@ -1165,6 +1176,20 @@ done
     docker logs --tail 100 ${CONTAINER}
     rollback: bash ${DEPLOY_DIR}/scripts/rollback-snfx-5.0.sh"
 ok "container is healthy"
+
+BROWSER_HEALTHY=""
+for _ in $(seq 1 45); do
+  sleep 2
+  BROWSER_STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$BROWSER_CONTAINER" 2>/dev/null || echo unknown)"
+  if [ "$BROWSER_STATUS" = "healthy" ]; then
+    BROWSER_HEALTHY="yes"; break
+  fi
+  if [ "$BROWSER_STATUS" = "unhealthy" ]; then break; fi
+done
+[ -n "$BROWSER_HEALTHY" ] || die "browser worker did not become healthy.
+    docker logs --tail 100 ${BROWSER_CONTAINER}
+    the main site may still be healthy, but browser tasks are unavailable"
+ok "browser worker is healthy and private"
 
 VERSION="$(docker exec "$CONTAINER" node -p "require('/app/package.json').version" 2>/dev/null || echo unknown)"
 ok "running version ${VERSION}"

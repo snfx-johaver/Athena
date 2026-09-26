@@ -877,6 +877,13 @@ snfx-online/
     tubeqr/
       router.js               YouTube downloader sub-app (auth-gated)
 
+  browser-worker/
+    Dockerfile                Isolated Playwright runtime with no published port
+    package.json              Browser-only dependencies
+    package-lock.json         Pinned browser worker dependency versions
+    policy.js                 Public-destination and consequential-action policy
+    worker.js                 Bounded browser jobs, approvals and manual takeover
+
   bin/                        (git-ignored: binaries & runtime output)
     yt-dlp.exe                YouTube download binary
     ffmpeg.exe                Video/audio processing binary
@@ -935,6 +942,9 @@ snfx-online/
                               run against the hub, and upstream is re-issued into the same
                               response. Bounded to MCP_MAX_TOOL_ITERATIONS rounds, and
                               every refusal or failure is rendered rather than swallowed
+    browserTaskClient.js      Authenticated app-to-worker client and task ownership
+    widgetCatalog.js          Canonical widget catalogue and saved availability
+    widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
@@ -1047,6 +1057,12 @@ snfx-online/
 
   tests/
     ai-provider-name.js       Configured provider display names and env fallback
+    browser-client-wiring.js  Explicit browser dispatch, floating controls and mobile layout
+    browser-compose-isolation.js No host port, mounts or privileged integrations
+    browser-policy.js         Private-network blocking and action approval classes
+    browser-task-client.js    Worker authentication and per-user task ownership
+    frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
+    frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks
     docker-build-context.js   COPY sources survive .dockerignore

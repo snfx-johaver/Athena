@@ -54,6 +54,7 @@
     loadPosts();
     loadSettings();
     loadIntegrations();
+    loadWidgets();
     loadUsers();
   }
 
@@ -2638,6 +2639,96 @@
   });
 
   // ---- SETTINGS ----
+  async function loadWidgets() {
+    const list = document.getElementById('widgets-list');
+    if (!list) return;
+    try {
+      const response = await fetch('/api/frost/widgets', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: headers(),
+      });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        throw new Error(failure.error || `HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      const enabled = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+      const catalog = Array.isArray(data.catalog) ? data.catalog : [];
+      const homeAssistantUrl = document.getElementById('widget-home-assistant-url');
+      if (homeAssistantUrl) {
+        homeAssistantUrl.value = data.settings
+          && typeof data.settings.homeAssistantUrl === 'string'
+          ? data.settings.homeAssistantUrl
+          : '';
+      }
+      list.replaceChildren();
+      for (const item of catalog) {
+        const row = document.createElement('label');
+        row.className = 'content-block';
+        row.style.display = 'grid';
+        row.style.gridTemplateColumns = 'auto minmax(0, 1fr)';
+        row.style.gap = '12px';
+        row.style.alignItems = 'start';
+        row.style.margin = '0';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = enabled.has(item.id);
+        checkbox.dataset.widgetId = item.id;
+        checkbox.style.marginTop = '4px';
+        const copy = document.createElement('span');
+        const title = document.createElement('strong');
+        title.textContent = item.title || item.id;
+        const description = document.createElement('span');
+        description.className = 'block-desc';
+        description.style.display = 'block';
+        description.textContent = item.description || '';
+        copy.append(title, description);
+        row.append(checkbox, copy);
+        list.appendChild(row);
+      }
+      if (!catalog.length) {
+        list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
+      }
+    } catch (error) {
+      list.innerHTML = '<p class="status-msg error">Unable to load the widget catalogue.</p>';
+    }
+  }
+
+  document.getElementById('save-widgets-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('widgets-status');
+    const button = document.getElementById('save-widgets-btn');
+    const enabled = Array.from(document.querySelectorAll('#widgets-list [data-widget-id]:checked'))
+      .map(input => input.dataset.widgetId);
+    const homeAssistantUrl = document.getElementById('widget-home-assistant-url').value.trim();
+    button.disabled = true;
+    statusEl.textContent = 'Saving…';
+    statusEl.className = 'status-msg';
+    try {
+      const response = await fetch('/api/admin/frost/widgets', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: headers(),
+        body: JSON.stringify({ enabled, homeAssistantUrl }),
+      });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        throw new Error(failure.error || `HTTP ${response.status}`);
+      }
+      statusEl.textContent = '✓ Widget catalogue saved';
+      statusEl.className = 'status-msg success';
+      await loadWidgets();
+    } catch (error) {
+      statusEl.textContent = `✕ ${error.message || 'Failed to save widgets. Check the values and try again.'}`;
+      statusEl.className = 'status-msg error';
+    } finally {
+      button.disabled = false;
+      setTimeout(() => { statusEl.textContent = ''; }, 4000);
+    }
+  });
+
+  document.querySelector('.sidebar-link[data-panel="widgets"]').addEventListener('click', loadWidgets);
+
   async function loadSettings() {
     const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
     document.getElementById('set-sitename').value = settings.siteName || '';
