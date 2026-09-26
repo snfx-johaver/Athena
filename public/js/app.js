@@ -1480,6 +1480,7 @@
     peopleMetrics: null, peopleMetricsLoading: false, peopleMetricsError: '',
     collectionIndex: null, collectionIndexLoading: false, collectionIndexError: '',
     collectionQuery: '',
+    separators: null, separatorsLoading: false, separatorsError: '', separatorSaving: '',
     peoplePath: '', logsPath: '',
     logs: [], activeLog: '', logData: null, logsConfigured: null,
     autoRefresh: true, loadingLog: false,
@@ -1860,6 +1861,54 @@
   function kometaRenderPeople() {
     if (kometaState.configured === false) {
       return kometaUnconfigured('The Curator people source', kometaState.peoplePath);
+    }
+
+    function kometaRenderSeparators() {
+      if (kometaState.separatorsLoading && !kometaState.separators) {
+        return '<div class="kmt-empty"><h4>Loading separator posters…</h4></div>';
+      }
+      if (kometaState.separatorsError && !kometaState.separators) {
+        return '<div class="kmt-empty"><h4>Separator posters unavailable</h4><p>' +
+          escapeHtml(kometaState.separatorsError) + '</p>' +
+          '<button class="kmt-btn" type="button" data-kmt-separators-refresh="1">Try again</button></div>';
+      }
+      const data = kometaState.separators;
+      if (!data || data.configured === false) {
+        return kometaUnconfigured('The separator poster directory', data && data.path);
+      }
+      const assets = Array.isArray(data.assets) ? data.assets : [];
+      const cards = assets.map(function (asset) {
+        const busy = kometaState.separatorSaving === asset.filename;
+        const valid = asset.sha256 && asset.width && asset.height;
+        return '<article class="kmt-poster-card">' +
+          '<div class="kmt-poster-preview">' +
+            (valid
+              ? '<img src="/api/kometa/separators/' + encodeURIComponent(asset.filename) +
+                  '?sha=' + encodeURIComponent(asset.sha256) + '" alt="' +
+                  escapeHtml(asset.filename.replace(/\.png$/i, '')) + ' separator poster" loading="lazy">'
+              : '<div class="kmt-poster-invalid">Invalid PNG</div>') +
+          '</div><div class="kmt-poster-copy"><strong>' +
+            escapeHtml(asset.filename.replace(/\.png$/i, '')) + '</strong><small>' +
+            (valid ? escapeHtml(asset.width + ' × ' + asset.height + ' · ' +
+              Math.round(asset.size / 1024) + ' KB') : 'Repair outside Curator before replacement') +
+          '</small></div>' +
+          (valid ? '<label class="kmt-btn kmt-poster-replace' + (busy ? ' is-disabled' : '') + '">' +
+            (busy ? 'Replacing…' : 'Replace PNG') +
+            '<input type="file" accept="image/png,.png" data-kmt-separator-file="' +
+              escapeHtml(asset.filename) + '" data-kmt-separator-sha="' +
+              escapeHtml(asset.sha256) + '"' + (busy ? ' disabled' : '') + '></label>' : '') +
+        '</article>';
+      }).join('');
+      return '<div class="kmt-overview-bar"><p>Only these existing direct-child PNGs can be replaced. ' +
+          'Uploads must be under 5 MiB and keep the current pixel dimensions.</p>' +
+          '<button class="kmt-btn" type="button" data-kmt-separators-refresh="1"' +
+            (kometaState.separatorsLoading ? ' disabled' : '') + '>' +
+            (kometaState.separatorsLoading ? 'Refreshing…' : 'Refresh posters') + '</button></div>' +
+        kometaNotice() +
+        (assets.length
+          ? '<div class="kmt-poster-grid">' + cards + '</div>'
+          : '<div class="kmt-empty"><h4>No separator posters found</h4>' +
+              '<p>The mounted directory exists but has no direct-child PNG files.</p></div>');
     }
     return '<p class="kmt-hint">' +
         'Saved changes are picked up by Curator\u2019s next metadata run on <strong>' +
@@ -2880,6 +2929,7 @@
     if (kometaState.tab === 'activity') return kometaRenderActivity();
     if (kometaState.tab === 'operations') return kometaRenderOperations();
     if (kometaState.tab === 'configuration') return kometaRenderConfiguration();
+    if (kometaState.tab === 'separators') return kometaRenderSeparators();
     if (kometaState.tab === 'people') return kometaRenderPeople();
     return kometaRenderOverview();
   }
@@ -3099,6 +3149,8 @@
             !kometaState.overview && !kometaState.overviewLoading) kometaLoadOverview();
         if (kometaState.tab === 'configuration' && !kometaState.collectionIndex &&
             !kometaState.collectionIndexLoading) kometaLoadCollectionIndex();
+        if (kometaState.tab === 'separators' && !kometaState.separators &&
+            !kometaState.separatorsLoading) kometaLoadSeparators();
         if (kometaState.tab === 'activity') kometaShowActivity(true);
         if (kometaState.tab === 'galaxy') kometaShowGalaxy();
         return;
@@ -3118,6 +3170,10 @@
       }
       if (e.target.closest('[data-kmt-people-metrics]')) {
         kometaLoadPeopleMetrics(true);
+        return;
+      }
+      if (e.target.closest('[data-kmt-separators-refresh]')) {
+        kometaLoadSeparators(true);
         return;
       }
       // The galaxy has no auto-refresh: a star map that redraws under the
@@ -3210,6 +3266,16 @@
     });
 
     container.addEventListener('change', (e) => {
+      if (e.target.matches('[data-kmt-separator-file]')) {
+        const file = e.target.files && e.target.files[0];
+        if (file) kometaReplaceSeparator(
+          e.target.dataset.kmtSeparatorFile,
+          e.target.dataset.kmtSeparatorSha,
+          file
+        );
+        e.target.value = '';
+        return;
+      }
       if (e.target.matches('[data-kmt-log-select]')) {
         kometaState.activeLog = e.target.value;
         kometaState.logData = null;
@@ -3314,6 +3380,66 @@
       kometaState.collectionIndexLoading = false;
       kometaPaint();
     }
+
+    async function kometaLoadSeparators(force) {
+      if (kometaState.separatorsLoading) return;
+      if (kometaState.separators && !force) return;
+      kometaState.separatorsLoading = true;
+      kometaState.separatorsError = '';
+      kometaPaint();
+      try {
+        const res = await kometaFetch('/api/kometa/separators');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Separator posters are unavailable.');
+        kometaState.separators = data;
+      } catch (error) {
+        kometaState.separators = null;
+        kometaState.separatorsError = error && error.message
+          ? error.message : 'Separator posters could not be loaded.';
+      } finally {
+        kometaState.separatorsLoading = false;
+        kometaPaint();
+      }
+    }
+
+    async function kometaReplaceSeparator(filename, expectedSha256, file) {
+      if (kometaState.separatorSaving) return;
+      if (file.type && file.type !== 'image/png') {
+        kometaSetNotice('error', 'Choose a PNG image.');
+        kometaPaint();
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        kometaSetNotice('error', 'Separator poster must not exceed 5 MiB.');
+        kometaPaint();
+        return;
+      }
+      if (!window.confirm('Replace ' + filename + '? The current poster will be backed up first.')) return;
+      kometaState.separatorSaving = filename;
+      kometaSetNotice(null, '');
+      kometaPaint();
+      try {
+        const res = await kometaFetch('/api/kometa/separators/' + encodeURIComponent(filename), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'image/png',
+            'If-Match': '"' + expectedSha256 + '"',
+            'X-CSRF-Token': window.snfxCsrfToken(),
+          },
+          body: file,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Separator replacement failed.');
+        kometaSetNotice('ok', filename + ' replaced.', data.snapshot ? 'Backup: ' + data.snapshot : '');
+        await kometaLoadSeparators(true);
+      } catch (error) {
+        kometaSetNotice('error', error && error.message
+          ? error.message : 'Separator replacement did not complete.');
+      } finally {
+        kometaState.separatorSaving = '';
+        kometaPaint();
+      }
+    }
   }
 
   async function loadKometa(force) {
@@ -3329,6 +3455,7 @@
             '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="overview">Overview</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="operations">Operations</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="people">People</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="separators">Separator Posters</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="configuration">Configuration</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +

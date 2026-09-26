@@ -1819,6 +1819,7 @@ const kometaPeople = require('./lib/kometaPeople');
 const kometaLog = require('./lib/kometaLog');
 const kometaDefinitions = require('./lib/kometaDefinitions');
 const kometaConfig = require('./lib/kometaConfig');
+const kometaSeparators = require('./lib/kometaSeparators');
 const plex = require('./lib/plex');
 const readline = require('readline');
 
@@ -1831,6 +1832,7 @@ const KOMETA_PEOPLE_FILE = process.env.KOMETA_PEOPLE_FILE
 const KOMETA_LOGS_DIR = process.env.KOMETA_LOGS_DIR || '/app/kometa/logs';
 const KOMETA_WORKIT_DIR = process.env.KOMETA_WORKIT_DIR || path.dirname(KOMETA_PEOPLE_FILE);
 const KOMETA_CONFIG_FILE = process.env.KOMETA_CONFIG_FILE || '/app/kometa/config.yml';
+const KOMETA_SEPARATOR_DIR = process.env.KOMETA_SEPARATOR_DIR || '/app/kometa/separator-posters';
 const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').trim() || null;
 // --- Deliberate change from the original, which wrote backups next to the
 // source file. The container is granted write access to the single YAML file
@@ -1838,6 +1840,7 @@ const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').tr
 // the moment it is needed. Backups therefore go into the app's own data
 // directory, which it already owns. ---
 const KOMETA_BACKUP_DIR = process.env.KOMETA_BACKUP_DIR || '/app/data/kometa-backups';
+const KOMETA_SEPARATOR_HISTORY_DIR = path.join(KOMETA_BACKUP_DIR, 'separator-posters');
 const KOMETA_BACKUP_KEEP = 10;
 
 function kometaBackupStamp(date = new Date()) {
@@ -1979,6 +1982,112 @@ app.get('/api/kometa/people-metrics', requireAuth, async (req, res) => {
     });
   }
 });
+
+app.get('/api/kometa/separators', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json(await kometaSeparators.list(KOMETA_SEPARATOR_DIR));
+  } catch (err) {
+    logger.error('app', 'Kometa separator list failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      configured: true,
+      assets: [],
+      count: null,
+      error: 'Separator posters are unavailable',
+    });
+  }
+});
+
+app.get('/api/kometa/separators/:filename', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const filePath = await kometaSeparators.resolveExistingAsset(
+      KOMETA_SEPARATOR_DIR,
+      req.params.filename
+    );
+    const content = await readFile(filePath);
+    kometaSeparators.inspectPng(content);
+    res.type('png').send(content);
+  } catch (err) {
+    if (
+      err.code === 'ENOENT' ||
+      err.code === 'ENOTDIR' ||
+      err.code === 'KOMETA_SEPARATOR_UNKNOWN' ||
+      err.code === 'KOMETA_SEPARATOR_ESCAPE'
+    ) {
+      return res.status(404).json({ error: 'Unknown separator poster' });
+    }
+    logger.error('app', 'Kometa separator preview failed', { message: err.message }, req.ip);
+    res.status(422).json({ error: 'Separator poster is not a valid PNG' });
+  }
+});
+
+app.put(
+  '/api/kometa/separators/:filename',
+  requireAuth,
+  verifyCsrf,
+  express.raw({ type: 'image/png', limit: kometaSeparators.MAX_BYTES }),
+  async (req, res) => {
+    if (String(req.get('content-type') || '').split(';', 1)[0].toLowerCase() !== 'image/png') {
+      return res.status(415).json({ error: 'Separator posters must be uploaded as image/png' });
+    }
+    const expectedSha256 = String(req.get('if-match') || '').replace(/^"|"$/g, '').toLowerCase();
+    try {
+      const result = await kometaSeparators.replace(
+        KOMETA_SEPARATOR_DIR,
+        KOMETA_SEPARATOR_HISTORY_DIR,
+        req.params.filename,
+        req.body,
+        expectedSha256
+      );
+      dal.audit.log(req.session.username, 'kometa.separator.replace', {
+        filename: result.filename,
+        previousSha256: result.previousSha256,
+        sha256: result.sha256,
+        width: result.width,
+        height: result.height,
+        snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+      }, req.ip);
+      res.json({
+        success: true,
+        filename: result.filename,
+        size: result.size,
+        width: result.width,
+        height: result.height,
+        sha256: result.sha256,
+        snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+      });
+    } catch (err) {
+      if (err.code === 'KOMETA_SEPARATOR_STALE') {
+        return res.status(409).json({
+          error: err.message,
+          actualSha256: err.actualSha256,
+        });
+      }
+      if (
+        err.code === 'ENOENT' ||
+        err.code === 'ENOTDIR' ||
+        err.code === 'KOMETA_SEPARATOR_UNKNOWN' ||
+        err.code === 'KOMETA_SEPARATOR_ESCAPE'
+      ) {
+        return res.status(404).json({ error: 'Unknown separator poster' });
+      }
+      if (err.code === 'KOMETA_SEPARATOR_EXPECTED_SHA') {
+        return res.status(428).json({ error: err.message });
+      }
+      if (err.code === 'KOMETA_PNG_TOO_LARGE') {
+        return res.status(413).json({ error: err.message });
+      }
+      if (err.code === 'KOMETA_PNG_INVALID' || err.code === 'KOMETA_PNG_DIMENSIONS') {
+        return res.status(422).json({ error: err.message });
+      }
+      logger.error('app', 'Kometa separator replacement failed', { message: err.message }, req.ip);
+      res.status(500).json({ error: 'Failed to replace separator poster' });
+    }
+  }
+);
 
 app.get('/api/kometa/logs', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');

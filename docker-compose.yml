@@ -144,6 +144,9 @@ services:
       - "${KOMETA_WORKIT_DIR:?required -- host path to Kometa's workit directory. No default is safe here; see the header.}:/app/kometa/workit:ro"
       - "${KOMETA_WORKIT_FILE:?required -- host path to MovieDefaultCollection-People.yml. No default is safe here; see the header.}:/app/kometa/workit/MovieDefaultCollection-People.yml:rw"
       - "${KOMETA_CONFIG_FILE:?required -- host path to Kometa's config.yml. No default is safe here; see the header.}:/app/kometa/config.yml:ro"
+      # Dedicated writable poster directory. The web process can replace only
+      # existing direct-child PNG files after decode, dimension, and hash checks.
+      - "${KOMETA_SEPARATOR_DIR:?required -- host path to Kometa's _posters-separator directory.}:/app/kometa/separator-posters:rw"
       # Run logs are read-only: the page only ever displays them.
       - "${KOMETA_LOGS_DIR:?required -- host path to Kometa's logs directory. No default is safe here; see the header.}:/app/kometa/logs:ro"
 
@@ -171,6 +174,7 @@ services:
       - KOMETA_LOGS_DIR=/app/kometa/logs
       - KOMETA_WORKIT_DIR=/app/kometa/workit
       - KOMETA_CONFIG_FILE=/app/kometa/config.yml
+      - KOMETA_SEPARATOR_DIR=/app/kometa/separator-posters
 
     depends_on:
       redis:
