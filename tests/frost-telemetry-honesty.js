@@ -349,7 +349,7 @@ async function run() {
       );
     }
   });
-  check('widget headers drag while the only visible control minimizes', function () {
+  check('widget headers drag while controls expose reorder and minimize actions', function () {
     assert.ok(/heading\.draggable = true/.test(frostCode), 'widget headings are not draggable');
     assert.ok(/addEventListener\('dragstart'/.test(frostCode)
       && /addEventListener\('dragover'/.test(frostCode)
@@ -359,8 +359,9 @@ async function run() {
       && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
       && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty\s*\{[^}]*display:\s*flex/.test(css),
     'an empty rail is not exposed as a reversible drop target while dragging');
-    assert.ok(/dataset\.widgetAction = 'toggle'/.test(frostCode),
-      'the minimize/restore control is missing');
+    assert.ok(/\['move-up', '↑', 'Move widget up'\][\s\S]*\['move-down', '↓', 'Move widget down'\][\s\S]*\['toggle', '−', 'Minimize widget'\]/.test(frostCode)
+      && /button\.dataset\.widgetAction = action/.test(frostCode),
+    'the accessible reorder/minimize controls are missing');
     for (const action of ['up', 'down', 'left', 'right']) {
       assert.ok(!new RegExp(`dataset\\.widgetAction = '${action}'`).test(frostCode),
         `the obsolete ${action} button is still rendered`);

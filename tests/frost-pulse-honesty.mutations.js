@@ -152,8 +152,8 @@ const mutants = [
 
   [CSS, 'animate a filter per frame inside the glitch keyframes', (s) =>
     s.replace(
-      '18%  { transform: translate3d(-2.5%, 0, 0);  opacity: 0.5; }',
-      '18%  { transform: translate3d(-2.5%, 0, 0);  opacity: 0.5; filter: blur(2px); }'
+      '18%  { transform: translate3d(-0.8%, 0, 0);  opacity: 0.78; }',
+      '18%  { transform: translate3d(-0.8%, 0, 0);  opacity: 0.78; filter: blur(2px); }'
     )],
 
   [CSS, 'stop honouring prefers-reduced-motion for the pulse glitch', (s) =>
