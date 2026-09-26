@@ -62,6 +62,9 @@ async function main() {
         'templates/templates.yml',
       ].sort()
     );
+    const dockerfile = await fs.promises.readFile(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
+    assert.match(dockerfile, /^COPY config\/ \.\/config\/$/m,
+      'production image must include the manager manifest loaded at startup');
   });
 
   await check('YAML preview validates roots, emits a unified diff, and save enforces SHA with history', async () => {

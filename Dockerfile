@@ -44,6 +44,7 @@ COPY --from=deps /app/node_modules ./node_modules
 # Copy application code
 COPY package.json package-lock.json server.js config.js THIRD_PARTY_NOTICES.md ./
 COPY apps/ ./apps/
+COPY config/ ./config/
 COPY lib/ ./lib/
 COPY social/ ./social/
 COPY migrate/ ./migrate/
