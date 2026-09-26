@@ -79,8 +79,43 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=24'));
+  assert(html.includes('/css/admin.css?v=25'));
   assert(html.includes('/js/admin.js?v=65'));
+});
+
+test('header uses the existing blue brand asset without an orange emoji or filter override', () => {
+  const brand = html.match(/<a[^>]+class="admin-topbar-brand[^"]*"[^>]*>([\s\S]*?)<\/a>/);
+  assert(brand, 'brand link exists');
+  assert.match(brand[0], /aria-label="SNFX Admin overview"/);
+  assert.match(brand[1], /src="\/images\/favicon.svg\?v=2" width="24" height="24" alt=""/);
+  assert.doesNotMatch(brand[1], /🦊/);
+  const favicon = fs.readFileSync(path.join(root, 'public', 'images', 'favicon.svg'), 'utf8');
+  assert.match(favicon, /type="hueRotate" values="220"/);
+  assert.match(favicon, /filter="url\(#snow\)"/);
+  assert.doesNotMatch(css, /\.admin-topbar-brand \.fox-emoji\s*\{/);
+});
+
+test('header glass and brand typography match the primary site in both themes', () => {
+  const site = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+  const rule = (source, selector) => {
+    const start = source.indexOf(selector + ' {');
+    assert(start >= 0, `missing ${selector}`);
+    return source.slice(start, source.indexOf('}', start));
+  };
+  const property = (source, name) => {
+    const match = source.match(new RegExp(`(?:^|[;{])\\s*${name}:\\s*([^;]+);`));
+    assert(match, `missing ${name}`);
+    return match[1].trim();
+  };
+  for (const [primary, admin, properties] of [
+    ['#nav', '.admin-topbar', ['background', 'border-bottom', 'backdrop-filter', 'padding']],
+    ['[data-theme="light"] #nav', '[data-theme="light"] .admin-topbar', ['background', 'border-bottom-color']],
+    ['.nav-logo', '.admin-topbar-brand.sidebar-link', ['font-family', 'font-size', 'font-weight', 'letter-spacing', 'border-radius']],
+  ]) {
+    for (const name of properties) {
+      assert.strictEqual(property(rule(css, admin), name), property(rule(site, primary), name), `${admin}: ${name}`);
+    }
+  }
 });
 
 console.log(`\n${passed} admin navigation checks passed.`);

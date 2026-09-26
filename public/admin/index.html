@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=24" />
+  <link rel="stylesheet" href="/css/admin.css?v=25" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -62,9 +62,9 @@
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
     <header class="admin-topbar">
-      <a href="#dashboard" class="admin-topbar-brand sidebar-link active" data-panel="dashboard">
-        <span class="fox-emoji" aria-hidden="true">🦊</span>
-        <span>SNFX Admin</span>
+      <a href="#dashboard" class="admin-topbar-brand sidebar-link active" data-panel="dashboard" aria-label="SNFX Admin overview">
+        <img class="admin-brand-mark" src="/images/favicon.svg?v=2" width="24" height="24" alt="" />
+        <span>SNFX</span>
       </a>
       <nav class="admin-topnav" aria-label="Admin sections">
         <a href="#dashboard" class="admin-topnav-home sidebar-link active" data-panel="dashboard">Overview</a>
