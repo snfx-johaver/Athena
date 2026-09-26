@@ -1,0 +1,69 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const adminJs = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
+const adminCss = fs.readFileSync(path.join(root, 'public', 'css', 'admin.css'), 'utf8');
+const siteCss = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+const frostCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'frost-command-center.css'), 'utf8');
+const tubeqrCss = fs.readFileSync(path.join(root, 'public', 'apps', 'tubeqr', 'tubeqr.css'), 'utf8');
+const adminHtml = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
+const siteHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+const tubeqrHtml = fs.readFileSync(path.join(root, 'public', 'apps', 'tubeqr', 'index.html'), 'utf8');
+
+let passed = 0;
+function check(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    console.error(`  ✗ ${name}`);
+    throw error;
+  }
+}
+
+console.log('metric visual system');
+
+check('both Admin doughnuts use the shared glow plugin and motion preference', () => {
+  assert.match(adminJs, /const snfxChartGlow = \{/);
+  assert.strictEqual((adminJs.match(/plugins: \[snfxChartGlow\]/g) || []).length, 2);
+  assert.match(adminJs, /prefers-reduced-motion: reduce/);
+  assert.strictEqual((adminJs.match(/animation: chartMotionAllowed/g) || []).length, 2);
+});
+
+check('Admin rings, charts, and bars share glow and restrained animation', () => {
+  assert.match(adminCss, /\.dash-ring-fill[\s\S]*animation: metricGlow/);
+  assert.match(adminCss, /\.dash-chart-wrap::before[\s\S]*animation: chartAura/);
+  assert.match(adminCss, /\.dash-bar-fill[\s\S]*box-shadow:/);
+  assert.match(adminCss, /\.dash-bar-fill::after[\s\S]*animation: barShimmer/);
+});
+
+check('public rings and progress bars use the same visual language', () => {
+  assert.match(siteCss, /\.social-ring-fill[\s\S]*animation: metricGlow/);
+  assert.match(siteCss, /\.loader-fill::after[\s\S]*animation: metricShimmer/);
+  assert.match(frostCss, /\.frost-cc-resource-fill::after[\s\S]*frost-cc-metric-shimmer/);
+  assert.match(tubeqrCss, /#download-progress \.progress-fill::after[\s\S]*tubeqrMetricShimmer/);
+});
+
+check('every ambient metric animation has a reduced-motion override', () => {
+  assert.match(adminCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.dash-chart-wrap::before/);
+  assert.match(siteCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.social-ring-fill/);
+  assert.match(frostCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.frost-cc-resource-fill::after/);
+  assert.match(tubeqrCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.progress-fill::after/);
+});
+
+check('all changed visual assets advance their cache versions', () => {
+  assert.match(adminHtml, /admin\.css\?v=26/);
+  assert.match(adminHtml, /admin\.js\?v=66/);
+  assert.match(siteHtml, /style\.css\?v=42/);
+  assert.match(siteHtml, /frost-command-center\.css\?v=14/);
+  assert.match(siteHtml, /tubeqr\.css\?v=3/);
+  assert.match(tubeqrHtml, /style\.css\?v=42/);
+  assert.match(tubeqrHtml, /tubeqr\.css\?v=3/);
+});
+
+console.log(`\n${passed} metric visual checks passed.`);

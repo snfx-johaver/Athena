@@ -1796,6 +1796,7 @@ snfx-online/
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     linkedin-token-expiry.js  Expired tokens refuse, never fake a refresh; schedule risk
+    metric-visuals.js         Shared chart, ring, and progress animation language
     microsoft-auth.js         Microsoft sign-in boundary
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely

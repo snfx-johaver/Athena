@@ -416,6 +416,22 @@
   // ---- DASHBOARD ----
   let meshAnimId = null;
   let contentChart = null;
+  const chartMotionAllowed = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const snfxChartGlow = {
+    id: 'snfxChartGlow',
+    beforeDatasetDraw(chart, args) {
+      const dataset = chart.data.datasets[args.index];
+      const colors = Array.isArray(dataset.backgroundColor) ? dataset.backgroundColor : [dataset.backgroundColor];
+      chart.ctx.save();
+      chart.ctx.shadowColor = colors.find(Boolean) || 'rgba(108, 99, 255, 0.6)';
+      chart.ctx.shadowBlur = 14;
+      chart.ctx.shadowOffsetX = 0;
+      chart.ctx.shadowOffsetY = 0;
+    },
+    afterDatasetDraw(chart) {
+      chart.ctx.restore();
+    },
+  };
 
   async function loadDashboard() {
     try {
@@ -475,16 +491,19 @@
             datasets: [{
               data: [data.posts.published, data.posts.drafts, data.pages.visible, data.pages.hidden],
               backgroundColor: [
-                'rgba(74, 222, 128, 0.8)',
-                'rgba(245, 158, 11, 0.8)',
-                'rgba(56, 189, 248, 0.8)',
-                'rgba(108, 99, 255, 0.4)',
+                'rgba(74, 222, 128, 0.88)',
+                'rgba(245, 158, 11, 0.88)',
+                'rgba(56, 189, 248, 0.88)',
+                'rgba(108, 99, 255, 0.62)',
               ],
-              borderColor: 'rgba(12, 12, 20, 0.8)',
-              borderWidth: 3,
-              hoverOffset: 8,
+              borderColor: 'rgba(12, 12, 20, 0.72)',
+              borderWidth: 2,
+              hoverBorderColor: 'rgba(255, 255, 255, 0.62)',
+              hoverBorderWidth: 2,
+              hoverOffset: 7,
             }],
           },
+          plugins: [snfxChartGlow],
           options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -495,7 +514,12 @@
                 labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
               },
             },
-            animation: { animateRotate: true, duration: 1200, easing: 'easeOutQuart' },
+            animation: chartMotionAllowed
+              ? { animateRotate: true, animateScale: true, duration: 1200, easing: 'easeOutQuart' }
+              : false,
+            transitions: {
+              active: { animation: { duration: chartMotionAllowed ? 220 : 0, easing: 'easeOutQuart' } },
+            },
           },
         });
       }
@@ -4671,19 +4695,22 @@
             datasets: [{
               data: data.tables.map(t => t.totalBytes),
               backgroundColor: [
-                'rgba(108, 99, 255, 0.7)',
-                'rgba(0, 212, 170, 0.7)',
-                'rgba(56, 189, 248, 0.7)',
-                'rgba(245, 158, 11, 0.7)',
-                'rgba(239, 68, 68, 0.7)',
-                'rgba(168, 85, 247, 0.7)',
-                'rgba(34, 197, 94, 0.7)',
+                'rgba(108, 99, 255, 0.84)',
+                'rgba(0, 212, 170, 0.84)',
+                'rgba(56, 189, 248, 0.84)',
+                'rgba(245, 158, 11, 0.84)',
+                'rgba(239, 68, 68, 0.84)',
+                'rgba(168, 85, 247, 0.84)',
+                'rgba(34, 197, 94, 0.84)',
               ],
-              borderColor: 'rgba(12, 12, 20, 0.8)',
+              borderColor: 'rgba(12, 12, 20, 0.72)',
               borderWidth: 2,
+              hoverBorderColor: 'rgba(255, 255, 255, 0.62)',
+              hoverBorderWidth: 2,
               hoverOffset: 6,
             }],
           },
+          plugins: [snfxChartGlow],
           options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -4697,7 +4724,12 @@
                 callbacks: { label: (ctx) => `${ctx.label}: ${formatBytes(ctx.raw)}` }
               },
             },
-            animation: { animateRotate: true, duration: 1000, easing: 'easeOutQuart' },
+            animation: chartMotionAllowed
+              ? { animateRotate: true, animateScale: true, duration: 1000, easing: 'easeOutQuart' }
+              : false,
+            transitions: {
+              active: { animation: { duration: chartMotionAllowed ? 220 : 0, easing: 'easeOutQuart' } },
+            },
           },
         });
       }
