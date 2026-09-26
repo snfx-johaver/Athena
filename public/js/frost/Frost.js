@@ -1,4 +1,4 @@
-import { VoiceController } from './VoiceController.js?v=50';
+import { VoiceController } from './VoiceController.js?v=51';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=9';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -2535,6 +2535,8 @@ async function setupVoice() {
     onHeard: (result) => {
       renderHeard(result);
     },
+
+    tryBrowserTask: (text) => window._frostTryBrowserTask ? window._frostTryBrowserTask(text) : null,
 
     onTranscript: (text) => {
       if (!text || text === '[BLANK_AUDIO]') {

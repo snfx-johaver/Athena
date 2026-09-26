@@ -9,6 +9,7 @@ const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
 const worker = fs.readFileSync(path.join(root, 'browser-worker/worker.js'), 'utf8');
+const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
 let checks = 0;
 function check(label, fn) {
   fn();
@@ -29,11 +30,64 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
   assert.strictEqual(context.detect('What is the weather tomorrow?'), false);
   assert.strictEqual(context.detect('Search the web for recent AI news'), false);
   assert.strictEqual(context.detect('Use LOCAL and turn on MCP'), false);
+  for (const prompt of [
+    'Open a Google website and search for something cool.',
+    'Now I would like you to launch BrowserTask to browse to google.com',
+    'Please open google.com',
+    'Could you please visit https://example.com?',
+    '/browse example.com',
+    'Start the browser task',
+  ]) assert.strictEqual(context.detect(prompt), true, prompt);
+  for (const prompt of [
+    'Explain how to open a browser',
+    'Do not open google.com',
+    'Can you explain how to open a website?',
+    'Open the settings',
+    'What does launch BrowserTask mean?',
+  ]) assert.strictEqual(context.detect(prompt), false, prompt);
+});
+
+check('actual typed dispatcher chooses exactly one browser, search, or chat route', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  for (const search of [false, true]) {
+    for (const [text, browser] of [
+      ['Open a Google website and search for something cool.', true],
+      ['Now I would like you to launch BrowserTask to browse to google.com', true],
+      ['Search the web for recent AI news', false],
+      ['What is the weather tomorrow?', false],
+    ]) {
+      const calls = [];
+      vm.runInNewContext(`${detect}\n${send}\nsendMessage();`, {
+        inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
+        appendMessage() {}, chatHistory: [], boundSearchContext() {},
+        startBrowserTask: value => calls.push(['browser', value]),
+        doSearchThenChat: value => calls.push(['search', value]),
+        doChat: () => calls.push(['chat']),
+      });
+      assert.deepStrictEqual(calls, browser ? [['browser', text]] : search ? [['search', text]] : [['chat']]);
+    }
+  }
 });
 
 check('browser dispatch is a separate branch before existing search and chat routes', () => {
   assert.match(app, /if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);\s*\} else if \(isSearchEnabled\) \{\s*doSearchThenChat\(text\);\s*\} else \{\s*doChat\(\);/);
   assert.match(app, /body: JSON\.stringify\(\{ model: chatModel, messages: chatHistory, provider: currentProvider, mcp: isMcpEnabled \}\)/);
+});
+
+check('voice bridge calls the same task launcher only for explicit browser requests', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
+  assert.ok(bridge, 'shared browser dispatcher must be exported from the app scope');
+  const calls = [];
+  const task = Promise.resolve();
+  const context = { window: {}, startBrowserTask: text => { calls.push(text); return task; } };
+  vm.runInNewContext(`${detect}\n${bridge[0]}`, context);
+  assert.strictEqual(context.window._frostTryBrowserTask('Open google.com'), task);
+  assert.strictEqual(context.window._frostTryBrowserTask('Search the web for recent AI news'), null);
+  assert.deepStrictEqual(calls, ['Open google.com']);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
 });
 
 check('floating console provides pause, stop, takeover, minimize and close', () => {
@@ -59,9 +113,49 @@ check('browser console becomes a full-screen mobile surface', () => {
   assert.match(css, /\.frost-browser-console-controls button\s*\{[^}]*min-height:\s*44px/);
 });
 
+check('console layer clears both Frost surfaces and minimized console releases page space', () => {
+  const frostCss = fs.readFileSync(path.join(root, 'public/ui/styles/frost-command-center.css'), 'utf8');
+  const layer = Number(css.match(/\.frost-browser-console\s*\{[^}]*z-index:\s*(\d+)/)[1]);
+  assert.ok(layer > Number(frostCss.match(/\.frost-cc-surface\s*\{[^}]*z-index:\s*(\d+)/)[1]));
+  assert.ok(layer > Number(css.match(/\.frost-panel\s*\{[^}]*z-index:\s*(\d+)/)[1]));
+  assert.match(css, /\.frost-browser-console\.is-minimized\s*\{[^}]*bottom:\s*auto/);
+});
+
 check('manual takeover invalidates model actions planned from stale snapshots', () => {
   assert.match(worker, /const controlVersion = job\.controlVersion;\s*const action = await plan\(job, current\);\s*await waitIfPaused\(job\);\s*if \(job\.controlVersion !== controlVersion\) continue;/);
   assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
 });
 
-console.log(`\n  ${checks} checks passed\n`);
+async function checkVoiceDispatch() {
+  const method = voice.match(/^ {2}async _doChat\([^]*?^ {2}\}$/m);
+  assert.ok(method, 'actual voice dispatcher must be exercised');
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  for (const text of ['Open a Google website and search for something cool.', 'What is the weather tomorrow?']) {
+    const calls = [];
+    const controller = {
+      tryBrowserTask: null,
+      config: {}, chatHistory: [], conversationActive: true,
+      _setState() {}, _setStates() {}, resumeListening() { calls.push('listen'); },
+      async _fetchWithRetry() {
+        calls.push('chat');
+        return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+      },
+      _createStreamingSpeech: () => ({ finish: async () => {}, feed() {} }),
+      isMcpEnabled: () => false, onError: message => { throw new Error(message); },
+    };
+    const context = {
+      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
+      recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
+      startBrowserTask: async () => { calls.push('browser'); },
+    };
+    vm.runInNewContext(`${detect}
+      controller.tryBrowserTask = text => isExplicitBrowserTask(text) ? startBrowserTask(text) : null;
+      controller._doChat = ({${method[0]}})._doChat;`, context);
+    await controller._doChat(text);
+    assert.deepStrictEqual(calls, text.startsWith('Open') ? ['browser', 'listen'] : ['chat']);
+  }
+  checks++;
+  console.log('  ok  actual voice dispatcher shares browser intent without duplicate chat dispatch');
+  console.log(`\n  ${checks} checks passed\n`);
+}
+checkVoiceDispatch().catch(error => { console.error(error); process.exitCode = 1; });

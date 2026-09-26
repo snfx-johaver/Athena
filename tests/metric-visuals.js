@@ -62,13 +62,19 @@ check('every ambient metric animation has a reduced-motion override', () => {
 });
 
 check('all changed visual assets advance their cache versions', () => {
-  assert.match(adminHtml, /admin\.css\?v=26/);
-  assert.match(adminHtml, /admin\.js\?v=67/);
-  assert.match(siteHtml, /style\.css\?v=43/);
-  assert.match(siteHtml, /frost-command-center\.css\?v=15/);
-  assert.match(siteHtml, /tubeqr\.css\?v=3/);
-  assert.match(tubeqrHtml, /style\.css\?v=43/);
-  assert.match(tubeqrHtml, /tubeqr\.css\?v=3/);
+  for (const [html, asset, minimum] of [
+    [adminHtml, 'admin.css', 26],
+    [adminHtml, 'admin.js', 67],
+    [siteHtml, 'style.css', 44],
+    [siteHtml, 'frost-command-center.css', 15],
+    [siteHtml, 'tubeqr.css', 3],
+    [tubeqrHtml, 'style.css', 44],
+    [tubeqrHtml, 'tubeqr.css', 3],
+  ]) {
+    const match = html.match(new RegExp(`${asset.replace(/\./g, '\\.')}\\?v=(\\d+)`));
+    assert.ok(match, `${asset} must have a cache version`);
+    assert.ok(Number(match[1]) >= minimum, `${asset} must be at least v${minimum}`);
+  }
 });
 
 console.log(`\n${passed} metric visual checks passed.`);

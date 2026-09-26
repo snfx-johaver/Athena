@@ -414,6 +414,7 @@ export class VoiceController {
     this.config = config;
     this.onStateChange = callbacks.onStateChange || (() => {});
     this.onTranscript = callbacks.onTranscript || (() => {});
+    this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
     // Provisional text while the user is still speaking. Distinct from
     // onTranscript because it is NOT a user turn: it is revised repeatedly,
     // can disappear, and is superseded by the batch transcript. A caller that
@@ -2356,6 +2357,14 @@ export class VoiceController {
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let tokenCount = 0;
     try {
+      const browserTask = this.tryBrowserTask(userText);
+      if (browserTask) {
+        this._setState('isProcessing', true);
+        await browserTask;
+        this._setState('isProcessing', false);
+        this.resumeListening();
+        return;
+      }
       this._setStates({ isProcessing: true, isStreaming: true });
 
       this.chatHistory.push({ role: 'user', content: userText });

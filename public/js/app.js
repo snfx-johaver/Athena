@@ -6990,11 +6990,10 @@
       function isExplicitBrowserTask(text) {
         var value = String(text || '').trim();
         if (/^\/browse(?:\s|$)/i.test(value) || /^browser\s*:/i.test(value)) return true;
-        if (/\b(?:use|open|start|launch)\s+(?:the\s+)?browser\b/i.test(value)) return true;
-        if (/\b(?:browse|visit|navigate\s+to)\b/i.test(value)
-            && /\b(?:web|website|site|page|https?:\/\/|www\.)\b/i.test(value)) return true;
-        return /\b(?:click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)
-          && /\b(?:website|site|page|browser|https?:\/\/|www\.)\b/i.test(value);
+        value = value.replace(/^(?:(?:hey\s+)?frost[,:\s]+|(?:now|please)[,\s]+|(?:can|could|would|will)\s+you\s+|i(?:'d|\s+would)\s+like\s+you\s+to\s+|i\s+want\s+you\s+to\s+)*/i, '');
+        if (!/^(?:use|open|start|launch|browse|visit|navigate\s+to|go\s+to|click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)) return false;
+        return /\b(?:browser(?:\s*task)?|web|website|site|page)\b/i.test(value)
+          || /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value);
       }
 
       function browserTaskHeaders() {
@@ -7133,7 +7132,9 @@
           if (action === 'minimize') {
             var minimized = browserTaskBody.hidden;
             browserTaskBody.hidden = !minimized;
+            browserTaskPanel.classList.toggle('is-minimized', !minimized);
             button.textContent = minimized ? 'Minimize' : 'Expand';
+            button.setAttribute('aria-label', (minimized ? 'Minimize' : 'Expand') + ' browser task');
             return;
           }
           if (action === 'close') {
@@ -7294,6 +7295,12 @@
 
       function startBrowserTask(text) {
         ensureBrowserTaskPanel();
+        browserTaskBody.hidden = false;
+        browserTaskPanel.classList.remove('is-minimized');
+        var minimize = browserTaskPanel.querySelector('[data-browser-action="minimize"]');
+        minimize.textContent = 'Minimize';
+        minimize.setAttribute('aria-label', 'Minimize browser task');
+        browserTaskPanel.querySelector('.frost-browser-console-header').focus();
         browserTaskResultReported = false;
         browserTaskStatus.textContent = 'Starting';
         return fetch('/api/frost/browser/tasks', {
@@ -7316,8 +7323,17 @@
         });
       }
 
+      window._frostTryBrowserTask = function(text) {
+        return isExplicitBrowserTask(text) ? startBrowserTask(text) : null;
+      };
+
       window.addEventListener('frost:browser-task-launch', function() {
         ensureBrowserTaskPanel();
+        browserTaskBody.hidden = false;
+        browserTaskPanel.classList.remove('is-minimized');
+        var minimize = browserTaskPanel.querySelector('[data-browser-action="minimize"]');
+        minimize.textContent = 'Minimize';
+        minimize.setAttribute('aria-label', 'Minimize browser task');
         inputEl.focus();
         if (!inputEl.value) {
           inputEl.value = 'Browser: ';
