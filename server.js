@@ -121,6 +121,7 @@ const {
 const {
   contentChunk: mcpContentChunk,
   MCP_MAX_TOOL_ITERATIONS,
+  resolveMcpUserName,
   runOpenAiToolLoop,
   withMcpToolInstructions,
 } = require('./lib/mcpToolLoop');
@@ -380,6 +381,8 @@ function defaultIntegrations(settings = {}) {
     weatherLongitude: '5.1625',
     weatherTimezone: 'Europe/Amsterdam',
     weatherRefreshMinutes: '30',
+    webSearchDefaultEnabled: true,
+    mcpDefaultEnabled: true,
     // MCP hub. Every flag off and no servers configured, so a deployment that
     // upgrades into this build behaves exactly as it did before -- the tool
     // path cannot activate until somebody ticks a box in the admin panel.
@@ -3371,6 +3374,12 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const url = String(body.searxngUrl || '').slice(0, 300).trim();
     updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
   }
+  if ('webSearchDefaultEnabled' in body) {
+    updated.webSearchDefaultEnabled = body.webSearchDefaultEnabled === true;
+  }
+  if ('mcpDefaultEnabled' in body) {
+    updated.mcpDefaultEnabled = body.mcpDefaultEnabled === true;
+  }
 
   // Architecture page probe endpoints.
   //
@@ -3865,6 +3874,8 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     mcpProviders: Object.fromEntries(
       CHAT_PROVIDERS.map((p) => [p, isMcpEnabledFor(p, int)]),
     ),
+    webSearchDefaultEnabled: int.webSearchDefaultEnabled !== false,
+    mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
   });
 });
 
@@ -4164,7 +4175,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let result;
       try {
         result = await runOpenAiToolLoop({
-          messages: withMcpToolInstructions(clean),
+          messages: withMcpToolInstructions(clean, {
+            userName: resolveMcpUserName(req.session && req.session.username, int),
+          }),
           tools,
           routes: catalogue.routes,
           requestUpstream,

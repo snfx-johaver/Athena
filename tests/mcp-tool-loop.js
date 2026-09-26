@@ -43,6 +43,7 @@ const {
   MCP_MAX_TOOL_ITERATIONS,
   MCP_TOOL_INSTRUCTIONS,
   executeToolCalls,
+  resolveMcpUserName,
   runOpenAiToolLoop,
   withMcpToolInstructions,
 } = require('../lib/mcpToolLoop');
@@ -70,6 +71,16 @@ ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
   && /explicitly verifies the new state/.test(MCP_TOOL_INSTRUCTIONS),
   'generic light control uses the all-lights Home Assistant service without invented IDs');
+
+const personal = withMcpToolInstructions([
+  { role: 'user', content: 'turn off the lights in my office' },
+], { userName: 'joris@example.com' });
+ok(/Office Joris/.test(personal[0].content) && /my office/.test(personal[0].content),
+  'first-person office requests receive the signed-in user context before tool selection');
+ok(resolveMcpUserName('admin', { msAllowedEmail: 'joris@example.com' }) === 'Joris',
+  'generic local usernames fall back to the configured owner identity');
+ok(resolveMcpUserName('alex.smith@example.com', {}) === 'Alex',
+  'personal Home Assistant context is derived dynamically for other signed-in users');
 
 // --- fixtures ---------------------------------------------------------------
 

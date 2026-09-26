@@ -5650,9 +5650,12 @@
       var chatHistory = [{ role: 'system', content: systemPrompt }];
       var currentModel = 'dolphin-2.6-mistral-7b';
       var isSearchEnabled = false;
-      // Per-turn tool grant, session-local exactly like isSearchEnabled --
-      // never persisted, so a reload cannot leave tools armed.
+      var searchPreferenceTouched = false;
+      // Per-turn tool grant, session-local exactly like isSearchEnabled.
+      // Admin chooses the initial state for each new page load; the visible
+      // switch remains authoritative for the rest of that browser session.
       var isMcpEnabled = false;
+      var mcpPreferenceTouched = false;
       // Which providers the ADMIN granted MCP to, from /api/ai/config. The
       // server decides this; the browser only asks per turn.
       var mcpProviderGrants = {};
@@ -5660,6 +5663,7 @@
       // started earlier and may resolve on either side of that, so both paths
       // render and neither assumes it ran second.
       var frostRenderMcpToggle = null;
+      var frostRenderSearchToggle = null;
       var isStreaming = false;
 
       // ---- Runtime chat provider switch ----
@@ -5720,6 +5724,14 @@
         // false, so a server that does not know about MCP hides the toggle
         // rather than offering one that cannot work.
         mcpProviderGrants = (cfg && cfg.mcpProviders) || {};
+        if (!searchPreferenceTouched) {
+          isSearchEnabled = !cfg || cfg.webSearchDefaultEnabled !== false;
+        }
+        if (!mcpPreferenceTouched) {
+          isMcpEnabled = (!cfg || cfg.mcpDefaultEnabled !== false)
+            && mcpProviderGrants[currentProvider] === true;
+        }
+        if (frostRenderSearchToggle) frostRenderSearchToggle();
         if (frostRenderMcpToggle) frostRenderMcpToggle();
       }).catch(function() {});
 
@@ -6517,9 +6529,12 @@
         if (stateEl) stateEl.textContent = isSearchEnabled ? 'On' : 'Off';
       }
       searchToggle.addEventListener('click', function() {
+        searchPreferenceTouched = true;
         isSearchEnabled = !isSearchEnabled;
         renderSearchToggle();
       });
+      frostRenderSearchToggle = renderSearchToggle;
+      renderSearchToggle();
 
       // ONE writer for the MCP toggle too -- including its visibility, which
       // is a fifth cue and the one most likely to be written from somewhere
@@ -6541,6 +6556,7 @@
         if (mcpStateEl) mcpStateEl.textContent = isMcpEnabled ? 'On' : 'Off';
       }
       mcpToggle.addEventListener('click', function() {
+        mcpPreferenceTouched = true;
         isMcpEnabled = !isMcpEnabled;
         renderMcpToggle();
       });

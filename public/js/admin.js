@@ -3075,6 +3075,7 @@
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
+      document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled !== false;
 
       // Microsoft Auth
       document.getElementById('int-ms-client-id').value = data.msClientId || '';
@@ -3094,6 +3095,7 @@
       document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
 
       applyMcpToForm(data);
+      document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
 
       // Architecture probe endpoints. Blank means "use the .env default", which
       // is the normal state — these are only filled in when a host moves.
@@ -3457,6 +3459,7 @@
       anthropicApiKey: document.getElementById('int-anthropic-key').value.trim(),
       anthropicModel: document.getElementById('int-anthropic-model').value,
       searxngUrl: document.getElementById('int-searxng-url').value.trim(),
+      webSearchDefaultEnabled: document.getElementById('int-web-search-default').checked,
       msClientId: document.getElementById('int-ms-client-id').value.trim(),
       msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
@@ -3469,6 +3472,7 @@
       hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
       hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
       mcpEnabledProviders: collectMcpProviders(),
+      mcpDefaultEnabled: document.getElementById('int-mcp-default').checked,
       mcpServers: collectMcpServers(),
       mcpTimeoutMs: document.getElementById('int-mcp-timeout').value,
       lokiUrl: document.getElementById('int-arch-loki').value.trim(),

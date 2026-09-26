@@ -40,6 +40,9 @@ const CSS_PATH = process.env.MCP_TOGGLE_CSS
 
 const APP_JS = fs.readFileSync(APP_JS_PATH, 'utf8');
 const CSS = fs.readFileSync(CSS_PATH, 'utf8');
+const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const ADMIN_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
+const ADMIN_JS = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
 
 let checks = 0;
 let failed = 0;
@@ -185,6 +188,19 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
     'found ' + renderCalls + ' occurrences; it must run on load, on click, and\n      '
     + 'on provider change, and the config fetch may resolve on either side of\n      '
     + 'panel construction');
+
+  ok(/mcpDefaultEnabled !== false/.test(APP_JS)
+    && /mcpProviderGrants\[currentProvider\] === true/.test(APP_JS),
+  'the Admin default arms MCP only when the selected provider has a live grant');
+  ok(/mcpPreferenceTouched/.test(APP_JS),
+    'a user click wins over a late Admin-config response');
+  ok(/mcpDefaultEnabled:\s*true/.test(SERVER)
+    && /mcpDefaultEnabled:\s*int\.mcpDefaultEnabled !== false/.test(SERVER),
+  'the server defaults MCP sessions on and publishes the saved Admin choice');
+  ok(/id="int-mcp-default"/.test(ADMIN_HTML)
+    && /mcpDefaultEnabled:\s*document\.getElementById\('int-mcp-default'\)\.checked/.test(ADMIN_JS)
+    && /int-mcp-default'\)\.checked = data\.mcpDefaultEnabled !== false/.test(ADMIN_JS),
+  'the Admin MCP default is visible and round-trips');
 }
 
 // ---------------------------------------------------------------------------

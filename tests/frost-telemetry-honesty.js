@@ -26,6 +26,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public/ui/styles/frost-command-center.css'), 'utf8');
 const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 const voiceSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/VoiceController.js'), 'utf8');
 
@@ -336,6 +337,44 @@ async function run() {
       'no-speech and hard-failure paths must record false, or a broken voice ' +
       'pipeline reports itself as simply quiet'
     );
+  });
+
+  console.log('  --- command-centre widget layout controls ---');
+
+  check('every command-centre panel is registered as a movable widget', function () {
+    for (const id of ['clock', 'weather', 'site', 'service', 'pulse', 'activity']) {
+      assert.ok(
+        new RegExp(`registerWidget\\([^,]+, '${id}',`).test(frostCode),
+        `${id} is not registered with the shared widget manager`
+      );
+    }
+  });
+  check('widget controls cover vertical, horizontal and minimized states', function () {
+    for (const action of ['up', 'down', 'left', 'right', 'toggle']) {
+      assert.ok(
+        frostCode.includes(`['${action}',`) || frostCode.includes(`action === '${action}'`),
+        `missing ${action} widget action`
+      );
+    }
+    assert.ok(/WIDGET_LAYOUT_KEY/.test(frostCode) && /localStorage\.setItem/.test(frostCode),
+      'widget layout is not persisted');
+  });
+  check('mobile keeps chat first and widgets available below it', function () {
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*calc\(100dvh - 20px\)/.test(css),
+      'mobile does not reserve the first viewport for chat');
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-rail\s*\{[^}]*display:\s*flex/.test(css),
+      'mobile still removes the widgets instead of placing them below chat');
+    assert.ok(/data-widget-action='left'[^]*?display:\s*none/.test(css),
+      'meaningless left/right controls remain visible in the stacked mobile layout');
+  });
+  check('Stack Pulse uses compact icon-labelled rows and restrained motion', function () {
+    for (const label of ['⌁ Host load', '◌ Voice queue', '◇ Agents', '↔ Gateway']) {
+      assert.ok(frostSrc.includes(`pulseRow('${label}')`), `missing compact pulse label ${label}`);
+    }
+    assert.ok(/\.frost-cc-pulse\s*\{[^}]*padding:\s*13px 14px/.test(css),
+      'Stack Pulse has not been compacted');
+    assert.ok(/translate3d\(-0\.8%/.test(css) && /translate3d\(1%/.test(css),
+      'Stack Pulse animation is still using the previous large displacement');
   });
 
   console.log('\n  ' + checks + ' checks passed\n');

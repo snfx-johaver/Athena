@@ -360,10 +360,91 @@
 }
 
 .frost-cc-panel {
+  position: relative;
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
+}
+
+.frost-cc-widget {
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background 180ms ease;
+}
+
+.frost-cc-widget:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+.frost-cc-widget-heading {
+  padding-right: 142px;
+}
+
+.frost-cc-widget-controls {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.frost-cc-widget-control {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--card-bg) 88%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.frost-cc-widget-control:hover,
+.frost-cc-widget-control:focus-visible {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--card-bg));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: none;
+}
+
+.frost-cc-widget-control:disabled {
+  opacity: 0.25;
+  cursor: default;
+  box-shadow: none;
+}
+
+.frost-cc-widget.is-minimized {
+  min-height: 42px;
+  padding-top: 14px;
+  padding-bottom: 12px;
+}
+
+.frost-cc-widget.is-minimized > :not(.frost-cc-widget-heading):not(.frost-cc-widget-controls) {
+  display: none;
+}
+
+.frost-cc-widget.is-minimized .frost-cc-widget-heading {
+  min-height: 15px;
+  margin-bottom: 0;
+}
+
+.frost-cc-widget.is-minimized .frost-cc-weather-head > :not(.frost-cc-title) {
+  display: none;
 }
 
 /* --------------------------------------------------------------------------
@@ -924,12 +1005,10 @@
    conversation" are different instructions and one breakpoint cannot serve
    both.
 
-   Below 900px the rails stop being columns and go under the conversation,
-   capped so they cannot push the composer off screen. Below 560px they are
-   gone: on a phone the command centre is a conversation, and a service
-   readout below the keyboard is something nobody scrolls to. The rails are
-   supplementary by definition -- if they were essential they would not be
-   allowed to be empty.
+   Below 900px the rails stop being columns and go under the conversation.
+   Below 560px the conversation gets the full first viewport and the movable
+   widgets remain available beneath it; horizontal controls disappear because
+   both rails are rendered as one stacked flow at that size.
    -------------------------------------------------------------------------- */
 
 @media (max-width: 900px) {
@@ -938,7 +1017,8 @@
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto;
+    grid-template-rows: minmax(70vh, 1fr) auto auto;
+    overflow-y: auto;
   }
 
   /* The conversation stays first. Source order puts the left rail before
@@ -954,7 +1034,7 @@
     padding-left: 0;
     padding-right: 0;
     padding-top: 16px;
-    max-height: 38vh;
+    max-height: 34vh;
   }
 
   .frost-cc-rail-left {
@@ -964,7 +1044,29 @@
 }
 
 @media (max-width: 560px) {
-  .frost-cc-rail { display: none; }
+  .frost-cc-surface {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .frost-cc-main {
+    min-height: calc(100dvh - 20px);
+  }
+
+  .frost-cc-rail {
+    display: flex;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .frost-cc-widget-control[data-widget-action='left'],
+  .frost-cc-widget-control[data-widget-action='right'] {
+    display: none;
+  }
+
+  .frost-cc-widget-heading {
+    padding-right: 84px;
+  }
 
   /* The header wraps to two lines on a phone rather than squeezing the state
      pill, which is the field that has to stay readable. */
@@ -993,13 +1095,19 @@
 
 .frost-cc-pulse {
   --frost-cc-pulse-neon: var(--accent, #6cf1ff);
+  padding: 13px 14px;
 }
 
 .frost-cc-pulse-svg {
   display: block;
   width: 100%;
-  height: auto;
-  margin: 0 0 10px;
+  height: 42px;
+  margin: 0 0 7px;
+}
+
+.frost-cc-pulse .frost-cc-kv {
+  gap: 3px 8px;
+  font-size: 0.72rem;
 }
 
 .frost-cc-pulse-frame {
@@ -1035,9 +1143,9 @@
 
 @keyframes frost-cc-pulse-glitch {
   0%   { transform: translate3d(0, 0, 0);      opacity: 1; }
-  18%  { transform: translate3d(-2.5%, 0, 0);  opacity: 0.5; }
-  42%  { transform: translate3d(3%, 0, 0);     opacity: 0.95; }
-  66%  { transform: translate3d(-1.5%, 0, 0);  opacity: 0.7; }
+  18%  { transform: translate3d(-0.8%, 0, 0);  opacity: 0.78; }
+  42%  { transform: translate3d(1%, 0, 0);     opacity: 0.95; }
+  66%  { transform: translate3d(-0.5%, 0, 0);  opacity: 0.86; }
   100% { transform: translate3d(0, 0, 0);      opacity: 1; }
 }
 

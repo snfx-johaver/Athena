@@ -422,6 +422,7 @@ async function setupVoice() {
     const railLeft = document.createElement('aside');
     railLeft.className = 'frost-cc-rail frost-cc-rail-left';
     railLeft.setAttribute('aria-label', 'Service status');
+    let widgetManager = null;
 
     const svcPanel = document.createElement('section');
     svcPanel.className = 'frost-cc-panel';
@@ -607,7 +608,8 @@ async function setupVoice() {
 
     function attachWeather() {
       if (weatherPanel.isConnected) return;
-      railLeft.insertBefore(weatherPanel, sitePanel);
+      if (widgetManager) widgetManager.attach(weatherPanel, 'left');
+      else railLeft.insertBefore(weatherPanel, sitePanel);
     }
 
     function renderWeather(data) {
@@ -813,10 +815,10 @@ async function setupVoice() {
     // "Voice synthesis queue" rather than "Queue", because naming it generically
     // is what would let it be read as something it is not.
     const pulseRows = {
-      load: pulseRow('Host load avg'),
-      queue: pulseRow('Voice synthesis queue'),
-      agents: pulseRow('Agents'),
-      gateway: pulseRow('Gateway'),
+      load: pulseRow('⌁ Host load'),
+      queue: pulseRow('◌ Voice queue'),
+      agents: pulseRow('◇ Agents'),
+      gateway: pulseRow('↔ Gateway'),
     };
 
     // Replace a group's marks with exactly `count` of them, capped so a
@@ -881,7 +883,8 @@ async function setupVoice() {
 
     function attachPulse() {
       if (pulsePanel.isConnected) return;
-      railLeft.appendChild(pulsePanel);
+      if (widgetManager) widgetManager.attach(pulsePanel, 'left');
+      else railLeft.appendChild(pulsePanel);
     }
 
     fetch('/api/ai/config')
@@ -942,8 +945,11 @@ async function setupVoice() {
       if (!entry || !entry.label) return;
 
       if (!actPanel.isConnected) {
-        railRight.appendChild(actPanel);
-        surface.classList.add('frost-cc-with-right');
+        if (widgetManager) widgetManager.attach(actPanel, 'right');
+        else {
+          railRight.appendChild(actPanel);
+          surface.classList.add('frost-cc-with-right');
+        }
       }
 
       const li = document.createElement('li');
@@ -1017,9 +1023,174 @@ async function setupVoice() {
       rows.voice.set(text, Boolean(d.degraded));
     });
 
+    // ---- Movable widget chrome -----------------------------------------
+    //
+    // Every command-centre card uses the same controls and one persisted
+    // layout. The chat is deliberately not a widget: it remains the fixed
+    // centre and, on mobile, the first full viewport.
+    const WIDGET_LAYOUT_KEY = 'frost-command-center-widgets-v1';
+    let savedWidgetLayout = {};
+    try {
+      const stored = JSON.parse(localStorage.getItem(WIDGET_LAYOUT_KEY) || '{}');
+      if (stored && typeof stored === 'object') savedWidgetLayout = stored;
+    } catch (e) {
+      savedWidgetLayout = {};
+    }
+
+    const widgetRegistry = new Map();
+    const defaultOrder = {
+      clock: 0,
+      weather: 1,
+      site: 2,
+      service: 3,
+      pulse: 4,
+      activity: 0,
+    };
+
+    function widgetRail(panel) {
+      return panel.parentNode === railRight ? 'right' : 'left';
+    }
+
+    function refreshWidgetColumns() {
+      surface.classList.toggle('frost-cc-with-left', railLeft.childElementCount > 0);
+      surface.classList.toggle('frost-cc-with-right', railRight.childElementCount > 0);
+      for (const panel of widgetRegistry.values()) {
+        if (panel.parentNode !== railLeft && panel.parentNode !== railRight) continue;
+        const siblings = Array.from(panel.parentNode.children);
+        const controls = panel.querySelectorAll('.frost-cc-widget-control');
+        controls.forEach(button => {
+          const action = button.dataset.widgetAction;
+          if (action === 'up') button.disabled = siblings[0] === panel;
+          if (action === 'down') button.disabled = siblings[siblings.length - 1] === panel;
+          if (action === 'left') button.disabled = widgetRail(panel) === 'left';
+          if (action === 'right') button.disabled = widgetRail(panel) === 'right';
+        });
+      }
+    }
+
+    function persistWidgetLayout() {
+      const next = {};
+      for (const [id, panel] of widgetRegistry.entries()) {
+        const parent = panel.parentNode;
+        const connected = parent === railLeft || parent === railRight;
+        next[id] = {
+          rail: connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail),
+          order: connected ? Array.from(parent.children).indexOf(panel) : (savedWidgetLayout[id]?.order ?? defaultOrder[id]),
+          minimized: panel.classList.contains('is-minimized'),
+        };
+      }
+      savedWidgetLayout = next;
+      try {
+        localStorage.setItem(WIDGET_LAYOUT_KEY, JSON.stringify(next));
+      } catch (e) {
+        // The controls still work for this session when storage is unavailable.
+      }
+    }
+
+    function placeWidget(panel, requestedRail) {
+      const id = panel.dataset.widgetId;
+      const saved = savedWidgetLayout[id] || {};
+      const railName = requestedRail || saved.rail || panel.dataset.defaultRail;
+      const target = railName === 'right' ? railRight : railLeft;
+      const wantedOrder = Number.isInteger(saved.order) ? saved.order : defaultOrder[id];
+      const before = Array.from(target.children).find(child => {
+        if (child === panel) return false;
+        const childId = child.dataset.widgetId;
+        const childSaved = savedWidgetLayout[childId] || {};
+        const childOrder = Number.isInteger(childSaved.order)
+          ? childSaved.order
+          : defaultOrder[childId];
+        return childOrder > wantedOrder;
+      });
+      target.insertBefore(panel, before || null);
+      refreshWidgetColumns();
+    }
+
+    function setWidgetMinimized(panel, minimized) {
+      panel.classList.toggle('is-minimized', minimized);
+      const button = panel.querySelector('[data-widget-action="toggle"]');
+      if (!button) return;
+      button.textContent = minimized ? '+' : '−';
+      button.setAttribute('aria-label', minimized ? 'Expand widget' : 'Minimize widget');
+      button.title = minimized ? 'Expand widget' : 'Minimize widget';
+      panel.setAttribute('aria-expanded', minimized ? 'false' : 'true');
+    }
+
+    function registerWidget(panel, id, rail) {
+      panel.classList.add('frost-cc-widget');
+      panel.dataset.widgetId = id;
+      panel.dataset.defaultRail = rail;
+      const title = panel.querySelector('.frost-cc-title');
+      if (title) {
+        const heading = title.parentElement?.classList.contains('frost-cc-weather-head')
+          ? title.parentElement
+          : title;
+        heading.classList.add('frost-cc-widget-heading');
+      }
+
+      const controls = document.createElement('div');
+      controls.className = 'frost-cc-widget-controls';
+      [
+        ['up', '↑', 'Move widget up'],
+        ['down', '↓', 'Move widget down'],
+        ['left', '←', 'Move widget to left column'],
+        ['right', '→', 'Move widget to right column'],
+        ['toggle', '−', 'Minimize widget'],
+      ].forEach(([action, icon, label]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'frost-cc-widget-control';
+        button.dataset.widgetAction = action;
+        button.textContent = icon;
+        button.setAttribute('aria-label', label);
+        button.title = label;
+        controls.appendChild(button);
+      });
+      panel.appendChild(controls);
+      widgetRegistry.set(id, panel);
+      setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
+      if (panel.parentNode === railLeft || panel.parentNode === railRight) placeWidget(panel);
+    }
+
+    widgetManager = {
+      attach(panel, fallbackRail) {
+        placeWidget(panel, savedWidgetLayout[panel.dataset.widgetId]?.rail || fallbackRail);
+      },
+    };
+
+    registerWidget(clockPanel, 'clock', 'left');
+    registerWidget(weatherPanel, 'weather', 'left');
+    registerWidget(sitePanel, 'site', 'left');
+    registerWidget(svcPanel, 'service', 'left');
+    registerWidget(pulsePanel, 'pulse', 'left');
+    registerWidget(actPanel, 'activity', 'right');
+
+    surface.addEventListener('click', (event) => {
+      const button = event.target.closest('.frost-cc-widget-control');
+      if (!button) return;
+      const panel = button.closest('.frost-cc-widget');
+      if (!panel) return;
+      const action = button.dataset.widgetAction;
+      if (action === 'toggle') {
+        setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
+      } else if (action === 'left' || action === 'right') {
+        const target = action === 'left' ? railLeft : railRight;
+        target.appendChild(panel);
+      } else if (action === 'up') {
+        const previous = panel.previousElementSibling;
+        if (previous) panel.parentNode.insertBefore(panel, previous);
+      } else if (action === 'down') {
+        const next = panel.nextElementSibling;
+        if (next) panel.parentNode.insertBefore(next, panel);
+      }
+      persistWidgetLayout();
+      refreshWidgetColumns();
+    });
+
     surface.appendChild(railLeft);
     surface.appendChild(main);
     surface.appendChild(railRight);
+    refreshWidgetColumns();
 
     // The grid tracks are driven by explicit classes rather than by `:has()`
     // alone, so the column count is decided by the code that knows whether it

@@ -580,7 +580,7 @@
                   <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openclaw" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
                 </div>
               </div>
-              <small class="form-hint">🔌 <strong>MCP tools</strong> lets that provider call the tools on your MCP servers (configured further down). It is granted per provider and stored per provider — ticking it for one never changes another. The chat still needs its own MCP toggle switched on for a given turn. Providers that cannot carry tools are disabled here with the reason shown.</small>
+              <small class="form-hint">🔌 <strong>MCP tools</strong> lets that provider call the tools on your MCP servers (configured further down). It is granted per provider and stored per provider — ticking it for one never changes another. The chat switch controls each session; its initial state is configured below. Providers that cannot carry tools are disabled here with the reason shown.</small>
             </div>
             <div class="form-group">
               <label for="int-ai-provider-name">Display name</label>
@@ -899,16 +899,24 @@
               <label for="int-searxng-url">Base URL</label>
               <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-web-search-default" /> Enable web search by default for new Frost sessions</label>
+              <small class="form-hint">The visible chat switch can still turn search off for the current session.</small>
+            </div>
             <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
           </div>
 
           <!-- MCP Servers -->
           <div class="content-block">
             <h3>🔌 MCP Servers</h3>
-            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. <strong>Everything is off until you switch it on</strong> — with no enabled server, or with no provider ticked, chat behaves exactly as it does today.</p>
+            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. With no enabled server, or with no provider ticked, the chat cannot call tools.</p>
             <p class="block-desc block-warn">⚠️ A hub exposes whatever its servers expose. That can include tools that send messages as you, change your network, or act on your home and cameras. Only add hubs you control. Every tool call the chat makes is written to the server log with its name and arguments.</p>
             <div class="mcp-servers-list" id="int-mcp-servers"></div>
             <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
+            <div class="form-group" style="margin-top:16px">
+              <label><input type="checkbox" id="int-mcp-default" /> Enable MCP tools by default for new Frost sessions</label>
+              <small class="form-hint">Only applies when the selected provider is granted MCP above and at least one server is enabled. The visible chat switch remains available.</small>
+            </div>
             <div class="form-group" style="margin-top:16px">
               <label for="int-mcp-timeout">Hub timeout (ms)</label>
               <input type="number" id="int-mcp-timeout" class="input" min="1000" max="60000" step="500" />
@@ -1531,7 +1539,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=60"></script>
+  <script src="/js/admin.js?v=61"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

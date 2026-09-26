@@ -55,6 +55,9 @@ const CSS_PATH = process.env.SEARCH_TOGGLE_CSS
 
 const APP_JS = fs.readFileSync(APP_JS_PATH, 'utf8');
 const CSS = fs.readFileSync(CSS_PATH, 'utf8');
+const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const ADMIN_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
+const ADMIN_JS = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
 
 let checks = 0;
 let failed = 0;
@@ -193,6 +196,18 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
     'renderSearchToggle is defined and called',
     'found ' + renderCalls + ' occurrences; a renderer that is never invoked\n      '
     + 'leaves the cues frozen at their initial values');
+
+  ok(/webSearchDefaultEnabled !== false/.test(APP_JS),
+    'the initial session state follows the Admin web-search default');
+  ok(/searchPreferenceTouched/.test(APP_JS),
+    'a user click wins over a late Admin-config response');
+  ok(/webSearchDefaultEnabled:\s*true/.test(SERVER)
+    && /webSearchDefaultEnabled:\s*int\.webSearchDefaultEnabled !== false/.test(SERVER),
+  'the server defaults web-search sessions on and publishes the saved Admin choice');
+  ok(/id="int-web-search-default"/.test(ADMIN_HTML)
+    && /webSearchDefaultEnabled:\s*document\.getElementById\('int-web-search-default'\)\.checked/.test(ADMIN_JS)
+    && /int-web-search-default'\)\.checked = data\.webSearchDefaultEnabled !== false/.test(ADMIN_JS),
+  'the Admin web-search default is visible and round-trips');
 }
 
 // ---------------------------------------------------------------------------
