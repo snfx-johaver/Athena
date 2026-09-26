@@ -4,7 +4,7 @@
 # ============================================================================
 
 # Stage 1: Install Node.js dependencies
-FROM node:24-alpine AS deps
+FROM node:24.20.0-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./
@@ -18,7 +18,7 @@ COPY scripts/ ./scripts/
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 
 # Stage 2: Production image
-FROM node:24-alpine
+FROM node:24.20.0-alpine
 ENV NODE_ENV=production
 
 # Install system dependencies (python3 for yt-dlp, ffmpeg for media processing)
