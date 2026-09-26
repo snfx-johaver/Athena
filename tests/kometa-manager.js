@@ -207,6 +207,9 @@ async function main() {
   await check('server mutations require auth and CSRF and web service has no Docker socket', async () => {
     const server = await fs.promises.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
     const compose = await fs.promises.readFile(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
+    const deploy = await fs.promises.readFile(
+      path.join(__dirname, '..', 'scripts', 'deploy-snfx-5.0.sh'), 'utf8'
+    );
     assert.match(server, /app\.put\('\/api\/kometa\/definitions\/editor\/:id', requireAuth, verifyCsrf/);
     assert.match(server, /app\.post\('\/api\/curator\/radarr\/import-lists', requireAuth, verifyCsrf/);
     assert.match(server, /app\.post\('\/api\/kometa\/jobs', requireAuth, verifyCsrf/);
@@ -217,6 +220,9 @@ async function main() {
     assert.doesNotMatch(webService, /\/var\/run\/docker\.sock/);
     assert.match(compose, /kometa-runner:[\s\S]*\/var\/run\/docker\.sock:\/var\/run\/docker\.sock/);
     assert.match(compose, /KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:rw/);
+    assert.match(deploy, /KOMETA_RUNNER_SERVICE="kometa-runner"/);
+    assert.match(deploy, /docker compose up -d --build "\$CONTAINER" "\$KOMETA_RUNNER_SERVICE"/);
+    assert.match(deploy, /Kometa runner is running and isolated/);
     const runner = await fs.promises.readFile(
       path.join(__dirname, '..', 'apps', 'kometa-runner', 'runner.js'), 'utf8'
     );

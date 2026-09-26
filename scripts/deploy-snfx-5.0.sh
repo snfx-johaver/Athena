@@ -86,6 +86,8 @@ fi
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
+KOMETA_RUNNER_CONTAINER="snfx-kometa-runner"
+KOMETA_RUNNER_SERVICE="kometa-runner"
 BROWSER_CONTAINER="snfx-browser-worker"
 BROWSER_SERVICE="browser-worker"
 UNRAID_METRICS_CONTAINER="snfx-unraid-metrics"
@@ -1156,7 +1158,7 @@ if ! grep -qE '^BROWSER_WORKER_TOKEN=.{32,}$' .env 2>/dev/null; then
   ok "generated dedicated browser-worker token"
 fi
 
-docker compose up -d --build "$CONTAINER" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" \
+docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" \
   || die "build or start failed. The previous image is preserved as
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
@@ -1206,6 +1208,19 @@ done
     docker logs --tail 100 ${UNRAID_METRICS_CONTAINER}
     the main site may still be healthy, but GPU and disk metrics are unavailable"
 ok "Unraid metrics worker is healthy and private"
+
+KOMETA_RUNNER_RUNNING=""
+for _ in $(seq 1 45); do
+  sleep 2
+  KOMETA_RUNNER_STATE="$(docker inspect -f '{{.State.Running}}' "$KOMETA_RUNNER_CONTAINER" 2>/dev/null || echo false)"
+  if [ "$KOMETA_RUNNER_STATE" = "true" ]; then
+    KOMETA_RUNNER_RUNNING="yes"; break
+  fi
+done
+[ -n "$KOMETA_RUNNER_RUNNING" ] || die "Kometa runner did not remain running.
+    docker logs --tail 100 ${KOMETA_RUNNER_CONTAINER}
+    Curator run jobs are unavailable"
+ok "Kometa runner is running and isolated"
 
 VERSION="$(docker exec "$CONTAINER" node -p "require('/app/package.json').version" 2>/dev/null || echo unknown)"
 ok "running version ${VERSION}"
