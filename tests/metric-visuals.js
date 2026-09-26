@@ -45,24 +45,24 @@ check('Admin rings, charts, and bars share glow and restrained animation', () =>
 check('public rings and progress bars use the same visual language', () => {
   assert.match(siteCss, /\.social-ring-fill[\s\S]*animation: metricGlow/);
   assert.match(siteCss, /\.loader-fill::after[\s\S]*animation: metricShimmer/);
-  assert.match(frostCss, /\.frost-cc-resource-fill::after[\s\S]*frost-cc-metric-shimmer/);
+  assert.match(frostCss, /\.frost-cc-metric-ring[\s\S]*animation: frost-cc-metric-glow/);
   assert.match(tubeqrCss, /#download-progress \.progress-fill::after[\s\S]*tubeqrMetricShimmer/);
 });
 
 check('every ambient metric animation has a reduced-motion override', () => {
   assert.match(adminCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.dash-chart-wrap::before/);
   assert.match(siteCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.social-ring-fill/);
-  assert.match(frostCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.frost-cc-resource-fill::after/);
+  assert.match(frostCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.frost-cc-metric-ring/);
   assert.match(tubeqrCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.progress-fill::after/);
 });
 
 check('all changed visual assets advance their cache versions', () => {
   assert.match(adminHtml, /admin\.css\?v=26/);
   assert.match(adminHtml, /admin\.js\?v=66/);
-  assert.match(siteHtml, /style\.css\?v=42/);
-  assert.match(siteHtml, /frost-command-center\.css\?v=14/);
+  assert.match(siteHtml, /style\.css\?v=43/);
+  assert.match(siteHtml, /frost-command-center\.css\?v=15/);
   assert.match(siteHtml, /tubeqr\.css\?v=3/);
-  assert.match(tubeqrHtml, /style\.css\?v=42/);
+  assert.match(tubeqrHtml, /style\.css\?v=43/);
   assert.match(tubeqrHtml, /tubeqr\.css\?v=3/);
 });
 

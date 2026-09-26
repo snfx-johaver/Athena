@@ -72,16 +72,30 @@ check('browser routes are separate from chat and preserve request-scoped provide
 
 (async () => {
   const responses = {
-    homeassistant__get_version: '"2026.9.2"',
-    'homeassistant__domain_summary_tool:light': JSON.stringify({ state_distribution: { on: 3, off: 7 } }),
-    'homeassistant__domain_summary_tool:person': JSON.stringify({ state_distribution: { home: 2, not_home: 1 } }),
+    homeassistant__get_version: '2026.9.2',
+    'homeassistant__domain_summary_tool:light': JSON.stringify({ state_distribution: { on: 3, off: 7, unavailable: 2 } }),
+    'homeassistant__domain_summary_tool:person': JSON.stringify({ state_distribution: { home: 2, not_home: 1, unavailable: 1 } }),
     'homeassistant__domain_summary_tool:alarm_control_panel': JSON.stringify({ state_distribution: { armed_home: 1 } }),
     'homeassistant__domain_summary_tool:media_player': JSON.stringify({ state_distribution: { playing: 1 } }),
-    'homeassistant__search_entities_tool:window': JSON.stringify({ results: [{ state: 'on' }, { state: 'off' }] }),
+    'homeassistant__search_entities_tool:window': JSON.stringify({ results: Array.from({ length: 100 }, () => ({ state: 'on' })) }),
+    'homeassistant__list_entities:binary_sensor': [
+      { entity_id: 'binary_sensor.all_windows', state: 'on' },
+      { entity_id: 'binary_sensor.all_windows_bedroom', state: 'on' },
+      { entity_id: 'binary_sensor.kitchen_window', state: 'on' },
+      { entity_id: 'binary_sensor.bedroom_window', state: 'off' },
+    ].map((entity) => JSON.stringify(entity, null, 2)).join('\n'),
     'homeassistant__search_entities_tool:living room temperature': JSON.stringify({ results: [{ state: '21.5', attributes: { unit_of_measurement: '°C' } }] }),
-    'homeassistant__search_entities_tool:total power': JSON.stringify({ results: [{ state: '482', unit_of_measurement: 'W' }] }),
-    homeassistant__list_entities: JSON.stringify([{ state: 'cloudy' }]),
-    'homeassistant__search_entities_tool:download speed': JSON.stringify({ results: [{ state: '930', unit_of_measurement: 'Mbps' }] }),
+    'homeassistant__search_entities_tool:sensor.p1_meter_5c2faf1124ce_active_power': JSON.stringify({ results: [
+      { entity_id: 'sensor.p1_meter_5c2faf1124ce_l1_active_power', state: '999', unit: 'W' },
+      { entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '482', unit: 'W' },
+    ] }),
+    'homeassistant__list_entities:weather': [
+      { entity_id: 'weather.home', state: 'cloudy' },
+      { entity_id: 'weather.buienradar', state: 'rainy' },
+    ].map((entity) => JSON.stringify(entity, null, 2)).join('\n'),
+    'homeassistant__search_entities_tool:sensor.speedtest_download': JSON.stringify({ results: [
+      { entity_id: 'sensor.speedtest_download', state: '930', unit: 'Mbit/s' },
+    ] }),
     'homeassistant__search_entities_tool:synology': JSON.stringify({
       results: [
         { entity_id: 'sensor.hcn_nas_cpu_utilization_total', state: '12' },
@@ -119,6 +133,9 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.strictEqual(result.livingRoomTemperature, 21.5);
     assert.strictEqual(result.energyWatts, 482);
     assert.strictEqual(result.downloadsMbps, 930);
+    assert.strictEqual(result.partial.lights, true);
+    assert.strictEqual(result.partial.people, true);
+    assert.strictEqual(result.partial.windows, false);
     assert.strictEqual(result.infrastructure.synology.cpuPercent, 12);
     assert.strictEqual(result.infrastructure.synology.diskPercent, 56.8);
     assert.ok(result.infrastructure.synology.uptimeSeconds >= 3500);
@@ -138,6 +155,7 @@ check('browser routes are separate from chat and preserve request-scoped provide
   ]) {
     responses['homeassistant__domain_summary_tool:alarm_control_panel'] = JSON.stringify({ state_distribution: distribution });
     responses['homeassistant__search_entities_tool:window'] = '{}';
+    responses['homeassistant__list_entities:binary_sensor'] = '{}';
     const unavailable = await homeAssistant({ ...homeOptions, homeUrl: `https://home.example.com/${checks}` });
     check(`alarm states ${JSON.stringify(distribution)} are not fabricated as safe`, () => {
       assert.strictEqual(unavailable.security, expected);
@@ -146,8 +164,12 @@ check('browser routes are separate from chat and preserve request-scoped provide
   }
 
   responses['homeassistant__search_entities_tool:living room temperature'] = JSON.stringify({ results: [{ state: '68', unit_of_measurement: '°F' }] });
-  responses['homeassistant__search_entities_tool:total power'] = JSON.stringify({ results: [{ state: '2', unit_of_measurement: 'kW' }] });
-  responses['homeassistant__search_entities_tool:download speed'] = JSON.stringify({ results: [{ state: '10', unit_of_measurement: 'MB/s' }] });
+  responses['homeassistant__search_entities_tool:sensor.p1_meter_5c2faf1124ce_active_power'] = JSON.stringify({ results: [
+    { entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '2', unit: 'kW' },
+  ] });
+  responses['homeassistant__search_entities_tool:sensor.speedtest_download'] = JSON.stringify({ results: [
+    { entity_id: 'sensor.speedtest_download', state: '10', unit: 'MB/s' },
+  ] });
   const converted = await homeAssistant({ ...homeOptions, homeUrl: 'https://home.example.com/converted' });
   check('sensor values are converted from reported units, not relabelled', () => {
     assert.strictEqual(converted.livingRoomTemperature, 20);
@@ -155,14 +177,28 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.strictEqual(converted.downloadsMbps, 80);
     assert.strictEqual(converted.url, 'https://home.example.com/converted');
   });
-  responses['homeassistant__search_entities_tool:total power'] = JSON.stringify({ results: [{ state: '2', unit_of_measurement: 'kWh' }] });
-  responses['homeassistant__search_entities_tool:download speed'] = JSON.stringify({ results: [{ state: '10' }] });
+  responses['homeassistant__list_entities:weather'] = '{"entity_id":"weather.home","state":"sunny"}\nnot-json';
+  const malformedWeather = await homeAssistant({ ...homeOptions, homeUrl: 'https://home.example.com/malformed-weather' });
+  check('malformed list_entities streams do not become a successful weather reading', () => {
+    assert.strictEqual(malformedWeather.status, 'Connected');
+    assert.strictEqual(malformedWeather.weather, null);
+  });
+  responses['homeassistant__list_entities:weather'] = [
+    { entity_id: 'weather.home', state: 'cloudy' },
+  ].map((entity) => JSON.stringify(entity, null, 2)).join('\n');
+  responses['homeassistant__search_entities_tool:sensor.p1_meter_5c2faf1124ce_active_power'] = JSON.stringify({ results: [
+    { entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '2', unit: 'kWh' },
+  ] });
+  responses['homeassistant__search_entities_tool:sensor.speedtest_download'] = JSON.stringify({ results: [
+    { entity_id: 'sensor.speedtest_download', state: '10' },
+  ] });
   responses['homeassistant__domain_summary_tool:person'] = JSON.stringify({ state_distribution: { unavailable: 1 } });
   const unknownUnits = await homeAssistant({ ...homeOptions, homeUrl: 'https://home.example.com/unknown-units' });
-  check('unknown units and unavailable people remain unavailable', () => {
+  check('unknown units stay unavailable while measured counts preserve partial evidence', () => {
     assert.strictEqual(unknownUnits.energyWatts, null);
     assert.strictEqual(unknownUnits.downloadsMbps, null);
-    assert.strictEqual(unknownUnits.people, null);
+    assert.strictEqual(unknownUnits.people, '0 home');
+    assert.strictEqual(unknownUnits.partial.people, true);
   });
 
   const moduleSource = fs.readFileSync(path.join(root, 'lib', 'widgetData.js'), 'utf8');
@@ -184,7 +220,11 @@ check('browser routes are separate from chat and preserve request-scoped provide
     isolated, fakeFetch
   );
   const options = {
-    env: { GITHUB_WIDGET_REPOSITORY: 'owner/repo', SYNOLOGY_METRICS_URL: 'https://metrics.example.com' },
+    env: {
+      GITHUB_WIDGET_REPOSITORY: 'owner/repo',
+      GITHUB_WIDGET_TOKEN: 'test-token',
+      SYNOLOGY_METRICS_URL: 'https://metrics.example.com',
+    },
     username: 'widget-test',
     dal: { posts: { list: async () => [{ published: true }, { published: false }] } },
     homeAssistant: {
@@ -205,6 +245,23 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.strictEqual(second.github.openIssues, 456);
     assert.ok(requested.some(url => url.includes('is%3Aissue')));
     assert.ok(requested.some(url => url.includes('is%3Apr')));
+  });
+  const githubRequestCount = requested.filter(url => url.includes('api.github.com')).length;
+  const withoutGithubToken = await isolated.exports.buildWidgetData({
+    ...options,
+    env: {
+      GITHUB_WIDGET_REPOSITORY: 'owner/private',
+      SYNOLOGY_METRICS_URL: 'https://metrics.example.com',
+    },
+  });
+  check('private GitHub metrics stay unavailable without a configured token', () => {
+    assert.strictEqual(withoutGithubToken.github.repository, null);
+    assert.strictEqual(withoutGithubToken.github.openPullRequests, null);
+    assert.strictEqual(withoutGithubToken.github.openIssues, null);
+    assert.strictEqual(
+      requested.filter(url => url.includes('api.github.com')).length,
+      githubRequestCount
+    );
   });
   check('section metrics retain measured zeroes and actual blog counts', () => {
     assert.deepStrictEqual(second.sections[0].metrics.map(item => item.value), [2, 0, 0]);

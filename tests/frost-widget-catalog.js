@@ -81,16 +81,15 @@ check('section metrics are reusable truthful navigation cards', () => {
   assert.match(frost, /function renderSectionMetrics\(sections\)/);
   assert.match(frost, /const list = Array\.isArray\(sections\) \? sections : \[\]/);
   assert.match(frost, /\/\^\\\/\(\?!\\\/\)\/\.test\(href\)/);
-  assert.match(frost, /sectionMetricValue\(item && item\.value\)/);
-  assert.match(frost, /if \(section\.unavailable\) return 'Unavailable'/);
-  assert.match(frost, /'No metrics reported'/);
+  assert.match(frost, /const values = section\.unavailable \? \[\] : rows/);
+  assert.match(frost, /metrics\.appendChild\(createMetricRing\('Data', null, null\)\)/);
+  assert.match(frost, /item && item\.label \? String\(item\.label\) : 'Metric'/);
   assert.match(css, /\.frost-cc-section-card\s*\{[^}]*min-height:\s*44px/);
 });
 
 check('Social Scheduler uses the section contract without inventing zeroes', () => {
   assert.match(frost, /section\.id === 'social' \? '\/#social' : section\.href/);
-  assert.match(frost, /\['Scheduled', 'Published', 'Failed'\]\.map/);
-  assert.match(frost, /const value = section\.unavailable \? null : metric && metric\.value/);
+  assert.match(frost, /const values = section\.unavailable \? \[\] : rows/);
   assert.match(frost, /if \(value === null \|\| value === undefined \|\| value === ''\) return 'Unavailable'/);
   assert.doesNotMatch(frost, /item\.value \|\| 0/);
 });
@@ -146,9 +145,17 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
   assert.match(css, /\.frost-cc-home-assistant \.frost-cc-summary\s*\{[^}]*grid-template-columns:\s*repeat\(2/);
 });
 
+check('Infrastructure and Website Sections use truthful shared metric rings', () => {
+  assert.match(frost, /createMetricRing\(metricLabel, Math\.round\(raw\), raw, '%'\)/);
+  assert.match(frost, /ring\.dataset\.unavailable = 'true'/);
+  assert.match(frost, /measured \? `\$\{sectionMetricValue\(value\)\}\$\{suffix \|\| ''\}` : '—'/);
+  assert.match(frost, /const progress = value === null \? null : total > 0 \? value \/ total \* 100 : 0/);
+  assert.match(css, /\.frost-cc-metric-ring\[data-unavailable='true'\]/);
+});
+
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=14/);
-  assert.match(index, /Frost\.js\?v=68/);
+  assert.match(index, /frost-command-center\.css\?v=15/);
+  assert.match(index, /Frost\.js\?v=69/);
   assert.match(adminHtml, /admin\.js\?v=66/);
 });
 

@@ -1126,23 +1126,29 @@ async function setupVoice() {
       return String(value);
     }
 
-    function sectionMetricText(section) {
-      const metrics = Array.isArray(section.metrics) ? section.metrics : [];
-      if (section.id === 'social') {
-        return ['Scheduled', 'Published', 'Failed'].map(label => {
-          const metric = metrics.find(item => item
-            && String(item.label || '').toLowerCase() === label.toLowerCase());
-          const value = section.unavailable ? null : metric && metric.value;
-          return `${label}: ${sectionMetricValue(value)}`;
-        }).join(' · ');
+    function createMetricRing(label, value, progress, suffix) {
+      const item = document.createElement('div');
+      item.className = 'frost-cc-metric';
+      const ring = document.createElement('div');
+      ring.className = 'frost-cc-metric-ring';
+      const measured = typeof progress === 'number' && Number.isFinite(progress);
+      if (measured) {
+        ring.style.setProperty('--metric-progress', `${Math.max(0, Math.min(100, progress))}%`);
+      } else {
+        ring.dataset.unavailable = 'true';
       }
-      if (section.unavailable) return 'Unavailable';
-      return metrics.length
-        ? metrics.map(item => {
-          const label = item && item.label ? String(item.label) : 'Metric';
-          return `${label}: ${sectionMetricValue(item && item.value)}`;
-        }).join(' · ')
-        : 'No metrics reported';
+      const reading = document.createElement('span');
+      reading.className = 'frost-cc-metric-value';
+      reading.textContent = measured ? `${sectionMetricValue(value)}${suffix || ''}` : '—';
+      ring.appendChild(reading);
+      const name = document.createElement('span');
+      name.className = 'frost-cc-metric-label';
+      name.textContent = measured ? label : `${label} unavailable`;
+      item.setAttribute('aria-label', measured
+        ? `${label}: ${sectionMetricValue(value)}${suffix || ''}`
+        : `${label}: unavailable`);
+      item.append(ring, name);
+      return item;
     }
 
     function summaryRows(container, entries) {
@@ -1178,32 +1184,12 @@ async function setupVoice() {
         const heading = document.createElement('h3');
         heading.textContent = label;
         const metrics = document.createElement('div');
-        metrics.className = 'frost-cc-resource-list';
+        metrics.className = 'frost-cc-resource-list frost-cc-metric-grid';
         const definitions = key === 'unraid'
           ? [['CPU', data.cpuPercent], ['GPU', data.gpuPercent], ['GPU memory', data.gpuMemoryPercent], ['Disk', data.diskPercent]]
           : [['CPU', data.cpuPercent], ['Memory', data.memoryPercent], ['Disk', data.diskPercent]];
         for (const [metricLabel, raw] of definitions) {
-          const metric = document.createElement('div');
-          metric.className = 'frost-cc-resource';
-          const top = document.createElement('div');
-          top.className = 'frost-cc-resource-head';
-          const name = document.createElement('span');
-          name.textContent = metricLabel;
-          const value = document.createElement('span');
-          value.textContent = valueOrUnavailable(raw, '%');
-          top.append(name, value);
-          const track = document.createElement('div');
-          track.className = 'frost-cc-resource-track';
-          const fill = document.createElement('span');
-          fill.className = 'frost-cc-resource-fill';
-          if (typeof raw === 'number' && Number.isFinite(raw)) {
-            fill.style.width = `${Math.max(0, Math.min(100, raw))}%`;
-          } else {
-            track.setAttribute('data-unavailable', 'true');
-          }
-          track.appendChild(fill);
-          metric.append(top, track);
-          metrics.appendChild(metric);
+          metrics.appendChild(createMetricRing(metricLabel, Math.round(raw), raw, '%'));
         }
         const uptime = document.createElement('div');
         uptime.className = 'frost-cc-system-uptime';
@@ -1232,8 +1218,26 @@ async function setupVoice() {
         if (linked) card.href = href;
         const title = document.createElement('strong');
         title.textContent = section.title || section.id || 'Section';
-        const metrics = document.createElement('span');
-        metrics.textContent = sectionMetricText(section);
+        const metrics = document.createElement('div');
+        metrics.className = 'frost-cc-section-rings frost-cc-metric-grid';
+        const rows = Array.isArray(section.metrics) ? section.metrics : [];
+        const values = section.unavailable ? [] : rows
+          .map(item => typeof item.value === 'number' && Number.isFinite(item.value)
+            ? Math.max(0, item.value) : null);
+        const total = values.reduce((sum, value) => sum + (value === null ? 0 : value), 0);
+        if (!rows.length) {
+          metrics.appendChild(createMetricRing('Data', null, null));
+        } else {
+          rows.forEach((item, index) => {
+            const value = values[index];
+            const progress = value === null ? null : total > 0 ? value / total * 100 : 0;
+            metrics.appendChild(createMetricRing(
+              item && item.label ? String(item.label) : 'Metric',
+              value,
+              progress
+            ));
+          });
+        }
         card.append(title, metrics);
         sectionMetricsBody.appendChild(card);
       }
