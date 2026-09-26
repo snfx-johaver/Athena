@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=26" />
+  <link rel="stylesheet" href="/css/admin.css?v=27" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -62,55 +62,51 @@
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
     <header class="admin-topbar">
-      <a href="#dashboard" class="admin-topbar-brand sidebar-link active" data-panel="dashboard" aria-label="SNFX Admin overview">
+      <button type="button" class="admin-topbar-brand" id="admin-brand-menu-button" aria-label="Open SNFX account menu" aria-expanded="false" aria-controls="admin-brand-menu">
         <img class="admin-brand-mark" src="/images/favicon.svg?v=2" width="24" height="24" alt="" />
         <span>SNFX</span>
-      </a>
+      </button>
+      <div class="admin-brand-menu hidden" id="admin-brand-menu">
+        <div class="admin-brand-menu-status">Signed in as <strong>admin</strong></div>
+        <a href="/" class="admin-brand-menu-item"><span aria-hidden="true">↗</span> View Site</a>
+        <button type="button" class="admin-brand-menu-item admin-brand-menu-logout" id="logout-btn"><span aria-hidden="true">🚪</span> Logout</button>
+      </div>
       <nav class="admin-topnav" aria-label="Admin sections">
-        <a href="#dashboard" class="admin-topnav-home sidebar-link active" data-panel="dashboard">Overview</a>
-        <details class="admin-topnav-group" data-panels="content blog shortlinks">
-          <summary>Content</summary>
-          <div class="admin-topnav-menu">
-            <a href="#content" class="sidebar-link" data-panel="content"><span class="icon" aria-hidden="true">📝</span>Site Content</a>
-            <a href="#blog" class="sidebar-link" data-panel="blog"><span class="icon" aria-hidden="true">📰</span>Blog Posts</a>
-            <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks"><span class="icon" aria-hidden="true">🔗</span>Short Links</a>
-          </div>
-        </details>
-        <details class="admin-topnav-group" data-panels="command widgets models3d">
-          <summary>Frost</summary>
-          <div class="admin-topnav-menu">
-            <a href="#command" class="sidebar-link" data-panel="command"><span class="icon" aria-hidden="true">❄️</span>Command</a>
-            <a href="#widgets" class="sidebar-link" data-panel="widgets"><span class="icon" aria-hidden="true">🧩</span>Widgets</a>
-            <a href="#models3d" class="sidebar-link" data-panel="models3d"><span class="icon fox-emoji" aria-hidden="true">🦊</span>3D Models</a>
-          </div>
-        </details>
-        <details class="admin-topnav-group" data-panels="integrations database">
-          <summary>Connections</summary>
-          <div class="admin-topnav-menu">
-            <a href="#integrations" class="sidebar-link" data-panel="integrations"><span class="icon" aria-hidden="true">🔌</span>Integrations</a>
-            <a href="#database" class="sidebar-link" data-panel="database"><span class="icon" aria-hidden="true">🗄️</span>Database &amp; Services</a>
-          </div>
-        </details>
-        <details class="admin-topnav-group" data-panels="logs audit">
-          <summary>Operations</summary>
-          <div class="admin-topnav-menu">
-            <a href="#logs" class="sidebar-link" data-panel="logs"><span class="icon" aria-hidden="true">📋</span>Logs</a>
-            <a href="#audit" class="sidebar-link" data-panel="audit"><span class="icon" aria-hidden="true">🔍</span>Audit Trail</a>
-          </div>
-        </details>
-        <details class="admin-topnav-group" data-panels="users settings">
-          <summary>Administration</summary>
-          <div class="admin-topnav-menu">
-            <a href="#users" class="sidebar-link" data-panel="users"><span class="icon" aria-hidden="true">👥</span>Users</a>
-            <a href="#settings" class="sidebar-link" data-panel="settings"><span class="icon" aria-hidden="true">⚙️</span>Settings</a>
-          </div>
-        </details>
+        <a href="#dashboard" class="admin-primary-link active" data-admin-group="overview" data-default-panel="dashboard">Overview</a>
+        <a href="#content" class="admin-primary-link" data-admin-group="content" data-default-panel="content">Content</a>
+        <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command">Frost</a>
+        <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Connections</a>
+        <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
+        <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
       </nav>
       <div class="admin-topbar-context">
         <span id="admin-current-panel">Dashboard</span>
-        <a href="/" title="View site"><span aria-hidden="true">↗</span> View Site</a>
       </div>
     </header>
+    <nav class="admin-section-tabs" aria-label="Current admin section">
+      <div class="admin-section-tablist" data-admin-tabs="content" hidden>
+        <a href="#content" class="sidebar-link" data-panel="content">Site Content</a>
+        <a href="#blog" class="sidebar-link" data-panel="blog">Blog Posts</a>
+        <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks">Short Links</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
+        <a href="#command" class="sidebar-link" data-panel="command">Command</a>
+        <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
+        <a href="#models3d" class="sidebar-link" data-panel="models3d">3D Models</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
+        <a href="#integrations" class="sidebar-link" data-panel="integrations">Integrations</a>
+        <a href="#database" class="sidebar-link" data-panel="database">Database &amp; Services</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="operations" hidden>
+        <a href="#logs" class="sidebar-link" data-panel="logs">Logs</a>
+        <a href="#audit" class="sidebar-link" data-panel="audit">Audit Trail</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
+        <a href="#users" class="sidebar-link" data-panel="users">Users</a>
+        <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
+      </div>
+    </nav>
 
     <!-- Mobile hamburger -->
     <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Toggle menu" aria-expanded="false">
@@ -164,10 +160,6 @@
           <span class="icon">⚙️</span> Settings
         </a>
       </nav>
-      <div class="sidebar-footer">
-        <a href="/" class="sidebar-link"><span class="icon">🌐</span> View Site</a>
-        <button id="logout-btn" class="sidebar-link"><span class="icon">🚪</span> Logout</button>
-      </div>
     </aside>
 
     <!-- Main Content Area -->
@@ -1674,7 +1666,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=67"></script>
+  <script src="/js/admin.js?v=68"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

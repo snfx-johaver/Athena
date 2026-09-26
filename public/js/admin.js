@@ -239,6 +239,22 @@
   });
 
   // ---- ADMIN NAV ----
+  const adminPanelGroups = {
+    dashboard: 'overview',
+    content: 'content',
+    blog: 'content',
+    shortlinks: 'content',
+    command: 'frost',
+    widgets: 'frost',
+    models3d: 'frost',
+    integrations: 'connections',
+    database: 'connections',
+    logs: 'operations',
+    audit: 'operations',
+    users: 'administration',
+    settings: 'administration',
+  };
+
   const panelLabels = {
     dashboard: 'Dashboard',
     content: 'Site Content',
@@ -268,11 +284,19 @@
     document.querySelectorAll('.panel').forEach(candidate => {
       candidate.classList.toggle('active', candidate === target);
     });
-    document.querySelectorAll('.admin-topnav-group').forEach(group => {
-      const panels = (group.dataset.panels || '').split(/\s+/);
-      group.classList.toggle('has-active', panels.includes(panel));
-      group.open = false;
+    const activeGroup = adminPanelGroups[panel] || 'overview';
+    document.querySelectorAll('.admin-primary-link').forEach(link => {
+      const isActive = link.dataset.adminGroup === activeGroup;
+      link.classList.toggle('active', isActive);
+      if (isActive) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     });
+    document.querySelectorAll('[data-admin-tabs]').forEach(tablist => {
+      tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
+    });
+    const sectionTabs = document.querySelector('.admin-section-tabs');
+    sectionTabs?.classList.toggle('is-empty', activeGroup === 'overview');
+    document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', activeGroup !== 'overview');
 
     const currentPanel = document.getElementById('admin-current-panel');
     if (currentPanel) currentPanel.textContent = panelLabels[panel] || panel;
@@ -294,10 +318,32 @@
     });
   });
 
-  document.addEventListener('click', (event) => {
-    document.querySelectorAll('.admin-topnav-group[open]').forEach(group => {
-      if (!group.contains(event.target)) group.open = false;
+  document.querySelectorAll('.admin-primary-link').forEach(link => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      activateAdminPanel(link.dataset.defaultPanel);
     });
+  });
+
+  const brandMenuButton = document.getElementById('admin-brand-menu-button');
+  const brandMenu = document.getElementById('admin-brand-menu');
+  function setBrandMenuOpen(open) {
+    brandMenu.classList.toggle('hidden', !open);
+    brandMenuButton.setAttribute('aria-expanded', String(open));
+  }
+  brandMenuButton.addEventListener('click', () => {
+    setBrandMenuOpen(brandMenuButton.getAttribute('aria-expanded') !== 'true');
+  });
+
+  document.addEventListener('click', (event) => {
+    if (!brandMenuButton.contains(event.target) && !brandMenu.contains(event.target)) setBrandMenuOpen(false);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && brandMenuButton.getAttribute('aria-expanded') === 'true') {
+      setBrandMenuOpen(false);
+      brandMenuButton.focus();
+    }
   });
 
   // ---- INTEGRATION GROUPS ----

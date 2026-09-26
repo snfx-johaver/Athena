@@ -23,19 +23,25 @@ function test(name, fn) {
 
 console.log('Admin navigation');
 
-test('persistent top navigation groups every admin panel', () => {
+test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="admin-topbar">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
-  const linkedPanels = Array.from(topbar[1].matchAll(/data-panel="([^"]+)"/g), match => match[1]);
+  assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
+  for (const group of ['Overview', 'Content', 'Frost', 'Connections', 'Operations', 'Administration']) {
+    assert(topbar[1].includes(`>${group}</a>`), `missing ${group} primary link`);
+  }
+  const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
+  assert(tabs, 'admin section tabs are missing');
+  const linkedPanels = Array.from(tabs[0].matchAll(/data-panel="([^"]+)"/g), match => match[1]);
+  linkedPanels.push('dashboard');
   const panelIds = Array.from(html.matchAll(/id="panel-([^"]+)"/g), match => match[1]);
   assert.deepStrictEqual(
     [...new Set(linkedPanels)].sort(),
     [...new Set(panelIds)].sort(),
-    'top navigation must expose every admin panel'
+    'top navigation and tabs must expose every admin panel'
   );
-  for (const group of ['Content', 'Frost', 'Connections', 'Operations', 'Administration']) {
-    assert(topbar[1].includes(`<summary>${group}</summary>`), `missing ${group} menu`);
-  }
+  assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
+  assert(js.includes("classList.toggle('has-section-tabs', activeGroup !== 'overview')"));
 });
 
 test('integrations are divided into four complete categories', () => {
@@ -70,7 +76,10 @@ test('integration cards expose compact accessible disclosure controls', () => {
 
 test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit', () => {
   assert(css.includes('.admin-topbar {\n  position: fixed;'));
-  assert(css.includes('.panel-header-sticky {\n  top: var(--admin-topbar-height);'));
+  assert(css.includes('.panel-header-sticky {\n  top: calc(var(--admin-topbar-height) + var(--admin-section-tabs-height));'));
+  assert(css.includes('.admin-section-tabs {\n  position: fixed;'));
+  assert(css.includes('.admin-topbar-brand {\n  position: relative;'));
+  assert(css.includes('  display: flex;\n  align-items: center;\n  gap: 10px;'));
   assert(css.includes('@media (min-width: 769px)'));
   assert(css.includes('.sidebar,\n  .admin-menu-backdrop,\n  .admin-menu-toggle {\n    display: none !important;'));
   assert(css.includes('@media (max-width: 768px)'));
@@ -79,16 +88,20 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=26'));
-  assert(html.includes('/js/admin.js?v=67'));
+  assert(html.includes('/css/admin.css?v=27'));
+  assert(html.includes('/js/admin.js?v=68'));
 });
 
-test('header uses the existing blue brand asset without an orange emoji or filter override', () => {
-  const brand = html.match(/<a[^>]+class="admin-topbar-brand[^"]*"[^>]*>([\s\S]*?)<\/a>/);
-  assert(brand, 'brand link exists');
-  assert.match(brand[0], /aria-label="SNFX Admin overview"/);
+test('brand button uses the blue asset and owns site and logout actions', () => {
+  const brand = html.match(/<button[^>]+class="admin-topbar-brand[^"]*"[^>]*>([\s\S]*?)<\/button>/);
+  assert(brand, 'brand menu button exists');
+  assert.match(brand[0], /aria-expanded="false"/);
   assert.match(brand[1], /src="\/images\/favicon.svg\?v=2" width="24" height="24" alt=""/);
   assert.doesNotMatch(brand[1], /🦊/);
+  assert.match(html, /<div class="admin-brand-menu hidden"[^>]*id="admin-brand-menu">/);
+  assert.match(html, /class="admin-brand-menu-item"[^>]*>[\s\S]*?View Site<\/a>/);
+  assert.match(html, /class="admin-brand-menu-item admin-brand-menu-logout"[^>]*id="logout-btn"[\s\S]*?Logout<\/button>/);
+  assert.strictEqual((html.match(/id="logout-btn"/g) || []).length, 1);
   const favicon = fs.readFileSync(path.join(root, 'public', 'images', 'favicon.svg'), 'utf8');
   assert.match(favicon, /type="hueRotate" values="220"/);
   assert.match(favicon, /filter="url\(#snow\)"/);
@@ -110,7 +123,7 @@ test('header glass and brand typography match the primary site in both themes', 
   for (const [primary, admin, properties] of [
     ['#nav', '.admin-topbar', ['background', 'border-bottom', 'backdrop-filter', 'padding']],
     ['[data-theme="light"] #nav', '[data-theme="light"] .admin-topbar', ['background', 'border-bottom-color']],
-    ['.nav-logo', '.admin-topbar-brand.sidebar-link', ['font-family', 'font-size', 'font-weight', 'letter-spacing', 'border-radius']],
+    ['.nav-logo', '.admin-topbar-brand', ['font-family', 'font-size', 'font-weight', 'letter-spacing', 'border-radius']],
   ]) {
     for (const name of properties) {
       assert.strictEqual(property(rule(css, admin), name), property(rule(site, primary), name), `${admin}: ${name}`);
