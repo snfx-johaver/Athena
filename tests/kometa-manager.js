@@ -26,9 +26,12 @@ function jsonResponse(data, status = 200) {
 
 function extractNamedFunction(source, name) {
   const marker = `function ${name}(`;
-  const start = source.indexOf(marker);
-  assert.notStrictEqual(start, -1, `${name} declaration is missing`);
-  const open = source.indexOf('{', start + marker.length);
+  const functionStart = source.indexOf(marker);
+  assert.notStrictEqual(functionStart, -1, `${name} declaration is missing`);
+  const start = source.slice(functionStart - 6, functionStart) === 'async '
+    ? functionStart - 6
+    : functionStart;
+  const open = source.indexOf('{', functionStart + marker.length);
   assert.notStrictEqual(open, -1, `${name} body is missing`);
   for (let end = open + 1; end < source.length; end++) {
     if (source[end] !== '}') continue;
@@ -255,9 +258,32 @@ async function main() {
       'kometaRenderFilmography',
       'kometaRenderRadarrLists',
     ].map((name) => extractNamedFunction(app, name));
+    const actions = [
+      'kometaLoadOverview',
+      'kometaLoadCollectionIndex',
+      'kometaLoadSeparators',
+      'kometaLoadRadarrManager',
+      'kometaSearchTmdb',
+      'kometaSelectTmdbPerson',
+      'kometaCreateRadarrList',
+      'kometaMutateRadarrList',
+      'kometaSyncRadarr',
+      'kometaLoadDefinitions',
+      'kometaLoadDefinition',
+      'kometaDefinitionContent',
+      'kometaPreviewDefinition',
+      'kometaSaveDefinition',
+      'kometaLoadJobs',
+      'kometaCreateJob',
+      'kometaLoadJobLog',
+      'kometaCancelJob',
+      'kometaReplaceSeparator',
+      'kometaWire',
+    ].map((name) => extractNamedFunction(app, name));
+    const scopedDeclarations = renderers.concat(helpers, actions);
 
-    for (const declaration of renderers.concat(helpers)) {
-      const enclosing = renderers.concat(helpers).find((candidate) =>
+    for (const declaration of scopedDeclarations) {
+      const enclosing = scopedDeclarations.find((candidate) =>
         candidate !== declaration &&
         candidate.start < declaration.start &&
         candidate.end > declaration.end
@@ -368,6 +394,113 @@ async function main() {
       const markup = sandbox.result(tab);
       assert.strictEqual(typeof markup, 'string', `${tab} renderer did not return markup`);
       assert.match(markup, new RegExp(expected), `${tab} renderer returned the wrong panel`);
+    }
+
+    const clickFunctions = [
+      'kometaWire',
+      'kometaLoadOverview',
+      'kometaLoadCollectionIndex',
+      'kometaLoadSeparators',
+      'kometaLoadRadarrManager',
+      'kometaLoadDefinitions',
+      'kometaLoadDefinition',
+      'kometaLoadJobs',
+    ].map((name) => extractNamedFunction(app, name).source).join('\n');
+    const clickSandbox = { clickTab: null };
+    vm.createContext(clickSandbox);
+    vm.runInContext(`
+      let kometaState = {};
+      const calls = [];
+      const pending = [];
+      function kometaPaint() {}
+      function kometaSetNotice() {}
+      function kometaGalaxyDeactivate() {}
+      function kometaShowActivity() { calls.push('kometaShowActivity'); }
+      function kometaShowGalaxy() { calls.push('kometaShowGalaxy'); }
+      async function kometaFetch(url) {
+        let body = {};
+        if (url === '/api/curator/radarr/options') {
+          body = { qualityProfiles: [], rootFolders: [] };
+        } else if (url === '/api/curator/radarr/import-lists') {
+          body = { lists: [] };
+        } else if (url === '/api/kometa/definitions/editor') {
+          body = { definitions: [] };
+        } else if (url === '/api/kometa/jobs') {
+          body = { jobs: [] };
+        } else if (url === '/api/kometa/separators') {
+          body = { configured: true, assets: [] };
+        }
+        return { ok: true, json: async function () { return body; } };
+      }
+      ${clickFunctions}
+      for (const name of [
+        'kometaLoadOverview',
+        'kometaLoadCollectionIndex',
+        'kometaLoadSeparators',
+        'kometaLoadRadarrManager',
+        'kometaLoadDefinitions',
+        'kometaLoadJobs',
+      ]) {
+        const original = eval(name);
+        eval(name + ' = function () {' +
+          'calls.push("' + name + '");' +
+          'const promise = original.apply(null, arguments);' +
+          'pending.push(promise);' +
+          'return promise;' +
+        '}');
+      }
+      let clickHandler = null;
+      kometaWire({
+        addEventListener: function (type, handler) {
+          if (type === 'click') clickHandler = handler;
+        },
+      });
+      clickTab = async function (tab) {
+        kometaState = {
+          tab: 'overview',
+          overview: null,
+          overviewLoading: false,
+          collectionIndex: null,
+          collectionIndexLoading: false,
+          separators: null,
+          separatorsLoading: false,
+          radarrLists: null,
+          radarrLoading: false,
+          definitions: null,
+          jobs: null,
+          jobsLoading: false,
+        };
+        calls.length = 0;
+        clickHandler({
+          target: {
+            closest: function (selector) {
+              return selector === '.kmt-tab' ? { dataset: { kmtTab: tab } } : null;
+            },
+          },
+        });
+        await Promise.all(pending.splice(0));
+        return calls.slice();
+      };
+    `, clickSandbox);
+
+    const clickExpectations = new Map([
+      ['overview', ['kometaLoadOverview']],
+      ['operations', ['kometaLoadOverview']],
+      ['configuration', ['kometaLoadOverview', 'kometaLoadCollectionIndex']],
+      ['people', ['kometaLoadRadarrManager']],
+      ['separators', ['kometaLoadSeparators']],
+      ['yaml', ['kometaLoadDefinitions']],
+      ['run', ['kometaLoadJobs']],
+      ['docs', []],
+      ['activity', ['kometaShowActivity']],
+      ['galaxy', ['kometaShowGalaxy']],
+    ]);
+    for (const [tab, expectedCalls] of clickExpectations) {
+      assert.deepStrictEqual(
+        Array.from(await clickSandbox.clickTab(tab)),
+        expectedCalls,
+        `${tab} click did not run the expected lazy loader`
+      );
     }
   });
 

@@ -3678,8 +3678,9 @@
       kometaState.collectionIndexLoading = false;
       kometaPaint();
     }
+  }
 
-    async function kometaLoadSeparators(force) {
+  async function kometaLoadSeparators(force) {
       if (kometaState.separatorsLoading) return;
       if (kometaState.separators && !force) return;
       kometaState.separatorsLoading = true;
@@ -3698,8 +3699,9 @@
         kometaState.separatorsLoading = false;
         kometaPaint();
       }
+  }
 
-      async function kometaLoadRadarrManager(force) {
+  async function kometaLoadRadarrManager(force) {
         if (kometaState.radarrLoading) return;
         if (kometaState.radarrLists && !force) return;
         kometaState.radarrLoading = true;
@@ -3725,7 +3727,7 @@
         }
       }
 
-      async function kometaSearchTmdb(query) {
+  async function kometaSearchTmdb(query) {
         kometaState.tmdbQuery = String(query || '').trim();
         kometaState.tmdbSearching = true;
         kometaState.tmdbError = '';
@@ -3745,7 +3747,7 @@
         }
       }
 
-      async function kometaSelectTmdbPerson(id, name) {
+  async function kometaSelectTmdbPerson(id, name) {
         kometaState.tmdbPerson = { id: id, name: name };
         kometaState.filmography = null;
         kometaState.filmographyLoading = true;
@@ -3764,7 +3766,7 @@
         }
       }
 
-      async function kometaCreateRadarrList(values) {
+  async function kometaCreateRadarrList(values) {
         if (!window.confirm('Create this TMDb Person import list in Radarr?')) return;
         const payload = {
           confirm: true,
@@ -3795,7 +3797,7 @@
         }
       }
 
-      async function kometaMutateRadarrList(id, action, payload) {
+  async function kometaMutateRadarrList(id, action, payload) {
         if (!window.confirm((action === 'delete' ? 'Delete' : action === 'toggle' ? 'Change' : 'Update') +
             ' this Radarr import list?')) return;
         const method = action === 'delete' ? 'DELETE' : action === 'toggle' ? 'POST' : 'PUT';
@@ -3817,7 +3819,7 @@
         }
       }
 
-      async function kometaSyncRadarr() {
+  async function kometaSyncRadarr() {
         if (!window.confirm('Trigger Radarr ImportListSync now?')) return;
         try {
           const res = await kometaFetch('/api/curator/radarr/sync', {
@@ -3835,7 +3837,7 @@
         kometaPaint();
       }
 
-      async function kometaLoadDefinitions() {
+  async function kometaLoadDefinitions() {
         try {
           const res = await kometaFetch('/api/kometa/definitions/editor');
           const data = await res.json().catch(() => ({}));
@@ -3849,7 +3851,7 @@
         }
       }
 
-      async function kometaLoadDefinition(id) {
+  async function kometaLoadDefinition(id) {
         kometaState.definitionLoading = true;
         kometaState.definitionDiff = '';
         kometaState.definitionNotice = '';
@@ -3867,12 +3869,12 @@
         }
       }
 
-      function kometaDefinitionContent(container) {
+  function kometaDefinitionContent(container) {
         const editor = container.querySelector('[data-kmt-yaml-content]');
         return editor ? editor.value : '';
       }
 
-      async function kometaPreviewDefinition(container) {
+  async function kometaPreviewDefinition(container) {
         if (!kometaState.definition) return;
         const content = kometaDefinitionContent(container);
         try {
@@ -3894,7 +3896,7 @@
         kometaPaint();
       }
 
-      async function kometaSaveDefinition(container) {
+  async function kometaSaveDefinition(container) {
         if (!kometaState.definition || kometaState.definitionSaving) return;
         const content = kometaDefinitionContent(container);
         if (!window.confirm('Save this allowlisted Kometa definition? A snapshot will be created first.')) return;
@@ -3920,7 +3922,7 @@
         }
       }
 
-      async function kometaLoadJobs(force) {
+  async function kometaLoadJobs(force) {
         if (kometaState.jobsLoading || (kometaState.jobs && !force)) return;
         kometaState.jobsLoading = true;
         try {
@@ -3936,7 +3938,7 @@
         }
       }
 
-      async function kometaCreateJob(kind) {
+  async function kometaCreateJob(kind) {
         if (!window.confirm('Run Kometa ' + kind + '-only for the Movies library now?')) return;
         try {
           const res = await kometaFetch('/api/kometa/jobs', {
@@ -3954,7 +3956,7 @@
         }
       }
 
-      async function kometaLoadJobLog(id) {
+  async function kometaLoadJobLog(id) {
         try {
           const res = await kometaFetch('/api/kometa/jobs/' + encodeURIComponent(id) + '/log');
           const data = await res.json().catch(() => ({}));
@@ -3966,7 +3968,7 @@
         kometaPaint();
       }
 
-      async function kometaCancelJob(id) {
+  async function kometaCancelJob(id) {
         if (!window.confirm('Cancel this Kometa job?')) return;
         try {
           const res = await kometaFetch('/api/kometa/jobs/' + encodeURIComponent(id) + '/cancel', {
@@ -3982,9 +3984,8 @@
           kometaPaint();
         }
       }
-    }
 
-    async function kometaReplaceSeparator(filename, expectedSha256, file) {
+  async function kometaReplaceSeparator(filename, expectedSha256, file) {
       if (kometaState.separatorSaving) return;
       if (file.type && file.type !== 'image/png') {
         kometaSetNotice('error', 'Choose a PNG image.');
@@ -4020,7 +4021,6 @@
       } finally {
         kometaState.separatorSaving = '';
         kometaPaint();
-      }
     }
   }
 
