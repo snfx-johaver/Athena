@@ -6,7 +6,9 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
+const publicHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public', 'css', 'admin.css'), 'utf8');
+const navigationCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'navigation.css'), 'utf8');
 const js = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
 
 let passed = 0;
@@ -24,7 +26,7 @@ function test(name, fn) {
 console.log('Admin navigation');
 
 test('public-style primary navigation delegates child pages to tabs', () => {
-  const topbar = html.match(/<header class="admin-topbar">([\s\S]*?)<\/header>/);
+  const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
   assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
   for (const group of ['Overview', 'Content', 'Frost', 'Connections', 'Operations', 'Administration']) {
@@ -65,11 +67,12 @@ test('navigation state is synchronized and reflected in the URL', () => {
   assert(js.includes('section.hidden = section.dataset.integrationSection !== group'));
 });
 
-test('integration cards expose compact accessible disclosure controls', () => {
+test('integration cards are expanded by default with accessible disclosure controls', () => {
   assert(js.includes('function initializeIntegrationCards()'));
   assert(js.includes("toggle.setAttribute('aria-controls', body.id)"));
   assert(js.includes("toggle.setAttribute('aria-expanded', String(expanded))"));
-  assert(js.includes('setExpanded(index === 0)'));
+  assert(js.includes('setExpanded(true)'));
+  assert(!js.includes('setExpanded(index === 0)'));
   assert(css.includes('.integration-card-body[hidden]'));
   assert(css.includes('.integration-card-toggle:focus-visible'));
 });
@@ -88,8 +91,20 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=27'));
-  assert(html.includes('/js/admin.js?v=68'));
+  assert(html.includes('/css/admin.css?v=29'));
+  assert(html.includes('/js/admin.js?v=70'));
+  assert(html.includes('/ui/styles/navigation.css?v=1'));
+  assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
+});
+
+test('Curator services use one compact row per service', () => {
+  const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- SearXNG -->/);
+  assert(block, 'Curator media services block is missing');
+  assert.strictEqual((block[1].match(/class="curator-service-row"/g) || []).length, 3);
+  for (const service of ['Seerr', 'Radarr', 'Sonarr']) {
+    assert.match(block[1], new RegExp(`<h4>${service}</h4>`));
+  }
+  assert.match(css, /\.curator-service-row\s*\{[^}]*grid-template-columns:\s*72px minmax\(180px, 1fr\) minmax\(180px, 1fr\)/);
 });
 
 test('brand button uses the blue asset and owns site and logout actions', () => {
@@ -108,27 +123,22 @@ test('brand button uses the blue asset and owns site and logout actions', () => 
   assert.doesNotMatch(css, /\.admin-topbar-brand \.fox-emoji\s*\{/);
 });
 
-test('header glass and brand typography match the primary site in both themes', () => {
-  const site = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
-  const rule = (source, selector) => {
-    const start = source.indexOf(selector + ' {');
-    assert(start >= 0, `missing ${selector}`);
-    return source.slice(start, source.indexOf('}', start));
-  };
-  const property = (source, name) => {
-    const match = source.match(new RegExp(`(?:^|[;{])\\s*${name}:\\s*([^;]+);`));
-    assert(match, `missing ${name}`);
-    return match[1].trim();
-  };
-  for (const [primary, admin, properties] of [
-    ['#nav', '.admin-topbar', ['background', 'border-bottom', 'backdrop-filter', 'padding']],
-    ['[data-theme="light"] #nav', '[data-theme="light"] .admin-topbar', ['background', 'border-bottom-color']],
-    ['.nav-logo', '.admin-topbar-brand', ['font-family', 'font-size', 'font-weight', 'letter-spacing', 'border-radius']],
-  ]) {
-    for (const name of properties) {
-      assert.strictEqual(property(rule(css, admin), name), property(rule(site, primary), name), `${admin}: ${name}`);
-    }
+test('public and Admin headers use one shared navigation contract', () => {
+  for (const source of [publicHtml, html]) {
+    assert.match(source, /class="[^"]*snfx-nav-shell/);
+    assert.match(source, /class="[^"]*snfx-nav-brand/);
+    assert.match(source, /class="[^"]*snfx-nav-links/);
+    assert.match(source, /class="[^"]*snfx-nav-controls/);
   }
+  const header = html.match(/<header class="admin-topbar snfx-nav-shell">([\s\S]*?)<\/header>/);
+  assert(header, 'shared Admin header is missing');
+  for (const id of ['jellyToggle', 'bubbleToggle', 'snowToggle', 'themeToggle', 'musicToggle']) {
+    assert(header[1].includes(`id="${id}"`), `${id} must be inside the Admin header`);
+    assert.strictEqual((html.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
+  }
+  assert.match(navigationCss, /\.snfx-nav-links\s*\{[^}]*justify-content:\s*flex-start/);
+  assert.match(navigationCss, /\.snfx-nav-links > a:hover,\s*\.snfx-nav-links > a\.active/);
+  assert.match(navigationCss, /@media \(max-width: 768px\)[^]*?\.snfx-nav-controls\s*\{[^}]*position:\s*fixed/);
 });
 
 console.log(`\n${passed} admin navigation checks passed.`);

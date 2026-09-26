@@ -1184,16 +1184,34 @@
 
 .frost-cc-infrastructure-grid {
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 
 .frost-cc-system {
   display: grid;
-  gap: 8px;
-  padding: 10px;
+  gap: 6px;
+  padding: 8px 9px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.frost-cc-widget-heading,
+.frost-cc-system-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.frost-cc-widget-heading {
+  margin-bottom: 7px;
+}
+
+.frost-cc-widget-heading .frost-cc-title,
+.frost-cc-system-heading h3 {
+  margin: 0;
 }
 
 .frost-cc-system h3 {
@@ -1235,8 +1253,14 @@
 }
 
 .frost-cc-metric-grid {
-  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
   align-items: start;
+  gap: 7px;
+}
+
+.frost-cc-section-rings {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .frost-cc-metric {
@@ -1249,7 +1273,7 @@
 .frost-cc-metric-ring {
   --metric-progress: 0%;
   display: grid;
-  width: 54px;
+  width: 48px;
   aspect-ratio: 1;
   place-items: center;
   border-radius: 50%;
@@ -1365,7 +1389,11 @@
 }
 
 .frost-cc-data-checked {
-  margin-top: 10px;
+  text-align: right;
+}
+
+.frost-cc-system-uptime {
+  flex: 0 0 auto;
   text-align: right;
 }
 

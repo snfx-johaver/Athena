@@ -1039,12 +1039,15 @@ async function setupVoice() {
     const infrastructureTitle = document.createElement('h2');
     infrastructureTitle.className = 'frost-cc-title';
     infrastructureTitle.textContent = 'Infrastructure';
+    const infrastructureHeader = document.createElement('div');
+    infrastructureHeader.className = 'frost-cc-widget-heading';
     const infrastructureBody = document.createElement('div');
     infrastructureBody.className = 'frost-cc-infrastructure-grid';
     const widgetDataChecked = document.createElement('div');
     widgetDataChecked.className = 'frost-cc-data-checked';
     widgetDataChecked.textContent = 'Checked: unavailable';
-    infrastructurePanel.append(infrastructureTitle, infrastructureBody, widgetDataChecked);
+    infrastructureHeader.append(infrastructureTitle, widgetDataChecked);
+    infrastructurePanel.append(infrastructureHeader, infrastructureBody);
 
     const githubPanel = document.createElement('section');
     githubPanel.className = 'frost-cc-panel';
@@ -1181,8 +1184,14 @@ async function setupVoice() {
         const data = infrastructure && infrastructure[key] || {};
         const system = document.createElement('div');
         system.className = 'frost-cc-system';
+        const systemHeader = document.createElement('div');
+        systemHeader.className = 'frost-cc-system-heading';
         const heading = document.createElement('h3');
         heading.textContent = label;
+        const uptime = document.createElement('div');
+        uptime.className = 'frost-cc-system-uptime';
+        uptime.textContent = `Uptime: ${formatUptime(data.uptimeSeconds) || 'Unavailable'}`;
+        systemHeader.append(heading, uptime);
         const metrics = document.createElement('div');
         metrics.className = 'frost-cc-resource-list frost-cc-metric-grid';
         const definitions = key === 'unraid'
@@ -1191,10 +1200,7 @@ async function setupVoice() {
         for (const [metricLabel, raw] of definitions) {
           metrics.appendChild(createMetricRing(metricLabel, Math.round(raw), raw, '%'));
         }
-        const uptime = document.createElement('div');
-        uptime.className = 'frost-cc-system-uptime';
-        uptime.textContent = `Uptime: ${formatUptime(data.uptimeSeconds) || 'Unavailable'}`;
-        system.append(heading, metrics, uptime);
+        system.append(systemHeader, metrics);
         infrastructureBody.appendChild(system);
       }
     }

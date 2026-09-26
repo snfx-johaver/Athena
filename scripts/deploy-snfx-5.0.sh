@@ -88,6 +88,8 @@ DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
 BROWSER_CONTAINER="snfx-browser-worker"
 BROWSER_SERVICE="browser-worker"
+UNRAID_METRICS_CONTAINER="snfx-unraid-metrics"
+UNRAID_METRICS_SERVICE="unraid-metrics"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
 LABEL="${DEPLOY_LABEL:-snfx-5.0}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -1154,7 +1156,7 @@ if ! grep -qE '^BROWSER_WORKER_TOKEN=.{32,}$' .env 2>/dev/null; then
   ok "generated dedicated browser-worker token"
 fi
 
-docker compose up -d --build "$CONTAINER" "$BROWSER_SERVICE" \
+docker compose up -d --build "$CONTAINER" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" \
   || die "build or start failed. The previous image is preserved as
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
@@ -1190,6 +1192,20 @@ done
     docker logs --tail 100 ${BROWSER_CONTAINER}
     the main site may still be healthy, but browser tasks are unavailable"
 ok "browser worker is healthy and private"
+
+UNRAID_METRICS_HEALTHY=""
+for _ in $(seq 1 45); do
+  sleep 2
+  UNRAID_METRICS_STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$UNRAID_METRICS_CONTAINER" 2>/dev/null || echo unknown)"
+  if [ "$UNRAID_METRICS_STATUS" = "healthy" ]; then
+    UNRAID_METRICS_HEALTHY="yes"; break
+  fi
+  if [ "$UNRAID_METRICS_STATUS" = "unhealthy" ]; then break; fi
+done
+[ -n "$UNRAID_METRICS_HEALTHY" ] || die "Unraid metrics worker did not become healthy.
+    docker logs --tail 100 ${UNRAID_METRICS_CONTAINER}
+    the main site may still be healthy, but GPU and disk metrics are unavailable"
+ok "Unraid metrics worker is healthy and private"
 
 VERSION="$(docker exec "$CONTAINER" node -p "require('/app/package.json').version" 2>/dev/null || echo unknown)"
 ok "running version ${VERSION}"

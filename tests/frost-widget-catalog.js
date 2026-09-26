@@ -147,16 +147,20 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
 
 check('Infrastructure and Website Sections use truthful shared metric rings', () => {
   assert.match(frost, /createMetricRing\(metricLabel, Math\.round\(raw\), raw, '%'\)/);
+  assert.match(frost, /systemHeader\.append\(heading, uptime\)/);
+  assert.match(frost, /infrastructureHeader\.append\(infrastructureTitle, widgetDataChecked\)/);
   assert.match(frost, /ring\.dataset\.unavailable = 'true'/);
   assert.match(frost, /measured \? `\$\{sectionMetricValue\(value\)\}\$\{suffix \|\| ''\}` : '—'/);
   assert.match(frost, /const progress = value === null \? null : total > 0 \? value \/ total \* 100 : 0/);
   assert.match(css, /\.frost-cc-metric-ring\[data-unavailable='true'\]/);
+  assert.match(css, /\.frost-cc-metric-grid\s*\{[^}]*display:\s*grid/);
+  assert.match(css, /\.frost-cc-section-rings\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=15/);
-  assert.match(index, /Frost\.js\?v=69/);
-  assert.match(adminHtml, /admin\.js\?v=67/);
+  assert.match(index, /frost-command-center\.css\?v=16/);
+  assert.match(index, /Frost\.js\?v=70/);
+  assert.match(adminHtml, /admin\.js\?v=69/);
 });
 
 function layoutHarness(saved = {}) {

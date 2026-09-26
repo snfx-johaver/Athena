@@ -157,6 +157,8 @@ services:
       # Private compose-network endpoint. The browser worker has no host port
       # and authenticates with a dedicated BROWSER_WORKER_TOKEN.
       - BROWSER_WORKER_URL=http://browser-worker:3210
+      - UNRAID_METRICS_URL=http://unraid-metrics:3211/metrics
+      - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
       # The mount TARGET from the volumes: block above, not a host path. .env
       # carries KOMETA_LOGS_DIR as the HOST directory for that mount, and .env
       # is also the env_file, so without this line the container would be told
@@ -172,6 +174,8 @@ services:
 
     depends_on:
       redis:
+        condition: service_healthy
+      unraid-metrics:
         condition: service_healthy
 
     healthcheck:
@@ -298,6 +302,38 @@ services:
     # the placeholder without complaint -- or stops ending in .png.
     labels:
       net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
+
+  # Read-only host telemetry for the Infrastructure widget. The service exposes
+  # no host port and receives no application, database, MCP, or Docker secrets.
+  unraid-metrics:
+    build: ./unraid-metrics
+    container_name: snfx-unraid-metrics
+    restart: unless-stopped
+    runtime: nvidia
+    environment:
+      - NODE_ENV=production
+      - PORT=3211
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=utility
+      - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
+      - UNRAID_DISKS_FILE=/run/unraid/disks.ini
+    volumes:
+      - /var/local/emhttp/disks.ini:/run/unraid/disks.ini:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    pids_limit: 64
+    mem_limit: 128m
+    mem_reservation: 32m
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3211/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # Isolated browser runtime. It is deliberately not a general-purpose agent:
   # no Docker socket, no host mounts, no MCP/Home Assistant credentials and no

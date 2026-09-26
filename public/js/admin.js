@@ -407,7 +407,7 @@
         toggle.setAttribute('aria-expanded', String(expanded));
         toggle.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${heading.textContent.trim()}`);
       };
-      setExpanded(index === 0);
+      setExpanded(true);
       toggle.addEventListener('click', () => {
         setExpanded(toggle.getAttribute('aria-expanded') !== 'true');
       });

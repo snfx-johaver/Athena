@@ -47,11 +47,12 @@
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
   <link rel="stylesheet" href="/css/style.css?v=43" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=1" />
   <!-- Every rule inside is scoped under .frost-cc-active, which is only ever
        written when the server-side flag is on. Loading it unconditionally is
        deliberate: injecting the link at enable time would make turning the
        feature on a network round trip into an unstyled interface. -->
-  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=15" />
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=16" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=3" />
   <link rel="stylesheet" href="/apps/architecture/architecture.css?v=7" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
@@ -114,18 +115,18 @@
   <canvas id="webgl" aria-hidden="true"></canvas>
 
   <!-- Navigation -->
-  <nav id="nav">
+  <nav id="nav" class="snfx-nav-shell">
     <div class="nav-glow"></div>
-    <button class="nav-logo" id="navLogoBtn" title="Login"><span class="nav-logo-fox hidden" id="navFox">🦊</span> SNFX</button>
+    <button class="nav-logo snfx-nav-brand" id="navLogoBtn" title="Login"><img class="snfx-nav-brand-mark hidden" id="navFox" src="/images/favicon.svg?v=2" width="24" height="24" alt="" /><span class="snfx-nav-brand-text">SNFX</span></button>
     <div class="nav-user-dropdown hidden" id="navUserDropdown">
       <div class="nav-user-dropdown-status">Signed in as <strong>admin</strong></div>
       <a href="/admin" class="nav-user-dropdown-item">🛠️ Admin Panel</a>
       <button class="nav-user-dropdown-item nav-user-dropdown-logout" id="navDropdownLogout">🚪 Logout</button>
     </div>
-    <div class="nav-links">
+    <div class="nav-links snfx-nav-links">
       <!-- Nav links built dynamically from content.json sortOrder -->
     </div>
-    <div class="nav-controls">
+    <div class="nav-controls snfx-nav-controls">
       <button id="jellyToggle" class="jelly-toggle active" aria-label="Toggle jellyfish" title="Toggle jellyfish">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
@@ -715,6 +716,6 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=6"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=69"></script>
+  <script type="module" src="/js/frost/Frost.js?v=70"></script>
 </body>
 </html>

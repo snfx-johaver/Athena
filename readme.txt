@@ -913,6 +913,10 @@ snfx-online/
     policy.js                 Public-destination and consequential-action policy
     worker.js                 Bounded browser jobs, approvals and manual takeover
 
+  unraid-metrics/
+    Dockerfile                Private read-only NVIDIA and storage telemetry runtime
+    worker.js                 Authenticated GPU and Unraid pool percentage endpoint
+
   bin/                        (git-ignored: binaries & runtime output)
     yt-dlp.exe                YouTube download binary
     ffmpeg.exe                Video/audio processing binary
@@ -1019,6 +1023,8 @@ snfx-online/
     css/
       style.css               Main site styles
       admin.css               Admin panel styles
+    ui/styles/
+      navigation.css          Shared public/Admin navigation layout and controls
     images/                   Static images
     js/
       app.js                  Public site logic
@@ -1096,6 +1102,7 @@ snfx-online/
     browser-task-client.js    Worker authentication and per-user task ownership
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
+    unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks
     docker-build-context.js   COPY sources survive .dockerignore
