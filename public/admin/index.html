@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=23" />
+  <link rel="stylesheet" href="/css/admin.css?v=24" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -61,6 +61,57 @@
 
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
+    <header class="admin-topbar">
+      <a href="#dashboard" class="admin-topbar-brand sidebar-link active" data-panel="dashboard">
+        <span class="fox-emoji" aria-hidden="true">🦊</span>
+        <span>SNFX Admin</span>
+      </a>
+      <nav class="admin-topnav" aria-label="Admin sections">
+        <a href="#dashboard" class="admin-topnav-home sidebar-link active" data-panel="dashboard">Overview</a>
+        <details class="admin-topnav-group" data-panels="content blog shortlinks">
+          <summary>Content</summary>
+          <div class="admin-topnav-menu">
+            <a href="#content" class="sidebar-link" data-panel="content"><span class="icon" aria-hidden="true">📝</span>Site Content</a>
+            <a href="#blog" class="sidebar-link" data-panel="blog"><span class="icon" aria-hidden="true">📰</span>Blog Posts</a>
+            <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks"><span class="icon" aria-hidden="true">🔗</span>Short Links</a>
+          </div>
+        </details>
+        <details class="admin-topnav-group" data-panels="command widgets models3d">
+          <summary>Frost</summary>
+          <div class="admin-topnav-menu">
+            <a href="#command" class="sidebar-link" data-panel="command"><span class="icon" aria-hidden="true">❄️</span>Command</a>
+            <a href="#widgets" class="sidebar-link" data-panel="widgets"><span class="icon" aria-hidden="true">🧩</span>Widgets</a>
+            <a href="#models3d" class="sidebar-link" data-panel="models3d"><span class="icon fox-emoji" aria-hidden="true">🦊</span>3D Models</a>
+          </div>
+        </details>
+        <details class="admin-topnav-group" data-panels="integrations database">
+          <summary>Connections</summary>
+          <div class="admin-topnav-menu">
+            <a href="#integrations" class="sidebar-link" data-panel="integrations"><span class="icon" aria-hidden="true">🔌</span>Integrations</a>
+            <a href="#database" class="sidebar-link" data-panel="database"><span class="icon" aria-hidden="true">🗄️</span>Database &amp; Services</a>
+          </div>
+        </details>
+        <details class="admin-topnav-group" data-panels="logs audit">
+          <summary>Operations</summary>
+          <div class="admin-topnav-menu">
+            <a href="#logs" class="sidebar-link" data-panel="logs"><span class="icon" aria-hidden="true">📋</span>Logs</a>
+            <a href="#audit" class="sidebar-link" data-panel="audit"><span class="icon" aria-hidden="true">🔍</span>Audit Trail</a>
+          </div>
+        </details>
+        <details class="admin-topnav-group" data-panels="users settings">
+          <summary>Administration</summary>
+          <div class="admin-topnav-menu">
+            <a href="#users" class="sidebar-link" data-panel="users"><span class="icon" aria-hidden="true">👥</span>Users</a>
+            <a href="#settings" class="sidebar-link" data-panel="settings"><span class="icon" aria-hidden="true">⚙️</span>Settings</a>
+          </div>
+        </details>
+      </nav>
+      <div class="admin-topbar-context">
+        <span id="admin-current-panel">Dashboard</span>
+        <a href="/" title="View site"><span aria-hidden="true">↗</span> View Site</a>
+      </div>
+    </header>
+
     <!-- Mobile hamburger -->
     <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Toggle menu" aria-expanded="false">
       <span></span><span></span><span></span>
@@ -548,9 +599,17 @@
           </div>
         </div>
 
-        <div class="settings-sections">
+        <nav class="integration-section-nav" aria-label="Integration categories">
+          <button type="button" class="active" data-integration-group="assistant">AI &amp; Voice</button>
+          <button type="button" data-integration-group="media">Media</button>
+          <button type="button" data-integration-group="tools">Tools &amp; Network</button>
+          <button type="button" data-integration-group="identity">Identity &amp; Data</button>
+        </nav>
+        <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
+
+        <div class="settings-sections integrations-grouped">
           <!-- AI Pipeline Provider -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🤖 AI Chat Provider — default</h3>
             <p class="block-desc">Every provider below (Local, OpenAI, Anthropic, Hermes, OpenClaw) keeps its own configuration at all times, independently of which one is active — saving here never clears another provider's settings. This selector only sets the <strong>default</strong> provider for a new chat session. Joris's chat picker can switch providers on the fly from any of the ones configured below; this default is only what a browser uses before it has made its own choice.</p>
             <div class="form-group">
@@ -593,7 +652,7 @@
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🎙️ Voice (TTS/STT) Provider</h3>
             <p class="block-desc">Your custom voice and transcription pipeline, selected independently of which AI backend answers chat. Choosing OpenAI/Anthropic/Hermes/OpenClaw for chat above does NOT change your voice unless you set it here.</p>
             <div class="form-group">
@@ -622,7 +681,7 @@
             </div>
           </div>
 
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🌦️ Frost Weather</h3>
             <p class="block-desc">Current conditions and a five-day forecast shown directly beneath the command-center clock. Forecasts use Open-Meteo and are cached by the SNFX server.</p>
             <div class="form-group">
@@ -656,7 +715,7 @@
           </div>
 
           <!-- Voice chat provider — which MODEL answers a spoken turn -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🗣️ Voice Chat Backend</h3>
             <p class="block-desc">Which AI backend answers a <strong>spoken</strong> turn. Independent of the chat/LLM provider above, which keeps answering typed turns exactly as it does now — changing this does not change text chat.</p>
             <div class="form-group">
@@ -675,7 +734,7 @@
           </div>
 
           <!-- Turn-taking — how long Frost waits before deciding you are done -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>⏳ Turn-Taking</h3>
             <p class="block-desc">How Frost decides you have finished speaking. Affects <strong>spoken</strong> turns only.</p>
             <div class="form-group">
@@ -686,7 +745,7 @@
           </div>
 
           <!-- Wake trigger — what opens the panel when it is closed -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>👂 Wake Trigger</h3>
             <p class="block-desc">What makes Frost open the command centre while the panel is closed.</p>
             <div class="form-group">
@@ -706,7 +765,7 @@
             </div>
           </div>
 
-          <div class="content-block" id="int-section-local">
+          <div class="content-block" id="int-section-local" data-integration-section="assistant">
             <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
             <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics.</p>
             <div class="integration-status" id="int-localai-status"></div>
@@ -793,7 +852,7 @@
           </div>
 
           <!-- OpenAI (shown when provider=openai) -->
-          <div class="content-block" id="int-section-openai" style="display:none;">
+          <div class="content-block" id="int-section-openai" data-integration-section="assistant" style="display:none;">
             <h3>🟢 OpenAI</h3>
             <p class="block-desc">Use OpenAI's API for chat, speech-to-text, and text-to-speech.</p>
             <div class="form-group">
@@ -827,7 +886,7 @@
           </div>
 
           <!-- Anthropic (shown when provider=anthropic) -->
-          <div class="content-block" id="int-section-anthropic" style="display:none;">
+          <div class="content-block" id="int-section-anthropic" data-integration-section="assistant" style="display:none;">
             <h3>🟣 Anthropic</h3>
             <p class="block-desc">Use Anthropic's Claude for chat. TTS and STT will continue using local services.</p>
             <div class="form-group">
@@ -852,7 +911,7 @@
           </div>
 
           <!-- OpenClaw + Hermes -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🧊 Frost infrastructure — OpenClaw + Hermes</h3>
             <p class="block-desc">Optional server-side status and chat routing. Secrets are never returned after saving; leave a secret blank to keep it unchanged.</p>
             <div class="form-group">
@@ -894,7 +953,7 @@
           </div>
 
           <!-- Curator media services -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="media">
             <h3>🎬 Curator media services</h3>
             <p class="block-desc">Plex remains the owned-library source of truth. Seerr is the only request front door. Radarr and Sonarr are queried read-only for inventory, queue, health, and sync diagnostics; Curator never adds titles to either service.</p>
             <div class="integration-status" id="int-curator-status"></div>
@@ -939,7 +998,7 @@
           </div>
 
           <!-- SearXNG -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="tools">
             <h3>🔎 Web Search (SearXNG)</h3>
             <p class="block-desc">Provides web search capabilities for the AI assistant.</p>
             <div class="integration-status" id="int-searxng-status"></div>
@@ -955,7 +1014,7 @@
           </div>
 
           <!-- MCP Servers -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="tools">
             <h3>🔌 MCP Servers</h3>
             <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. With no enabled server, or with no provider ticked, the chat cannot call tools.</p>
             <p class="block-desc block-warn">⚠️ A hub exposes whatever its servers expose. That can include tools that send messages as you, change your network, or act on your home and cameras. Only add hubs you control. Every tool call the chat makes is written to the server log with its name and arguments.</p>
@@ -973,7 +1032,7 @@
           </div>
 
           <!-- Architecture page probes -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="tools">
             <h3>🏗️ Architecture page probes</h3>
             <p class="block-desc">Endpoints the <strong>Architecture</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
@@ -1000,7 +1059,7 @@
           </div>
 
           <!-- Microsoft Auth -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="identity">
             <h3>🔐 Microsoft Authentication</h3>
             <p class="block-desc">OAuth2 PKCE login with Microsoft Live ID.</p>
             <div class="integration-status" id="int-ms-status"></div>
@@ -1015,7 +1074,7 @@
           </div>
 
           <!-- Google Analytics -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="identity">
             <h3>📊 Google Analytics</h3>
             <p class="block-desc">Site traffic analytics tracking.</p>
             <div class="integration-status" id="int-ga-status"></div>
@@ -1026,7 +1085,7 @@
           </div>
 
           <!-- Redis -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="identity">
             <h3>🧠 Redis Queue</h3>
             <p class="block-desc">Saved queue backend used by scheduled social posts. Edit host and port under Database &amp; Services.</p>
             <div class="integration-status" id="int-redis-status"></div>
@@ -1615,7 +1674,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=64"></script>
+  <script src="/js/admin.js?v=65"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

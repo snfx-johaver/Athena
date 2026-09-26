@@ -56,6 +56,11 @@
     loadIntegrations();
     loadWidgets();
     loadUsers();
+    window.setTimeout(() => {
+      const [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
+      const initialLink = document.querySelector(`.sidebar-link[data-panel="${requestedPanel || 'dashboard'}"]`);
+      if (initialLink) initialLink.click();
+    }, 0);
   }
 
   let authBootStarted = false;
@@ -233,19 +238,142 @@
     window.location.reload();
   });
 
-  // ---- SIDEBAR NAV ----
+  // ---- ADMIN NAV ----
+  const panelLabels = {
+    dashboard: 'Dashboard',
+    content: 'Site Content',
+    blog: 'Blog Posts',
+    command: 'Command',
+    shortlinks: 'Short Links',
+    integrations: 'Integrations',
+    widgets: 'Widgets',
+    database: 'Database & Services',
+    logs: 'Logs',
+    audit: 'Audit Trail',
+    users: 'Users',
+    models3d: '3D Models',
+    settings: 'Settings',
+  };
+
+  function activateAdminPanel(panel, updateLocation = true) {
+    const target = document.getElementById(`panel-${panel}`);
+    if (!target) return;
+
+    document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
+      const isActive = link.dataset.panel === panel;
+      link.classList.toggle('active', isActive);
+      if (isActive) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.panel').forEach(candidate => {
+      candidate.classList.toggle('active', candidate === target);
+    });
+    document.querySelectorAll('.admin-topnav-group').forEach(group => {
+      const panels = (group.dataset.panels || '').split(/\s+/);
+      group.classList.toggle('has-active', panels.includes(panel));
+      group.open = false;
+    });
+
+    const currentPanel = document.getElementById('admin-current-panel');
+    if (currentPanel) currentPanel.textContent = panelLabels[panel] || panel;
+    if (updateLocation) {
+      const integrationGroup = panel === 'integrations'
+        ? document.querySelector('.integration-section-nav .active')?.dataset.integrationGroup
+        : '';
+      window.history.replaceState(null, '', integrationGroup ? `#${panel}/${integrationGroup}` : `#${panel}`);
+    }
+
+    closeMobileMenu();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
   document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
     link.addEventListener('click', (e) => {
       e.preventDefault();
-      const panel = link.dataset.panel;
-      document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
-      link.classList.add('active');
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      document.getElementById(`panel-${panel}`).classList.add('active');
-      // Close mobile menu on nav
-      closeMobileMenu();
+      activateAdminPanel(link.dataset.panel);
     });
   });
+
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('.admin-topnav-group[open]').forEach(group => {
+      if (!group.contains(event.target)) group.open = false;
+    });
+  });
+
+  // ---- INTEGRATION GROUPS ----
+  const integrationGroupCopy = {
+    assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
+    media: 'Plex-backed Curator connections with Seerr-first requests and read-only Arr visibility.',
+    tools: 'Search, MCP tool hubs, and server-side architecture health probes.',
+    identity: 'Authentication, analytics, and shared queue state.',
+  };
+
+  function activateIntegrationGroup(group, updateLocation = true) {
+    const buttons = Array.from(document.querySelectorAll('[data-integration-group]'));
+    if (!buttons.some(button => button.dataset.integrationGroup === group)) group = 'assistant';
+    buttons.forEach(button => {
+      const isActive = button.dataset.integrationGroup === group;
+      button.classList.toggle('active', isActive);
+      button.setAttribute('aria-pressed', String(isActive));
+    });
+    document.querySelectorAll('[data-integration-section]').forEach(section => {
+      section.hidden = section.dataset.integrationSection !== group;
+    });
+    const summary = document.getElementById('integration-group-summary');
+    if (summary) summary.textContent = integrationGroupCopy[group];
+    if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
+      window.history.replaceState(null, '', `#integrations/${group}`);
+    }
+  }
+
+  function initializeIntegrationCards() {
+    const groupIndexes = {};
+    document.querySelectorAll('[data-integration-section]').forEach(section => {
+      const heading = section.querySelector(':scope > h3');
+      if (!heading) return;
+
+      const group = section.dataset.integrationSection;
+      const index = groupIndexes[group] || 0;
+      groupIndexes[group] = index + 1;
+
+      const header = document.createElement('div');
+      header.className = 'integration-card-heading';
+      section.insertBefore(header, heading);
+      header.appendChild(heading);
+
+      const body = document.createElement('div');
+      body.className = 'integration-card-body';
+      body.id = `integration-card-${group}-${index}`;
+      while (header.nextSibling) body.appendChild(header.nextSibling);
+      section.appendChild(body);
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'integration-card-toggle';
+      toggle.setAttribute('aria-controls', body.id);
+      toggle.setAttribute('aria-label', `Collapse ${heading.textContent.trim()}`);
+      toggle.innerHTML = '<span aria-hidden="true"></span>';
+      header.appendChild(toggle);
+
+      const setExpanded = expanded => {
+        body.hidden = !expanded;
+        section.classList.toggle('is-collapsed', !expanded);
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${heading.textContent.trim()}`);
+      };
+      setExpanded(index === 0);
+      toggle.addEventListener('click', () => {
+        setExpanded(toggle.getAttribute('aria-expanded') !== 'true');
+      });
+    });
+  }
+
+  initializeIntegrationCards();
+  document.querySelectorAll('[data-integration-group]').forEach(button => {
+    button.addEventListener('click', () => activateIntegrationGroup(button.dataset.integrationGroup));
+  });
+  const [, requestedIntegrationGroup] = window.location.hash.replace(/^#/, '').split('/');
+  activateIntegrationGroup(requestedIntegrationGroup || 'assistant', false);
 
   // ---- MOBILE HAMBURGER MENU ----
   const menuToggle = document.getElementById('admin-menu-toggle');
@@ -627,12 +755,7 @@
   document.querySelectorAll('.dash-quick-btn[data-goto], .dash-action-btn[data-goto]').forEach(btn => {
     btn.addEventListener('click', () => {
       const panel = btn.dataset.goto;
-      document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
-      const target = document.querySelector(`.sidebar-link[data-panel="${panel}"]`);
-      if (target) target.classList.add('active');
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      const panelEl = document.getElementById(`panel-${panel}`);
-      if (panelEl) panelEl.classList.add('active');
+      activateAdminPanel(panel);
       if (panel === 'blog') {
         document.getElementById('new-post-btn').click();
       }
@@ -2741,7 +2864,9 @@
     }
   });
 
-  document.querySelector('.sidebar-link[data-panel="widgets"]').addEventListener('click', loadWidgets);
+  document.querySelectorAll('.sidebar-link[data-panel="widgets"]').forEach(link => {
+    link.addEventListener('click', loadWidgets);
+  });
 
   async function loadSettings() {
     const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
@@ -3751,8 +3876,10 @@
   });
 
   // Load integrations when panel is shown
-  document.querySelector('.sidebar-link[data-panel="integrations"]').addEventListener('click', () => {
-    if (!cachedModels) loadIntegrations();
+  document.querySelectorAll('.sidebar-link[data-panel="integrations"]').forEach(link => {
+    link.addEventListener('click', () => {
+      if (!cachedModels) loadIntegrations();
+    });
   });
 
   // ---- CREDENTIALS ----
@@ -4690,10 +4817,12 @@
   });
 
   // Load logs when panel becomes active
-  document.querySelector('.sidebar-link[data-panel="logs"]').addEventListener('click', () => {
-    logsPage = 0;
-    loadLogs();
-    loadLogsVersionInfo();
+  document.querySelectorAll('.sidebar-link[data-panel="logs"]').forEach(link => {
+    link.addEventListener('click', () => {
+      logsPage = 0;
+      loadLogs();
+      loadLogsVersionInfo();
+    });
   });
 
   // ---- AUDIT TRAIL PANEL ----
@@ -4787,9 +4916,11 @@
   document.getElementById('audit-prev-btn').addEventListener('click', () => { if (auditPage > 0) { auditPage--; loadAudit(); } });
   document.getElementById('audit-next-btn').addEventListener('click', () => { auditPage++; loadAudit(); });
 
-  document.querySelector('.sidebar-link[data-panel="audit"]').addEventListener('click', () => {
-    auditPage = 0;
-    loadAudit();
+  document.querySelectorAll('.sidebar-link[data-panel="audit"]').forEach(link => {
+    link.addEventListener('click', () => {
+      auditPage = 0;
+      loadAudit();
+    });
   });
 
   // ---- FROST COMMAND CENTER PANEL ----
@@ -4939,7 +5070,9 @@
   document.getElementById('command-refresh-btn').addEventListener('click', loadCommand);
   document.getElementById('command-filter-agent').addEventListener('change', renderCommandTable);
   document.getElementById('command-filter-visibility').addEventListener('change', renderCommandTable);
-  document.querySelector('.sidebar-link[data-panel="command"]').addEventListener('click', loadCommand);
+  document.querySelectorAll('.sidebar-link[data-panel="command"]').forEach(link => {
+    link.addEventListener('click', loadCommand);
+  });
 
   // ---- SHORT LINKS ----
   // Admin-only management for snfx.nl/<slug>.
@@ -5190,8 +5323,9 @@
   if (slCreateBtn) slCreateBtn.addEventListener('click', createShortLink);
   const slGenerateBtn = document.getElementById('sl-generate-btn');
   if (slGenerateBtn) slGenerateBtn.addEventListener('click', suggestSlug);
-  const slNavLink = document.querySelector('.sidebar-link[data-panel="shortlinks"]');
-  if (slNavLink) slNavLink.addEventListener('click', loadShortLinks);
+  document.querySelectorAll('.sidebar-link[data-panel="shortlinks"]').forEach(link => {
+    link.addEventListener('click', loadShortLinks);
+  });
 
   // ---- INIT ----
   bootAuth();

@@ -149,7 +149,7 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=13/);
   assert.match(index, /Frost\.js\?v=68/);
-  assert.match(adminHtml, /admin\.js\?v=64/);
+  assert.match(adminHtml, /admin\.js\?v=65/);
 });
 
 function layoutHarness(saved = {}) {
@@ -263,7 +263,7 @@ check('catalogue focus, unavailable states, and safe admin loading are wired', (
 
 (async () => {
   const start = adminJs.indexOf('  let widgetsLoaded = false;');
-  const end = adminJs.indexOf("  document.querySelector('.sidebar-link[data-panel=\"widgets\"]')", start);
+  const end = adminJs.indexOf("  document.querySelectorAll('.sidebar-link[data-panel=\"widgets\"]')", start);
   assert.ok(start > 0 && end > start, 'Admin widget implementation extraction failed');
   const requests = [];
   let save;

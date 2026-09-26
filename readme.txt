@@ -1076,6 +1076,7 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
+    admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
     ai-provider-name.js       Configured provider display names and env fallback
     browser-client-wiring.js  Explicit browser dispatch, floating controls and mobile layout
     browser-compose-isolation.js No host port, mounts or privileged integrations
