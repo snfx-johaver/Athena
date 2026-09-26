@@ -277,6 +277,9 @@ async function main() {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.match(app, /kometaFetch\('\/api\/curator\/overview'/);
     assert.match(app, /kometaFetch\('\/api\/kometa\/people-metrics'/);
+    assert.match(app, /^  async function kometaLoadPeopleMetrics\(force\)/m);
+    assert.match(app, /await Promise\.all\(\[kometaLoadPeople\(\), kometaLoadOverview\(\)\]\);[\s\S]{0,120}kometaLoadPeopleMetrics\(false\)/);
+    assert.match(app, /kometaState\.peopleMetrics = null;[\s\S]{0,500}kometaLoadPeopleMetrics\(true\)/);
     assert.match(app, /kometaFetch\('\/api\/kometa\/plex\/collection-index'/);
     assert.match(app, /data-kmt-tab="configuration"/);
     assert.doesNotMatch(app, /\/api\/v3\/(movie|series|command)/);

@@ -1808,13 +1808,17 @@
         const movies = metric.movies && metric.movies.count;
         const television = metric.tv && metric.tv.count;
         const tvLabel = metric.tv && metric.tv.unit === 'episodes' ? 'TV episodes' : 'TV series';
-        const title = metric.complete ? 'Complete Plex coverage' : 'Partial Plex coverage';
-        metricMarkup = '<span class="kmt-person-metric' + (metric.complete ? '' : ' is-partial') +
-          '" title="' + title + '">Movies ' +
-          (movies === null || movies === undefined ? 'Unavailable' : escapeHtml(String(movies))) +
+        const known = [movies, television].filter(value => Number.isFinite(value));
+        const total = known.length ? known.reduce((sum, value) => sum + value, 0) : null;
+        const detail = 'Movies ' +
+          (movies === null || movies === undefined ? 'Unavailable' : String(movies)) +
           ' · ' + tvLabel + ' ' +
-          (television === null || television === undefined
-            ? 'Unavailable' : escapeHtml(String(television))) + '</span>';
+          (television === null || television === undefined ? 'Unavailable' : String(television));
+        const title = (metric.complete ? 'Complete Plex coverage: ' : 'Partial Plex coverage: ') + detail;
+        metricMarkup = '<span class="kmt-person-metric' + (metric.complete ? '' : ' is-partial') +
+          '" title="' + escapeHtml(title) + '">\ud83c\udfac ' +
+          (total === null ? 'Unavailable' : escapeHtml(String(total)) + (metric.complete ? '' : '+') + ' in Plex') +
+          '</span>';
       }
       return '<li class="kmt-item" draggable="true" data-kmt-kind="' + list.kind + '" data-kmt-index="' + i + '">' +
         '<span class="kmt-item-grip" aria-hidden="true">\u2630</span>' +
@@ -1866,11 +1870,10 @@
       kometaNotice() +
       (kometaState.peopleMetricsError
         ? '<p class="kmt-notice is-error">' + escapeHtml(kometaState.peopleMetricsError) + '</p>' : '') +
-      '<div class="kmt-overview-bar"><p>Plex coverage reflects the currently saved people list.</p>' +
+      '<div class="kmt-overview-bar"><p>Plex counts load automatically for the currently saved people list.</p>' +
         '<button class="kmt-btn" type="button" data-kmt-people-metrics="1"' +
           (kometaState.peopleMetricsLoading ? ' disabled' : '') + '>' +
-          (kometaState.peopleMetricsLoading ? 'Checking Plex\u2026' :
-            (kometaState.peopleMetrics ? 'Refresh Plex coverage' : 'Check Plex coverage')) +
+          (kometaState.peopleMetricsLoading ? 'Checking Plex\u2026' : 'Refresh Plex counts') +
         '</button></div>' +
       '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
       '<div class="kmt-actions">' +
@@ -2983,6 +2986,7 @@
         kometaSetNotice('ok',
           'Saved. Curator applies this on ' + kometaScheduleLabel() + '.' + skipped,
           data.backup ? 'Backup: ' + data.backup : '');
+        kometaLoadPeopleMetrics(true);
       }
     } catch (e) {
       kometaSetNotice('error', 'Save failed: the request did not complete.');
@@ -3270,45 +3274,45 @@
       kometaState.overviewLoading = false;
       kometaPaint();
     }
+  }
 
-    async function kometaLoadPeopleMetrics(force) {
-      if (kometaState.peopleMetricsLoading) return;
-      kometaState.peopleMetricsLoading = true;
-      kometaState.peopleMetricsError = '';
+  async function kometaLoadPeopleMetrics(force) {
+    if (kometaState.peopleMetricsLoading) return;
+    kometaState.peopleMetricsLoading = true;
+    kometaState.peopleMetricsError = '';
+    kometaPaint();
+    try {
+      const res = await kometaFetch('/api/kometa/people-metrics' + (force ? '?refresh=1' : ''));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Plex coverage is unavailable.');
+      kometaState.peopleMetrics = data;
+    } catch (error) {
+      kometaState.peopleMetrics = null;
+      kometaState.peopleMetricsError = error && error.message
+        ? error.message : 'Plex coverage could not be checked.';
+    } finally {
+      kometaState.peopleMetricsLoading = false;
       kometaPaint();
-      try {
-        const res = await kometaFetch('/api/kometa/people-metrics' + (force ? '?refresh=1' : ''));
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Plex coverage is unavailable.');
-        kometaState.peopleMetrics = data;
-      } catch (error) {
-        kometaState.peopleMetrics = null;
-        kometaState.peopleMetricsError = error && error.message
-          ? error.message : 'Plex coverage could not be checked.';
-      } finally {
-        kometaState.peopleMetricsLoading = false;
-        kometaPaint();
-      }
+    }
+  }
 
-      async function kometaLoadCollectionIndex() {
-        if (kometaState.collectionIndexLoading) return;
-        kometaState.collectionIndexLoading = true;
-        kometaState.collectionIndexError = '';
-        kometaPaint();
-        try {
-          const res = await kometaFetch('/api/kometa/plex/collection-index');
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || 'Plex collections are unavailable.');
-          kometaState.collectionIndex = data;
-        } catch (error) {
-          kometaState.collectionIndex = null;
-          kometaState.collectionIndexError = error && error.message
-            ? error.message : 'Plex collections could not be loaded.';
-        } finally {
-          kometaState.collectionIndexLoading = false;
-          kometaPaint();
-        }
-      }
+  async function kometaLoadCollectionIndex() {
+    if (kometaState.collectionIndexLoading) return;
+    kometaState.collectionIndexLoading = true;
+    kometaState.collectionIndexError = '';
+    kometaPaint();
+    try {
+      const res = await kometaFetch('/api/kometa/plex/collection-index');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Plex collections are unavailable.');
+      kometaState.collectionIndex = data;
+    } catch (error) {
+      kometaState.collectionIndex = null;
+      kometaState.collectionIndexError = error && error.message
+        ? error.message : 'Plex collections could not be loaded.';
+    } finally {
+      kometaState.collectionIndexLoading = false;
+      kometaPaint();
     }
   }
 
@@ -3352,6 +3356,7 @@
 
     await Promise.all([kometaLoadPeople(), kometaLoadOverview()]);
     kometaPaint();
+    kometaLoadPeopleMetrics(false);
     // The log list is cheap and tells the Activity tab what to offer before it
     // is ever opened; the log body itself is only fetched on demand.
     kometaLoadLogList().then(kometaPaint);

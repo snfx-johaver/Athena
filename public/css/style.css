@@ -6453,13 +6453,22 @@ body.blog-reader-open .blog-card {
   gap: 2px;
 }
 .kmt-person-metric {
-  color: var(--accent2);
+  width: fit-content;
+  padding: 2px 7px;
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  border-radius: 999px;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.1);
   font-family: var(--font);
   font-size: 0.61rem;
   letter-spacing: 0.02em;
 }
 .kmt-person-metric.is-loading,
-.kmt-person-metric.is-partial { color: var(--accent3); }
+.kmt-person-metric.is-partial {
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--accent3);
+  background: rgba(245, 158, 11, 0.08);
+}
 .kmt-item-actions { display: flex; gap: 2px; flex: 0 0 auto; }
 
 .kmt-config-grid { display: grid; gap: 10px; }
