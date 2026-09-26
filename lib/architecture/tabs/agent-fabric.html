@@ -1,0 +1,58 @@
+<div class="bus">
+  <b>Implemented agent fabric:</b> Frost now separates synchronous <b>Direct</b>
+  model turns from durable <b>Agent</b> tasks. PostgreSQL is task truth; Redis
+  dispatches work; adapters expose support flags instead of pretending every
+  runtime has the same protocol.
+</div>
+
+<div class="tier">
+  <div class="tierhead"><b>Interaction paths</b><span>explicit mode, explicit owner</span></div>
+  <div class="nodes">
+    <div class="node c"><span class="dot" data-arch-node="direct-runtime-path"></span>
+      <div class="t">Direct model path</div>
+      <div class="sub">Local · OpenAI · Anthropic · Hermes<br>Frost owns streaming and bounded MCP tools</div>
+    </div>
+    <div class="node c"><span class="dot" data-arch-node="openclaw-agent-runtime"></span>
+      <div class="t">OpenClaw agent path</div>
+      <div class="sub">Paired Gateway protocol<br>runtime-owned orchestration and tools</div>
+    </div>
+    <div class="node v"><span class="dot" data-arch-node="copilot-work-runtime"></span>
+      <div class="t">Copilot work path</div>
+      <div class="sub">Copilot-compatible identity and settings<br>transport remains truthfully standby</div>
+    </div>
+    <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
+      <div class="t">OpenClaw Talk</div>
+      <div class="sub">Separate voice-runtime identity<br>no unverified transport claims</div>
+    </div>
+  </div>
+</div>
+
+<div class="tier">
+  <div class="tierhead"><b>Control and persistence</b><span>observable, cancellable, durable</span></div>
+  <div class="nodes">
+    <div class="node g"><span class="dot" data-arch-node="agent-fabric-api"></span>
+      <div class="t">Agent Fabric API</div>
+      <div class="sub">Authenticated tasks, agents, runtimes, capabilities, events and artifacts</div>
+    </div>
+    <div class="node g"><span class="dot" data-arch-node="agent-dispatch-queue"></span>
+      <div class="t">BullMQ dispatch</div>
+      <div class="sub">Separate queue and worker<br>queue failure becomes a durable failed task</div>
+    </div>
+    <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
+      <div class="t">PostgreSQL task truth</div>
+      <div class="sub">Tasks · runs · events · artifacts · handoffs · approvals</div>
+    </div>
+    <div class="node a"><span class="dot" data-arch-node="agent-approval-gate"></span>
+      <div class="t">Approval boundary</div>
+      <div class="sub">Explicit durable decisions<br>unsupported adapter actions are refused</div>
+    </div>
+  </div>
+</div>
+
+<div class="call">
+  <div class="cap">Compatibility and privacy</div>
+  Existing <span class="p">frost:chatProvider</span>, Copilot configuration keys,
+  board agent keys and ingest routes remain valid. Browser projections contain
+  support flags and safe summaries, not secrets, private endpoints, or hidden
+  model prompts.
+</div>

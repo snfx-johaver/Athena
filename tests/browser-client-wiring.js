@@ -60,7 +60,9 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       const calls = [];
       vm.runInNewContext(`${detect}\n${send}\nsendMessage();`, {
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
+        currentProvider: 'local', interactionMode: 'direct',
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
+        doAgentTask: value => calls.push(['agent', value]),
         startBrowserTask: value => calls.push(['browser', value]),
         doSearchThenChat: value => calls.push(['search', value]),
         doChat: () => calls.push(['chat']),
@@ -71,7 +73,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before existing search and chat routes', () => {
-  assert.match(app, /if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);\s*\} else if \(isSearchEnabled\) \{\s*doSearchThenChat\(text\);\s*\} else \{\s*doChat\(\);/);
+  assert.match(app, /if \(interactionMode === 'agent'\) \{\s*doAgentTask\(text\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);\s*\} else if \(isSearchEnabled\) \{\s*doSearchThenChat\(text\);\s*\} else \{\s*doChat\(\);/);
   assert.match(app, /body: JSON\.stringify\(\{ model: chatModel, messages: chatHistory, provider: currentProvider, mcp: isMcpEnabled \}\)/);
 });
 

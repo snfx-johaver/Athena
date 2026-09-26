@@ -149,7 +149,7 @@
         <div class="d">Agent console. Reachable from snfx.nl as a chat provider, but no voice of its own.</div>
       </div>
       <div class="node v"><span class="dot" data-arch-node="scout-work"></span>
-        <div class="t">Scout <span class="port">work</span></div>
+        <div class="t">Copilot <span class="port">work</span></div>
         <div class="d">Windows endpoints, outside both NAS boxes. <b>Voice via Azure</b>, not the local GPU. Its own 6 MCP servers.</div>
       </div>
       <div class="node g"><span class="dot" data-arch-node="arr-uis"></span>
@@ -270,15 +270,15 @@
 
   <!-- ---------- WORK SIDE ---------- -->
   <div class="zone violet">
-    <h2>▶ The other half — Scout on the work side</h2>
-    <div class="hint">Same identity, different trust domain. None of it runs on either NAS; these work-side facts come from the latest trusted Scout capture and cannot be live-probed from this page.</div>
+    <h2>▶ The other half — Copilot on the work side</h2>
+    <div class="hint">Same identity, different trust domain. None of it runs on either NAS; these work-side facts come from the latest trusted Copilot capture and cannot be live-probed from this page.</div>
     <div class="grid g4">
-      <div class="node v"><span class="dot" data-arch-node="scout-runtime"></span><div class="t">Scout runtime</div>
+      <div class="node v"><span class="dot" data-arch-node="scout-runtime"></span><div class="t">Copilot runtime</div>
         <div class="d">Runs on Windows endpoints — laptop, two Cloud PCs, desktop. Config <span class="mono">~/.copilot/m-mcp-servers.json</span>; the top-level key <b>must</b> be <span class="mono">mcpServers</span>.</div></div>
       <div class="node v"><span class="dot" data-arch-node="scout-mcp-servers"></span><div class="t">6 local MCP processes — no network hub by design</div>
-        <div class="d"><span class="mono">msx-mcp</span> 25 · <span class="mono">powerbi-modeling</span> 21 read-only · <span class="mono">playwright</span> 22 · <span class="mono">filesystem</span> 14 · <span class="mono">powerbi-remote</span> 4 · <span class="mono">azure_devops</span>. This is Scout's separate work-side architecture, not a missing link in Frost.</div></div>
+        <div class="d"><span class="mono">msx-mcp</span> 25 · <span class="mono">powerbi-modeling</span> 21 read-only · <span class="mono">playwright</span> 22 · <span class="mono">filesystem</span> 14 · <span class="mono">powerbi-remote</span> 4 · <span class="mono">azure_devops</span>. This is Copilot's separate work-side architecture, not a missing link in Frost.</div></div>
       <div class="node v"><span class="dot" data-arch-node="cloud-inference"></span><div class="t">Cloud inference</div>
-        <div class="d">Anthropic Claude, OpenAI, Azure Speech (<span class="mono">en-GB-OliverNeural</span>) and Azure Fast STT. <b>No local GPU</b> — if the internet drops, Scout stops entirely.</div></div>
+        <div class="d">Anthropic Claude, OpenAI, Azure Speech (<span class="mono">en-GB-OliverNeural</span>) and Azure Fast STT. <b>No local GPU</b> — if the internet drops, Copilot stops entirely.</div></div>
       <div class="node a"><span class="dot" data-arch-node="acp-boundary"></span><div class="t">The boundary</div>
         <div class="d"><span class="mono">acp-gateway :10006</span> brokers envelopes, each needing approval. <span class="mono">frost_memory</span> and <span class="mono">scout_memory</span> cannot read each other; <span class="mono">joris_core</span> is read-only to both.</div></div>
     </div>

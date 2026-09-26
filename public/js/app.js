@@ -1156,7 +1156,7 @@
 
     const sections = members.map(m => frostRoleSection(
       m,
-      m.key === roleKey ? 'WORK (Scout)' : 'PRIVATE (OpenClaw)',
+      m.key === roleKey ? 'WORK (Copilot)' : 'PRIVATE (OpenClaw)',
       data
     )).join('');
 
@@ -6801,16 +6801,73 @@
       // a stale or tampered value can only ever be rejected, never used to
       // reach an unconfigured backend.
       var FROST_PROVIDER_KEY = 'frost:chatProvider';
+      var FROST_MODE_KEY = 'frost:interactionMode';
       // One label map, shared with the spoken surface via chat-failure.js. Two
       // copies is how the same backend acquires two names.
       var PROVIDER_LABELS = window.SNFXChatFailure.PROVIDER_LABELS;
-      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
+      PROVIDER_LABELS.copilot = 'Copilot';
+      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes'];
       var currentProvider = 'local'; // overwritten once /api/ai/config resolves
+      var interactionMode = 'direct';
+      var configuredDirectProviders = ['local'];
+      var configuredAgentRuntimes = [];
       function frostReadStoredProvider() {
         try { return localStorage.getItem(FROST_PROVIDER_KEY) || ''; } catch (e) { return ''; }
       }
       function frostWriteStoredProvider(v) {
         try { localStorage.setItem(FROST_PROVIDER_KEY, v); } catch (e) { /* ignore */ }
+      }
+      function frostReadStoredMode() {
+        try {
+          var value = localStorage.getItem(FROST_MODE_KEY);
+          return value === 'direct' || value === 'agent' ? value : '';
+        } catch (e) { return ''; }
+      }
+      function frostWriteStoredMode(value) {
+        try { localStorage.setItem(FROST_MODE_KEY, value); } catch (e) { /* ignore */ }
+      }
+      function renderInteractionMode() {
+        if (!providerSelect || !modeSelect) return;
+        var candidates = interactionMode === 'agent'
+          ? configuredAgentRuntimes
+          : PROVIDER_ORDER.map(function(id) {
+            return {
+              id: id,
+              displayName: PROVIDER_LABELS[id] || id,
+              configured: configuredDirectProviders.indexOf(id) !== -1,
+              enabled: true,
+            };
+          });
+        providerSelect.innerHTML = '';
+        candidates.forEach(function(runtime) {
+          var opt = document.createElement('option');
+          opt.value = runtime.id;
+          var usable = runtime.enabled !== false
+            && runtime.configured === true
+            && (interactionMode !== 'agent' || runtime.canStartTasks === true);
+          opt.textContent = (runtime.displayName || PROVIDER_LABELS[runtime.id] || runtime.id)
+            + (usable ? '' : (runtime.availability === 'standby' ? ' (standby)' : ' (not configured)'));
+          opt.disabled = !usable;
+          if (runtime.id === currentProvider) opt.selected = true;
+          providerSelect.appendChild(opt);
+        });
+        var current = candidates.find(function(runtime) {
+          return runtime.id === currentProvider && runtime.enabled !== false
+            && runtime.configured === true
+            && (interactionMode !== 'agent' || runtime.canStartTasks === true);
+        });
+        if (!current) {
+          current = candidates.find(function(runtime) {
+            return runtime.enabled !== false && runtime.configured === true
+              && (interactionMode !== 'agent' || runtime.canStartTasks === true);
+          });
+          currentProvider = current ? current.id : '';
+        }
+        providerSelect.disabled = !current;
+        modeSelect.value = interactionMode;
+        modelSelect.hidden = interactionMode === 'agent';
+        if (frostRenderSearchToggle) frostRenderSearchToggle();
+        if (frostRenderMcpToggle) frostRenderMcpToggle();
       }
 
       // Load configured default chat model from integrations
@@ -6818,8 +6875,10 @@
         if (cfg && cfg.chatModel) currentModel = cfg.chatModel;
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
+        configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
         var stored = frostReadStoredProvider();
+        var storedMode = frostReadStoredMode();
         // A stored pick that is no longer configured (removed, renamed, or
         // never valid) falls back to the admin default silently *as far as
         // dispatch goes* -- but the picker itself must show the fallback
@@ -6827,20 +6886,13 @@
         // re-written to localStorage here. If the stored provider becomes
         // configured again later (e.g. OpenClaw re-paired), this browser's
         // original preference is honoured again without the user re-picking.
-        currentProvider = (stored && configured.indexOf(stored) !== -1) ? stored : adminDefault;
-
-        if (providerSelect) {
-          providerSelect.innerHTML = '';
-          PROVIDER_ORDER.forEach(function(id) {
-            var opt = document.createElement('option');
-            opt.value = id;
-            var isConfigured = configured.indexOf(id) !== -1;
-            opt.textContent = (PROVIDER_LABELS[id] || id) + (isConfigured ? '' : ' (not configured)');
-            opt.disabled = !isConfigured;
-            if (id === currentProvider) opt.selected = true;
-            providerSelect.appendChild(opt);
-          });
-        }
+        interactionMode = storedMode || ((stored || adminDefault) === 'openclaw' ? 'agent' : 'direct');
+        currentProvider = interactionMode === 'agent'
+          ? ((stored === 'openclaw' || stored === 'copilot') ? stored : 'openclaw')
+          : ((stored && configuredDirectProviders.indexOf(stored) !== -1)
+            ? stored
+            : (configuredDirectProviders.indexOf(adminDefault) !== -1 ? adminDefault : 'local'));
+        renderInteractionMode();
         // Server-decided, per provider. An absent map leaves every grant
         // false, so a server that does not know about MCP hides the toggle
         // rather than offering one that cannot work.
@@ -6855,6 +6907,18 @@
         if (frostRenderSearchToggle) frostRenderSearchToggle();
         if (frostRenderMcpToggle) frostRenderMcpToggle();
       }).catch(function() {});
+      fetch('/api/frost/runtimes').then(function(r) {
+        if (!r.ok) throw new Error('Runtime registry unavailable');
+        return r.json();
+      }).then(function(payload) {
+        configuredAgentRuntimes = (payload.runtimes || []).filter(function(runtime) {
+          return runtime.runtimeType === 'agent-runtime' || runtime.runtimeType === 'work-agent-runtime';
+        });
+        renderInteractionMode();
+      }).catch(function() {
+        configuredAgentRuntimes = [];
+        renderInteractionMode();
+      });
 
       // Build DOM
       var orb = document.createElement('div');
@@ -6943,6 +7007,10 @@
             '</div>' +
           '</div>' +
           '<div class="frost-model-row">' +
+            '<select class="frost-mode-select" title="Interaction mode">' +
+              '<option value="direct">Direct</option>' +
+              '<option value="agent">Agent</option>' +
+            '</select>' +
             '<select class="frost-provider-select" title="Chat provider — switches which AI backend answers"></select>' +
             '<select class="frost-model-select"></select>' +
           '</div>' +
@@ -7403,6 +7471,7 @@
       var mcpToggle = panel.querySelector('.frost-mcp-toggle');
       var modelSelect = panel.querySelector('.frost-model-select');
       var providerSelect = panel.querySelector('.frost-provider-select');
+      var modeSelect = panel.querySelector('.frost-mode-select');
       var closeBtn = panel.querySelector('.frost-close-btn');
 
       // Show orb
@@ -7441,6 +7510,15 @@
           // The grant is per provider, so the toggle has to be re-derived --
           // and switching away from a granted provider disarms it.
           if (frostRenderMcpToggle) frostRenderMcpToggle();
+        });
+      }
+      if (modeSelect) {
+        modeSelect.addEventListener('change', function() {
+          interactionMode = modeSelect.value === 'agent' ? 'agent' : 'direct';
+          frostWriteStoredMode(interactionMode);
+          currentProvider = interactionMode === 'agent' ? 'openclaw' : 'local';
+          renderInteractionMode();
+          frostWriteStoredProvider(currentProvider);
         });
       }
 
@@ -7643,6 +7721,7 @@
       // the control is not merely less clear than before, it is actively
       // wrong. So there is nowhere else to write them from.
       function renderSearchToggle() {
+        searchToggle.style.display = interactionMode === 'agent' ? 'none' : '';
         searchToggle.classList.toggle('active', isSearchEnabled);
         searchToggle.setAttribute('aria-checked', isSearchEnabled ? 'true' : 'false');
         searchToggle.title = isSearchEnabled ? 'Web search is on' : 'Web search is off';
@@ -7667,7 +7746,7 @@
       // for a provider the server will refuse -- a toggle the user cannot see,
       // still on, is exactly the lying control the search toggle was fixed for.
       function renderMcpToggle() {
-        var granted = mcpProviderGrants[currentProvider] === true;
+        var granted = interactionMode === 'direct' && mcpProviderGrants[currentProvider] === true;
         if (!granted) isMcpEnabled = false;
         mcpToggle.style.display = granted ? '' : 'none';
         mcpToggle.classList.toggle('active', isMcpEnabled);
@@ -8061,6 +8140,12 @@
       function sendMessage() {
         var text = inputEl.value.trim();
         if (!text || isStreaming) return;
+        if (!currentProvider) {
+          appendMessage('assistant', interactionMode === 'agent'
+            ? 'No runnable agent runtime is configured.'
+            : 'No direct model provider is configured.');
+          return;
+        }
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage('user', text);
@@ -8069,7 +8154,9 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (isExplicitBrowserTask(text)) {
+        if (interactionMode === 'agent') {
+          doAgentTask(text);
+        } else if (isExplicitBrowserTask(text)) {
           startBrowserTask(text);
         } else if (isSearchEnabled) {
           doSearchThenChat(text);
@@ -8093,6 +8180,83 @@
         messagesEl.appendChild(div);
         messagesEl.scrollTop = messagesEl.scrollHeight;
         return div;
+      }
+
+      function doAgentTask(objective) {
+        if (chatInFlight) return;
+        chatInFlight = true;
+        isStreaming = true;
+        sendBtn.disabled = true;
+        showTyping();
+        fetch('/api/frost/tasks', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+          },
+          body: JSON.stringify({
+            title: objective.slice(0, 120),
+            objective: objective,
+            runtimeId: currentProvider,
+            allowedCapabilityProfiles: currentProvider === 'copilot'
+              ? ['conversation-basic', 'web-research', 'coding']
+              : ['conversation-basic', 'web-research'],
+          }),
+        }).then(function(response) {
+          return response.json().catch(function() { return {}; }).then(function(payload) {
+            if (!response.ok) {
+              var err = new Error(payload.error || 'Agent task could not start');
+              err.task = payload.task;
+              throw err;
+            }
+            return payload.task;
+          });
+        }).then(function(task) {
+          hideTyping();
+          var taskMessage = appendMessage('assistant',
+            '**' + (task.title || 'Agent task') + '**\n\nStatus: queued');
+          var source = new EventSource('/api/frost/tasks/' + encodeURIComponent(task.id) + '/events/stream');
+          var finished = false;
+          function finishTask() {
+            if (finished) return;
+            finished = true;
+            source.close();
+            fetch('/api/frost/tasks/' + encodeURIComponent(task.id), { cache: 'no-store' })
+              .then(function(r) { return r.json(); })
+              .then(function(payload) {
+                var latest = payload.task || task;
+                var body = '**' + (latest.title || 'Agent task') + '**\n\nStatus: ' + latest.status;
+                if (latest.result_summary) body += '\n\n' + latest.result_summary;
+                if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
+                taskMessage.innerHTML = formatMarkdown(body);
+              })
+              .catch(function() {})
+              .then(endChatTurn);
+          }
+          ['task.created', 'task.queued', 'task.started', 'task.progress',
+            'task.cancellation_requested'].forEach(function(eventType) {
+            source.addEventListener(eventType, function(event) {
+              var data = JSON.parse(event.data);
+              taskMessage.innerHTML = formatMarkdown(
+                '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
+              );
+            });
+          });
+          ['task.completed', 'task.failed', 'task.cancelled'].forEach(function(eventType) {
+            source.addEventListener(eventType, finishTask);
+          });
+          source.onerror = function() {
+            source.close();
+            finishTask();
+          };
+        }).catch(function(error) {
+          hideTyping();
+          var suffix = error.task && error.task.id
+            ? '\n\nA durable failed task was recorded as `' + error.task.id + '`.'
+            : '';
+          appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
+          endChatTurn();
+        });
       }
 
       function showTyping() {

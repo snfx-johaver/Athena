@@ -151,6 +151,14 @@ const {
 } = require('./lib/allowedOrigins');
 const formatter = require('./lib/linkedinFormatter');
 const { installShutdownHandlers } = require('./lib/gracefulShutdown');
+const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotIntegrationSettings');
+const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
+const { createRuntimeAdapters } = require('./lib/agentRuntimeAdapters');
+const { createAgentFabric } = require('./lib/agentFabric');
+const { createAgentRouter } = require('./lib/agentRouter');
+const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
+const { resolveJobConnection } = require('./lib/jobs/connection');
+const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('./lib/capabilityProfiles');
 const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -164,6 +172,36 @@ const browserTaskLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many browser task requests, please slow down' },
 });
+const agentTaskLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many agent task requests, please slow down' },
+});
+
+const agentFabricRepository = createAgentFabricRepository({
+  query(...args) {
+    return dal.getPool().query(...args);
+  },
+});
+const agentFabricService = createAgentFabric({
+  repository: agentFabricRepository,
+  adapters: createRuntimeAdapters({
+    dataDir: DATA_DIR,
+    clientVersion: pkg.version,
+    integrations: {},
+    env: process.env,
+  }),
+  dataDir: DATA_DIR,
+  clientVersion: pkg.version,
+  env: process.env,
+});
+const agentDispatcher = createAgentDispatcher({
+  connection: resolveJobConnection(loadSocialSettings(), process.env),
+  service: agentFabricService,
+});
+agentFabricService.setDispatcher(agentDispatcher);
 
 const browserTaskExpiryTimer = setInterval(() => {
   const now = Date.now();
@@ -396,6 +434,11 @@ function defaultIntegrations(settings = {}) {
     openclawUrl: '',
     openclawPassword: '',
     openclawTimeoutMs: '4000',
+    // Copilot supersedes the Scout presentation name. The legacy Scout keys
+    // remain valid inputs and are resolved by lib/copilotIntegrationSettings.
+    copilotEnabled: Boolean(process.env.COPILOT_AGENT_URL || process.env.SCOUT_URL),
+    copilotUrl: '',
+    copilotToken: '',
     hermesEnabled: Boolean(process.env.HERMES_BASE_URL),
     hermesUrl: '',
     hermesApiKey: '',
@@ -1032,6 +1075,17 @@ function verifyCsrf(req, res, next) {
   }
   next();
 }
+
+app.use('/api/frost', requireAuth, verifyCsrfUnsafe, createAgentRouter({
+  service: agentFabricService,
+  repository: agentFabricRepository,
+  writeLimiter: agentTaskLimiter,
+  readIntegrations: () => {
+    const settings = readJSON('settings.json');
+    return { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  },
+  audit: (...args) => dal.audit.log(...args),
+}));
 
 // ---- PUBLIC API ----
 // --- SECURITY: authOnly sections are private. Strip them (and every field they
@@ -4100,6 +4154,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   }
   Object.assign(masked, curatorServices.maskSecrets(integrations));
   Object.assign(masked, maskGatewaySecrets(integrations));
+  Object.assign(masked, maskCopilotSecrets(integrations));
   // Which providers CANNOT carry MCP tools, and why, served from the one place
   // that knows. The admin UI renders these reasons rather than holding its own
   // copy -- a hard-coded duplicate in the browser is how a checkbox ends up
@@ -4308,6 +4363,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   }
 
   Object.assign(updated, applyGatewaySettings(updated, body));
+  Object.assign(updated, applyCopilotSettings(updated, body));
 
   // MCP hub. Per-provider flags are merged PER KEY inside applyMcpSettings so
   // that saving one provider's checkbox cannot clear another's -- the
@@ -5051,10 +5107,16 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Failure here means the turn runs with NO tools and SAYS SO, rather
       // than answering as though it had them — an answer that silently did
       // not use the tool it implies is indistinguishable from a correct one.
-      const catalogue = await listMcpToolsCached(servers, { timeoutMs });
+      const rawCatalogue = await listMcpToolsCached(servers, { timeoutMs });
+      const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
+        ? req.body.capabilityProfiles
+        : DIRECT_TOOL_DEFAULTS;
+      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
-      if (!catalogue.ok) {
-        console.error('[MCP] tool catalogue unavailable:', JSON.stringify(catalogue.errors).slice(0, 300));
+      if (!rawCatalogue.ok) {
+        console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));
+      } else if (!catalogue.ok) {
+        console.warn('[MCP] no tools matched the granted capability profiles');
       }
       for (const warning of catalogue.warnings || []) console.warn('[MCP]', warning);
 
@@ -6065,6 +6127,22 @@ initData().then(async () => {
   } catch (err) {
     console.warn('[DAL] Frost schema note:', err.message);
   }
+  // Apply the durable Agent Fabric tables. A queue record is never task truth:
+  // these rows are written before dispatch and survive Redis or worker loss.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const agentBlock = schemaSrc.split('-- >>> AGENT FABRIC BEGIN')[1];
+    const agentSql = agentBlock && agentBlock.split('-- <<< AGENT FABRIC END')[0];
+    if (agentSql && agentSql.trim()) {
+      await dal.getPool().query(agentSql);
+      console.log('[DAL] Agent Fabric schema applied');
+    } else {
+      console.warn('[DAL] Agent Fabric schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Agent Fabric schema note:', err.message);
+  }
   // Apply the short-links table, for exactly the same reason as the Frost block
   // directly above: schema.sql as a whole is only run by migrate/run.js, so
   // without this extraction a plain `docker compose up -d --build` would ship a
@@ -6086,6 +6164,7 @@ initData().then(async () => {
   }
   // Initialize logger with PG pool
   await logger.init(dal.getPool());
+  agentDispatcher.start();
 
   // --- SECURITY: Make a missing WebSocket origin allowlist loud instead of
   // silent. With ALLOWED_ORIGINS unset the fallback is http://localhost:PORT,
@@ -6435,6 +6514,7 @@ initData().then(async () => {
       server,
       hooks: [
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
+        { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'logger', fn: () => logger.shutdown() },
         { name: 'dal', fn: () => dal.close() },
       ],

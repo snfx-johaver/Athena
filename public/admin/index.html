@@ -658,8 +658,8 @@
         <div class="settings-sections integrations-grouped">
           <!-- AI Pipeline Provider -->
           <div class="content-block" data-integration-section="assistant">
-            <h3>🤖 AI Chat Provider — default</h3>
-            <p class="block-desc">Every provider below (Local, OpenAI, Anthropic, Hermes, OpenClaw) keeps its own configuration at all times, independently of which one is active — saving here never clears another provider's settings. This selector only sets the <strong>default</strong> provider for a new chat session. Joris's chat picker can switch providers on the fly from any of the ones configured below; this default is only what a browser uses before it has made its own choice.</p>
+            <h3>🤖 Interaction default</h3>
+            <p class="block-desc">Local, OpenAI, Anthropic, and Hermes are direct model providers. OpenClaw is an agent runtime that owns its own orchestration and tools. Existing provider settings remain independent, and this selection only initializes a browser that has not made its own Direct/Agent choice.</p>
             <div class="form-group">
               <label>Default provider</label>
               <!--
@@ -690,7 +690,7 @@
                   <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openclaw" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
                 </div>
               </div>
-              <small class="form-hint">🔌 <strong>MCP tools</strong> lets that provider call the tools on your MCP servers (configured further down). It is granted per provider and stored per provider — ticking it for one never changes another. The chat switch controls each session; its initial state is configured below. Providers that cannot carry tools are disabled here with the reason shown.</small>
+              <small class="form-hint">🔌 <strong>MCP tools</strong> applies only to Direct mode and lets Frost call the bounded capabilities configured below. OpenClaw owns tools in Agent mode, so its checkbox remains disabled. The chat surface shows the active mode explicitly.</small>
             </div>
             <div class="form-group">
               <label for="int-ai-provider-name">Display name</label>
@@ -958,10 +958,10 @@
             </div>
           </div>
 
-          <!-- OpenClaw + Hermes -->
+          <!-- Agent runtimes + Hermes -->
           <div class="content-block" data-integration-section="assistant">
-            <h3>🧊 Frost infrastructure — OpenClaw + Hermes</h3>
-            <p class="block-desc">Optional server-side status and chat routing. Secrets are never returned after saving; leave a secret blank to keep it unchanged.</p>
+            <h3>🧊 Agent runtimes and Hermes</h3>
+            <p class="block-desc">OpenClaw is the home/private agent runtime. Copilot is the work-agent identity replacing the Scout display name while retaining existing Scout URLs, tokens, keys, and board records as compatibility aliases. Hermes remains an optional direct model endpoint. Secrets are never returned after saving.</p>
             <div class="form-group">
               <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw status</label>
             </div>
@@ -979,6 +979,21 @@
             <div class="form-group">
               <label for="int-openclaw-timeout">OpenClaw timeout (ms)</label>
               <input type="number" id="int-openclaw-timeout" class="input" min="1" max="30000" step="1" />
+            </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-copilot-enabled" /> Enable Copilot work-agent runtime</label>
+            </div>
+            <div class="form-group">
+              <label for="int-copilot-url">Copilot task endpoint</label>
+              <input type="text" id="int-copilot-url" class="input" placeholder="https://copilot-agent.example.com" />
+              <small class="form-hint">Legacy <code>SCOUT_URL</code> remains a fallback. Configuration is shown as standby until a supported task transport is implemented and verified.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-copilot-token">Copilot task token</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-copilot-token" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-copilot-token" title="Show/hide">👁️</button>
+              </div>
             </div>
             <div class="form-group">
               <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes status</label>
@@ -1674,7 +1689,7 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=71"></script>
+  <script src="/js/admin.js?v=72"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

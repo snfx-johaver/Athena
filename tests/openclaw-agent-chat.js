@@ -156,6 +156,23 @@ function fakePackages(scenario = {}) {
       clientPackages: fakePackages(scenario),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-turn-'))),
     });
+
+    await check('a validated custom agent id is sent to OpenClaw unchanged', async () => {
+      const scenario = {};
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Inspect media.' }],
+        sessionId: 'session',
+        agentId: 'media-curator',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-agent-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(scenario.agentParams.agentId, 'media-curator');
+    });
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.text, 'OPENCLAW_CHAT_OK');
     assert.strictEqual(result.agentName, 'Frost');

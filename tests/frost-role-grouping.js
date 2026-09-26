@@ -328,9 +328,9 @@ check('the Council stat still counts AGENTS, not tiles', () => {
 
 check('a split role renders both labelled halves', () => {
   const html = F.frostRenderIndex('keeper', DATA);
-  assert.ok(html.includes('WORK (Scout)'), 'the WORK half is missing');
+  assert.ok(html.includes('WORK (Copilot)'), 'the WORK half is missing');
   assert.ok(html.includes('PRIVATE (OpenClaw)'), 'the PRIVATE half is missing');
-  assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'),
+  assert.ok(html.indexOf('WORK (Copilot)') < html.indexOf('PRIVATE (OpenClaw)'),
     'the private half leads; API order puts the work side first');
 });
 
@@ -360,7 +360,7 @@ check('"NO SUCH THING": a role with no twin renders NO second section', () => {
     const html = F.frostRenderIndex(key, DATA);
     assert.ok(!html.includes('PRIVATE (OpenClaw)'),
       `${key} has no twin but rendered a PRIVATE section`);
-    assert.ok(!html.includes('WORK (Scout)'),
+    assert.ok(!html.includes('WORK (Copilot)'),
       `${key} has no twin but was split anyway`);
     assert.ok(!/fcc-role-section/.test(html),
       `${key} rendered a role section despite being a role of one`);

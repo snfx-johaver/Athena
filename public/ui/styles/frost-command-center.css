@@ -372,6 +372,33 @@
   white-space: nowrap;
 }
 
+.frost-cc-widget-note {
+  margin: 0 0 0.7rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.frost-cc-agent-status {
+  color: var(--muted);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.frost-cc-agent-status[data-status="running"],
+.frost-cc-agent-status[data-status="queued"] {
+  color: var(--accent);
+}
+
+.frost-cc-agent-status[data-status="completed"] {
+  color: var(--accent2);
+}
+
+.frost-cc-agent-status[data-status="failed"],
+.frost-cc-agent-status[data-status="cancelled"] {
+  color: var(--danger);
+}
+
 .frost-cc-panel {
   position: relative;
   background: var(--card-bg);

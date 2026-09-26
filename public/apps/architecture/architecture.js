@@ -17,7 +17,7 @@
 //
 // THE OTHER RULE: this file decides nothing about health.
 //
-// live / down / unknown is computed server-side in lib/architectureStatus.js,
+// live / down / unknown / stale / captured / standby is computed server-side,
 // which is the copy the tests exercise. A second opinion implemented here would
 // eventually disagree with the tested one, and the untested copy is the one
 // people would be looking at. So the renderer only maps a state it was handed
@@ -30,7 +30,15 @@
   const REFRESH_URL = '/api/architecture/status/refresh';
   const POLL_MS = 60 * 60 * 1000;
 
-  const STATE_CLASS = { live: 'is-live', down: 'is-down', unknown: 'is-unknown' };
+  const STATE_CLASS = {
+    live: 'is-live',
+    down: 'is-down',
+    unknown: 'is-unknown',
+    stale: 'is-stale',
+    captured: 'is-captured',
+    standby: 'is-standby',
+    disabled: 'is-disabled',
+  };
 
   // Plain-English readings of the server's machine reasons. An unrecognised
   // reason falls through to the raw string rather than being dropped: a reason
@@ -51,6 +59,9 @@
     'outside-measured-network': 'Outside the network this container can measure.',
     'probe-would-cost-money': 'A metered API. Not probed on page load.',
     'configuration-fact': 'Describes configuration, which has no uptime.',
+    'implemented-path': 'Implemented and covered as an architecture fact, not a health probe.',
+    'transport-not-verified': 'The runtime is represented, but no supported transport has been verified.',
+    'stale-reading': 'The last positive reading is older than the status TTL.',
     'not-a-service': 'Not a running service.',
     'not-reachable-from-container': 'Never shown to be reachable from this container.',
     editorial: 'An argument, not a component.',
@@ -245,7 +256,10 @@
       // No entry for this id means the server did not resolve it. That is an
       // unknown, not a pass. The only way to render live is to be told live.
       const st = (n && STATE_CLASS[n.state]) ? n.state : 'unknown';
-      dot.classList.remove('is-live', 'is-down', 'is-unknown', 'is-weak');
+      dot.classList.remove(
+        'is-live', 'is-down', 'is-unknown', 'is-stale',
+        'is-captured', 'is-standby', 'is-disabled', 'is-weak'
+      );
       dot.classList.add(STATE_CLASS[st]);
       if (n && n.weak) dot.classList.add('is-weak');
 
@@ -287,11 +301,11 @@
     const el = host.querySelector('.arch-counts');
     if (!el) return;
     const nodes = (state.status && state.status.nodes) || {};
-    const tally = { live: 0, down: 0, unknown: 0 };
+    const tally = { live: 0, down: 0, unknown: 0, stale: 0, captured: 0, standby: 0, disabled: 0 };
     Object.keys(nodes).forEach(k => {
       tally[STATE_CLASS[nodes[k].state] ? nodes[k].state : 'unknown']++;
     });
-    el.innerHTML = ['live', 'down', 'unknown'].map(k =>
+    el.innerHTML = ['live', 'down', 'unknown', 'stale', 'captured', 'standby', 'disabled'].map(k =>
       '<span class="arch-count"><i class="arch-dot ' + STATE_CLASS[k] + '"></i>'
       + tally[k] + ' ' + k + '</span>').join('');
   }

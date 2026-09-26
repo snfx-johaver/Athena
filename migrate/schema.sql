@@ -250,6 +250,12 @@ WHERE frost_agents.key = pair.member AND frost_agents.role_key IS NULL;
 -- "does this agent have a twin" branch in the grouping itself.
 UPDATE frost_agents SET role_key = key WHERE role_key IS NULL;
 
+-- Presentation-name migration only. Stable keys and all board relationships
+-- remain untouched, and customized text is not overwritten.
+UPDATE frost_agents SET
+  tagline = REPLACE(tagline, '(Scout)', '(Copilot)')
+WHERE tagline LIKE '%(Scout)%';
+
 -- Council seed. Order mirrors the local cockpit tab strip.
 --
 -- ON CONFLICT (key) DO NOTHING means this list only ever INSERTS keys the
@@ -284,21 +290,131 @@ UPDATE frost_agents SET role_key = key WHERE role_key IS NULL;
 -- role_key is spelled out per row so a FRESH deploy is born grouped rather than
 -- relying on the backfill above, which only ever sees NULLs.
 INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order, role_key) VALUES
-  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Scout)',                                                      '#6c63ff', '/images/frost/nexus-tab.png',     1, 'nexus'),
+  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Copilot)',                                                    '#6c63ff', '/images/frost/nexus-tab.png',     1, 'nexus'),
   ('nexus-life',    'NEXUS LIFE',    'Personal mail and calendar - home side (OpenClaw). No tools yet: no private M365 connector exists.',  '#6c63ff', '/images/frost/nexus-tab.png',     2, 'nexus'),
   ('hub',           'HUB',           'Team leadership and MSX business context',                                                            '#00d4aa', '/images/frost/hub-tab.png',       3, 'hub'),
   ('atlas',         'ATLAS',         'Strategic thinking',                                                                                  '#4a9eff', '/images/frost/atlas-tab.png',     4, 'atlas'),
-  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Scout)',                                                 '#ff4757', '/images/frost/sentinel-tab.png',  5, 'sentinel'),
+  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Copilot)',                                               '#ff4757', '/images/frost/sentinel-tab.png',  5, 'sentinel'),
   ('sentinel-life', 'SENTINEL LIFE', 'Systems, secrets and boundaries - home side (OpenClaw)',                                              '#ff4757', '/images/frost/sentinel-tab.png',  6, 'sentinel'),
-  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Scout)',                                                 '#ff9f43', '/images/frost/forge-tab.png',     7, 'forge'),
+  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Copilot)',                                               '#ff9f43', '/images/frost/forge-tab.png',     7, 'forge'),
   ('forge-life',    'FORGE LIFE',    'Personal projects and home-lab engineering - home side (OpenClaw)',                                   '#ff9f43', '/images/frost/forge-tab.png',     8, 'forge'),
-  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Scout)',                                                            '#a55eea', '/images/frost/keeper-tab.png',    9, 'keeper'),
+  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Copilot)',                                                          '#a55eea', '/images/frost/keeper-tab.png',    9, 'keeper'),
   ('keeper-life',   'KEEPER LIFE',   'Memory and knowledge - home side (OpenClaw)',                                                         '#a55eea', '/images/frost/keeper-tab.png',   10, 'keeper'),
   ('curator',       'CURATOR',       'Home, media and entertainment',                                                                       '#ff6b9d', '/images/frost/curator-tab.png',  11, 'curator'),
   ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12, 'grid'),
   ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13, 'hearth')
 ON CONFLICT (key) DO NOTHING;
 -- <<< FROST COMMAND CENTER END
+
+-- ============================================================================
+-- >>> AGENT FABRIC BEGIN
+-- Durable task truth for Frost agent orchestration. PostgreSQL is authoritative;
+-- Redis contains dispatch jobs only and is never presented as task state.
+-- Every statement is idempotent because server.js applies this block on boot.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS frost_agent_tasks (
+  id                    UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  owner                 VARCHAR(255) NOT NULL,
+  title                 VARCHAR(200) NOT NULL,
+  objective              TEXT NOT NULL,
+  status                 VARCHAR(40) NOT NULL DEFAULT 'queued',
+  runtime_id             VARCHAR(40) NOT NULL,
+  agent_id               VARCHAR(80) NOT NULL,
+  parent_task_id         UUID REFERENCES frost_agent_tasks(id) ON DELETE SET NULL,
+  correlation_id         VARCHAR(100) NOT NULL,
+  capability_profiles    JSONB NOT NULL DEFAULT '["conversation-basic"]'::jsonb,
+  repository_context     JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sensitivity            VARCHAR(40) NOT NULL DEFAULT 'private',
+  current_activity       VARCHAR(500) NOT NULL DEFAULT 'Created',
+  progress               INTEGER NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 100),
+  result_summary         TEXT,
+  error_code             VARCHAR(80),
+  cancellation_state     VARCHAR(40),
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  started_at             TIMESTAMPTZ,
+  completed_at           TIMESTAMPTZ,
+  updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT frost_agent_tasks_status_check CHECK (
+    status IN (
+      'queued', 'running', 'delegated', 'waiting_for_approval',
+      'cancellation_requested', 'cancelled', 'completed', 'failed'
+    )
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_owner
+  ON frost_agent_tasks(owner, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_status
+  ON frost_agent_tasks(status, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_parent
+  ON frost_agent_tasks(parent_task_id);
+
+CREATE TABLE IF NOT EXISTS frost_agent_runs (
+  id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id         UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  runtime_id      VARCHAR(40) NOT NULL,
+  status          VARCHAR(40) NOT NULL DEFAULT 'running',
+  result_summary  TEXT,
+  error_code      VARCHAR(80),
+  started_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at    TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_runs_task
+  ON frost_agent_runs(task_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_events (
+  id            BIGSERIAL PRIMARY KEY,
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  event_type    VARCHAR(80) NOT NULL,
+  safe_summary  VARCHAR(500) NOT NULL,
+  metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sensitivity   VARCHAR(40) NOT NULL DEFAULT 'private',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_events_task
+  ON frost_agent_events(task_id, id ASC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_artifacts (
+  id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  artifact_type VARCHAR(60) NOT NULL,
+  title         VARCHAR(200) NOT NULL,
+  uri           VARCHAR(1000),
+  metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sensitivity   VARCHAR(40) NOT NULL DEFAULT 'private',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_artifacts_task
+  ON frost_agent_artifacts(task_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_handoffs (
+  id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id         UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  from_runtime_id VARCHAR(40) NOT NULL,
+  to_runtime_id   VARCHAR(40) NOT NULL,
+  safe_summary    VARCHAR(500) NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS frost_agent_approvals (
+  id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  action_type   VARCHAR(80) NOT NULL,
+  safe_summary  VARCHAR(500) NOT NULL,
+  status        VARCHAR(20) NOT NULL DEFAULT 'pending',
+  requested_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  decided_at    TIMESTAMPTZ,
+  decided_by    VARCHAR(255),
+  CONSTRAINT frost_agent_approvals_status_check
+    CHECK (status IN ('pending', 'approved', 'rejected', 'expired'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_approvals_task
+  ON frost_agent_approvals(task_id, requested_at DESC);
+-- <<< AGENT FABRIC END
 
 -- ============================================================================
 -- >>> SHORT LINKS BEGIN

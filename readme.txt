@@ -991,8 +991,17 @@ snfx-online/
     gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings, masking, and the
                               translation from stored settings into the process environment
                               that the gateway client reads
+    copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
+    runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
+    capabilityProfiles.js     Bounded Direct-mode MCP capability policy
+    agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
+    agentFabric.js            Durable agent task lifecycle and normalized events
+    agentRouter.js            Authenticated task/runtime/capability API and SSE
+    jobs/
+      agentDispatch.js        Separate BullMQ agent dispatch queue and worker
+      connection.js           Shared Redis connection resolution for agent jobs
     mcpClient.js              The only path to an MCP hub: JSON-RPC over Streamable HTTP
                               with every fetch on a deadline, the SSE framing a POST comes
                               back in stripped before parsing, a bounded body, and a
@@ -1038,6 +1047,7 @@ snfx-online/
     schema.sql                Idempotent PostgreSQL DDL
     run.js                    Migration CLI (dry-run, verify, phased)
     dal.js                    Data Access Layer (dual-write)
+    agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
     _inspect.js               Schema inspection utility
 
   public/
@@ -1107,6 +1117,8 @@ snfx-online/
     rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
   docs/
+    agent-fabric.md           Direct/Agent modes, APIs, persistence and operations
+    openclaw-gateway.md       Measured gateway protocol and agent integration
     frost-command-center.md   How the three modes work, and how "off" is enforced
     frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
     releases/
@@ -1153,6 +1165,9 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
+    agent-fabric.js           Durable lifecycle, queue failure and adapter failure
+    agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
                               clients: the settings->env translation is applied on the

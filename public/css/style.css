@@ -3402,6 +3402,7 @@ body.cursor-hover .cursor-ring {
   gap: 8px;
 }
 .frost-model-select,
+.frost-mode-select,
 .frost-provider-select {
   background: rgba(108, 140, 255, 0.04);
   border: 1px solid rgba(108, 140, 255, 0.15);
@@ -3414,6 +3415,7 @@ body.cursor-hover .cursor-ring {
   max-width: 180px;
 }
 .frost-model-select option,
+.frost-mode-select option,
 .frost-provider-select option {
   background: #1a1a2e;
   color: #e2e0dd;
@@ -3518,12 +3520,14 @@ body.cursor-hover .cursor-ring {
   color: #555;
 }
 [data-theme="light"] .frost-model-select,
+[data-theme="light"] .frost-mode-select,
 [data-theme="light"] .frost-provider-select {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.12);
   color: #555;
 }
 [data-theme="light"] .frost-model-select option,
+[data-theme="light"] .frost-mode-select option,
 [data-theme="light"] .frost-provider-select option {
   background: #fff;
   color: #333;

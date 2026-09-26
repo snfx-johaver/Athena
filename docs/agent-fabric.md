@@ -1,0 +1,110 @@
+# SNFX agent fabric
+
+The Frost interface has two explicit interaction modes:
+
+- **Direct** sends a synchronous streaming turn to Local/Ollama, OpenAI,
+  Anthropic, or Hermes. Frost owns the request, response stream, and any MCP
+  tool loop.
+- **Agent** creates a durable task for an agent runtime. OpenClaw owns its own
+  orchestration and tools. Copilot is represented as the work-agent runtime,
+  but its task transport remains `standby` until a protocol is implemented and
+  verified.
+
+The browser stores the mode in `frost:interactionMode` and the selected runtime
+in the existing `frost:chatProvider` key. A previous explicit OpenClaw
+selection initializes Agent mode, preserving that choice across the migration.
+Changing mode is always visible and never silently changes during a turn.
+
+## Runtime registry and capability policy
+
+`lib/runtimeRegistry.js` is the typed inventory for direct providers, agent
+runtimes, voice, speech-to-text, text-to-speech, and the MCP tool fabric. Its
+public projection deliberately omits endpoint URLs and credentials.
+
+`lib/capabilityProfiles.js` defines bounded capability profiles. Direct-mode
+MCP catalogues are filtered before tools are sent to a model. The default
+direct tool set is read-oriented; Home Assistant mutation tools are excluded.
+OpenClaw remains responsible for enforcing its own per-agent tool allow/deny
+policy because Frost does not own that runtime's tool execution.
+
+## Durable task model
+
+PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in
+`migrate/schema.sql` creates:
+
+- `frost_agent_tasks`
+- `frost_agent_runs`
+- `frost_agent_events`
+- `frost_agent_artifacts`
+- `frost_agent_handoffs`
+- `frost_agent_approvals`
+
+Redis/BullMQ is dispatch infrastructure only. A task row and creation event are
+written before enqueue. If Redis refuses the job, the task is marked `failed`
+with `queue_unavailable` and the API returns `503`; no queued-looking success is
+returned.
+
+Task state is one of `queued`, `running`, `delegated`,
+`waiting_for_approval`, `cancellation_requested`, `cancelled`, `completed`, or
+`failed`. Progress is not estimated: current activity changes on observed
+lifecycle transitions and the numeric value moves from zero to 100 only after a
+verified completion.
+
+## Authenticated API
+
+All routes require the existing session. Unsafe methods require the existing
+CSRF token, task creation is rate limited, and mutations are audit logged.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/frost/runtimes` | Sanitized runtime registry and support flags |
+| `GET` | `/api/frost/capabilities` | Capability profile catalogue |
+| `GET` | `/api/frost/agents` | Existing Council identities with runtime assignment |
+| `GET` | `/api/frost/agents/:agentId` | One Council identity |
+| `GET` / `POST` | `/api/frost/tasks` | List or create owned tasks |
+| `GET` | `/api/frost/tasks/:taskId` | Task detail and approval state |
+| `POST` | `/api/frost/tasks/:taskId/cancel` | Request cancellation |
+| `POST` | `/api/frost/tasks/:taskId/approve` | Approve a pending action |
+| `POST` | `/api/frost/tasks/:taskId/reject` | Reject a pending action |
+| `POST` | `/api/frost/tasks/:taskId/message` | Follow up when the runtime supports it |
+| `GET` | `/api/frost/tasks/:taskId/events` | Ordered normalized events |
+| `GET` | `/api/frost/tasks/:taskId/events/stream` | Same events over SSE |
+| `GET` | `/api/frost/tasks/:taskId/artifacts` | Safe artifact metadata |
+
+Normalized events include `task.created`, `task.queued`, `task.started`,
+`task.progress`, `task.cancellation_requested`, `task.cancelled`,
+`task.completed`, `task.failed`, `task.approved`, and `task.rejected`.
+
+## Compatibility and configuration
+
+Existing Scout database keys, board agent keys, ingest routes, settings fields,
+and environment variables are preserved. User-visible wording is Copilot.
+Configuration resolves in this order:
+
+1. `copilot*` Admin settings
+2. legacy `scout*` Admin settings
+3. `COPILOT_AGENT_*` environment variables
+4. legacy `SCOUT_*` environment variables
+
+The Admin panel writes the new names but never requires existing deployments to
+re-enter configuration. Secret reads remain masked.
+
+## Voice ownership
+
+Voice remains independent from chat/runtime selection. The current
+AudioHub/Whisper/XTTS/Kokoro pipeline remains the implemented browser voice
+path. OpenClaw Talk is represented as a separate `voice-runtime`, currently
+`standby`; the application does not claim support for its conversation,
+interruption, or synthesis hooks because no compatible installed interface has
+been verified.
+
+## Operations
+
+The Command Centre Agent Tasks widget polls only while the Command Centre is
+visible and displays persisted status and current activity. The Architecture
+view distinguishes live, down, unknown, stale, captured, standby, and disabled
+states. It does not expose internal endpoints.
+
+The worker is started with the application and closed before the database
+during graceful shutdown. Configure the existing `REDIS_HOST` and `REDIS_PORT`
+values for BullMQ. No additional secret is required for the queue.

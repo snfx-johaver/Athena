@@ -2,7 +2,7 @@
     <b>How to read this:</b> the estate stacked as a <b>capability framework</b>. Each band is a layer of responsibility; a
     component sits in the band it <b>serves</b>. Everything is split three ways — <span style="color:var(--f-cyan)"><b>private</b></span>
     (Frost, at home), <span style="color:var(--f-amber)"><b>shared</b></span> (crosses the boundary under approval) and
-    <span style="color:var(--f-violet)"><b>work</b></span> (Scout, Microsoft tenant). That split is not cosmetic: it is
+    <span style="color:var(--f-violet)"><b>work</b></span> (Copilot, Microsoft tenant). That split is not cosmetic: it is
     enforced by database permissions and an envelope broker, not by convention.
   </div>
 
@@ -55,7 +55,7 @@
           <div class="gt">How "lives in both lives" is actually implemented — <b>not</b> a flag, but two separate agents</div>
           <div class="chips">
             <div class="chip a"><b>9 roles → 13 agent rows</b><span>the 4 dual roles are each split in two trust domains</span></div>
-            <div class="chip v"><b>WORK half</b><span class="p">forge · sentinel · keeper · nexus</span><span>runs on Scout</span></div>
+            <div class="chip v"><b>WORK half</b><span class="p">forge · sentinel · keeper · nexus</span><span>runs on Copilot</span></div>
             <div class="chip c"><b>LIFE half</b><span class="p">forge-life · sentinel-life · keeper-life · nexus-life</span><span>runs on OpenClaw</span></div>
             <div class="chip g"><b>Why split, not shared</b><span>a single agent would need one memory — and <span class="p">frost_memory</span> / <span class="p">scout_memory</span> may not see each other</span></div>
             <div class="chip r"><b>NEXUS LIFE has no tools yet</b><span>live tagline: "no private M365 connector exists"</span></div>
@@ -68,12 +68,12 @@
             <div class="chips">
               <div class="chip c"><b>Sole owner of</b><span>GRID · CURATOR · HEARTH</span></div>
               <div class="chip c"><b>Runs the LIFE half of</b><span>FORGE · SENTINEL · KEEPER · NEXUS</span></div>
-              <div class="chip c"><b>Owns</b><span class="p">frost_memory</span><span>Scout cannot read it</span></div>
+              <div class="chip c"><b>Owns</b><span class="p">frost_memory</span><span>Copilot cannot read it</span></div>
               <div class="chip c"><b>Handles</b><span>home lab · smart home · media · WhatsApp · Signal · family</span></div>
             </div>
           </div>
           <div class="side work">
-            <div class="st">Scout — work tier, Microsoft tenant, on Windows</div>
+            <div class="st">Copilot — work tier, Microsoft tenant, on Windows</div>
             <div class="chips">
               <div class="chip v"><b>Sole owner of</b><span>ATLAS · HUB</span></div>
               <div class="chip v"><b>Runs the WORK half of</b><span>FORGE · SENTINEL · KEEPER · NEXUS</span></div>
@@ -86,8 +86,8 @@
         <div class="fwgrp">
           <div class="gt">The routing rule that decides everything</div>
           <div class="chips">
-            <div class="chip a"><b>Ambiguous work defaults to Scout</b><span>unless Joris clearly means home / private / home-lab execution</span></div>
-            <div class="chip r"><b>HEARTH never crosses</b><span><span class="p">private_home</span> may not be sent to Scout — ever</span></div>
+            <div class="chip a"><b>Ambiguous work defaults to Copilot</b><span>unless Joris clearly means home / private / home-lab execution</span></div>
+            <div class="chip r"><b>HEARTH never crosses</b><span><span class="p">private_home</span> may not be sent to Copilot — ever</span></div>
             <div class="chip a"><b>A dual role does not bridge anything</b><span>its two halves talk only through acp-gateway, with approval, like any other pair</span></div>
           </div>
         </div>
@@ -126,7 +126,7 @@
             </div>
           </div>
           <div class="side work">
-            <div class="st">Work endpoints — Scout runs here</div>
+            <div class="st">Work endpoints — Copilot runs here</div>
             <div class="chips">
               <div class="chip v"><b>JORIS-LAPTOP2</b><span>Windows 11 · main work laptop</span></div>
               <div class="chip v"><b>HN-DEVBOX 1 &amp; 2</b><span>Windows 365 Cloud PC</span></div>
@@ -158,7 +158,7 @@
     <div class="fwrow">
       <div class="fwlbl L1">
         <b>Surfaces<br>&amp; Voice I/O</b>
-        <span>Where a human actually meets Frost or Scout</span>
+        <span>Where a human actually meets Frost or Copilot</span>
         <div class="cnt">11 entry points</div>
       </div>
       <div class="fwbody" style="grid-template-columns: 1fr;">
@@ -178,10 +178,10 @@
             </div>
           </div>
           <div class="side work">
-            <div class="st">Work — Scout</div>
+            <div class="st">Work — Copilot</div>
             <div class="chips">
-              <div class="chip v"><b>Scout CLI</b><span>laptop + 2 Cloud PCs</span></div>
-              <div class="chip v"><b>Scout bot in Teams</b><span>chat surface at work</span></div>
+              <div class="chip v"><b>Copilot CLI</b><span>laptop + 2 Cloud PCs</span></div>
+              <div class="chip v"><b>Copilot bot in Teams</b><span>chat surface at work</span></div>
               <div class="chip v"><b>Outlook · Teams · SharePoint</b><span>M365 <span class="p">johave@microsoft.com</span></span></div>
               <div class="chip v"><b>Outlook · Calendar</b><span>M365 <span class="p">@live.com</span> — family</span></div>
             </div>
@@ -222,7 +222,7 @@
       </div>
       <div class="fwbody" style="grid-template-columns: 1fr;">
         <div class="fwgrp">
-          <div class="gt">Boundary 1 — Frost ↔ Scout (enforced by DB permissions, not convention)</div>
+          <div class="gt">Boundary 1 — Frost ↔ Copilot (enforced by DB permissions, not convention)</div>
           <div class="chips">
             <div class="chip a"><b>acp-gateway</b><span class="p">.5:10006</span><span>envelope broker · approval required per envelope</span></div>
             <div class="chip a"><b>acp-curator</b><span class="p">.5:10005</span><span>sole writer of <span class="p">joris_core</span></span></div>
@@ -246,7 +246,7 @@
             <div class="chips">
               <div class="chip g"><b>mcpo bridges 7 of 9</b><span>ha · media · ollama · pg · searxng · signal · whatsapp</span></div>
               <div class="chip r"><b>Withheld only from Open WebUI</b><span><span class="p">network</span> 61 + <span class="p">protect</span> 18 = 79 tools; OpenClaw and MCP-enabled snfx.nl can reach them</span></div>
-              <div class="chip r"><b>Never on the work side</b><span>no home-lab MCP in Scout — script refuses</span></div>
+              <div class="chip r"><b>Never on the work side</b><span>no home-lab MCP in Copilot — script refuses</span></div>
             </div>
           </div>
         </div>
@@ -287,9 +287,9 @@
             </div>
           </div>
           <div class="side work">
-            <div class="st">Scout runtime — on Windows endpoints</div>
+            <div class="st">Copilot runtime — on Windows endpoints</div>
             <div class="chips">
-              <div class="chip v"><b>Scout</b><span>highest reasoning tier</span><span>Azure + Anthropic Claude</span></div>
+              <div class="chip v"><b>Copilot</b><span>highest reasoning tier</span><span>Azure + Anthropic Claude</span></div>
               <div class="chip v"><b>Config</b><span class="p">~/.copilot/m-mcp-servers.json</span></div>
               <div class="chip v"><b>Backbone</b><span>MSX + Azure · Microsoft tenant</span></div>
             </div>
@@ -298,7 +298,7 @@
         <div class="fwgrp">
           <div class="gt">Shared plane — ACP (agent coordination plane)</div>
           <div class="chips">
-            <div class="chip a"><b>acp-gateway</b><span class="p">:10006</span><span>Frost ↔ Scout envelopes</span></div>
+            <div class="chip a"><b>acp-gateway</b><span class="p">:10006</span><span>Frost ↔ Copilot envelopes</span></div>
             <div class="chip a"><b>acp-curator</b><span class="p">:10005</span><span>provenance · versioning · approvals</span></div>
             <div class="chip a"><b>Agent registry</b><span>shared capability index</span></div>
             <div class="chip a"><b>Handoff</b><span>role → role transfer</span></div>
@@ -308,7 +308,7 @@
         <div class="fwgrp">
           <div class="gt">Memory — three stores, one Postgres, deliberately separated</div>
           <div class="chips">
-            <div class="chip c"><b>frost_memory</b><span>private home context · HEARTH · Scout cannot read</span></div>
+            <div class="chip c"><b>frost_memory</b><span>private home context · HEARTH · Copilot cannot read</span></div>
             <div class="chip v"><b>scout_memory</b><span>work context · Frost cannot read</span></div>
             <div class="chip a"><b>joris_core</b><span>approved shared identity only · read-only to both</span></div>
             <div class="chip g"><b>snfx.nl bounded MCP loop</b><span>live for LOCAL · OPENAI · HERMES via <span class="p">lib/mcpClient.js</span></span></div>
@@ -352,7 +352,7 @@
             </div>
           </div>
           <div class="side work">
-            <div class="st">Scout MCP servers — trusted work-side capture, not live-probed here</div>
+            <div class="st">Copilot MCP servers — trusted work-side capture, not live-probed here</div>
             <div class="chips">
               <div class="chip v"><b>msx-mcp</b><span>25 tools · Dataverse</span><span class="p">microsoftsales.crm.dynamics.com</span></div>
               <div class="chip v"><b>powerbi-modeling</b><span>21 tools · <b>--read-only</b></span></div>
@@ -367,7 +367,7 @@
           <div class="gt">Why they are built so differently</div>
           <div class="chips">
             <div class="chip a"><b>Frost: one hub, 9 processes</b><span>a shared proxy used to die when any single upstream failed</span></div>
-            <div class="chip a"><b>Scout: no network hub by design</b><span>each server is a local command in a separate trust domain; this is not Frost's shared hub</span></div>
+            <div class="chip a"><b>Copilot: no network hub by design</b><span>each server is a local command in a separate trust domain; this is not Frost's shared hub</span></div>
           </div>
         </div>
       </div>
@@ -401,7 +401,7 @@
           <div class="side work">
             <div class="st">Cloud — work tier, no local GPU</div>
             <div class="chips">
-              <div class="chip v"><b>Anthropic Claude</b><span>Scout reasoning</span></div>
+              <div class="chip v"><b>Anthropic Claude</b><span>Copilot reasoning</span></div>
               <div class="chip v"><b>OpenAI ChatGPT</b><span>subscription</span></div>
               <div class="chip v"><b>Azure Speech TTS</b><span class="p">en-GB-OliverNeural</span></div>
               <div class="chip v"><b>Azure Fast STT</b><span>Ryan Faster-Large</span></div>
@@ -479,7 +479,7 @@
           three machines: browser → <span class="mono">.2</span> nginx → <span class="mono">.5</span> reasoning →
           <span class="mono">.4</span> home control.</div></div>
       <div class="node a"><div class="t">The work side has no local fallback</div>
-        <div class="d">Frost degrades to a slower local model when the internet drops. Scout stops entirely — its reasoning,
+        <div class="d">Frost degrades to a slower local model when the internet drops. Copilot stops entirely — its reasoning,
           speech and every one of its six MCP servers is a cloud or tenant dependency.</div></div>
     </div>
   </div>

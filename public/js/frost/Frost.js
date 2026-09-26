@@ -1011,6 +1011,56 @@ async function setupVoice() {
       addActivity(ev && ev.detail);
     });
 
+    const agentTasksPanel = document.createElement('section');
+    agentTasksPanel.className = 'frost-cc-panel frost-cc-agent-tasks';
+    const agentTasksTitle = document.createElement('h2');
+    agentTasksTitle.className = 'frost-cc-title';
+    agentTasksTitle.textContent = 'Agent tasks';
+    const agentTasksSummary = document.createElement('p');
+    agentTasksSummary.className = 'frost-cc-widget-note';
+    agentTasksSummary.textContent = 'Task state has not been loaded.';
+    const agentTasksList = document.createElement('ol');
+    agentTasksList.className = 'frost-cc-activity';
+    agentTasksList.setAttribute('aria-live', 'polite');
+    agentTasksPanel.append(agentTasksTitle, agentTasksSummary, agentTasksList);
+
+    async function refreshAgentTasks() {
+      try {
+        const response = await fetch('/api/frost/tasks?limit=8', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
+        const payload = await response.json();
+        const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+        agentTasksList.replaceChildren();
+        const active = tasks.filter((task) => !['completed', 'failed', 'cancelled'].includes(task.status));
+        agentTasksSummary.textContent = tasks.length
+          ? `${active.length} active · ${tasks.length} recent`
+          : 'No agent tasks have been created.';
+        tasks.forEach((task) => {
+          const item = document.createElement('li');
+          item.className = 'frost-cc-act';
+          if (task.status === 'failed') item.setAttribute('data-failed', 'true');
+          const head = document.createElement('div');
+          head.className = 'frost-cc-act-head';
+          const label = document.createElement('span');
+          label.className = 'frost-cc-act-label';
+          label.textContent = task.title || task.agent_id || 'Agent task';
+          const status = document.createElement('span');
+          status.className = 'frost-cc-agent-status';
+          status.dataset.status = task.status;
+          status.textContent = task.status;
+          head.append(label, status);
+          const detail = document.createElement('div');
+          detail.className = 'frost-cc-act-detail';
+          detail.textContent = task.current_activity || task.runtime_id;
+          item.append(head, detail);
+          agentTasksList.appendChild(item);
+        });
+      } catch (error) {
+        agentTasksList.replaceChildren();
+        agentTasksSummary.textContent = 'Agent task state is unavailable.';
+      }
+    }
+
     // The current speech engine, from VoiceController._noteTtsEngine, which
     // reads the X-TTS-Provider / X-TTS-Fallback headers the TTS route has been
     // setting all along. Dispatched on EVERY successful utterance, not only on
@@ -1332,7 +1382,8 @@ async function setupVoice() {
       'home-assistant': 7,
       'section-metrics': 0,
       'browser-tasks': 1,
-      'system-security': 2,
+      'agent-tasks': 2,
+      'system-security': 3,
       activity: 0,
     };
 
@@ -1478,6 +1529,7 @@ async function setupVoice() {
     registerWidget(homeAssistantPanel, 'home-assistant', 'left');
     registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
     registerWidget(browserTasksPanel, 'browser-tasks', 'right');
+    registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
 
@@ -1791,7 +1843,7 @@ async function setupVoice() {
       rows, siteRows, renderClock,
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
-      refreshWidgetCatalog, refreshWidgetData, closeCatalog,
+      refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
     };
   }
 
@@ -2246,10 +2298,12 @@ async function setupVoice() {
       refreshServiceStatus();
       refreshSiteTelemetry();
       refreshStackPulse();
+      surfaceEls.refreshAgentTasks();
       statusTimer = setInterval(() => {
         refreshServiceStatus();
         refreshSiteTelemetry();
         refreshStackPulse();
+        surfaceEls.refreshAgentTasks();
       }, 30000);
     };
     const stopStatus = () => {

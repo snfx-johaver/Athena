@@ -3388,6 +3388,11 @@
       document.getElementById('int-openclaw-password').value = '';
       document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
       document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
+      document.getElementById('int-copilot-enabled').checked = data.copilotEnabled === true
+        || (data.copilotEnabled === undefined && data.scoutEnabled === true);
+      document.getElementById('int-copilot-url').value = data.copilotUrl || data.scoutUrl || '';
+      document.getElementById('int-copilot-token').value = '';
+      document.getElementById('int-copilot-token').placeholder = data.copilotToken || '(not set)';
       document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
       document.getElementById('int-hermes-url').value = data.hermesUrl || '';
       document.getElementById('int-hermes-key').value = '';
@@ -3790,6 +3795,9 @@
       openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
       openclawPassword: document.getElementById('int-openclaw-password').value.trim(),
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
+      copilotEnabled: document.getElementById('int-copilot-enabled').checked,
+      copilotUrl: document.getElementById('int-copilot-url').value.trim(),
+      copilotToken: document.getElementById('int-copilot-token').value.trim(),
       hermesEnabled: document.getElementById('int-hermes-enabled').checked,
       hermesUrl: document.getElementById('int-hermes-url').value.trim(),
       hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
@@ -3815,6 +3823,7 @@
     if (!data.openaiApiKey) delete data.openaiApiKey;
     if (!data.anthropicApiKey) delete data.anthropicApiKey;
     if (!data.openclawPassword) delete data.openclawPassword;
+    if (!data.copilotToken) delete data.copilotToken;
     if (!data.hermesApiKey) delete data.hermesApiKey;
     if (!data.seerrApiKey) delete data.seerrApiKey;
     if (!data.radarrApiKey) delete data.radarrApiKey;

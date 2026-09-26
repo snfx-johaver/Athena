@@ -157,6 +157,10 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | ---- | ---- |
 | `lib/openclawGateway.js` | WS handshake probe + allowlist summariser |
 | `lib/openclawAgent.js` | paired `operator.read` + `operator.write` client + real `agent` turns |
+| `lib/agentRuntimeAdapters.js` | normalized OpenClaw task adapter and explicit Copilot unsupported operations |
+| `lib/agentFabric.js` | durable task lifecycle, normalized events, cancellation and approval boundary |
+| `lib/jobs/agentDispatch.js` | separate BullMQ dispatch queue and worker |
+| `migrate/agentFabricRepository.js` | PostgreSQL task/run/event/artifact/approval repository |
 | `lib/hermesAgent.js` | authenticated Hermes probe |
 | `server.js` | `GET /api/frost/gateway/status` and guarded chat provider routing |
 | `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
@@ -167,7 +171,7 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 The site must behave exactly as it does today when the NAS is unreachable —
 which is the normal case for any deploy not on that LAN. Therefore:
 
-- nothing runs at startup; the first probe happens on request
+- no status probe runs at startup; the first probe happens on request
 - every probe is bounded by a timeout and **resolves, never rejects**
 - unreachable is *reported*, not thrown
 - results are cached briefly (15s ok / 5s fail) and single-flighted, so a dead
@@ -414,4 +418,3 @@ See `tests/openclaw-gateway-status.js` §"Runtime provider switching" for the
 regression coverage: allowlist validation, the honest 424 (never a fallback),
 universal `X-SNFX-AI-Label` coverage, and that `configuredProviders` never
 leaks secrets.
-

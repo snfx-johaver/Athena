@@ -518,14 +518,14 @@ async function main() {
       'the tab row is not exposed as a named navigation menu');
     assert.ok(/class="arch-tab-icon"/.test(renderer),
       'the menu items do not render their icons');
-    assert.ok((topology.match(/icon:\s*'/g) || []).length === 5,
+    assert.ok((topology.match(/icon:\s*'/g) || []).length === 6,
       'not every architecture view declares an icon');
     assert.ok(/class="arch-expand-all"/.test(renderer)
       && /function toggleAllSections\(host\)/.test(renderer),
     'the menu has no shared expand/collapse control');
     assert.ok(/Collapse all sections/.test(renderer) && /Expand all sections/.test(renderer),
       'the icon control does not expose its changing action accessibly');
-    assert.ok(/grid-template-columns:\s*repeat\(5/.test(styles),
+    assert.ok(/grid-template-columns:\s*repeat\(6/.test(styles),
       'the architecture menu is not visually grouped into equal menu choices');
   });
 
@@ -585,6 +585,37 @@ async function main() {
       'the unresolved HTTP redirect defect is not documented with current evidence');
     assert.ok(/5\.29\.17/.test(tabs),
       'the current deployed application version is absent from the evidence register');
+  });
+
+  check('implementation facts and unverified transports use distinct non-live states', () => {
+    const d = topology.describeSnapshot(null);
+    assert.deepStrictEqual(d.nodes['direct-runtime-path'], {
+      state: 'captured',
+      source: 'static',
+      reason: 'implemented-path',
+    });
+    assert.deepStrictEqual(d.nodes['openclaw-talk-runtime'], {
+      state: 'standby',
+      source: 'static',
+      reason: 'transport-not-verified',
+    });
+    assert.deepStrictEqual(d.nodes['copilot-work-runtime'], {
+      state: 'standby',
+      source: 'static',
+      reason: 'transport-not-verified',
+    });
+  });
+
+  check('expired positive measurements become stale without rewriting static facts', () => {
+    const d = topology.describeSnapshot({
+      checkedAt: Date.now() - status.DEFAULT_TTL_MS - 1,
+      probes: {},
+      loki: { ok: true, containers: ['snfx-redis'], windowMs: 600000 },
+    });
+    assert.strictEqual(d.nodes['snfx-redis'].state, 'stale');
+    assert.strictEqual(d.nodes['snfx-redis'].reason, 'stale-reading');
+    assert.strictEqual(d.nodes['direct-runtime-path'].state, 'captured');
+    assert.strictEqual(d.nodes['openclaw-talk-runtime'].state, 'standby');
   });
 
   check('the cache age is carried on every described snapshot', () => {

@@ -1,0 +1,85 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+let passed = 0;
+let failed = 0;
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${error.message}`);
+  }
+}
+
+console.log('Agent fabric wiring\n');
+
+check('schema block contains every durable entity and boot applies the block', () => {
+  const schema = read('migrate/schema.sql');
+  const server = read('server.js');
+  for (const table of [
+    'frost_agent_tasks',
+    'frost_agent_runs',
+    'frost_agent_events',
+    'frost_agent_artifacts',
+    'frost_agent_handoffs',
+    'frost_agent_approvals',
+  ]) {
+    assert.ok(schema.includes(`CREATE TABLE IF NOT EXISTS ${table}`), `missing ${table}`);
+  }
+  assert.ok(server.includes("split('-- >>> AGENT FABRIC BEGIN')"));
+  assert.ok(server.includes("split('-- <<< AGENT FABRIC END')"));
+});
+
+check('agent API is authenticated, CSRF protected and rate limited on creation', () => {
+  const server = read('server.js');
+  const router = read('lib/agentRouter.js');
+  assert.ok(server.includes("app.use('/api/frost', requireAuth, verifyCsrfUnsafe"));
+  assert.ok(router.includes("router.post('/tasks', writeLimiter"));
+  assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));
+  assert.ok(router.includes("Cache-Control', 'no-store"));
+});
+
+check('Direct and Agent modes are explicit and persisted independently', () => {
+  const app = read('public/js/app.js');
+  assert.ok(app.includes("FROST_MODE_KEY = 'frost:interactionMode'"));
+  assert.ok(app.includes('<option value="direct">Direct</option>'));
+  assert.ok(app.includes('<option value="agent">Agent</option>'));
+  assert.ok(app.includes("fetch('/api/frost/tasks'"));
+  assert.ok(app.includes("fetch('/api/ai/chat'"));
+  assert.ok(app.includes("interactionMode === 'agent'"));
+});
+
+check('Command Centre exposes durable agent task state', () => {
+  const frost = read('public/js/frost/Frost.js');
+  const catalog = read('lib/widgetCatalog.js');
+  assert.ok(catalog.includes("id: 'agent-tasks'"));
+  assert.ok(frost.includes("fetch('/api/frost/tasks?limit=8'"));
+  assert.ok(frost.includes("task.current_activity || task.runtime_id"));
+  assert.ok(!frost.includes('Math.random() * 100'));
+});
+
+check('Copilot UI wording keeps Scout compatibility inputs server-side', () => {
+  const admin = read('public/admin/index.html');
+  const settings = read('lib/copilotIntegrationSettings.js');
+  assert.ok(admin.includes('Copilot work-agent runtime'));
+  assert.ok(settings.includes('integrations.scoutUrl'));
+  assert.ok(settings.includes('env.SCOUT_URL'));
+  assert.ok(settings.includes('integrations.scoutToken'));
+});
+
+if (failed) {
+  console.error(`\n${failed} failed, ${passed} passed`);
+  process.exit(1);
+}
+console.log(`\n${passed} passed`);
