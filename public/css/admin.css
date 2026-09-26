@@ -3673,7 +3673,11 @@ input:checked + .toggle-slider--auth {
     max-width: 100%;
     min-width: 0;
     margin-left: 0 !important;
-    padding: 68px 14px 104px !important;
+    padding:
+      calc(68px + env(safe-area-inset-top, 0px))
+      calc(14px + env(safe-area-inset-right, 0px))
+      calc(104px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px)) !important;
     overflow-x: hidden;
   }
 
@@ -3908,10 +3912,29 @@ input:checked + .toggle-slider--auth {
   }
 
   .admin-nav-controls .song-list { max-height: min(270px, calc(100vh - 170px)); }
+
+  .login-back,
+  .login-card input,
+  .login-card .btn,
+  .admin-menu-toggle,
+  .sidebar-close {
+    min-height: 44px;
+  }
+
+  .login-back {
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 @media (max-width: 480px) {
-  .admin-main { padding: 64px 10px 104px !important; }
+  .admin-main {
+    padding:
+      calc(64px + env(safe-area-inset-top, 0px))
+      calc(10px + env(safe-area-inset-right, 0px))
+      calc(104px + env(safe-area-inset-bottom, 0px))
+      calc(10px + env(safe-area-inset-left, 0px)) !important;
+  }
   .content-block,
   .post-editor,
   .dash-chart-card,

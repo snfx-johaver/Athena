@@ -909,6 +909,7 @@ snfx-online/
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
     plex.js                   Read-only Plex client for the galaxy's titles & posters
+    weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
     linkedinFormatter.js      LinkedIn post formatting
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
@@ -1214,6 +1215,8 @@ snfx-online/
     frost-error-honesty.js    A refusal is never reported as an outage
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
+    frost-weather.js          Weather settings, forecast route, and command-centre widget
+    mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
     architecture-status-honesty.js  Architecture dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position

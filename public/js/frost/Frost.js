@@ -1054,18 +1054,6 @@ async function setupVoice() {
     function refreshWidgetColumns() {
       surface.classList.toggle('frost-cc-with-left', railLeft.childElementCount > 0);
       surface.classList.toggle('frost-cc-with-right', railRight.childElementCount > 0);
-      for (const panel of widgetRegistry.values()) {
-        if (panel.parentNode !== railLeft && panel.parentNode !== railRight) continue;
-        const siblings = Array.from(panel.parentNode.children);
-        const controls = panel.querySelectorAll('.frost-cc-widget-control');
-        controls.forEach(button => {
-          const action = button.dataset.widgetAction;
-          if (action === 'up') button.disabled = siblings[0] === panel;
-          if (action === 'down') button.disabled = siblings[siblings.length - 1] === panel;
-          if (action === 'left') button.disabled = widgetRail(panel) === 'left';
-          if (action === 'right') button.disabled = widgetRail(panel) === 'right';
-        });
-      }
     }
 
     function persistWidgetLayout() {
@@ -1126,26 +1114,20 @@ async function setupVoice() {
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');
+        heading.draggable = true;
+        heading.title = 'Drag widget';
       }
 
       const controls = document.createElement('div');
       controls.className = 'frost-cc-widget-controls';
-      [
-        ['up', '↑', 'Move widget up'],
-        ['down', '↓', 'Move widget down'],
-        ['left', '←', 'Move widget to left column'],
-        ['right', '→', 'Move widget to right column'],
-        ['toggle', '−', 'Minimize widget'],
-      ].forEach(([action, icon, label]) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'frost-cc-widget-control';
-        button.dataset.widgetAction = action;
-        button.textContent = icon;
-        button.setAttribute('aria-label', label);
-        button.title = label;
-        controls.appendChild(button);
-      });
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'frost-cc-widget-control';
+      button.dataset.widgetAction = 'toggle';
+      button.textContent = '−';
+      button.setAttribute('aria-label', 'Minimize widget');
+      button.title = 'Minimize widget';
+      controls.appendChild(button);
       panel.appendChild(controls);
       widgetRegistry.set(id, panel);
       setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
@@ -1170,21 +1152,65 @@ async function setupVoice() {
       if (!button) return;
       const panel = button.closest('.frost-cc-widget');
       if (!panel) return;
-      const action = button.dataset.widgetAction;
-      if (action === 'toggle') {
-        setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
-      } else if (action === 'left' || action === 'right') {
-        const target = action === 'left' ? railLeft : railRight;
-        target.appendChild(panel);
-      } else if (action === 'up') {
-        const previous = panel.previousElementSibling;
-        if (previous) panel.parentNode.insertBefore(panel, previous);
-      } else if (action === 'down') {
-        const next = panel.nextElementSibling;
-        if (next) panel.parentNode.insertBefore(next, panel);
+      setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
+      persistWidgetLayout();
+    });
+
+    let draggedWidget = null;
+
+    surface.addEventListener('dragstart', (event) => {
+      const heading = event.target.closest('.frost-cc-widget-heading');
+      const panel = heading && heading.closest('.frost-cc-widget');
+      if (!panel) {
+        event.preventDefault();
+        return;
       }
+      draggedWidget = panel;
+      surface.classList.add('is-widget-dragging');
+      panel.classList.add('is-dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', panel.dataset.widgetId);
+    });
+
+    surface.addEventListener('dragover', (event) => {
+      if (!draggedWidget) return;
+      const targetWidget = event.target.closest('.frost-cc-widget');
+      const targetRail = event.target.closest('.frost-cc-rail');
+      if (!targetRail) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+
+      if (!targetWidget || targetWidget === draggedWidget) {
+        if (!targetWidget && draggedWidget.parentNode !== targetRail) {
+          targetRail.appendChild(draggedWidget);
+          refreshWidgetColumns();
+        }
+        return;
+      }
+
+      const bounds = targetWidget.getBoundingClientRect();
+      const insertAfter = event.clientY > bounds.top + bounds.height / 2;
+      targetRail.insertBefore(
+        draggedWidget,
+        insertAfter ? targetWidget.nextElementSibling : targetWidget,
+      );
+      refreshWidgetColumns();
+    });
+
+    surface.addEventListener('drop', (event) => {
+      if (!draggedWidget) return;
+      event.preventDefault();
       persistWidgetLayout();
       refreshWidgetColumns();
+    });
+
+    surface.addEventListener('dragend', () => {
+      if (!draggedWidget) return;
+      draggedWidget.classList.remove('is-dragging');
+      surface.classList.remove('is-widget-dragging');
+      persistWidgetLayout();
+      refreshWidgetColumns();
+      draggedWidget = null;
     });
 
     surface.appendChild(railLeft);

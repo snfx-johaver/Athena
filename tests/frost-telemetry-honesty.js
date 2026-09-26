@@ -349,23 +349,32 @@ async function run() {
       );
     }
   });
-  check('widget controls cover vertical, horizontal and minimized states', function () {
-    for (const action of ['up', 'down', 'left', 'right', 'toggle']) {
-      assert.ok(
-        frostCode.includes(`['${action}',`) || frostCode.includes(`action === '${action}'`),
-        `missing ${action} widget action`
-      );
+  check('widget headers drag while the only visible control minimizes', function () {
+    assert.ok(/heading\.draggable = true/.test(frostCode), 'widget headings are not draggable');
+    assert.ok(/addEventListener\('dragstart'/.test(frostCode)
+      && /addEventListener\('dragover'/.test(frostCode)
+      && /addEventListener\('drop'/.test(frostCode),
+    'the widget manager does not implement the drag-and-drop lifecycle');
+    assert.ok(/classList\.add\('is-widget-dragging'\)/.test(frostCode)
+      && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
+      && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty\s*\{[^}]*display:\s*flex/.test(css),
+    'an empty rail is not exposed as a reversible drop target while dragging');
+    assert.ok(/dataset\.widgetAction = 'toggle'/.test(frostCode),
+      'the minimize/restore control is missing');
+    for (const action of ['up', 'down', 'left', 'right']) {
+      assert.ok(!new RegExp(`dataset\\.widgetAction = '${action}'`).test(frostCode),
+        `the obsolete ${action} button is still rendered`);
     }
     assert.ok(/WIDGET_LAYOUT_KEY/.test(frostCode) && /localStorage\.setItem/.test(frostCode),
       'widget layout is not persisted');
   });
   check('mobile keeps chat first and widgets available below it', function () {
-    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*calc\(100dvh - 20px\)/.test(css),
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*calc\(100dvh - 20px - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\)/.test(css),
       'mobile does not reserve the first viewport for chat');
     assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-rail\s*\{[^}]*display:\s*flex/.test(css),
       'mobile still removes the widgets instead of placing them below chat');
-    assert.ok(/data-widget-action='left'[^]*?display:\s*none/.test(css),
-      'meaningless left/right controls remain visible in the stacked mobile layout');
+    assert.ok(/\.frost-cc-widget-heading\s*\{[^}]*cursor:\s*grab/.test(css),
+      'the draggable header has no visual affordance');
   });
   check('Stack Pulse uses compact icon-labelled rows and restrained motion', function () {
     for (const label of ['⌁ Host load', '◌ Voice queue', '◇ Agents', '↔ Gateway']) {

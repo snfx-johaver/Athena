@@ -487,6 +487,11 @@
 /* ─── Responsive ─────────────────────────────────────────────────────────── */
 @media (max-width: 768px) {
   .tubeqr-app { padding: 1.5rem 1rem; }
+  .tubeqr-back {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+  }
   .tubeqr-logo { font-size: 1.8rem; }
   .tubeqr-input-group { flex-direction: column; }
   .tubeqr-video-preview {

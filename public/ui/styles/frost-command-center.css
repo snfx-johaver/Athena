@@ -294,6 +294,19 @@
   display: none;
 }
 
+.frost-cc-surface.is-widget-dragging .frost-cc-rail:empty {
+  display: flex;
+  min-height: 72px;
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+@media (min-width: 901px) {
+  .frost-cc-surface.is-widget-dragging {
+    grid-template-columns: var(--frost-cc-rail-w) minmax(0, var(--frost-cc-measure)) var(--frost-cc-rail-w);
+  }
+}
+
 /* --------------------------------------------------------------------------
    Activity list (addendum 439).
 
@@ -379,7 +392,20 @@
 }
 
 .frost-cc-widget-heading {
-  padding-right: 142px;
+  min-height: 23px;
+  padding-right: 34px;
+  cursor: grab;
+  user-select: none;
+}
+
+.frost-cc-widget-heading:active {
+  cursor: grabbing;
+}
+
+.frost-cc-widget.is-dragging {
+  opacity: 0.48;
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .frost-cc-widget-controls {
@@ -420,12 +446,6 @@
   background: color-mix(in srgb, var(--accent) 9%, var(--card-bg));
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 18%, transparent);
   outline: none;
-}
-
-.frost-cc-widget-control:disabled {
-  opacity: 0.25;
-  cursor: default;
-  box-shadow: none;
 }
 
 .frost-cc-widget.is-minimized {
@@ -1046,11 +1066,16 @@
 @media (max-width: 560px) {
   .frost-cc-surface {
     gap: 10px;
-    padding: 10px;
+    padding:
+      calc(10px + env(safe-area-inset-top, 0px))
+      calc(10px + env(safe-area-inset-right, 0px))
+      calc(10px + env(safe-area-inset-bottom, 0px))
+      calc(10px + env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
   }
 
   .frost-cc-main {
-    min-height: calc(100dvh - 20px);
+    min-height: calc(100dvh - 20px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 
   .frost-cc-rail {
@@ -1059,13 +1084,23 @@
     overflow: visible;
   }
 
-  .frost-cc-widget-control[data-widget-action='left'],
-  .frost-cc-widget-control[data-widget-action='right'] {
-    display: none;
+  .frost-cc-widget-heading {
+    min-height: 44px;
+    padding-right: 52px;
   }
 
-  .frost-cc-widget-heading {
-    padding-right: 84px;
+  .frost-cc-widget-control {
+    width: 44px;
+    height: 44px;
+  }
+
+  .frost-cc-active .frost-search-toggle,
+  .frost-cc-active .frost-mcp-toggle,
+  .frost-cc-active .frost-send-btn,
+  .frost-cc-active .frost-model-select,
+  .frost-cc-active .frost-provider-select,
+  .frost-cc-active .frost-panel > .frost-close-btn {
+    min-height: 44px;
   }
 
   /* The header wraps to two lines on a phone rather than squeezing the state
