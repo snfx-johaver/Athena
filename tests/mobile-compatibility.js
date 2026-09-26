@@ -41,6 +41,10 @@ check('login and reader controls have 44px targets', () => {
   assert.match(admin, /\.login-back,[^]*?\.login-card \.btn,[^]*?\{[^}]*min-height:\s*44px/);
 });
 
+check('long contact links fit and wrap on narrow phones', () => {
+  assert.match(site, /@media \(max-width: 480px\)[^]*?\.contact-links a\s*\{[^}]*max-width:\s*100%[^}]*overflow-wrap:\s*anywhere/);
+});
+
 check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /\.frost-cc-surface\s*\{[^}]*safe-area-inset-top/);
   assert.match(frost, /\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);

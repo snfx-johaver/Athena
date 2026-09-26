@@ -3757,6 +3757,17 @@ body.cursor-hover .cursor-ring {
     padding: calc(80px + env(safe-area-inset-top, 0px)) 16px calc(48px + env(safe-area-inset-bottom, 0px));
   }
   #nav { padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; }
+  .contact-links {
+    width: 100%;
+    gap: 12px;
+  }
+  .contact-links a {
+    max-width: 100%;
+    padding-inline: 16px;
+    overflow-wrap: anywhere;
+    justify-content: center;
+    text-align: center;
+  }
   .hero-sub { font-size: 11px; letter-spacing: 2px; }
   .mobile-menu { width: 100%; }
   .contact-form { padding: 24px 16px; }
