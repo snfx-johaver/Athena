@@ -858,7 +858,7 @@ body.cursor-hover .cursor-ring {
   letter-spacing: 6px;
   text-transform: uppercase;
   color: var(--accent);
-  margin-bottom: 48px;
+  margin-bottom: 12px;
   opacity: 0;
   transform: translateY(20px);
   display: flex;
@@ -878,7 +878,7 @@ body.cursor-hover .cursor-ring {
   font-family: var(--font);
   font-size: clamp(28px, 4vw, 48px);
   font-weight: 700;
-  margin-bottom: 48px;
+  margin-bottom: 12px;
   opacity: 0;
   transform: translateY(30px);
 }

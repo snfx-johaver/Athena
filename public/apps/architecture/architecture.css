@@ -373,27 +373,132 @@
 
 /* ---- tabs ---------------------------------------------------------------- */
 
-.arch-tabstrip {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--f-edge);
+.arch-view-menu {
+  padding: 9px;
   margin: 0 0 16px;
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--f-accent) 7%, transparent), transparent 46%),
+    var(--f-panel);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--f-ink) 5%, transparent);
+}
+.arch-view-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 3px 8px;
+}
+.arch-view-menu-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--f-faint);
+  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.arch-view-menu-label span {
+  color: var(--f-accent);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--f-accent) 60%, transparent);
+}
+.arch-expand-all {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--f-edge);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--f-deep) 86%, transparent);
+  color: var(--f-dim);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.arch-expand-all:hover,
+.arch-expand-all:focus-visible {
+  color: var(--f-accent);
+  border-color: var(--f-accent);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--f-accent) 20%, transparent);
+  outline: none;
+}
+.arch-expand-all:disabled {
+  opacity: 0.35;
+  cursor: default;
+  box-shadow: none;
+}
+.arch-tabstrip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
 }
 .arch-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
   font-family: var(--font);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--f-dim);
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 9px 14px;
+  background: color-mix(in srgb, var(--f-deep) 86%, transparent);
+  border: 1px solid var(--f-edge);
+  border-radius: var(--radius-sm);
+  padding: 10px 8px;
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
 }
-.arch-tab:hover { color: var(--f-ink); }
-.arch-tab.is-active { color: var(--f-accent); border-bottom-color: var(--f-accent); }
+.arch-tab-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border: 1px solid color-mix(in srgb, var(--f-edge) 80%, transparent);
+  border-radius: 7px;
+  color: var(--f-faint);
+  background: color-mix(in srgb, var(--f-panel) 84%, transparent);
+  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  font-size: 13px;
+}
+.arch-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-tab:hover {
+  color: var(--f-ink);
+  border-color: color-mix(in srgb, var(--f-accent) 46%, var(--f-edge));
+  transform: translateY(-1px);
+}
+.arch-tab.is-active {
+  color: var(--f-accent);
+  border-color: var(--f-accent);
+  background: color-mix(in srgb, var(--f-accent) 10%, var(--f-deep));
+  box-shadow:
+    inset 0 0 14px color-mix(in srgb, var(--f-accent) 7%, transparent),
+    0 0 10px color-mix(in srgb, var(--f-accent) 12%, transparent);
+}
+.arch-tab.is-active .arch-tab-icon {
+  color: var(--f-accent);
+  border-color: color-mix(in srgb, var(--f-accent) 60%, var(--f-edge));
+  box-shadow: 0 0 9px color-mix(in srgb, var(--f-accent) 24%, transparent);
+}
+
+@media (max-width: 900px) {
+  .arch-tabstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .arch-tab:last-child { grid-column: 1 / -1; }
+}
 
 /* ---- focused tab content ------------------------------------------------ */
 

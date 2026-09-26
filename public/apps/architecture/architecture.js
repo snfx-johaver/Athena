@@ -359,7 +359,27 @@
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    updateExpandControl(host);
     paintDots(host);
+  }
+
+  function updateExpandControl(host) {
+    const button = host.querySelector('.arch-expand-all');
+    if (!button) return;
+    const sections = Array.from(host.querySelectorAll('.arch-panel details.arch-section'));
+    const allOpen = sections.length > 0 && sections.every(section => section.open);
+    button.textContent = allOpen ? '⤡' : '⤢';
+    button.setAttribute('aria-label', allOpen ? 'Collapse all sections' : 'Expand all sections');
+    button.title = allOpen ? 'Collapse all sections' : 'Expand all sections';
+    button.disabled = sections.length === 0;
+  }
+
+  function toggleAllSections(host) {
+    const sections = Array.from(host.querySelectorAll('.arch-panel details.arch-section'));
+    if (!sections.length) return;
+    const open = !sections.every(section => section.open);
+    sections.forEach(section => { section.open = open; });
+    updateExpandControl(host);
   }
 
   function paintAll() {
@@ -380,11 +400,20 @@
         + '<button type="button" class="arch-refresh">Refresh now</button>'
       + '</div>'
       + '<div class="arch-figures"></div>'
-      + '<div class="arch-tabstrip" role="tablist">'
-        + t.tabs.map(x => '<button type="button" class="arch-tab" role="tab"'
-          + ' id="arch-tab-' + esc(x.id) + '" aria-selected="false"'
-          + ' data-arch-tab="' + esc(x.id) + '">' + esc(x.label) + '</button>').join('')
-      + '</div>'
+      + '<nav class="arch-view-menu" aria-label="Architecture views">'
+        + '<div class="arch-view-menu-head">'
+          + '<div class="arch-view-menu-label"><span aria-hidden="true">⌘</span> Explore views</div>'
+          + '<button type="button" class="arch-expand-all" aria-label="Expand all sections"'
+            + ' title="Expand all sections">⤢</button>'
+        + '</div>'
+        + '<div class="arch-tabstrip" role="tablist">'
+          + t.tabs.map(x => '<button type="button" class="arch-tab" role="tab"'
+            + ' id="arch-tab-' + esc(x.id) + '" aria-selected="false"'
+            + ' data-arch-tab="' + esc(x.id) + '">'
+            + '<span class="arch-tab-icon" aria-hidden="true">' + esc(x.icon || '•') + '</span>'
+            + '<span class="arch-tab-label">' + esc(x.label) + '</span></button>').join('')
+        + '</div>'
+      + '</nav>'
       + '<div class="arch-panel" role="tabpanel"></div>'
       + '<details class="arch-inventory">'
         + '<summary>Runtime inventory'
@@ -433,9 +462,19 @@
         paintTab(host);
         return;
       }
+      const expandBtn = e.target.closest('.arch-expand-all');
+      if (expandBtn) {
+        toggleAllSections(host);
+        return;
+      }
       const btn = e.target.closest('.arch-refresh');
       if (btn && !state.busy) doRefresh(host, btn);
     });
+    host.addEventListener('toggle', (e) => {
+      if (e.target.matches('.arch-panel details.arch-section')) {
+        updateExpandControl(host);
+      }
+    }, true);
   }
 
   async function loadArchitecture(force) {

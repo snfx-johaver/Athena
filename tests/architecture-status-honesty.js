@@ -507,6 +507,38 @@ async function main() {
       'runtime inventory has no useful disclosure label');
   });
 
+  check('architecture views render as an icon menu with one expand-all control', () => {
+    const renderer = fs.readFileSync(
+      path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const styles = fs.readFileSync(
+      path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    const topology = fs.readFileSync(
+      path.join(ROOT, 'lib/architecture/topology.js'), 'utf8');
+    assert.ok(/<nav class="arch-view-menu" aria-label="Architecture views">/.test(renderer),
+      'the tab row is not exposed as a named navigation menu');
+    assert.ok(/class="arch-tab-icon"/.test(renderer),
+      'the menu items do not render their icons');
+    assert.ok((topology.match(/icon:\s*'/g) || []).length === 5,
+      'not every architecture view declares an icon');
+    assert.ok(/class="arch-expand-all"/.test(renderer)
+      && /function toggleAllSections\(host\)/.test(renderer),
+    'the menu has no shared expand/collapse control');
+    assert.ok(/Collapse all sections/.test(renderer) && /Expand all sections/.test(renderer),
+      'the icon control does not expose its changing action accessibly');
+    assert.ok(/grid-template-columns:\s*repeat\(5/.test(styles),
+      'the architecture menu is not visually grouped into equal menu choices');
+  });
+
+  check('shared page heading gaps are reduced by exactly seventy-five percent', () => {
+    const styles = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
+    const label = styles.match(/\.section-label\s*\{[^}]*margin-bottom:\s*(\d+)px/s);
+    const title = styles.match(/\.section-title\s*\{[^}]*margin-bottom:\s*(\d+)px/s);
+    assert.strictEqual(label && Number(label[1]), 12,
+      'section label gap is not 12px (75% below the former 48px)');
+    assert.strictEqual(title && Number(title[1]), 12,
+      'section title gap is not 12px (75% below the former 48px)');
+  });
+
   check('every architecture tab is compacted into functional disclosures', () => {
     const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.ok(/function compactArchitecturePanel\(panel\)/.test(src),
