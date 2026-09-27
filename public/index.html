@@ -52,7 +52,7 @@
        written when the server-side flag is on. Loading it unconditionally is
        deliberate: injecting the link at enable time would make turning the
        feature on a network round trip into an unstyled interface. -->
-  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=17" />
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=18" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=3" />
   <link rel="stylesheet" href="/apps/architecture/architecture.css?v=8" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
@@ -296,21 +296,21 @@
             <!-- Glass Stat Cards (matching admin style) -->
             <div class="social-stats-grid">
               <div class="social-stat-card">
-                <div class="social-stat-ring ring-amber">
-                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-scheduled"/></svg>
-                </div>
-                <div class="social-stat-info">
-                  <span class="social-stat-number" id="sstat-scheduled">0</span>
-                  <span class="social-stat-label">Scheduled</span>
-                </div>
-              </div>
-              <div class="social-stat-card">
                 <div class="social-stat-ring ring-green">
                   <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-published"/></svg>
                 </div>
                 <div class="social-stat-info">
                   <span class="social-stat-number" id="sstat-published">0</span>
                   <span class="social-stat-label">Published</span>
+                </div>
+              </div>
+              <div class="social-stat-card">
+                <div class="social-stat-ring ring-amber">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-scheduled"/></svg>
+                </div>
+                <div class="social-stat-info">
+                  <span class="social-stat-number" id="sstat-scheduled">0</span>
+                  <span class="social-stat-label">Scheduled</span>
                 </div>
               </div>
               <div class="social-stat-card">

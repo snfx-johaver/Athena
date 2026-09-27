@@ -264,7 +264,16 @@ check('browser routes are separate from chat and preserve request-scoped provide
     );
   });
   check('section metrics retain measured zeroes and actual blog counts', () => {
-    assert.deepStrictEqual(second.sections[0].metrics.map(item => item.value), [2, 0, 0]);
+    assert.deepStrictEqual(second.sections[0].metrics, [
+      { label: 'Published', value: 0 },
+      { label: 'Scheduled', value: 2 },
+      { label: 'Failed', value: 0 },
+    ]);
+    const homepage = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+    assert.deepStrictEqual(
+      [...homepage.matchAll(/class="social-stat-label">([^<]+)</g)].map(match => match[1]),
+      second.sections[0].metrics.map(item => item.label)
+    );
     assert.deepStrictEqual(second.sections[1].metrics.map(item => item.value), [1, 1, 2]);
   });
   complete = false;

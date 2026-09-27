@@ -1241,7 +1241,8 @@
   margin: 0;
 }
 
-.frost-cc-system h3 {
+.frost-cc-system h3,
+.frost-cc-section-card > strong {
   font-size: 0.8rem;
 }
 

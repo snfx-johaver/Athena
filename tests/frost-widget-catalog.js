@@ -158,9 +158,13 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=17/);
+  assert.match(index, /frost-command-center\.css\?v=18/);
   assert.match(index, /Frost\.js\?v=72/);
   assert.match(adminHtml, /admin\.js\?v=72/);
+});
+
+check('Website Sections titles share the Infrastructure subcard type size', () => {
+  assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*0\.8rem;\s*\}/);
 });
 
 function layoutHarness(saved = {}) {
