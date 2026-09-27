@@ -20,7 +20,7 @@ export function createHomeAssistantWidget() {
   const element = document.createElement('section');
   element.className = 'frost-cc-panel frost-cc-home-assistant';
   const header = document.createElement('div');
-  header.className = 'frost-cc-infrastructure-header';
+  header.className = 'frost-cc-ha-header';
   const title = document.createElement('h2');
   title.className = 'frost-cc-title';
   title.textContent = 'Home Assistant';

@@ -144,7 +144,7 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
   assert.match(css, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*max-height:\s*100dvh/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-catalog-backdrop/);
   assert.match(css, /\.frost-cc-ha-badges\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/);
-  assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*48px/);
+  assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*36px/);
 });
 
 check('Infrastructure and Website Sections use truthful shared metric rings', () => {
@@ -160,8 +160,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=19/);
-  assert.match(index, /Frost\.js\?v=73/);
+  assert.match(index, /frost-command-center\.css\?v=20/);
+  assert.match(index, /Frost\.js\?v=74/);
   assert.match(adminHtml, /admin\.js\?v=72/);
 });
 

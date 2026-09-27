@@ -1425,19 +1425,44 @@
   text-align: right;
 }
 
+.frost-cc-home-assistant {
+  padding: 10px;
+}
+
+.frost-cc-home-assistant .frost-cc-ha-header,
+.frost-cc-home-assistant.frost-cc-widget.is-minimized .frost-cc-ha-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 0;
+  padding-right: 0;
+  margin-bottom: 6px;
+}
+
+.frost-cc-ha-header .frost-cc-title {
+  margin: 0;
+}
+
+.frost-cc-home-assistant > .frost-cc-widget-controls {
+  position: static;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
 .frost-cc-ha-badges {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100px, 100%), 1fr));
+  gap: 4px;
 }
 
 .frost-cc-ha-badge {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 48px;
+  gap: 4px;
+  height: 36px;
   min-width: 0;
-  padding: 4px 10px;
+  padding: 2px 6px;
   border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 6%, transparent);
@@ -1489,22 +1514,30 @@
 
 .frost-cc-ha-badge-name { color: var(--muted); }
 .frost-cc-ha-badge-value { font-variant-numeric: tabular-nums; }
-.frost-cc-ha-status { color: var(--muted); font-size: 0.7rem; }
+.frost-cc-ha-status { color: var(--muted); font-size: 0.7rem; white-space: nowrap; }
 .frost-cc-ha-status[data-state="live"] { color: var(--accent); }
 .frost-cc-ha-greeting { font-size: 0.8rem; margin: 0 0 8px; }
-.frost-cc-ha-sentence { font-size: 0.75rem; line-height: 1.5; margin: 10px 0 0; }
+.frost-cc-ha-sentence { font-size: 0.75rem; line-height: 1.5; margin: 6px 0 0; }
 .frost-cc-ha-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 4px;
+  margin-top: 4px;
 }
 .frost-cc-ha-footer .frost-cc-widget-link { margin-top: 0; font-size: 0.7rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .frost-cc-ha-badge { transition: none; }
+}
+
+@media (max-width: 560px) {
+  .frost-cc-ha-badge { height: 44px; }
+}
+
+@media (pointer: coarse) {
+  .frost-cc-ha-badge { height: 44px; }
 }
 
 .frost-cc-widget-link {

@@ -1,5 +1,5 @@
 import { VoiceController } from './VoiceController.js?v=51';
-import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=1';
+import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=2';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=9';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -1442,7 +1442,7 @@ async function setupVoice() {
       const title = panel.querySelector('.frost-cc-title');
       panel.setAttribute('aria-label', title ? title.textContent : id);
       if (title) {
-        const heading = title.parentElement?.classList.contains('frost-cc-weather-head')
+        const heading = title.parentElement?.matches('.frost-cc-weather-head, .frost-cc-ha-header')
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');
