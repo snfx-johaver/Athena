@@ -41,7 +41,14 @@ agent keys through the existing `POST /api/frost/boards` contract.
 Scout remains the independent producer for the work-side keys. The plugin does
 not rename agents, create tabs, alter Scout's payload fields, or replace old
 boards. Install the plugin under OpenClaw's persistent extensions directory,
-enable it, and provide these deployment-only values:
+enable it, explicitly grant its typed hook conversation access, and provide
+these deployment-only values:
+
+```bash
+openclaw config set \
+  plugins.entries.snfx-board-publisher.hooks.allowConversationAccess \
+  true --strict-json
+```
 
 | value | purpose |
 | --- | --- |
