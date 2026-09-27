@@ -7850,6 +7850,18 @@
         };
       }
 
+      function canContinueBrowserTask() {
+        return activeBrowserTask
+          && ['queued', 'running', 'paused', 'awaiting_followup'].indexOf(activeBrowserTask.status) !== -1;
+      }
+
+      function isBrowserFollowUp(text) {
+        var value = String(text || '').trim().toLowerCase();
+        if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
+        return /^(?:(?:please|now|next|then)\s+)*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)\b/.test(value)
+          || /^(?:(?:please|now|next|then)\s+)*(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go\s+(?:back|forward|to)|navigate|visit|search|find|refresh|reload|continue)\b/.test(value);
+      }
+
       function ensureBrowserTaskPanel() {
         if (browserTaskPanel) {
           browserTaskPanel.hidden = false;
@@ -8170,7 +8182,30 @@
         });
       }
 
+      function continueBrowserTask(text) {
+        if (!canContinueBrowserTask()) return Promise.resolve(null);
+        return fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
+          method: 'POST',
+          headers: browserTaskHeaders(),
+          body: JSON.stringify({ prompt: text }),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Browser follow-up failed');
+            renderBrowserTask(body);
+            appendMessage('assistant', 'I’ll continue in the browser, Sir.');
+            chatHistory.push({ role: 'assistant', content: 'I’ll continue in the browser, Sir.' });
+            return body;
+          });
+        }).catch(function(error) {
+          browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
+          appendMessage('assistant', 'I could not continue the browser task, Sir: '
+            + (error.message || 'unavailable'));
+          return null;
+        });
+      }
+
       window._frostTryBrowserTask = function(text) {
+        if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text);
         return isExplicitBrowserTask(text) ? startBrowserTask(text) : null;
       };
 
@@ -8205,7 +8240,9 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (interactionMode === 'agent') {
+        if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
+          continueBrowserTask(text);
+        } else if (interactionMode === 'agent') {
           doAgentTask(text);
         } else if (isExplicitBrowserTask(text)) {
           startBrowserTask(text);

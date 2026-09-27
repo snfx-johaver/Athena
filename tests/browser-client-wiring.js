@@ -62,6 +62,9 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         currentProvider: 'local', interactionMode: 'direct',
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
+        canContinueBrowserTask: () => false,
+        isBrowserFollowUp: () => false,
+        continueBrowserTask: value => calls.push(['follow-up', value]),
         doAgentTask: value => calls.push(['agent', value]),
         startBrowserTask: value => calls.push(['browser', value]),
         doSearchThenChat: value => calls.push(['search', value]),
@@ -73,21 +76,34 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before existing search and chat routes', () => {
-  assert.match(app, /if \(interactionMode === 'agent'\) \{\s*doAgentTask\(text\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);\s*\} else if \(isSearchEnabled\) \{\s*doSearchThenChat\(text\);\s*\} else \{\s*doChat\(\);/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{\s*continueBrowserTask\(text\);\s*\} else if \(interactionMode === 'agent'\) \{\s*doAgentTask\(text\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*isMcpEnabled/);
 });
 
-check('voice bridge calls the same task launcher only for explicit browser requests', () => {
+check('voice bridge launches explicit tasks and keeps follow-ups on the active browser', () => {
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
   assert.ok(bridge, 'shared browser dispatcher must be exported from the app scope');
   const calls = [];
   const task = Promise.resolve();
-  const context = { window: {}, startBrowserTask: text => { calls.push(text); return task; } };
-  vm.runInNewContext(`${detect}\n${bridge[0]}`, context);
+  const context = {
+    window: {},
+    startBrowserTask: text => { calls.push(['start', text]); return task; },
+    continueBrowserTask: text => { calls.push(['follow-up', text]); return task; },
+    canContinueBrowserTask: () => false,
+  };
+  vm.runInNewContext(`${detect}\n${followUp}\n${bridge[0]}`, context);
   assert.strictEqual(context.window._frostTryBrowserTask('Open google.com'), task);
   assert.strictEqual(context.window._frostTryBrowserTask('Search the web for recent AI news'), null);
-  assert.deepStrictEqual(calls, ['Open google.com']);
+  context.canContinueBrowserTask = () => true;
+  assert.strictEqual(context.window._frostTryBrowserTask('Click the first result'), task);
+  assert.strictEqual(context.window._frostTryBrowserTask('What is the weather tomorrow?'), null);
+  assert.strictEqual(context.window._frostTryBrowserTask('Stop talking about the browser'), null);
+  assert.deepStrictEqual(calls, [
+    ['start', 'Open google.com'],
+    ['follow-up', 'Click the first result'],
+  ]);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
 });
@@ -108,6 +124,14 @@ check('floating console provides pause, stop, takeover, minimize and close', () 
 check('every browser mutation carries CSRF and task ids are encoded', () => {
   assert.match(app, /'X-CSRF-Token': window\.snfxCsrfToken/);
   assert.match(app, /encodeURIComponent\(activeBrowserTask\.id\)/);
+});
+
+check('browser sessions remain open for follow-up instructions', () => {
+  assert.match(worker, /job\.status = 'awaiting_followup'/);
+  assert.match(worker, /operation === 'follow-up'/);
+  assert.match(worker, /job\.controlVersion \+= 1/);
+  assert.match(app, /canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)[\s\S]*?continueBrowserTask\(text\)/);
+  assert.match(worker, /job\.takeover \|\| job\.pendingApproval/);
 });
 
 check('browser console becomes a full-screen mobile surface', () => {

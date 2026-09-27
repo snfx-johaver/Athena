@@ -1192,6 +1192,7 @@ snfx-online/
     readme-layout.js          This structure tree matches the repo
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
+    websocket-session-store.js  HTTP and WebSocket auth share one session store
     social-auth-boundary.js   /social mount-level auth
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards

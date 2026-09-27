@@ -51,6 +51,13 @@ function check(label, fn) {
     assert.strictEqual(calls.at(-1).url, 'http://browser-worker:3210/jobs/task-1/pause');
   });
 
+  await check('follow-up instructions stay attached to the owned browser task', async () => {
+    const result = await client.followUp('joris', 'task-1', 'Click the first result');
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(calls.at(-1).url, 'http://browser-worker:3210/jobs/task-1/follow-up');
+    assert.deepStrictEqual(JSON.parse(calls.at(-1).init.body), { prompt: 'Click the first result' });
+  });
+
   console.log(`\n  ${checks} checks passed\n`);
 })().catch((error) => {
   console.error(error);

@@ -831,7 +831,10 @@ app.use((req, res, next) => {
   next();
 });
 
+const sessionStore = new session.MemoryStore();
+
 app.use(session({
+  store: sessionStore,
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
@@ -1660,6 +1663,18 @@ app.post('/api/frost/browser/tasks/:id/takeover', requireAuth, verifyCsrf, async
 app.post('/api/frost/browser/tasks/:id/manual', requireAuth, verifyCsrf, async (req, res) => {
   const action = req.body && typeof req.body === 'object' ? req.body : {};
   const result = await browserTasks.manual(browserTaskOwner(req), req.params.id, action);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/follow-up', requireAuth, verifyCsrf, async (req, res) => {
+  const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
+  if (!prompt) return res.status(400).json({ error: 'A browser follow-up is required' });
+  const result = await browserTasks.followUp(browserTaskOwner(req), req.params.id, prompt);
+  if (result.ok) {
+    dal.audit.log(browserTaskOwner(req), 'frost.browser.follow-up', {
+      taskId: req.params.id,
+    }, req.ip);
+  }
   return sendBrowserTaskResult(res, result);
 });
 
@@ -6222,6 +6237,7 @@ initData().then(async () => {
 
   // Session parser for WebSocket auth
   const sessionParser = session({
+    store: sessionStore,
     secret: SESSION_SECRET,
     resave: false,
     saveUninitialized: false,

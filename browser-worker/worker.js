@@ -255,6 +255,23 @@ async function waitIfPaused(job) {
   }
 }
 
+function waitForFollowup(job, deadline) {
+  return new Promise((resolve) => {
+    const remaining = Math.max(0, deadline - Date.now());
+    const timer = setTimeout(() => {
+      job.resolveFollowup = null;
+      job.status = 'completed';
+      addEvent(job, 'completed', job.result || 'Browser session ended');
+      resolve(false);
+    }, remaining);
+    job.resolveFollowup = () => {
+      clearTimeout(timer);
+      job.resolveFollowup = null;
+      resolve(true);
+    };
+  });
+}
+
 async function approval(job, action, element, classification) {
   const id = crypto.randomUUID();
   job.status = 'awaiting_approval';
@@ -367,9 +384,10 @@ async function run(job) {
       if (job.controlVersion !== controlVersion) continue;
       if (action.type === 'finish') {
         job.result = String(action.summary || '').slice(0, 2000);
-        job.status = 'completed';
-        addEvent(job, 'completed', job.result);
-        return;
+        job.status = 'awaiting_followup';
+        addEvent(job, 'awaiting-followup', job.result);
+        if (!await waitForFollowup(job, deadline)) return;
+        continue;
       }
       job.step += 1;
       addEvent(job, 'action', action.type, {
@@ -487,9 +505,26 @@ const server = http.createServer(async (req, res) => {
       await manualAction(job, payload);
       return json(res, 200, publicJob(job));
     }
+    if (req.method === 'POST' && operation === 'follow-up') {
+      const prompt = String(payload.prompt || '').trim().slice(0, 8000);
+      if (!prompt) return json(res, 400, { error: 'A browser follow-up is required' });
+      if (job.takeover || job.pendingApproval || !job.page
+          || !['running', 'paused', 'awaiting_followup'].includes(job.status)) {
+        return json(res, 409, { error: 'Browser task is not ready for a follow-up' });
+      }
+      job.prompt = prompt;
+      job.result = null;
+      job.error = null;
+      job.status = 'running';
+      job.controlVersion += 1;
+      addEvent(job, 'follow-up', prompt);
+      if (job.resolveFollowup) job.resolveFollowup();
+      return json(res, 200, publicJob(job));
+    }
     if (req.method === 'POST' && operation === 'stop') {
       job.cancelled = true;
       if (job.resolveApproval) job.resolveApproval(false);
+      if (job.resolveFollowup) job.resolveFollowup();
       job.status = 'stopped';
       if (job.context) await job.context.close().catch(() => {});
       addEvent(job, 'stopped', 'Browser task stopped');
