@@ -116,4 +116,8 @@ ok(/@keyframes frost-cc-weather-float/.test(css)
   && /prefers-reduced-motion[^]*?frost-cc-weather-icon/.test(css),
   'weather animation has a reduced-motion override');
 
+ok(/\.frost-cc-rail > \.frost-cc-panel\s*\{\s*flex-shrink:\s*0;\s*\}/.test(css)
+  && /\.frost-cc-rail\s*\{[^}]*overflow-y:\s*auto/.test(css),
+  'crowded rails scroll instead of shrinking and clipping the expanded forecast');
+
 console.log(`\npassed ${pass}\n`);

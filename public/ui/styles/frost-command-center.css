@@ -270,6 +270,10 @@
   border-left: 1px solid var(--border);
 }
 
+.frost-cc-rail > .frost-cc-panel {
+  flex-shrink: 0;
+}
+
 /* The left rail's divider belongs on its inner edge, not its outer one. */
 .frost-cc-rail-left {
   border-left: none;

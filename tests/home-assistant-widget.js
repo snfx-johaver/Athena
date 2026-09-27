@@ -88,7 +88,7 @@ async function main() {
     assert.equal(badge(snapshot, 'light.all_lights').values[0].text, 'Unavailable');
     assert.match(badge(snapshot, 'light.all_lights').reason, /template expansion/);
     assert.equal(snapshot.windowsOpen, null);
-    assert.match(snapshot.summary, /counts are unavailable/);
+    assert.doesNotMatch(snapshot.summary, /counts are unavailable|MCP hub|template expansion/);
     assert.doesNotMatch(snapshot.summary, /lights.*are off|lights.*on in \d/);
     assert.equal(snapshot.greeting, undefined);
   });

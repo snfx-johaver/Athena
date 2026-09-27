@@ -268,9 +268,9 @@ The authenticated HA aggregate refreshes five seconds after each completed read
 while Frost is visible. It has no 45-second value cache; concurrent reads share
 only in-flight work. "Auto-refresh" and a timestamp distinguish these snapshots
 from push-live events, which the existing MCP catalogue does not expose. Failed
-reads clear old values. The Lights count and sentence's light/door/window counts
-are explicitly unavailable: MCP does not expose HA template expansion, and
-membership alone cannot establish HA's group-platform expansion semantics.
+reads clear old values. The Lights count stays explicitly unavailable; unsupported
+light/door/window counts are omitted from the status sentence. MCP does not expose
+HA template expansion, and membership alone cannot establish its group semantics.
 The time-based greeting is hidden because MCP does not supply HA's time zone.
 Entity pictures are not fetched directly from HA; the Aurora badge uses its
 specified MDI icon. Individual reads are not an atomic HA state snapshot.
