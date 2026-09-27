@@ -95,6 +95,7 @@ const {
 } = require('./lib/weather');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
+const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
   applyGatewayRuntimeEnv,
@@ -1077,7 +1078,15 @@ function verifyCsrf(req, res, next) {
   next();
 }
 
-app.use('/api/frost', requireAuth, verifyCsrfUnsafe, createAgentRouter({
+function frostInteractiveAuth(req, res, next) {
+  // The board publisher is intentionally machine-to-machine and authenticates
+  // with FROST_INGEST_TOKEN in its own route. Do not force it through browser
+  // session/CSRF middleware before that route can inspect the bearer token.
+  if (req.method === 'POST' && req.path === '/boards') return next();
+  return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
+}
+
+app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
   repository: agentFabricRepository,
   writeLimiter: agentTaskLimiter,
@@ -4858,6 +4867,11 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // faster-whisper share the one device. Worth it for the latency it buys,
     // but not something to switch on underneath an operator who did not ask.
     sttStreaming: int.sttStreaming === true,
+    openclawBrowserTalk: (
+      int.openclawEnabled === true
+      && process.env.OPENCLAW_BROWSER_TALK_ENABLED === 'true'
+    ),
+    openclawRealtimeEndpoint: '/api/ai/openclaw/realtime',
     providerName: resolveAiProviderName(int),
     openclawEnabled: int.openclawEnabled === true,
     hermesEnabled: int.hermesEnabled === true,
@@ -6297,10 +6311,14 @@ initData().then(async () => {
     // Social WS is handled by social/ws.js via its own listener — skip here
     if (url.pathname === '/social/ws') return;
 
-    // Two WebSocket routes now. Both go through the identical hardening below
+    // All voice WebSocket routes go through the identical hardening below
     // (origin allowlist, signed-session check, per-IP connection cap); only the
     // upstream differs, which is decided after the checks pass.
-    const WS_ROUTES = ['/api/ai/realtime', '/api/ai/transcribe/stream'];
+    const WS_ROUTES = [
+      '/api/ai/realtime',
+      '/api/ai/transcribe/stream',
+      '/api/ai/openclaw/realtime',
+    ];
     if (!WS_ROUTES.includes(url.pathname)) {
       socket.destroy();
       return;
@@ -6353,6 +6371,8 @@ initData().then(async () => {
 
       if (url.pathname === '/api/ai/transcribe/stream') {
         openTranscribeStreamProxy(req, socket, head, url, clientIp);
+      } else if (url.pathname === '/api/ai/openclaw/realtime') {
+        openOpenclawRealtime(req, socket, head, url, clientIp);
       } else {
         openRealtimeProxy(req, socket, head, url, clientIp);
       }
@@ -6491,6 +6511,79 @@ initData().then(async () => {
         console.warn('[WS] Transcribe stream upstream error:', err.message);
         if (clientWs.readyState === WebSocket.OPEN) clientWs.close(1011, 'Upstream error');
       });
+    });
+  }
+
+  // Browser-owned WebSocket session whose model turn is executed by OpenClaw.
+  // Credentials, private service addresses and the paired Gateway identity
+  // remain server-side. The browser sends PCM16 and receives only bounded
+  // transcript/audio protocol events.
+  function openOpenclawRealtime(req, socket, head, url, clientIp) {
+    wss.handleUpgrade(req, socket, head, (clientWs) => {
+      const settings = readJSON('settings.json');
+      const integrations = settings.integrations || {};
+      if (integrations.openclawEnabled !== true || process.env.OPENCLAW_BROWSER_TALK_ENABLED !== 'true') {
+        clientWs.close(1013, 'OpenClaw browser Talk is disabled');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
+
+      const model = integrations.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
+      const language = String(url.searchParams.get('language') || 'en').slice(0, 8);
+      const wsBase = getSttBase().replace(/^http/, 'ws').replace(/\/+$/, '');
+      const whisperUrl = `${wsBase}/v1/audio/transcriptions`
+        + `?model=${encodeURIComponent(model)}`
+        + `&language=${encodeURIComponent(language)}`
+        + '&response_format=json';
+      const sessionId = `browser-talk-${crypto.randomUUID()}`;
+
+      const realtime = createOpenclawRealtimeSession({
+        clientWs,
+        sessionId,
+        agentId: 'main',
+        logger: {
+          warn: (message, meta) => logger.warn('voice', message, meta, clientIp),
+          error: (message, meta) => logger.error('voice', message, meta, clientIp),
+        },
+        createWhisperSocket: () => new WebSocket(whisperUrl),
+        runAgentTurn: (turn) => runOpenclawAgentTurn({
+          ...turn,
+          clientVersion: pkg.version,
+        }),
+        synthesize: async (text) => xttsSynthesisQueue(async () => {
+          const response = await fetch(`${getCoquiTtsUrl().replace(/\/+$/, '')}/tts_to_audio/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: String(text).slice(0, 5000),
+              speaker_wav: integrations.coquiSpeaker || 'frost',
+              language: 'en',
+            }),
+          });
+          if (!response.ok) {
+            throw new Error(`XTTS returned HTTP ${response.status}`);
+          }
+          return Buffer.from(await response.arrayBuffer());
+        }),
+      });
+
+      clientWs.on('message', (data) => {
+        if (!wsSttRateCheck(clientIp)) {
+          clientWs.close(1008, 'Rate limit exceeded');
+          return;
+        }
+        realtime.handleMessage(data);
+      });
+
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        realtime.close();
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+      };
+      clientWs.on('close', release);
+      clientWs.on('error', release);
     });
   }
 

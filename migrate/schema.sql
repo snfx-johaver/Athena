@@ -402,9 +402,14 @@ CREATE TABLE IF NOT EXISTS frost_agent_handoffs (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_frost_agent_handoffs_task
+  ON frost_agent_handoffs(task_id, created_at ASC);
+
 CREATE TABLE IF NOT EXISTS frost_agent_approvals (
   id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  source_kind   VARCHAR(40),
+  source_id     TEXT,
   action_type   VARCHAR(80) NOT NULL,
   safe_summary  VARCHAR(500) NOT NULL,
   status        VARCHAR(20) NOT NULL DEFAULT 'pending',
@@ -415,8 +420,18 @@ CREATE TABLE IF NOT EXISTS frost_agent_approvals (
     CHECK (status IN ('pending', 'approved', 'rejected', 'expired'))
 );
 
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS source_kind VARCHAR(40);
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS source_id TEXT;
+ALTER TABLE frost_agent_approvals
+  ALTER COLUMN source_id TYPE TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_frost_agent_approvals_task
   ON frost_agent_approvals(task_id, requested_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_agent_approvals_source
+  ON frost_agent_approvals(task_id, source_kind, source_id)
+  WHERE source_kind IS NOT NULL AND source_id IS NOT NULL;
 -- <<< AGENT FABRIC END
 
 -- ============================================================================

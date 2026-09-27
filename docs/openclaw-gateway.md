@@ -166,6 +166,14 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
 | `tests/openclaw-agent-chat.js` | paired-agent, terminal-result, and activity-label regression suite |
 
+Agent Fabric runs persist completed OpenClaw text as result artifacts. When
+`OPENCLAW_AGENT_APPROVAL_EVENTS=true`, the task connection also requests
+`operator.approvals`, accepts only documented approval events tied to its
+session/run, and sends approve/reject decisions back through the matching
+Gateway approval RPC before updating PostgreSQL. Parent-child handoffs are
+created from validated SNFX task relationships rather than inferred from
+unbound Gateway events.
+
 ### Local Talk speech on the SNFX deployment
 
 The OpenClaw deployment can use its bundled `tts-local-cli` speech provider
@@ -181,8 +189,28 @@ the provider command environment. `talk.catalog` must identify
 non-empty `audio/wav` payload before the integration is considered ready.
 
 This enables the native Talk loop (device speech recognition, Gateway agent
-conversation, and local XTTS playback). It does not claim that SNFX's browser
-voice UI implements OpenClaw's realtime WebRTC or provider-WebSocket protocol.
+conversation, and local XTTS playback).
+
+SNFX browser Talk is now a separate authenticated provider-WebSocket relay at
+`/api/ai/openclaw/realtime`. It keeps local Whisper and XTTS behind the server,
+executes the model turn through the paired OpenClaw Gateway client, and exposes
+only transcript/audio events to the browser. It is intentionally described as
+an **SNFX-owned WebSocket relay**, not as cloud WebRTC: no OpenAI, Google or
+Deepgram realtime credential is installed.
+
+The browser retains endpointing authority using the same configured
+post-speech silence window as the established HTTP path. The relay is
+half-duplex: microphone frames pause while assistant audio plays, preventing
+the local transcript provider from hearing XTTS output as a new command.
+
+### Command Centre ownership
+
+Scout continues publishing the existing work-side boards through
+`POST /api/frost/boards` with the same token, field names, URLs and stable agent
+keys. The tracked `integrations/openclaw/snfx-board-publisher/` plugin adds a
+second producer for the four existing `*-life` keys. It publishes on the typed
+OpenClaw `agent_end` hook and treats anything other than one confirmed upsert as
+a visible failure.
 
 ### Fail-safe contract
 
@@ -249,6 +277,9 @@ disabled, which is the default.
 | `OPENCLAW_GATEWAY_PASSWORD` | gateway password (**not** `OPENCLAW_GATEWAY_TOKEN`) |
 | `OPENCLAW_GATEWAY_TIMEOUT_MS` | default 4000 |
 | `OPENCLAW_AGENT_TIMEOUT_MS` | agent-turn budget, default 120000 |
+| `OPENCLAW_BROWSER_TALK_ENABLED` | `true` enables the authenticated SNFX browser relay |
+| `SNFX_BOARD_INGEST_URL` | OpenClaw plugin destination ending in `/api/frost/boards` |
+| `SNFX_FROST_INGEST_TOKEN` | OpenClaw plugin bearer token; never committed |
 | `HERMES_BASE_URL` | `http://<host>:<port>` — absent disables the probe |
 | `HERMES_API_KEY` | Hermes `API_SERVER_KEY` |
 | `HERMES_TIMEOUT_MS` | default 4000 |

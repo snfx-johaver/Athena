@@ -2,7 +2,7 @@
     <b>Design intent:</b> keep everything that already earns its place — the two-layer VAD, the single-flight TTS queue,
     the per-upstream MCP isolation — and remove the remaining structural weaknesses: the <b>host-IP hairpin</b> and the
     <b>cross-machine ingress</b>. The third weakness on the original list, the <b>missing tool path into snfx.nl</b>,
-    is <b>closed</b>: <span class="mono">lib/mcpClient.js</span> shipped in 5.28.0 and remains live in 5.29.17. What it changes is
+    is <b>closed</b>: <span class="mono">lib/mcpClient.js</span> shipped in 5.28.0 and remains live in 5.29.18. What it changes is
     listed in ◆2 — it removes a gap and sharpens an existing one. Nothing below requires new hardware.
   </div>
 

@@ -23,12 +23,19 @@ function memoryRepository() {
   const tasks = new Map();
   const events = [];
   const runs = new Map();
+  const artifacts = [];
+  const handoffs = [];
+  const approvals = new Map();
+  let taskSequence = 0;
   return {
     tasks,
     events,
+    artifacts,
+    handoffs,
+    approvals,
     async createTask(input) {
       const task = {
-        id: 'task-1',
+        id: `00000000-0000-4000-8000-${String(++taskSequence).padStart(12, '0')}`,
         owner: input.owner,
         title: input.title,
         objective: input.objective,
@@ -80,7 +87,72 @@ function memoryRepository() {
     async finishRun(id, status, resultSummary, errorCode) {
       Object.assign(runs.get(id), { status, result_summary: resultSummary, error_code: errorCode });
     },
-    async decideApproval() { return null; },
+    async createArtifact(input) {
+      const artifact = {
+        id: `artifact-${artifacts.length + 1}`,
+        task_id: input.taskId,
+        artifact_type: input.artifactType,
+        title: input.title,
+        uri: input.uri,
+        metadata: input.metadata,
+        sensitivity: input.sensitivity,
+      };
+      artifacts.push(artifact);
+      return artifact;
+    },
+    async createHandoff(input) {
+      const handoff = {
+        id: `handoff-${handoffs.length + 1}`,
+        task_id: input.taskId,
+        from_runtime_id: input.fromRuntimeId,
+        to_runtime_id: input.toRuntimeId,
+        safe_summary: input.safeSummary,
+      };
+      handoffs.push(handoff);
+      return handoff;
+    },
+    async upsertApproval(taskId, input) {
+      const existing = [...approvals.values()].find((approval) =>
+        approval.task_id === taskId &&
+        approval.source_kind === input.sourceKind &&
+        approval.source_id === input.sourceId);
+      if (existing) return { ...existing, created: false };
+      const approval = {
+        id: `approval-${approvals.size + 1}`,
+        task_id: taskId,
+        source_kind: input.sourceKind,
+        source_id: input.sourceId,
+        action_type: input.actionType,
+        safe_summary: input.safeSummary,
+        status: input.status,
+      };
+      approvals.set(approval.id, approval);
+      return { ...approval, created: true };
+    },
+    async getApproval(taskId, approvalId) {
+      const approval = approvals.get(approvalId);
+      return approval && approval.task_id === taskId ? { ...approval } : null;
+    },
+    async hasPendingApprovals(taskId) {
+      return [...approvals.values()].some((approval) =>
+        approval.task_id === taskId && approval.status === 'pending');
+    },
+    async resolveApprovalBySource(taskId, sourceKind, sourceId, decision, actor) {
+      const approval = [...approvals.values()].find((candidate) =>
+        candidate.task_id === taskId &&
+        candidate.source_kind === sourceKind &&
+        candidate.source_id === sourceId &&
+        candidate.status === 'pending');
+      if (!approval) return null;
+      Object.assign(approval, { status: decision, decided_by: actor });
+      return { ...approval };
+    },
+    async decideApproval(taskId, approvalId, decision, actor) {
+      const approval = approvals.get(approvalId);
+      if (!approval || approval.task_id !== taskId || approval.status !== 'pending') return null;
+      Object.assign(approval, { status: decision, decided_by: actor });
+      return { ...approval };
+    },
   };
 }
 
@@ -111,8 +183,15 @@ function memoryRepository() {
     assert.strictEqual(task.status, 'completed');
     assert.strictEqual(task.progress, 100);
     assert.strictEqual(task.result_summary, 'Deployment is healthy.');
+    assert.strictEqual(repository.artifacts.length, 1);
+    assert.deepStrictEqual(repository.artifacts[0].metadata, {
+      result: 'Deployment is healthy.',
+      runId: 'run-1',
+      runtimeId: 'openclaw',
+    });
     assert.deepStrictEqual(repository.events.map((event) => event.event_type), [
-      'task.created', 'task.queued', 'task.started', 'task.completed',
+      'task.created', 'task.queued', 'task.started',
+      'task.artifact_created', 'task.completed',
     ]);
   });
 
@@ -233,6 +312,103 @@ function memoryRepository() {
     assert.strictEqual(badAgent.status, 400);
     assert.strictEqual(badAgent.error, 'Invalid agent ID');
     assert.strictEqual(repository.tasks.size, 0);
+  });
+
+  await check('handoffs are created only for an owned persisted parent-child relationship', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: true, text: 'unused' }; },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const parent = await service.createTask({
+      objective: 'Parent work',
+      runtimeId: 'openclaw',
+      agentId: 'main',
+    }, 'owner@example.com');
+    const child = await service.createTask({
+      objective: 'Child work',
+      runtimeId: 'openclaw',
+      agentId: 'curator',
+      parentTaskId: parent.task.id,
+    }, 'owner@example.com');
+    assert.strictEqual(child.ok, true);
+    assert.strictEqual(repository.handoffs.length, 1);
+    assert.strictEqual(repository.handoffs[0].task_id, child.task.id);
+    assert.match(repository.handoffs[0].safe_summary, /main to curator/);
+    const missing = await service.createTask({
+      objective: 'Orphan work',
+      runtimeId: 'openclaw',
+      parentTaskId: '00000000-0000-4000-8000-999999999999',
+    }, 'owner@example.com');
+    assert.deepStrictEqual(missing, {
+      ok: false,
+      status: 404,
+      error: 'Parent task not found',
+    });
+    assert.strictEqual(repository.handoffs.length, 1);
+  });
+
+  await check('actual runtime approval events persist and resolve through the live adapter', async () => {
+    const repository = memoryRepository();
+    let finishRuntime;
+    let runtimeResolution;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          context.registerApprovalResolver(async (approval, decision) => {
+            runtimeResolution = {
+              sourceId: approval.source_id,
+              decision,
+            };
+          });
+          const requested = {
+            type: 'approval.requested',
+            sourceKind: 'exec',
+            sourceId: 'gateway-approval-1',
+            actionType: 'openclaw.exec',
+            safeSummary: 'echo safe',
+            expiresAtMs: Date.now() + 60000,
+            allowedDecisions: ['allow-once', 'deny'],
+          };
+          await context.onLifecycleEvent(requested);
+          await context.onLifecycleEvent(requested);
+          return new Promise((resolve) => { finishRuntime = resolve; });
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Run approved command',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const execution = service.executeTask(created.task.id);
+    while (!finishRuntime) await new Promise((resolve) => setImmediate(resolve));
+    const approval = [...repository.approvals.values()][0];
+    assert.strictEqual((await repository.getTask(created.task.id)).status, 'waiting_for_approval');
+    const result = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'approved',
+      'owner@example.com',
+    );
+    assert.strictEqual(result.ok, true);
+    assert.deepStrictEqual(runtimeResolution, {
+      sourceId: 'gateway-approval-1',
+      decision: 'approved',
+    });
+    finishRuntime({ ok: true, text: 'Approved command completed.' });
+    await execution;
+    assert.strictEqual((await repository.getTask(created.task.id)).status, 'completed');
+    assert.deepStrictEqual(repository.events.map((event) => event.event_type), [
+      'task.created', 'task.queued', 'task.started', 'task.approval_requested',
+      'task.approved', 'task.artifact_created', 'task.completed',
+    ]);
   });
 
   await check('normal task reads omit the private objective while execution can request it', async () => {

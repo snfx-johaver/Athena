@@ -19,7 +19,7 @@
     <tr><td>Loki container labels</td><td class="mono">35 / 10 min · 39 / 1 hour</td><td>Label-value query; absence is quietness, never proof a container is down</td></tr>
     <tr><td>HTTP port 80</td><td class="mono">200 DSM page</td><td><span class="mono">http://snfx.nl</span> and <span class="mono">http://www.snfx.nl</span>; still not a redirect</td></tr>
     <tr><td>HTTPS ingress</td><td class="mono">apex 301 · www 200</td><td>HSTS max-age <span class="mono">15768000</span>; HTTPS works, but this is below the one-year preload requirement</td></tr>
-    <tr><td>snfx.nl deployed version</td><td class="mono">5.29.17</td><td><span class="mono">GET https://www.snfx.nl/api/version</span></td></tr>
+    <tr><td>snfx.nl deployed version</td><td class="mono">5.29.18</td><td><span class="mono">GET https://www.snfx.nl/api/version</span></td></tr>
     <tr><th colspan="3">Trusted configuration capture · 2026-09-17</th></tr>
     <tr><td>OpenClaw → Ollama</td><td class="mono">http://192.168.1.5:10000</td><td><span class="mono">models.providers.ollama.baseUrl</span></td></tr>
       <tr><td>OpenClaw models</td><td class="mono">qwen3.6:27b → qwen3:8b</td><td>131 072 / 40 960 context; <span class="mono">nomic-embed-text</span> for memory</td></tr>
@@ -30,7 +30,7 @@
       <tr><td>Voice containers</td><td class="mono">4 · all healthy</td><td>whisper · coqui-xtts · xtts-adapter · kokoro</td></tr>
       <tr><td>Voice ports</td><td class="mono">10020 / 10021 / 10022 / 10024</td><td><b>Control:</b> invented port 10099 returns <span class="mono">000</span></td></tr>
       <tr><td>frost_agents rows</td><td class="mono">13 rows for 9 roles</td><td>Live Postgres, not the repo migration — which is behind</td></tr>
-      <tr><td>snfx.nl MCP client</td><td class="mono">lib/mcpClient.js · live</td><td>Originally confirmed in 5.28.0; live recheck above confirms deployment 5.29.17</td></tr>
+      <tr><td>snfx.nl MCP client</td><td class="mono">lib/mcpClient.js · live</td><td>Originally confirmed in 5.28.0; live recheck above confirms deployment 5.29.18</td></tr>
       <tr><td>Hub RPC surface</td><td class="mono">:10550/mcp</td><td>Stateless — <span class="mono">initialize</span> returns <b>no</b> <span class="mono">mcp-session-id</span>; POST answers <span class="mono">text/event-stream</span></td></tr>
       <tr><td>snfx.nl tool scoping</td><td class="mono">server-level</td><td>Hub entry <span class="mono">enabled</span> or not — no per-tool deny, unlike OpenClaw's per-agent lists</td></tr>
       <tr><td>HA voice entries</td><td class="mono">3 entries · 4 containers</td><td>Whisper <span class="mono">:10020</span> · Kokoro <span class="mono">:10021</span> · XTTS <span class="mono">:10022</span> (adapter, not :10024)</td></tr>

@@ -30,3 +30,43 @@ Install it in the persistent OpenClaw state directory and configure Talk:
 
 The URL is deployment configuration, not source configuration. Keep it out of
 the repository when it identifies a private host.
+
+## SNFX Command Centre publishing
+
+`snfx-board-publisher/` is a tracked OpenClaw plugin that listens to the typed
+`agent_end` lifecycle hook. It publishes a bounded private activity board for
+the existing `nexus-life`, `sentinel-life`, `forge-life`, and `keeper-life`
+agent keys through the existing `POST /api/frost/boards` contract.
+
+Scout remains the independent producer for the work-side keys. The plugin does
+not rename agents, create tabs, alter Scout's payload fields, or replace old
+boards. Install the plugin under OpenClaw's persistent extensions directory,
+enable it, and provide these deployment-only values:
+
+| value | purpose |
+| --- | --- |
+| plugin `endpoint` or `SNFX_BOARD_INGEST_URL` | Full HTTPS URL ending in `/api/frost/boards` |
+| `SNFX_FROST_INGEST_TOKEN` | Existing board-ingest bearer token, at least 32 characters |
+
+The hook treats an HTTP error, malformed response, or an upsert count other
+than exactly one as a publish failure and writes an OpenClaw error log.
+
+## Browser OpenClaw Talk
+
+SNFX exposes `/api/ai/openclaw/realtime` only when OpenClaw is enabled in saved
+integrations and `OPENCLAW_BROWSER_TALK_ENABLED=true`. The route uses the same
+exact-origin, signed-session, per-IP connection and message-rate controls as
+the existing Whisper stream.
+
+The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
+
+1. resamples and streams it to the configured local Whisper service;
+2. returns visible transcript partials;
+3. commits the final transcript to the paired OpenClaw `main` agent;
+4. synthesizes the verified agent result with local XTTS; and
+5. returns 24 kHz PCM16 audio on the same socket.
+
+This is an SNFX-owned OpenClaw WebSocket relay, not a claim that a cloud
+WebRTC provider is configured. No Gateway password, device token, private
+service URL, or long-lived provider credential reaches the browser. Failure
+events are explicit and the existing HTTP voice pipeline remains the fallback.

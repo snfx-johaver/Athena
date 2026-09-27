@@ -1,0 +1,47 @@
+{
+  "id": "snfx-board-publisher",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "name": "SNFX Board Publisher",
+  "description": "Publishes completed OpenClaw life-agent runs to their existing SNFX Command Centre boards.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "endpoint": {
+        "type": "string",
+        "minLength": 1
+      },
+      "agentIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,40}$"
+        },
+        "maxItems": 32
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 30000
+      }
+    }
+  },
+  "uiHints": {
+    "endpoint": {
+      "label": "SNFX board endpoint",
+      "help": "HTTPS URL for the existing SNFX /api/frost/boards ingest route."
+    },
+    "agentIds": {
+      "label": "Published agent IDs",
+      "help": "OpenClaw agent IDs that own existing SNFX board tabs. Defaults to the four *-life agents."
+    },
+    "timeoutMs": {
+      "label": "Publish timeout",
+      "help": "Maximum time for one board publish request."
+    }
+  }
+}

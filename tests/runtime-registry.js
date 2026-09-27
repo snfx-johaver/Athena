@@ -52,11 +52,39 @@ check('public registry separates direct, agent, work, voice, STT, TTS and tools'
   assert.ok(!JSON.stringify(registry).includes('gateway.invalid'));
   const openclaw = registry.find((r) => r.id === 'openclaw');
   assert.strictEqual(openclaw.canStartTasks, true);
-  assert.strictEqual(openclaw.supportsArtifacts, false);
+  assert.strictEqual(openclaw.supportsArtifacts, true);
+  assert.strictEqual(openclaw.supportsApprovals, false);
   assert.strictEqual(openclaw.supportsDelegation, false);
   assert.strictEqual(openclaw.supportsToolEvents, false);
   assert.strictEqual(registry.find((r) => r.id === 'copilot').canStartTasks, false);
   assert.strictEqual(registry.find((r) => r.id === 'openclaw-talk').canStartTasks, false);
+  assert.strictEqual(registry.find((r) => r.id === 'openclaw-talk').supportsStreaming, false);
+});
+
+check('OpenClaw approvals are advertised only when gateway approval events are enabled', () => {
+  const registry = publicRegistry(createRuntimeRegistry({
+    openclawEnabled: true,
+    openclawUrl: 'ws://gateway.invalid',
+  }, {
+    OPENCLAW_AGENT_APPROVAL_EVENTS: 'true',
+  }));
+  const openclaw = registry.find((r) => r.id === 'openclaw');
+  assert.strictEqual(openclaw.approvals, true);
+  assert.strictEqual(openclaw.supportsApprovals, true);
+});
+
+check('OpenClaw browser Talk is advertised only when its relay is enabled', () => {
+  const registry = publicRegistry(createRuntimeRegistry({
+    openclawEnabled: true,
+    openclawUrl: 'ws://gateway.invalid',
+  }, {
+    OPENCLAW_BROWSER_TALK_ENABLED: 'true',
+  }));
+  const talk = registry.find((runtime) => runtime.id === 'openclaw-talk');
+  assert.strictEqual(talk.availability, 'unknown');
+  assert.strictEqual(talk.streaming, true);
+  assert.strictEqual(talk.supportsStreaming, true);
+  assert.strictEqual(talk.supportsConversation, true);
 });
 
 check('disabled OpenClaw is never advertised as startable', () => {

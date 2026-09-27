@@ -583,11 +583,11 @@ async function main() {
       'Scout local MCP processes are not distinguished from the Frost hub');
     assert.ok(/HTTP port 80[\s\S]{0,120}200 DSM page/i.test(tabs),
       'the unresolved HTTP redirect defect is not documented with current evidence');
-    assert.ok(/5\.29\.17/.test(tabs),
+    assert.ok(/5\.29\.18/.test(tabs),
       'the current deployed application version is absent from the evidence register');
   });
 
-  check('implementation facts and unverified transports use distinct non-live states', () => {
+  check('implemented paths and live-bound transports use distinct evidence states', () => {
     const d = topology.describeSnapshot(null);
     assert.deepStrictEqual(d.nodes['direct-runtime-path'], {
       state: 'captured',
@@ -595,9 +595,9 @@ async function main() {
       reason: 'implemented-path',
     });
     assert.deepStrictEqual(d.nodes['openclaw-talk-runtime'], {
-      state: 'standby',
-      source: 'static',
-      reason: 'transport-not-verified',
+      state: 'unknown',
+      source: 'none',
+      reason: 'not-checked',
     });
     assert.deepStrictEqual(d.nodes['copilot-work-runtime'], {
       state: 'standby',
@@ -615,7 +615,14 @@ async function main() {
     assert.strictEqual(d.nodes['snfx-redis'].state, 'stale');
     assert.strictEqual(d.nodes['snfx-redis'].reason, 'stale-reading');
     assert.strictEqual(d.nodes['direct-runtime-path'].state, 'captured');
-    assert.strictEqual(d.nodes['openclaw-talk-runtime'].state, 'standby');
+    assert.strictEqual(d.nodes['openclaw-talk-runtime'].state, 'unknown');
+    const live = topology.describeSnapshot({
+      checkedAt: Date.now(),
+      probes: {},
+      loki: { ok: true, containers: ['openclaw'], windowMs: 600000 },
+    });
+    assert.strictEqual(live.nodes['openclaw-talk-runtime'].state, 'live');
+    assert.strictEqual(live.nodes['openclaw-talk-runtime'].source, 'loki');
   });
 
   check('the cache age is carried on every described snapshot', () => {

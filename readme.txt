@@ -957,6 +957,11 @@ snfx-online/
     openclaw/
       README.md               Persistent OpenClaw Talk deployment configuration
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
+      snfx-board-publisher/
+        index.mjs             OpenClaw agent_end hook and authenticated board publisher
+        payload.mjs           Stable bounded *-life Command Centre payload builder
+        openclaw.plugin.json  Plugin identity, activation and configuration schema
+        package.json          OpenClaw extension package entry
 
   config/
     kometa-manager-manifest.json Exact nine-file YAML edit allowlist
@@ -1022,6 +1027,7 @@ snfx-online/
                               that the gateway client reads
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
     capabilityProfiles.js     Bounded Direct-mode MCP capability policy
@@ -1198,6 +1204,8 @@ snfx-online/
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-local-voice.js   Local XTTS adapter output and failure contract
+    openclaw-realtime.js      Browser relay framing, resampling and explicit failures
+    openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
     agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring

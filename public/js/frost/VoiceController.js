@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=9';
+import { VOICE_CONFIG } from './config.js?v=10';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=4';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=5';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 import { normalizeVoiceTranscript } from './voiceTranscript.js?v=1';
 
@@ -1147,7 +1147,9 @@ export class VoiceController {
             voice: this.config.VOICE_ID || 'af_heart',
             input_audio_format: 'pcm16',
             output_audio_format: 'pcm16',
-            turn_detection: { type: 'server_vad' },
+            // The browser keeps the same measured endpointing authority as the
+            // established HTTP path. OpenClaw receives an explicit commit.
+            turn_detection: null,
           },
         }));
 
@@ -1207,15 +1209,20 @@ export class VoiceController {
       const processor = this.realtimeAudioCtx.createScriptProcessor(4096, 1, 1);
       this.realtimeProcessor = processor;
       hub.trackNode(REALTIME_CONSUMER_ID, processor);
+      this._realtimeHeardSound = false;
+      this._realtimeTurnCommitted = false;
+      this._realtimeLastSoundAt = Date.now();
 
       processor.onaudioprocess = (e) => {
         if (!this.realtimeWs || this.realtimeWs.readyState !== WebSocket.OPEN) return;
-        if (this.isSpeaking) return;
+        if (this.isSpeaking || this._realtimeTurnCommitted) return;
 
         const pcmFloat = e.inputBuffer.getChannelData(0);
         const pcm16 = new Int16Array(pcmFloat.length);
+        let peak = 0;
         for (let i = 0; i < pcmFloat.length; i++) {
           const s = Math.max(-1, Math.min(1, pcmFloat[i]));
+          peak = Math.max(peak, Math.abs(s) * 128);
           pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
         }
 
@@ -1224,6 +1231,20 @@ export class VoiceController {
           type: 'input_audio_buffer.append',
           audio: b64,
         }));
+
+        if (peak > SPEECH_LEVEL_THRESHOLD) {
+          this._realtimeLastSoundAt = Date.now();
+          if (!this._realtimeHeardSound) {
+            this._realtimeHeardSound = true;
+            this._handleRealtimeEvent(JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+          }
+        } else if (
+          this._realtimeHeardSound
+          && Date.now() - this._realtimeLastSoundAt > VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS
+        ) {
+          this._realtimeTurnCommitted = true;
+          this.realtimeWs.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        }
       };
 
       source.connect(processor);
@@ -1294,6 +1315,9 @@ export class VoiceController {
 
       case 'error':
         console.error('[Frost] Realtime error:', event.error);
+        this._realtimeTurnCommitted = false;
+        this._realtimeHeardSound = false;
+        this._setStates({ isProcessing: false, isRecording: true });
         this.onError(event.error?.message || 'Pipeline error');
         break;
     }
@@ -1346,6 +1370,9 @@ export class VoiceController {
           setTimeout(() => {
             this.isPlayingAudio = false;
             this._processAudioQueue = null;
+            this._realtimeTurnCommitted = false;
+            this._realtimeHeardSound = false;
+            this._realtimeLastSoundAt = Date.now();
             this._setState('isSpeaking', false);
             if (window._frostSetSpeaking) window._frostSetSpeaking(false);
             if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
@@ -1516,7 +1543,11 @@ export class VoiceController {
       return false;
     }
 
-    setTimeout(() => this.startRecording(), delayMs);
+    if (this.config && this.config.OPENCLAW_BROWSER_TALK) {
+      if (!this.realtimeWs) setTimeout(() => this.startRealtimeSession(), delayMs);
+    } else {
+      setTimeout(() => this.startRecording(), delayMs);
+    }
     return true;
   }
 

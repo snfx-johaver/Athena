@@ -1,0 +1,123 @@
+'use strict';
+
+const assert = require('assert');
+const { EventEmitter } = require('events');
+const {
+  createOpenclawRealtimeSession,
+  extractPcm16Wav,
+  parseTranscript,
+  resamplePcm16,
+} = require('../lib/openclawRealtime');
+
+function wav24k(samples) {
+  const data = Buffer.alloc(samples.length * 2);
+  samples.forEach((sample, index) => data.writeInt16LE(sample, index * 2));
+  const output = Buffer.alloc(44 + data.length);
+  output.write('RIFF', 0);
+  output.writeUInt32LE(output.length - 8, 4);
+  output.write('WAVEfmt ', 8);
+  output.writeUInt32LE(16, 16);
+  output.writeUInt16LE(1, 20);
+  output.writeUInt16LE(1, 22);
+  output.writeUInt32LE(24000, 24);
+  output.writeUInt32LE(48000, 28);
+  output.writeUInt16LE(2, 32);
+  output.writeUInt16LE(16, 34);
+  output.write('data', 36);
+  output.writeUInt32LE(data.length, 40);
+  data.copy(output, 44);
+  return output;
+}
+
+class FakeSocket extends EventEmitter {
+  constructor() {
+    super();
+    this.readyState = 0;
+    this.sent = [];
+  }
+
+  open() {
+    this.readyState = 1;
+    this.emit('open');
+  }
+
+  send(value) {
+    this.sent.push(value);
+  }
+
+  close() {
+    this.readyState = 3;
+    this.emit('close');
+  }
+}
+
+async function main() {
+  assert.strictEqual(parseTranscript('{"text":" hello  world "}'), 'hello  world');
+  assert.strictEqual(parseTranscript('plain text'), 'plain text');
+  assert.strictEqual(parseTranscript('{broken'), '');
+
+  const source = new Int16Array(240);
+  source[0] = 32767;
+  const resampled = resamplePcm16(source);
+  assert.strictEqual(resampled.length, 320);
+
+  const wav = wav24k([1, -2, 3]);
+  const extracted = extractPcm16Wav(wav);
+  assert.strictEqual(extracted.sampleRate, 24000);
+  assert.deepStrictEqual([...new Int16Array(
+    extracted.pcm.buffer,
+    extracted.pcm.byteOffset,
+    extracted.pcm.length / 2
+  )], [1, -2, 3]);
+  assert.throws(() => extractPcm16Wav(Buffer.from('not wav')), /invalid WAV/);
+
+  const client = new FakeSocket();
+  client.readyState = 1;
+  const whisperSockets = [];
+  let agentRequest;
+  const session = createOpenclawRealtimeSession({
+    clientWs: client,
+    createWhisperSocket() {
+      const socket = new FakeSocket();
+      whisperSockets.push(socket);
+      return socket;
+    },
+    async runAgentTurn(request) {
+      agentRequest = request;
+      return { ok: true, text: 'Certainly, Sir.' };
+    },
+    async synthesize() {
+      return wav24k([10, 20, 30]);
+    },
+    logger: { warn() {}, error() {} },
+    agentId: 'main',
+    sessionId: 'browser-talk-test',
+  });
+
+  session.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  assert.strictEqual(whisperSockets.length, 1);
+  whisperSockets[0].open();
+  whisperSockets[0].emit('message', Buffer.from('{"text":"Turn on the lights"}'));
+  await session.commitTurn();
+
+  assert.strictEqual(agentRequest.agentId, 'main');
+  assert.strictEqual(agentRequest.sessionId, 'browser-talk-test');
+  assert.strictEqual(agentRequest.messages[0].content, 'Turn on the lights');
+  const events = client.sent.map((value) => JSON.parse(value));
+  assert(events.some((event) => event.type === 'session.created'));
+  assert(events.some((event) => (
+    event.type === 'conversation.item.input_audio_transcription.completed'
+    && event.transcript === 'Turn on the lights'
+  )));
+  assert(events.some((event) => event.type === 'response.audio.delta'));
+  assert(events.some((event) => event.type === 'response.done'));
+  assert.strictEqual(whisperSockets.length, 2);
+  session.close();
+
+  console.log('OpenClaw browser realtime: 12 checks passed');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

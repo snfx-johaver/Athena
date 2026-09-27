@@ -48,7 +48,10 @@ check('schema block contains every durable entity and boot applies the block', (
 check('agent API is authenticated, CSRF protected and rate limited on creation', () => {
   const server = read('server.js');
   const router = read('lib/agentRouter.js');
-  assert.ok(server.includes("app.use('/api/frost', requireAuth, verifyCsrfUnsafe"));
+  assert.ok(server.includes("app.use('/api/frost', frostInteractiveAuth"));
+  assert.ok(server.includes("return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next))"));
+  assert.ok(server.includes("req.method === 'POST' && req.path === '/boards'"));
+  assert.ok(server.includes("app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken"));
   assert.ok(router.includes("router.post('/tasks', writeLimiter"));
   assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));
   assert.ok(router.includes("Cache-Control', 'no-store"));

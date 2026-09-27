@@ -67,7 +67,11 @@ function createAgentFabricRepository(pool) {
                 COALESCE((
                   SELECT jsonb_agg(a ORDER BY a.requested_at DESC)
                   FROM frost_agent_approvals a WHERE a.task_id = t.id
-                ), '[]'::jsonb) AS approvals
+                ), '[]'::jsonb) AS approvals,
+                COALESCE((
+                  SELECT jsonb_agg(h ORDER BY h.created_at ASC)
+                  FROM frost_agent_handoffs h WHERE h.task_id = t.id
+                ), '[]'::jsonb) AS handoffs
          FROM frost_agent_tasks t WHERE ${where}`,
         params
       );
@@ -166,6 +170,95 @@ function createAgentFabricRepository(pool) {
         [taskId]
       );
       return rows;
+    },
+
+    async createArtifact(artifact) {
+      const { rows } = await pool.query(
+        `INSERT INTO frost_agent_artifacts
+          (task_id, artifact_type, title, uri, metadata, sensitivity)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [
+          artifact.taskId, artifact.artifactType, artifact.title, artifact.uri || null,
+          JSON.stringify(artifact.metadata || {}), artifact.sensitivity,
+        ]
+      );
+      return rows[0];
+    },
+
+    async createHandoff(handoff) {
+      const { rows } = await pool.query(
+        `INSERT INTO frost_agent_handoffs
+          (task_id, from_runtime_id, to_runtime_id, safe_summary)
+         VALUES ($1,$2,$3,$4) RETURNING *`,
+        [
+          handoff.taskId, handoff.fromRuntimeId, handoff.toRuntimeId,
+          handoff.safeSummary,
+        ]
+      );
+      return rows[0];
+    },
+
+    async listHandoffs(taskId) {
+      const { rows } = await pool.query(
+        `SELECT id, task_id, from_runtime_id, to_runtime_id, safe_summary, created_at
+         FROM frost_agent_handoffs WHERE task_id = $1 ORDER BY created_at ASC`,
+        [taskId]
+      );
+      return rows;
+    },
+
+    async upsertApproval(taskId, approval) {
+      const { rows } = await pool.query(
+        `INSERT INTO frost_agent_approvals
+          (task_id, source_kind, source_id, action_type, safe_summary, status)
+         VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (task_id, source_kind, source_id)
+           WHERE source_kind IS NOT NULL AND source_id IS NOT NULL
+         DO NOTHING
+         RETURNING *`,
+        [
+          taskId, approval.sourceKind, approval.sourceId, approval.actionType,
+          approval.safeSummary, approval.status || 'pending',
+        ]
+      );
+      if (rows[0]) return { ...rows[0], created: true };
+      const existing = await pool.query(
+        `SELECT * FROM frost_agent_approvals
+         WHERE task_id = $1 AND source_kind = $2 AND source_id = $3`,
+        [taskId, approval.sourceKind, approval.sourceId]
+      );
+      return existing.rows[0] ? { ...existing.rows[0], created: false } : null;
+    },
+
+    async getApproval(taskId, approvalId) {
+      const { rows } = await pool.query(
+        `SELECT * FROM frost_agent_approvals WHERE task_id = $1 AND id = $2`,
+        [taskId, approvalId]
+      );
+      return rows[0] || null;
+    },
+
+    async hasPendingApprovals(taskId) {
+      const { rows } = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM frost_agent_approvals
+           WHERE task_id = $1 AND status = 'pending'
+         ) AS present`,
+        [taskId]
+      );
+      return rows[0] && rows[0].present === true;
+    },
+
+    async resolveApprovalBySource(taskId, sourceKind, sourceId, decision, actor) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_approvals
+         SET status = $4, decided_at = NOW(), decided_by = $5
+         WHERE task_id = $1 AND source_kind = $2 AND source_id = $3
+           AND status = 'pending'
+         RETURNING *`,
+        [taskId, sourceKind, sourceId, decision, actor]
+      );
+      return rows[0] || null;
     },
 
     async decideApproval(taskId, approvalId, decision, actor) {

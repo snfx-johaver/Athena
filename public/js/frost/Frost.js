@@ -1,6 +1,6 @@
-import { VoiceController } from './VoiceController.js?v=51';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=2';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=9';
+import { VoiceController } from './VoiceController.js?v=52';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -2700,7 +2700,11 @@ async function setupVoice() {
         micBtn.classList.add('active');
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         if (micIcon) micIcon.textContent = '⏹️';
-        voiceController.startRecording();
+        if (VOICE_CONFIG.OPENCLAW_BROWSER_TALK) {
+          voiceController.startRealtimeSession();
+        } else {
+          voiceController.startRecording();
+        }
       }
     }, true); // useCapture to fire before app.js handler
   }

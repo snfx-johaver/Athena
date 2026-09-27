@@ -7,6 +7,7 @@ const path = require('path');
 
 const {
   createDeviceStore,
+  normalizeOpenclawApprovalEvent,
   readAgentConfig,
   runOpenclawAgentTurn,
   sessionKeyFor,
@@ -64,6 +65,21 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'agent') {
         scenario.agentParams = params;
+        if (scenario.approvalEvent) {
+          this.options.onEvent({
+            event: 'exec.approval.requested',
+            payload: {
+              id: 'approval-live-1',
+              createdAtMs: 100,
+              expiresAtMs: 200,
+              request: {
+                command: 'echo live',
+                sessionKey: params.sessionKey,
+                runId: params.idempotencyKey,
+              },
+            },
+          });
+        }
         return scenario.accepted || {
           runId: params.idempotencyKey,
           sessionKey: params.sessionKey,
@@ -83,6 +99,9 @@ function fakePackages(scenario = {}) {
             },
           ],
         };
+      }
+      if (method.endsWith('.approval.resolve') || method === 'approval.resolve') {
+        return { ok: true };
       }
       throw new Error(`Unexpected method ${method}`);
     }
@@ -104,6 +123,62 @@ function fakePackages(scenario = {}) {
       password: '',
       timeoutMs: 120000,
       configured: false,
+    });
+  });
+
+  await check('approval events are accepted only for the active OpenClaw run', () => {
+    const sessionKey = sessionKeyFor('task-correlation');
+    assert.deepStrictEqual(normalizeOpenclawApprovalEvent({
+      event: 'exec.approval.requested',
+      payload: {
+        id: 'approval-1',
+        createdAtMs: 100,
+        expiresAtMs: 200,
+        request: {
+          command: '  echo   safe  ',
+          sessionKey,
+          runId: 'run-1',
+          allowedDecisions: ['allow-once', 'invalid', 'deny'],
+        },
+      },
+    }, sessionKey, 'run-1'), {
+      type: 'approval.requested',
+      sourceKind: 'exec',
+      sourceId: 'approval-1',
+      actionType: 'openclaw.exec',
+      safeSummary: 'echo safe',
+      createdAtMs: 100,
+      expiresAtMs: 200,
+      allowedDecisions: ['allow-once', 'deny'],
+    });
+    assert.strictEqual(normalizeOpenclawApprovalEvent({
+      event: 'exec.approval.requested',
+      payload: {
+        id: 'approval-other',
+        createdAtMs: 100,
+        expiresAtMs: 200,
+        request: { command: 'echo wrong', sessionKey: 'agent:main:other', runId: 'run-1' },
+      },
+    }, sessionKey, 'run-1'), null);
+    assert.strictEqual(normalizeOpenclawApprovalEvent({
+      event: 'exec.approval.requested',
+      payload: {
+        id: 'approval-other-run',
+        createdAtMs: 100,
+        expiresAtMs: 200,
+        request: { command: 'echo wrong', sessionKey, runId: 'run-2' },
+      },
+    }, sessionKey, 'run-1'), null);
+    assert.deepStrictEqual(normalizeOpenclawApprovalEvent({
+      event: 'plugin.approval.resolved',
+      payload: { id: 'approval-2', decision: 'deny', resolvedBy: 'operator@example.com' },
+    }, sessionKey, 'run-1'), {
+      type: 'approval.resolved',
+      sourceKind: 'plugin',
+      sourceId: 'approval-2',
+      status: 'rejected',
+      gatewayDecision: 'deny',
+      decidedBy: 'operator@example.com',
     });
   });
 
@@ -155,6 +230,43 @@ function fakePackages(scenario = {}) {
       clientVersion: 'test',
       clientPackages: fakePackages(scenario),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-turn-'))),
+    });
+
+    await check('configured approval scope forwards validated gateway events', async () => {
+      const scenario = { approvalEvent: true };
+      const lifecycleEvents = [];
+      let approvalResolver;
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+          OPENCLAW_AGENT_APPROVAL_EVENTS: 'true',
+        },
+        messages: [{ role: 'user', content: 'Run a command.' }],
+        sessionId: 'approval-session',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-approval-'))),
+        async onLifecycleEvent(event) {
+          lifecycleEvents.push(event);
+        },
+        registerApprovalResolver(resolver) {
+          if (resolver) approvalResolver = resolver;
+        },
+      });
+      assert.strictEqual(result.ok, true);
+      assert.deepStrictEqual(scenario.clients[0].options.scopes, [
+        'operator.read', 'operator.write', 'operator.approvals',
+      ]);
+      assert.strictEqual(lifecycleEvents.length, 1);
+      assert.strictEqual(lifecycleEvents[0].sourceId, 'approval-live-1');
+      await approvalResolver({
+        source_kind: 'exec',
+        source_id: 'approval-live-1',
+      }, 'approved');
+      assert.deepStrictEqual(scenario.clients[0].calls.at(-1), {
+        method: 'exec.approval.resolve',
+        params: { id: 'approval-live-1', decision: 'allow-once' },
+      });
     });
 
     await check('a validated custom agent id is sent to OpenClaw unchanged', async () => {

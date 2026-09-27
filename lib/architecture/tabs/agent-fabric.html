@@ -22,7 +22,21 @@
     </div>
     <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
       <div class="t">OpenClaw Talk</div>
-      <div class="sub">Separate voice-runtime identity<br>no unverified transport claims</div>
+      <div class="sub">Native local XTTS + browser WebSocket relay<br>local Whisper → paired Gateway agent → local XTTS</div>
+    </div>
+  </div>
+</div>
+
+<div class="tier">
+  <div class="tierhead"><b>Command Centre ownership</b><span>parallel producers, stable keys</span></div>
+  <div class="nodes">
+    <div class="node v"><span class="dot" data-arch-node="copilot-work-runtime"></span>
+      <div class="t">Scout work boards</div>
+      <div class="sub">Existing bearer ingest, field names and URLs<br>work-side keys remain unchanged</div>
+    </div>
+    <div class="node a"><span class="dot" data-arch-node="openclaw-board-publisher"></span>
+      <div class="t">OpenClaw life boards</div>
+      <div class="sub">Lifecycle hook publishes completed runs<br>only nexus/sentinel/forge/keeper <span class="p">-life</span> keys</div>
     </div>
   </div>
 </div>
@@ -44,7 +58,7 @@
     </div>
     <div class="node a"><span class="dot" data-arch-node="agent-approval-gate"></span>
       <div class="t">Approval boundary</div>
-      <div class="sub">Explicit durable decisions<br>unsupported adapter actions are refused</div>
+      <div class="sub">Gateway approval events become durable requests<br>decisions remain explicit and audited</div>
     </div>
   </div>
 </div>
@@ -54,5 +68,5 @@
   Existing <span class="p">frost:chatProvider</span>, Copilot configuration keys,
   board agent keys and ingest routes remain valid. Browser projections contain
   support flags and safe summaries, not secrets, private endpoints, or hidden
-  model prompts.
+  model prompts. OpenClaw is an additional producer; it does not replace Scout.
 </div>

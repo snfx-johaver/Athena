@@ -1,0 +1,76 @@
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+import {
+  boardPayload,
+  latestMessage,
+  messageText,
+  resolveAgentId,
+} from "./payload.mjs";
+
+const DEFAULT_AGENTS = ["nexus-life", "sentinel-life", "forge-life", "keeper-life"];
+const DEFAULT_TIMEOUT_MS = 10000;
+
+export default definePluginEntry({
+  id: "snfx-board-publisher",
+  name: "SNFX Board Publisher",
+  description: "Publishes OpenClaw life-agent results to SNFX boards.",
+  register(api) {
+    const config = api.pluginConfig || {};
+    const endpoint = String(config.endpoint || process.env.SNFX_BOARD_INGEST_URL || "").trim();
+    const token = String(process.env.SNFX_FROST_INGEST_TOKEN || "").trim();
+    const allowedAgents = new Set(
+      Array.isArray(config.agentIds) && config.agentIds.length
+        ? config.agentIds
+        : DEFAULT_AGENTS,
+    );
+    const timeoutMs = Number.isInteger(config.timeoutMs)
+      ? config.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
+
+    api.on("agent_end", async (event, context) => {
+      const agentId = resolveAgentId(context);
+      if (!allowedAgents.has(agentId)) return;
+      if (!endpoint) {
+        api.logger.error?.("snfx-board-publisher: endpoint is not configured");
+        return;
+      }
+      if (token.length < 32) {
+        api.logger.error?.("snfx-board-publisher: SNFX_FROST_INGEST_TOKEN is missing or too short");
+        return;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "authorization": `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ boards: [boardPayload({ agentId, event, context })] }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const detail = (await response.text()).slice(0, 500);
+          throw new Error(`SNFX returned HTTP ${response.status}: ${detail}`);
+        }
+        const result = await response.json();
+        if (!result || result.accepted !== 1 || result.rejected !== 0) {
+          throw new Error(`SNFX did not confirm one board upsert: ${JSON.stringify(result).slice(0, 500)}`);
+        }
+        api.logger.info?.(`snfx-board-publisher: published ${agentId}`);
+      } catch (error) {
+        api.logger.error?.(`snfx-board-publisher: publish failed for ${agentId}: ${error.message}`);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  },
+});
+
+export const testing = {
+  boardPayload,
+  latestMessage,
+  messageText,
+  resolveAgentId,
+};

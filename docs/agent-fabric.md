@@ -73,7 +73,20 @@ CSRF token, task creation is rate limited, and mutations are audit logged.
 
 Normalized events include `task.created`, `task.queued`, `task.started`,
 `task.progress`, `task.cancellation_requested`, `task.cancelled`,
-`task.completed`, `task.failed`, `task.approved`, and `task.rejected`.
+`task.completed`, `task.failed`, `task.approval_requested`, `task.approved`,
+`task.rejected`, `task.handoff_received`, and `task.artifact_created`.
+
+Completed OpenClaw tasks persist their actual bounded result as an
+`openclaw-result` artifact. A handoff row is created only when a new task names
+an existing task owned by the same user as its parent; runtime events alone
+cannot invent a parent-child relationship.
+
+Gateway approval persistence is opt-in with
+`OPENCLAW_AGENT_APPROVAL_EVENTS=true`. This requests the additional
+`operator.approvals` device scope, strictly matches requested events to the
+active session/run, and resolves an approval at the Gateway before changing
+the durable local decision. Existing paired devices keep their previous
+read/write scope and behavior until the option is enabled and approved.
 
 ## Compatibility and configuration
 
