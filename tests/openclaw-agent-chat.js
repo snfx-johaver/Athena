@@ -11,6 +11,7 @@ const {
   readAgentConfig,
   runOpenclawAgentTurn,
   sessionKeyFor,
+  terminalReplyText,
 } = require('../lib/openclawAgent');
 
 let passed = 0;
@@ -334,6 +335,31 @@ function fakePackages(scenario = {}) {
         deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-scope-'))),
       });
       assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
+    });
+
+    await check('a visible terminal receipt is used when history has not persisted the reply', async () => {
+      const scenario = {
+        terminal: {
+          status: 'ok',
+          terminalReply: { disposition: 'visible', text: 'Receipt-backed reply' },
+        },
+        afterMessages: [{ role: 'user', content: 'Hello', __openclaw: { seq: 1 } }],
+      };
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Hello' }],
+        sessionId: 'session',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-receipt-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.text, 'Receipt-backed reply');
+      assert.strictEqual(terminalReplyText({
+        terminalReply: { disposition: 'suppressed', text: 'Hidden reply' },
+      }), '');
     });
     const result = await runOpenclawAgentTurn({
       env: {
