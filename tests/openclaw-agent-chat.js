@@ -64,6 +64,7 @@ function fakePackages(scenario = {}) {
         return { messages: scenario.beforeMessages || [] };
       }
       if (method === 'agent') {
+        if (scenario.agentError) throw scenario.agentError;
         scenario.agentParams = params;
         if (scenario.approvalEvent) {
           this.options.onEvent({
@@ -284,6 +285,11 @@ function fakePackages(scenario = {}) {
       });
       assert.strictEqual(result.ok, true);
       assert.strictEqual(scenario.agentParams.agentId, 'media-curator');
+      assert.strictEqual(
+        scenario.agentParams.sessionKey,
+        sessionKeyFor('session', 'media-curator'),
+      );
+      assert.match(scenario.agentParams.sessionKey, /^agent:media-curator:/);
     });
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.text, 'OPENCLAW_CHAT_OK');
@@ -307,6 +313,27 @@ function fakePackages(scenario = {}) {
       code: 'PAIRING_REQUIRED',
       requestId: 'pair-request-123',
       recommendedNextStep: 'wait_then_retry',
+    });
+
+    await check('agent-scoped routing errors are not mislabeled as missing permissions', async () => {
+      const scenario = {};
+      const packages = fakePackages(scenario);
+      scenario.agentError = new packages.GatewayClientRequestError(
+        'The agent-scoped session key belongs to "main", not "media-curator".',
+        { code: 'INVALID_REQUEST' },
+      );
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Hello' }],
+        sessionId: 'session',
+        agentId: 'media-curator',
+        clientPackages: packages,
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-scope-'))),
+      });
+      assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
     });
     const result = await runOpenclawAgentTurn({
       env: {
