@@ -801,8 +801,11 @@ async function httpArm() {
       index: false,
       redirect: false,
     }));
-    app.get('/admin', (req, res) => res.sendFile(ADMIN_HTML));
-    app.get('/myspace', (req, res) => res.sendFile(ADMIN_HTML));
+    const sendAdmin = (res) => res.sendFile(path.basename(ADMIN_HTML), {
+      root: path.dirname(ADMIN_HTML),
+    });
+    app.get('/admin', (req, res) => sendAdmin(res));
+    app.get('/myspace', (req, res) => sendAdmin(res));
     server = await new Promise((resolve, reject) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
       s.on('error', reject);

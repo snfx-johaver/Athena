@@ -953,6 +953,11 @@ snfx-online/
     tubeqr/
       router.js               YouTube downloader sub-app (auth-gated)
 
+  integrations/
+    openclaw/
+      README.md               Persistent OpenClaw Talk deployment configuration
+      snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
+
   config/
     kometa-manager-manifest.json Exact nine-file YAML edit allowlist
 
@@ -1192,6 +1197,7 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    openclaw-local-voice.js   Local XTTS adapter output and failure contract
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
     agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring

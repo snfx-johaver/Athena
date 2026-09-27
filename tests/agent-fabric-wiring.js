@@ -62,12 +62,17 @@ check('agent API is authenticated, CSRF protected and rate limited on creation',
 
 check('Direct and Agent modes are explicit and persisted independently', () => {
   const app = read('public/js/app.js');
+  const router = read('lib/agentRouter.js');
   assert.ok(app.includes("FROST_MODE_KEY = 'frost:interactionMode'"));
   assert.ok(app.includes('<option value="direct">Direct</option>'));
   assert.ok(app.includes('<option value="agent">Agent</option>'));
   assert.ok(app.includes("fetch('/api/frost/tasks'"));
   assert.ok(app.includes("fetch('/api/ai/chat'"));
   assert.ok(app.includes("interactionMode === 'agent'"));
+  assert.ok(app.includes("fetch('/api/frost/capabilities'"));
+  assert.ok(app.includes('class="frost-capability-select"'));
+  assert.ok(app.includes('capabilityProfiles: isMcpEnabled'));
+  assert.ok(router.includes('directSelectable: DIRECT_TOOL_DEFAULTS'));
   assert.ok(app.includes('Live updates interrupted; reconnecting.'));
   assert.ok(!/source\.onerror\s*=\s*function\(\)\s*\{\s*source\.close\(\);\s*finishTask\(\)/.test(app));
 });

@@ -166,6 +166,24 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
 | `tests/openclaw-agent-chat.js` | paired-agent, terminal-result, and activity-label regression suite |
 
+### Local Talk speech on the SNFX deployment
+
+The OpenClaw deployment can use its bundled `tts-local-cli` speech provider
+without adding a cloud speech credential. The tracked
+`integrations/openclaw/snfx-xtts.mjs` adapter reads text from stdin, calls the
+existing OpenAI-compatible XTTS adapter, verifies that the response is bounded
+audio, and writes WAV bytes to stdout.
+
+The deployment keeps the adapter in OpenClaw's persistent state directory and
+sets `talk.provider` to `tts-local-cli`, with the private XTTS URL supplied in
+the provider command environment. `talk.catalog` must identify
+`tts-local-cli` as both active and configured, and `talk.speak` must return a
+non-empty `audio/wav` payload before the integration is considered ready.
+
+This enables the native Talk loop (device speech recognition, Gateway agent
+conversation, and local XTTS playback). It does not claim that SNFX's browser
+voice UI implements OpenClaw's realtime WebRTC or provider-WebSocket protocol.
+
 ### Fail-safe contract
 
 The site must behave exactly as it does today when the NAS is unreachable —

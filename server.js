@@ -1001,7 +1001,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 function sendNoStoreHtml(res, filePath) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
-  res.sendFile(filePath);
+  res.sendFile(path.basename(filePath), { root: path.dirname(filePath) });
 }
 
 // Explicitly serve index.html for root

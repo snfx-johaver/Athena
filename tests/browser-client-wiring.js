@@ -74,7 +74,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 
 check('browser dispatch is a separate branch before existing search and chat routes', () => {
   assert.match(app, /if \(interactionMode === 'agent'\) \{\s*doAgentTask\(text\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);\s*\} else if \(isSearchEnabled\) \{\s*doSearchThenChat\(text\);\s*\} else \{\s*doChat\(\);/);
-  assert.match(app, /body: JSON\.stringify\(\{ model: chatModel, messages: chatHistory, provider: currentProvider, mcp: isMcpEnabled \}\)/);
+  assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*isMcpEnabled/);
 });
 
 check('voice bridge calls the same task launcher only for explicit browser requests', () => {

@@ -6811,6 +6811,9 @@
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
       var configuredAgentRuntimes = [];
+      var directCapabilityProfiles = [];
+      var directCapabilityDefaults = [];
+      var selectedCapabilityProfile = '__all';
       function frostReadStoredProvider() {
         try { return localStorage.getItem(FROST_PROVIDER_KEY) || ''; } catch (e) { return ''; }
       }
@@ -6870,6 +6873,29 @@
         if (frostRenderMcpToggle) frostRenderMcpToggle();
       }
 
+      function renderCapabilityProfiles() {
+        if (!capabilitySelect) return;
+        capabilitySelect.innerHTML = '';
+        var all = document.createElement('option');
+        all.value = '__all';
+        all.textContent = 'All read-only tools';
+        capabilitySelect.appendChild(all);
+        directCapabilityProfiles.forEach(function(profile) {
+          var option = document.createElement('option');
+          option.value = profile.id;
+          option.textContent = profile.name;
+          option.title = profile.description;
+          capabilitySelect.appendChild(option);
+        });
+        var selectedExists = selectedCapabilityProfile === '__all'
+          || directCapabilityProfiles.some(function(profile) {
+            return profile.id === selectedCapabilityProfile;
+          });
+        if (!selectedExists) selectedCapabilityProfile = '__all';
+        capabilitySelect.value = selectedCapabilityProfile;
+        if (frostRenderMcpToggle) frostRenderMcpToggle();
+      }
+
       // Load configured default chat model from integrations
       fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
         if (cfg && cfg.chatModel) currentModel = cfg.chatModel;
@@ -6918,6 +6944,21 @@
       }).catch(function() {
         configuredAgentRuntimes = [];
         renderInteractionMode();
+      });
+      fetch('/api/frost/capabilities').then(function(r) {
+        if (!r.ok) throw new Error('Capability profiles unavailable');
+        return r.json();
+      }).then(function(payload) {
+        var selectable = Array.isArray(payload.directSelectable) ? payload.directSelectable : [];
+        directCapabilityDefaults = Array.isArray(payload.directDefaults) ? payload.directDefaults.slice() : [];
+        directCapabilityProfiles = (payload.profiles || []).filter(function(profile) {
+          return selectable.indexOf(profile.id) !== -1;
+        });
+        renderCapabilityProfiles();
+      }).catch(function() {
+        directCapabilityProfiles = [];
+        directCapabilityDefaults = [];
+        renderCapabilityProfiles();
       });
 
       // Build DOM
@@ -7013,6 +7054,9 @@
             '</select>' +
             '<select class="frost-provider-select" title="Chat provider — switches which AI backend answers"></select>' +
             '<select class="frost-model-select"></select>' +
+            '<select class="frost-capability-select" title="Tools available for this turn" aria-label="Tools available for this turn" style="display:none">' +
+              '<option value="__all">All read-only tools</option>' +
+            '</select>' +
           '</div>' +
         '</div>';
 
@@ -7472,7 +7516,9 @@
       var modelSelect = panel.querySelector('.frost-model-select');
       var providerSelect = panel.querySelector('.frost-provider-select');
       var modeSelect = panel.querySelector('.frost-mode-select');
+      var capabilitySelect = panel.querySelector('.frost-capability-select');
       var closeBtn = panel.querySelector('.frost-close-btn');
+      renderCapabilityProfiles();
 
       // Show orb
       orb.style.display = 'flex';
@@ -7497,6 +7543,9 @@
 
       modelSelect.addEventListener('change', function() {
         currentModel = modelSelect.value;
+      });
+      capabilitySelect.addEventListener('change', function() {
+        selectedCapabilityProfile = capabilitySelect.value;
       });
 
       if (providerSelect) {
@@ -7749,6 +7798,8 @@
         var granted = interactionMode === 'direct' && mcpProviderGrants[currentProvider] === true;
         if (!granted) isMcpEnabled = false;
         mcpToggle.style.display = granted ? '' : 'none';
+        capabilitySelect.style.display = granted ? '' : 'none';
+        capabilitySelect.disabled = !isMcpEnabled;
         mcpToggle.classList.toggle('active', isMcpEnabled);
         mcpToggle.setAttribute('aria-checked', isMcpEnabled ? 'true' : 'false');
         mcpToggle.title = isMcpEnabled ? 'MCP tools are on' : 'MCP tools are off';
@@ -8824,7 +8875,17 @@
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: chatModel, messages: chatHistory, provider: currentProvider, mcp: isMcpEnabled }),
+          body: JSON.stringify({
+            model: chatModel,
+            messages: chatHistory,
+            provider: currentProvider,
+            mcp: isMcpEnabled,
+            capabilityProfiles: isMcpEnabled && directCapabilityDefaults.length
+              ? (selectedCapabilityProfile === '__all'
+                ? directCapabilityDefaults
+                : [selectedCapabilityProfile])
+              : undefined,
+          }),
         })
         .then(function(response) {
           hideTyping();

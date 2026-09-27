@@ -207,13 +207,15 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
 // 5. The request asks for what the toggle says
 // ---------------------------------------------------------------------------
 {
-  const body = /body: JSON\.stringify\(\{ model: chatModel[^)]*\}\)/.exec(APP_JS);
+  const body = /fetch\('\/api\/ai\/chat'[\s\S]*?body:\s*JSON\.stringify\(\{([\s\S]*?)\}\),\s*\n\s*\}\)/.exec(APP_JS);
   ok(body !== null, 'found the chat request body');
-  const BODY = body ? body[0] : '';
+  const BODY = body ? body[1] : '';
   ok(/mcp: isMcpEnabled/.test(BODY),
     'the chat request sends the TOGGLE, not a constant',
     'mcp: true would arm tools on every turn regardless of the switch, and\n      '
     + 'would still be gated server-side -- so it would look like it worked');
+  ok(/capabilityProfiles:\s*isMcpEnabled/.test(BODY),
+    'the selected bounded capability profile is sent only with enabled tools');
 }
 
 // ---------------------------------------------------------------------------

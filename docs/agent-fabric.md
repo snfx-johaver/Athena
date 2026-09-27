@@ -89,6 +89,11 @@ Configuration resolves in this order:
 The Admin panel writes the new names but never requires existing deployments to
 re-enter configuration. Secret reads remain masked.
 
+Direct mode exposes the server-approved read-only capability profiles beside
+the Tools switch. The selection applies to the next request and is validated
+again by the server; selecting a profile cannot grant a capability that is not
+in `DIRECT_TOOL_DEFAULTS`, and disabling Tools sends no capability request.
+
 ## Voice ownership
 
 Voice remains independent from chat/runtime selection. The current
