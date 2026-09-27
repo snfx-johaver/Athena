@@ -133,6 +133,7 @@ const {
   publicCatalog: publicWidgetCatalog,
 } = require('./lib/widgetCatalog');
 const { buildWidgetData } = require('./lib/widgetData');
+const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { createBrowserTaskClient } = require('./lib/browserTaskClient');
 const {
   DEFAULT_MS_CLIENT_ID,
@@ -1517,6 +1518,30 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
   writeJSON('settings.json', normalized.settings);
   dal.audit.log(req.session.username, 'frost.widgets.updated', { enabled }, req.ip);
   res.json({ success: true, enabled });
+});
+
+function homeAssistantWidgetSnapshot() {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  return loadHomeAssistantSnapshot({
+    servers: resolveMcpServers(settings.integrations || {}),
+    listTools: listMcpToolsCached,
+    callTool: callMcpTool,
+    homeUrl: settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
+      || (settings.integrations || {}).homeAssistantUrl
+      || process.env.HOME_ASSISTANT_URL || '',
+    onError: message => logger.warn('app', message),
+  });
+}
+
+app.get('/api/frost/widgets/home-assistant', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json(await homeAssistantWidgetSnapshot());
+  } catch (error) {
+    logger.warn('app', 'Home Assistant widget refresh failed');
+    res.status(503).json({ error: 'Home Assistant widget data is unavailable' });
+  }
 });
 
 app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {

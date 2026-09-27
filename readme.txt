@@ -251,6 +251,30 @@ Files:
   WakeWordDetector.js   ONNX-based wake word inference
   wake-word-processor.js AudioWorklet for real-time audio chunking
 
+Home Assistant widget:
+The compact badges mirror the dashboard's exact entities, MDI icons, conditions
+and links where exposed by MCP. It does not guess group counts or substitute
+speed-test downloads for SABnzbd. The supplied tomorrow-birthday condition
+intentionally follows today's birthday state. Fire/water alerts link to Security; birthdays to People; Aurora
+to Weather where the supplied YAML omitted a navigation action.
+
+The existing Admin MCP hub supplies exact entity readings; no second HA token
+store or direct browser-to-HA connection is needed. The optional Home Assistant
+URL in Admin > Widgets supplies dashboard links; without it links stay disabled.
+The user-restricted Admin badge stays hidden because MCP does not establish the
+current viewer's HA identity. No raw entity attributes are sent to the browser.
+
+The authenticated HA aggregate refreshes five seconds after each completed read
+while Frost is visible. It has no 45-second value cache; concurrent reads share
+only in-flight work. "Auto-refresh" and a timestamp distinguish these snapshots
+from push-live events, which the existing MCP catalogue does not expose. Failed
+reads clear old values. The Lights count and sentence's light/door/window counts
+are explicitly unavailable: MCP does not expose HA template expansion, and
+membership alone cannot establish HA's group-platform expansion semantics.
+The time-based greeting is hidden because MCP does not supply HA's time zone.
+Entity pictures are not fetched directly from HA; the Aurora badge uses its
+specified MDI icon. Individual reads are not an atomic HA state snapshot.
+
 Wake Word Pipeline:
   1. Audio Capture: 16kHz mono via AudioWorklet (80ms chunks)
   2. Mel-Spectrogram: melspectrogram.onnx -> 32 mel bands
@@ -1020,6 +1044,7 @@ snfx-online/
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
+    homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
@@ -1081,6 +1106,7 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
         wake-word-processor.js AudioWorklet processor
@@ -1144,6 +1170,7 @@ snfx-online/
     browser-task-client.js    Worker authentication and per-user task ownership
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
+    home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks

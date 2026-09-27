@@ -7,6 +7,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const frost = read('public/js/frost/Frost.js');
+const homeWidget = read('public/js/frost/homeAssistantWidget.js');
 const css = read('public/ui/styles/frost-command-center.css');
 const adminHtml = read('public/admin/index.html');
 const adminJs = read('public/js/admin.js');
@@ -66,11 +67,11 @@ check('widgets have pointer, keyboard, and mobile-friendly ordering controls', (
   assert.match(frost, /heading\.draggable = true/);
 });
 
-check('new widget data uses only the authenticated aggregate endpoint', () => {
+check('widget data uses authenticated aggregate and Home Assistant refresh endpoints', () => {
   assert.match(frost, /fetch\('\/api\/frost\/widgets\/data', \{ cache: 'no-store' \}\)/);
   assert.match(frost, /data\.infrastructure/);
   assert.match(frost, /data\.github/);
-  assert.match(frost, /data\.homeAssistant/);
+  assert.match(homeWidget, /fetch\('\/api\/frost\/widgets\/home-assistant'/);
   assert.match(frost, /data\.sections/);
   assert.match(frost, /valueOrUnavailable/);
   assert.match(frost, /data\.checkedAt/);
@@ -119,9 +120,9 @@ check('Browser Tasks stays isolated from provider, model, and MCP controls', () 
 });
 
 check('Home Assistant only exposes a validated HTTP link', () => {
-  assert.ok(frost.includes("typeof home.url === 'string' && /^https?:\\/\\//i.test(home.url)"));
-  assert.match(frost, /homeAssistantLink\.rel = 'noopener noreferrer'/);
-  assert.match(frost, /Open Home Assistant/);
+  assert.match(homeWidget, /safeUrl\(home\.url\)/);
+  assert.match(homeWidget, /link\.rel = 'noopener noreferrer'/);
+  assert.match(homeWidget, /Open Home Assistant/);
 });
 
 check('admin Widgets navigation round-trips the exact backend contract', () => {
@@ -142,7 +143,8 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
   assert.match(css, /\.frost-cc-catalog-backdrop/);
   assert.match(css, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*max-height:\s*100dvh/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-catalog-backdrop/);
-  assert.match(css, /\.frost-cc-home-assistant \.frost-cc-summary\s*\{[^}]*grid-template-columns:\s*repeat\(2/);
+  assert.match(css, /\.frost-cc-ha-badges\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/);
+  assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*48px/);
 });
 
 check('Infrastructure and Website Sections use truthful shared metric rings', () => {
@@ -158,8 +160,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=18/);
-  assert.match(index, /Frost\.js\?v=72/);
+  assert.match(index, /frost-command-center\.css\?v=19/);
+  assert.match(index, /Frost\.js\?v=73/);
   assert.match(adminHtml, /admin\.js\?v=72/);
 });
 
@@ -205,6 +207,7 @@ function layoutHarness(saved = {}) {
      const enabledWidgetIds = new Set(widgetRegistry.keys());
      const defaultOrder = { clock: 0, github: 0, infrastructure: 1 };
      function renderCatalog() {}
+     function syncHomeAssistant() {}
      ${frost.slice(layoutStart, layoutEnd)}
      ${frost.slice(actionStart, actionEnd)}
      return { placeWidget, persistWidgetLayout };`

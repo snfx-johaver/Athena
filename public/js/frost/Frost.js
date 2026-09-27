@@ -1,4 +1,5 @@
 import { VoiceController } from './VoiceController.js?v=51';
+import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=1';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=9';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -1108,20 +1109,8 @@ async function setupVoice() {
     githubBody.className = 'frost-cc-summary';
     githubPanel.append(githubTitle, githubBody);
 
-    const homeAssistantPanel = document.createElement('section');
-    homeAssistantPanel.className = 'frost-cc-panel frost-cc-home-assistant';
-    const homeAssistantTitle = document.createElement('h2');
-    homeAssistantTitle.className = 'frost-cc-title';
-    homeAssistantTitle.textContent = 'Home Assistant';
-    const homeAssistantBody = document.createElement('div');
-    homeAssistantBody.className = 'frost-cc-summary';
-    const homeAssistantLink = document.createElement('a');
-    homeAssistantLink.className = 'frost-cc-widget-link';
-    homeAssistantLink.textContent = 'Open Home Assistant';
-    homeAssistantLink.target = '_blank';
-    homeAssistantLink.rel = 'noopener noreferrer';
-    homeAssistantLink.hidden = true;
-    homeAssistantPanel.append(homeAssistantTitle, homeAssistantBody, homeAssistantLink);
+    const homeAssistantWidget = createHomeAssistantWidget();
+    const homeAssistantPanel = homeAssistantWidget.element;
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -1164,12 +1153,6 @@ async function setupVoice() {
     function valueOrUnavailable(value, suffix) {
       return typeof value === 'number' && Number.isFinite(value)
         ? `${Math.round(value)}${suffix || ''}`
-        : 'Unavailable';
-    }
-
-    function measuredValueOrUnavailable(value, suffix) {
-      return typeof value === 'number' && Number.isFinite(value)
-        ? `${value}${suffix || ''}`
         : 'Unavailable';
     }
 
@@ -1315,34 +1298,18 @@ async function setupVoice() {
         ['Issues', valueOrUnavailable(github.openIssues)],
         ['Workflow', github.workflowStatus],
       ]);
-
-      const home = data.homeAssistant || {};
-      summaryRows(homeAssistantBody, [
-        ['Status', home.status],
-        ['Living room', measuredValueOrUnavailable(home.livingRoomTemperature, '°C')],
-        ['Lights on', valueOrUnavailable(home.lightsOn)],
-        ['Windows open', valueOrUnavailable(home.windowsOpen)],
-        ['Media', home.media],
-        ['People', home.people],
-        ['Energy', measuredValueOrUnavailable(home.energyWatts, ' W')],
-        ['Weather', home.weather],
-        ['Downloads', measuredValueOrUnavailable(home.downloadsMbps, ' Mbps')],
-      ]);
-      if (typeof home.url === 'string' && /^https?:\/\//i.test(home.url)) {
-        homeAssistantLink.href = home.url;
-        homeAssistantLink.hidden = false;
-      } else {
-        homeAssistantLink.removeAttribute('href');
-        homeAssistantLink.hidden = true;
-      }
-      summaryRows(securityBody, [
-        ['Security', home.security],
-        ['Admin safety', home.adminSafety],
-        ['Windows open', valueOrUnavailable(home.windowsOpen)],
-      ]);
     }
 
+    homeAssistantWidget.onSnapshot = home => {
+      summaryRows(securityBody, [
+        ['Security', home.security],
+        ['Admin safety', home.connected ? 'Read-only widget' : 'Unavailable'],
+        ['Windows open', valueOrUnavailable(home.windowsOpen)],
+      ]);
+    };
+
     renderWidgetData({});
+    homeAssistantWidget.onSnapshot({});
 
     window.addEventListener('frost:browser-task', function(event) {
       const detail = event && event.detail || {};
@@ -1367,6 +1334,14 @@ async function setupVoice() {
     }
 
     const widgetRegistry = new Map();
+    let homeAssistantRequested = false;
+    function syncHomeAssistant() {
+      const visible = [homeAssistantPanel, securityPanel].some(panel =>
+        (panel.parentNode === railLeft || panel.parentNode === railRight)
+        && !panel.classList.contains('is-minimized'));
+      if (homeAssistantRequested && visible && !document.hidden && navigator.onLine !== false) homeAssistantWidget.start();
+      else homeAssistantWidget.stop();
+    }
     let catalog = [];
     // Start closed rather than briefly exposing every locally constructed
     // widget before the administrator-owned catalogue has loaded.
@@ -1394,6 +1369,7 @@ async function setupVoice() {
     function refreshWidgetColumns() {
       surface.classList.toggle('frost-cc-with-left', railLeft.childElementCount > 0);
       surface.classList.toggle('frost-cc-with-right', railRight.childElementCount > 0);
+      syncHomeAssistant();
     }
 
     function persistWidgetLayout() {
@@ -1456,6 +1432,7 @@ async function setupVoice() {
       button.setAttribute('aria-label', minimized ? 'Expand widget' : 'Minimize widget');
       button.title = minimized ? 'Expand widget' : 'Minimize widget';
       button.setAttribute('aria-expanded', minimized ? 'false' : 'true');
+      syncHomeAssistant();
     }
 
     function registerWidget(panel, id, rail) {
@@ -1844,6 +1821,10 @@ async function setupVoice() {
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
       refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
+      homeAssistantWidget: {
+        start() { homeAssistantRequested = true; syncHomeAssistant(); },
+        stop() { homeAssistantRequested = false; homeAssistantWidget.stop(); },
+      },
     };
   }
 
@@ -2291,6 +2272,7 @@ async function setupVoice() {
     let weatherTimer = null;
     let widgetDataTimer = null;
     let weatherActive = false;
+    let homeAssistantActive = false;
     let weatherGeneration = 0;
 
     const startStatus = () => {
@@ -2355,19 +2337,30 @@ async function setupVoice() {
 
     modes.onChange((mode) => {
       const active = mode === 'command-center';
+      homeAssistantActive = active;
       surfaceEls.surface.setAttribute('aria-hidden', active ? 'false' : 'true');
       if (active) {
         startStatus();
         startClock();
         startWeather();
         startWidgetData();
+        surfaceEls.homeAssistantWidget.start();
       } else {
         surfaceEls.closeCatalog(false);
         stopStatus();
         stopClock();
         stopWeather();
         stopWidgetData();
+        surfaceEls.homeAssistantWidget.stop();
       }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (homeAssistantActive && !document.hidden) surfaceEls.homeAssistantWidget.start();
+      else surfaceEls.homeAssistantWidget.stop();
+    });
+    window.addEventListener('offline', () => surfaceEls.homeAssistantWidget.stop());
+    window.addEventListener('online', () => {
+      if (homeAssistantActive) surfaceEls.homeAssistantWidget.start();
     });
 
     // Reflect a connection change immediately rather than up to 30s later.
