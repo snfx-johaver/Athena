@@ -853,6 +853,7 @@ body.cursor-hover .cursor-ring {
 #scroll-container {
   position: relative;
   z-index: 1;
+  background: var(--canvas-content-wash);
 }
 
 /* ---- SECTIONS ---- */
@@ -4344,7 +4345,7 @@ body.blog-reader-open .blog-card {
   display: flex;
   align-items: center;
   gap: 14px;
-  background: rgba(18, 18, 28, 0.6);
+  background: var(--surface-glass);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(108, 99, 255, 0.12);
@@ -5301,8 +5302,8 @@ body.blog-reader-open .blog-card {
   --fcc-accent: var(--accent);
   /* The section floats over an animated WebGL backdrop, so the cockpit needs its
      own opaque surface or every panel reads as unreadable glass. */
-  --fcc-surface: rgba(12, 12, 20, 0.86);
-  --fcc-surface-raised: rgba(22, 22, 34, 0.9);
+  --fcc-surface: var(--surface-glass-strong);
+  --fcc-surface-raised: var(--surface-raised);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -6153,8 +6154,8 @@ body.blog-reader-open .blog-card {
 }
 .kmt-console {
   --kmt-accent: var(--accent);
-  --kmt-surface: rgba(12, 12, 20, 0.86);
-  --kmt-surface-raised: rgba(22, 22, 34, 0.9);
+  --kmt-surface: var(--surface-glass-strong);
+  --kmt-surface-raised: var(--surface-raised);
   display: flex;
   flex-direction: column;
   gap: 10px;

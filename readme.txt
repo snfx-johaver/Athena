@@ -1281,6 +1281,8 @@ snfx-online/
                              convicted, and the engine reports how many declarations
                              it examined so a clean verdict cannot mean "read
                              nothing"
+    theme-surface-contrast.js Shared light surfaces, saved/auto theme authority,
+                             and must-fail contrast controls for public and Admin
     canonical-host.js         Apex redirects to the canonical www host
     command-table-fit.js      Command Center tables fit; CSS reader is sound
     compose-icon-label.js     Compose carries the icon and label metadata

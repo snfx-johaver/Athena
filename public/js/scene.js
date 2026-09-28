@@ -3182,11 +3182,19 @@ async function init() {
   } catch (e) { /* use defaults */ }
   updateLoader('SETTINGS LOADED');
 
-  // Resolve 'auto' theme to system preference
-  let resolvedTheme = siteTheme;
-  if (siteTheme === 'auto') {
-    resolvedTheme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  }
+  // The server value is a default, not an override. The anti-flicker script and
+  // theme manager both give a saved preference priority, so the WebGL clear
+  // colour must resolve through the same authority or it can paint a dark scene
+  // behind light-theme text until another subsystem happens to correct it.
+  const storedTheme = localStorage.getItem('snfx-theme');
+  const resolvedTheme = window.SNFXTheme
+    ? window.SNFXTheme.resolvePreference(storedTheme, siteTheme)
+    : (() => {
+        const pref = ['dark', 'light', 'auto'].includes(storedTheme) ? storedTheme : siteTheme;
+        return pref === 'auto'
+          ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : pref;
+      })();
 
   // Apply theme
   document.documentElement.setAttribute('data-theme', resolvedTheme);

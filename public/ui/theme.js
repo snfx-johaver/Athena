@@ -24,6 +24,13 @@
     return pref === 'auto' ? systemTheme() : pref;
   }
 
+  function resolvePreference(stored, fallback) {
+    var pref = THEMES.indexOf(stored) !== -1
+      ? stored
+      : (THEMES.indexOf(fallback) !== -1 ? fallback : 'dark');
+    return resolve(pref);
+  }
+
   /**
    * init({ storageKey, attribute, defaultTheme, toggleBtn, onResolve })
    *  - storageKey:    localStorage key  (e.g. 'snfx-theme' | 'snfx-admin-theme')
@@ -101,5 +108,10 @@
     };
   }
 
-  window.SNFXTheme = { init: init, resolve: resolve, THEMES: THEMES };
+  window.SNFXTheme = {
+    init: init,
+    resolve: resolve,
+    resolvePreference: resolvePreference,
+    THEMES: THEMES,
+  };
 })();
