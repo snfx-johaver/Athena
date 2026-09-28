@@ -1119,6 +1119,10 @@ snfx-online/
     auth-redirect.html        Microsoft OAuth callback page
     admin/
       index.html              Admin panel SPA
+    apps/architecture/
+      architecture.js         Authenticated architecture views, source-labelled telemetry and component inspection
+      architecture.css        Blueprint universe, flat diagrams and responsive component HUD
+      universe.js             Constellation layout from the existing graph; orbit, pan, flight, search, history and reduced-motion navigation
     apps/tubeqr/
       index.html              TubeQR interface
       tubeqr.css              TubeQR styles

@@ -665,7 +665,7 @@ async function main() {
     assert.match(api.routingShell(), /data-routing-mode="flat"/);
     assert.match(api.routingShell(), /aria-label="Rotate 3D map"/);
     assert.match(topology.getTopology().tabs.find(tab => tab.id === 'flow').html,
-      /not live traffic or health measurements/);
+      /Connection traces illustrate routes, not packets/);
   });
 
   check('semantic layers separate provider IDs, backend protocols, tool consumers and all nine upstreams', () => {
@@ -698,6 +698,111 @@ async function main() {
       ['postgres', 'data'], ['grafana', 'observability'], ['reverse-proxy', 'ingress']]) {
       assert.strictEqual(graph.nodes.find(node => node.id === id).layer, layer);
     }
+  });
+
+  function universeHarness(mutate = source => source) {
+    const exports = {};
+    vm.runInNewContext(mutate(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8')),
+      { module: { exports } });
+    assert.ok(exports.ArchitectureUniverse);
+    return exports.ArchitectureUniverse;
+  }
+  function assertConstellations(mutate) {
+    const graph = topology.getTopology().system;
+    const before = JSON.stringify(graph);
+    const universe = universeHarness(mutate).layout(graph);
+    assert.strictEqual(universe.nodes.length, 70);
+    assert.strictEqual(universe.domains.length, 12);
+    assert.strictEqual(new Set(universe.nodes.map(n => `${n.x},${n.y},${n.z}`)).size, 70);
+    assert.strictEqual(universe.edges, graph.edges, 'presentation must reuse actual relationships');
+    for (const node of universe.nodes) {
+      const original = graph.nodes.find(n => n.id === node.id);
+      assert.strictEqual(original.layer, node.layer);
+      assert.strictEqual(original.binding, node.binding);
+      const domain = universe.domains.find(d => d.id === node.layer);
+      assert.ok(Math.hypot(node.x - domain.x, node.y - domain.y, node.z - domain.z) < 190);
+    }
+    assert.ok(universe.nodes.find(n => n.id === 'gateway').hub);
+    assert.ok(universe.nodes.find(n => n.id === 'hub').hub);
+    assert.strictEqual(JSON.stringify(graph), before, 'layout must not mutate status/catalogue input');
+    const discovered = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
+      loki: { ok: true, containers: ['new-service'], windowMs: 600000 } }).system;
+    const changed = universeHarness().layout(discovered);
+    for (const node of universe.nodes) {
+      const next = changed.nodes.find(n => n.id === node.id);
+      assert.deepStrictEqual([next.x, next.y, next.z], [node.x, node.y, node.z],
+        'new discoveries must not move the established constellations');
+    }
+    const routing = universeHarness().layout(topology.getTopology().routing);
+    assert.strictEqual(routing.nodes.length, 42);
+    assert.strictEqual(routing.edges.length, 54);
+  }
+  check('constellations preserve all components, roles and edges and size hubs by real connectivity', () => assertConstellations());
+  control('collapsing all nodes onto their domain hub is rejected', () =>
+    assertConstellations(source => source.replace('const radius = i ? 110 + (i % 2) * 35 : 0;', 'const radius = 0;')));
+
+  check('universe camera centers its target and retains true perspective and near-plane clipping', () => {
+    const api = universeHarness();
+    const camera = { x: 20, y: 30, z: 40, yaw: .4, pitch: .3, distance: 900 };
+    const centered = api.project(camera, camera, 1000, 700);
+    assert.strictEqual(centered.x, 500);
+    assert.strictEqual(centered.y, 350);
+    assert.ok(api.project({ x: 20, y: 30, z: -100 }, camera, 1000, 700).scale
+      > api.project({ x: 20, y: 30, z: 100 }, camera, 1000, 700).scale);
+    const hidden = api.project({ x: 0, y: 0, z: -2000 },
+      { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, distance: 500 }, 1000, 700);
+    assert.strictEqual(hidden.visible, false);
+    assert.ok(Number.isFinite(hidden.scale));
+  });
+  control('constant-depth star maps fail perspective evidence', () => {
+    const api = universeHarness(source => source.replace('camera.distance + depth', 'camera.distance'));
+    const camera = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, distance: 900 };
+    assert.notStrictEqual(api.project({ x: 0, y: 0, z: 100 }, camera, 1000, 700).scale,
+      api.project({ x: 0, y: 0, z: -100 }, camera, 1000, 700).scale);
+  });
+  function assertMeasuredPulse(mutate) {
+    const api = universeHarness(mutate);
+    assert.strictEqual(api.freshness({ state: 'live', source: 'http' }), true);
+    assert.strictEqual(api.freshness({ state: 'live', source: 'Gateway protocol' }), true);
+    for (const source of ['loki', 'static', 'configuration', 'none']) {
+      assert.strictEqual(api.freshness({ state: 'live', source }), false, source);
+    }
+    for (const state of ['unknown', 'stale', 'down', 'disabled', 'implemented', 'degraded']) {
+      assert.strictEqual(api.freshness({ state, source: 'http' }), false, state);
+    }
+  }
+  check('health pulses require fresh health evidence, never configuration or logging', () => assertMeasuredPulse());
+  control('letting log presence masquerade as a health pulse is rejected', () =>
+    assertMeasuredPulse(source => source.replace("['loki', 'static', 'configuration', 'none']", "['static', 'configuration', 'none']")));
+  check('workload motion requires a recent positive queue measurement and never invents traffic', () => {
+    const api = universeHarness();
+    const now = Date.now();
+    const reading = count => ({ rows: [['Queue depth', count], ['Queue received', new Date(now).toISOString()]] });
+    assert.strictEqual(api.activity(reading('2'), now), 2);
+    assert.strictEqual(api.activity(reading('0'), now), null);
+    assert.strictEqual(api.activity(reading('not measured'), now), null);
+    assert.strictEqual(api.activity(reading('2'), now + 90000), null);
+    assert.strictEqual(api.activity({ rows: [] }, now), null);
+  });
+  control('an ageless queue measurement cannot animate workload', () => {
+    assert.strictEqual(universeHarness().activity({ rows: [['Queue depth', '2']] }), 2);
+  });
+  check('top-down hierarchy and universe are alternative presentations of the existing graph', () => {
+    const { api } = rendererHarness();
+    assert.match(api.routingShell(), /data-routing-mode="flat">Layer hierarchy/);
+    assert.match(api.routingShell(), /data-routing-mode="3d">3D universe/);
+    assert.match(api.routingShell(), /dependency graph, not an ownership tree/);
+    const graph = topology.getTopology().system;
+    for (let i = 1; i < graph.layers.length; i++) assert.ok(graph.layers[i].y > graph.layers[i - 1].y);
+    assert.ok(graph.edges.some(e => graph.nodes.find(n => n.id === e.from).layer !== graph.nodes.find(n => n.id === e.to).layer));
+  });
+  check('universe assets are loaded before integration and remain part of the authenticated Architecture surface', () => {
+    const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=1') < index.indexOf('/apps/architecture/architecture.js?v=10'));
+    assert.match(index, /architecture\.css\?v=12/);
+    const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.match(source, /clearUniverses\(\);/);
+    assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);
   });
 
   check('new log sources appear without invented host, dependency or running-state claims', () => {
@@ -904,6 +1009,12 @@ async function main() {
     assert.strictEqual(api.routingEvidence(node('gateway')).state, 'unknown');
     state.readings.gateway = { checkedAt: Date.now(), data: { openclaw: { reachable: true, latencyMs: 12 } } };
     assert.strictEqual(api.routingEvidence(node('gateway')).state, 'live');
+    Object.assign(state.readings.gateway.data.openclaw, {
+      protocol: 3, connectedNodes: 4, pluginErrors: 1, agents: [{ id: 'test-agent', sessionCount: 2 }],
+    });
+    const facts = api.routingEvidence(node('gateway')).rows;
+    assert.ok(facts.some(([key, value]) => key === 'Connected gateway nodes' && value === '4'));
+    assert.ok(facts.some(([key, value]) => key === 'Sessions / test-agent' && value === '2'));
     state.readings.gateway.checkedAt -= 100000;
     assert.strictEqual(api.routingEvidence(node('gateway')).state, 'stale');
     state.readings.gateway = { checkedAt: Date.now(), data: { openclaw: { reachable: false, reason: 'not_configured' } } };

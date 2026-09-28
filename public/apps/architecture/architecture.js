@@ -79,6 +79,13 @@
 
   let state = initialState();
   let pollTimer = null;
+  const universes = new Map();
+
+  function clearUniverses(host) {
+    for (const [root, universe] of universes) {
+      if (!host || host.contains(root)) { universe.destroy(); universes.delete(root); }
+    }
+  }
 
   function initialState() {
     return {
@@ -392,7 +399,7 @@
   function routingEvidence(node) {
     const snapshot = state.status;
     const config = state.topology.configuration;
-    const provider = config?.providers?.[node.id];
+    const provider = config?.providers?.[({ 'openai-api': 'openai', 'anthropic-api': 'anthropic' })[node.id] || node.id];
     let evidence = snapshot?.nodes?.[node.binding]
       || { state: 'unknown', source: 'none', reason: 'not measured' };
     let checkedAt = snapshot?.checkedAt;
@@ -406,6 +413,9 @@
     add('Purpose', node.detail);
     add('Layer', currentGraph()?.layers?.find(layer => layer.id === node.layer)?.label);
     add('Container', node.container);
+    if (node.container) add('Runtime (catalogue)', 'Docker; running state is not polled');
+    const host = state.topology.system?.edges.find(e => e.kind === 'hosting' && e.to === node.id);
+    if (host) add('Host (catalogue)', state.topology.system.nodes.find(n => n.id === host.from)?.label);
     if (node.container || node.logNames) add('Recent log evidence', node.logObserved === true
       ? 'Seen in the ' + windowLabel(snapshot?.loki?.windowMs) + ' Loki window'
       : node.logObserved === false ? 'Quiet or not collected; this is not a failure verdict' : 'Not measured');
@@ -420,6 +430,7 @@
       checkedAt = config.checkedAt;
     }
     add('Endpoint origin', config?.origins?.[node.id]);
+    if (config?.origins?.[node.id]) add('Configured protocol', new URL(config.origins[node.id]).protocol.replace(':', '').toUpperCase());
     if (provider || config?.origins?.[node.id]) {
       add('Configuration source', config.source);
       add('Configuration read', config.checkedAt && new Date(config.checkedAt).toISOString());
@@ -486,6 +497,15 @@
       add('Version', reading?.version);
       add('Latency (ms)', reading?.latencyMs);
       add('Uptime (ms)', reading?.uptimeMs);
+      add('Gateway protocol revision', reading?.protocol);
+      add('Connected gateway nodes', reading?.connectedNodes);
+      add('Plugins loaded', reading?.pluginsLoaded);
+      add('Plugin errors', reading?.pluginErrors);
+      add('Event loop degraded', reading?.eventLoopDegraded);
+      if (Array.isArray(reading?.agents)) {
+        add('Reported agents', reading.agents.length);
+        for (const agent of reading.agents) add('Sessions / ' + (agent.name || agent.id), agent.sessionCount);
+      }
       add('Models', reading?.models?.join(', '));
       add('Cache', reading?.cached ? 'upstream cached response; received at timestamp below' : 'uncached response');
     }
@@ -500,6 +520,7 @@
     if (node.id === 'direct') {
       add('Process uptime (s)', process?.data?.uptime);
       add('Heap (MiB)', process?.data?.memHeapUsedMb);
+      add('Process readings received', process?.checkedAt && new Date(process.checkedAt).toISOString());
     }
     const pulse = state.readings.pulse;
     if (node.id === 'xtts') {
@@ -580,8 +601,8 @@
     return '<div class="arch-routing-toolbar" role="group" aria-label="Diagram controls">'
       + '<button type="button" data-routing-scope="system">Whole system</button>'
       + '<button type="button" data-routing-scope="routing">AI routing detail</button>'
-      + '<button type="button" data-routing-mode="3d">3D map</button>'
-      + '<button type="button" data-routing-mode="flat">Flat diagram</button>'
+      + '<button type="button" data-routing-mode="3d">3D universe</button>'
+      + '<button type="button" data-routing-mode="flat">Layer hierarchy</button>'
       + '<button type="button" data-routing-motion>Pause animation</button>'
       + '<button type="button" data-routing-reset>Show all connections</button>'
       + '<button type="button" data-routing-home>Reset camera</button>'
@@ -592,8 +613,9 @@
         + ' data-routing-zoom aria-label="Zoom routing map"></label>'
       + '<label>Component <select data-routing-picker aria-label="Inspect a system component"></select></label>'
       + '</div>'
-      + '<p class="arch-routing-help">Flat view shows explicit layers. In 3D, drag to rotate; Shift-drag to pan. '
-        + 'Touch: drag rotates in 3D, scrolls in flat view. Zoom and scroll to inspect. '
+      + '<p class="arch-routing-help">Top-down hierarchy groups components by functional layer, not by arbitrary card counts. '
+        + 'Arrows show the existing connections between layers; this is a dependency graph, not an ownership tree. '
+        + 'Use layer navigation, zoom and scroll to inspect, or return to the 3D universe. '
         + 'Select any component for configuration, measurements and labelled connections. Colours on lines identify protocols, not health.</p>'
       + '<div class="arch-routing-health"></div>'
       + '<div class="arch-blueprint-coverage"></div>'
@@ -624,9 +646,29 @@
     const graph = currentGraph();
     if (!root) return;
     if (!graph || !Array.isArray(graph.nodes) || !graph.nodes.length || !Array.isArray(graph.edges)) {
+      if (universes.has(root)) { universes.get(root).destroy(); universes.delete(root); }
       root.textContent = 'Routing map unavailable. The route tables below remain available.';
       return;
     }
+    if (state.routing.mode === '3d' && window.ArchitectureUniverse) {
+      const options = {
+        graph, evidence: routingEvidence, factLabels: FACT_LABELS,
+        select(id) { state.routing.selected = id; if (id) readComponentMedia(id); },
+        flat() { state.routing.mode = 'flat'; paintRouting(host); },
+        scope() {
+          clearUniverses(host);
+          state.routing.scope = state.routing.scope === 'system' ? 'routing' : 'system';
+          state.routing.selected = null;
+          paintRouting(host);
+        },
+        scopeLabel: state.routing.scope === 'system' ? 'AI routing detail' : 'Whole system',
+        refresh(button) { if (!state.busy) doRefresh(host, button); },
+      };
+      if (universes.has(root)) universes.get(root).update(options);
+      else universes.set(root, window.ArchitectureUniverse.mount(root, options));
+      return;
+    }
+    if (universes.has(root)) { universes.get(root).destroy(); universes.delete(root); }
     if (!root.querySelector('.arch-routing-svg')) root.innerHTML = routingShell();
     const view = state.routing;
     const layerNav = root.querySelector('.arch-routing-layers');
@@ -845,6 +887,10 @@
     if (!dialog.open) paintComponentDialog(root, node);
     dialog.dataset.returnNode = id;
     if (!dialog.open) dialog.showModal();
+    readComponentMedia(id);
+  }
+
+  function readComponentMedia(id) {
     if (MEDIA_COMPONENTS.includes(id) && !state.readings.media?.pending
       && (!state.readings.media?.checkedAt || Date.now() - state.readings.media.checkedAt >= POLL_MS)) {
       const current = state;
@@ -852,7 +898,7 @@
       readOperationalSource(current, 'media', MEDIA_URL).then(() => {
         if (state === current) paintAll();
       });
-      paintRouting(host);
+      paintAll();
     }
   }
 
@@ -868,6 +914,7 @@
     const panel = host.querySelector('.arch-panel');
     const tab = t.tabs.filter(x => x.id === state.tab)[0] || t.tabs[0];
     if (!panel || !tab) return;
+    clearUniverses(host);
     panel.innerHTML = tab.html;
     panel.dataset.archTab = tab.id;
     compactArchitecturePanel(panel);
@@ -1147,7 +1194,8 @@
       process: '/api/telemetry',
     };
     if (MEDIA_COMPONENTS.includes(current.routing.selected)
-      && Array.from(hosts()).some(host => host.querySelector('.arch-component-dialog')?.open)) urls.media = MEDIA_URL;
+      && Array.from(hosts()).some(host => host.querySelector('.arch-component-dialog')?.open
+        || host.querySelector('.au-hud:not([hidden])'))) urls.media = MEDIA_URL;
     await Promise.all(Object.entries(urls).map(([key, url]) => readOperationalSource(current, key, url)));
   }
 
@@ -1165,6 +1213,7 @@
     } catch (err) {
       if (state !== current) return;
       list.forEach(host => {
+        clearUniverses(host);
         host.innerHTML = '<div class="arch-root"><p class="arch-error">'
           + 'Architecture content could not be loaded. It is available to signed-in users only.'
           + '</p></div>';
@@ -1175,6 +1224,7 @@
 
     if (!state.tab) state.tab = state.topology.tabs[0] && state.topology.tabs[0].id;
     list.forEach(host => {
+      clearUniverses(host);
       host.innerHTML = shell(state.topology);
       // The host element survives a re-render, so binding happens once or a
       // forced reload would stack a second set of handlers and fire twice.
@@ -1233,6 +1283,7 @@
   function resetArchitecture() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     state = initialState();
+    clearUniverses();
     hosts().forEach(h => { h.innerHTML = ''; });
   }
   window.resetArchitecture = resetArchitecture;

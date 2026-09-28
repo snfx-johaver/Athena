@@ -371,6 +371,123 @@
 .arch-pill.is-live { border-color: var(--f-live); color: var(--f-live); }
 .arch-pill.is-down { border-color: var(--f-down); color: var(--f-down); }
 
+/* The universe is an instrument panel, intentionally dark in both site themes. */
+.arch-universe {
+  --au-ink: #e4f3ff;
+  --au-muted: #96acc7;
+  --au-edge: #284059;
+  color: var(--au-ink);
+  background: #060d1c;
+  border: 1px solid var(--au-edge);
+  border-radius: 16px;
+  overflow: hidden;
+  color-scheme: dark;
+}
+.arch-universe * { box-sizing: border-box; }
+.arch-universe [hidden] { display: none !important; }
+.au-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px 12px; }
+.arch-universe h3 { color: var(--au-ink); margin: 4px 0; font-size: 19px; }
+.au-eyebrow { color: #60eaff; font: 10px/1.5 Consolas, monospace; letter-spacing: .16em; }
+.au-search { position: relative; width: min(360px, 50%); z-index: 5; }
+.au-search label, .au-search input { display: block; width: 100%; }
+.au-search input { padding: 12px 14px; color: var(--au-ink); background: #101c30; border: 1px solid #3e5873; border-radius: 8px; font: inherit; font-size: 14px; }
+.au-search input::placeholder { color: #a8bad0; }
+.au-results { position: absolute; inset: calc(100% + 5px) 0 auto; background: #101c30; border: 1px solid #416781; border-radius: 8px; padding: 6px; max-height: 340px; overflow: auto; box-shadow: 0 16px 48px #000a; }
+.au-results button { display: block; width: 100%; text-align: left; margin: 3px 0; }
+.au-results small { display: block; color: var(--au-muted); font-size: 10px; }
+.au-results p { padding: 8px; }
+.arch-universe button {
+  color: var(--au-ink); border: 1px solid var(--au-edge); background: #101c30;
+  border-radius: 6px; padding: 9px 11px; min-height: 38px; font: 12px/1.4 var(--font); cursor: pointer;
+}
+.arch-universe button:hover, .arch-universe button[aria-pressed="true"] { border-color: #60eaff; background: #143044; color: #91f4ff; }
+.arch-universe button:disabled { opacity: .42; cursor: default; }
+.arch-universe :focus-visible { outline: 2px solid #b4faff; outline-offset: 3px; }
+.au-toolbar { display: flex; gap: 5px; flex-wrap: wrap; padding: 0 20px 12px; }
+.au-stage {
+  position: relative; height: clamp(560px, 76vh, 920px); isolation: isolate; overflow: hidden;
+  background: radial-gradient(ellipse at 45% 50%, #17224b70, transparent 62%),
+    radial-gradient(ellipse at 75% 25%, #46135533, transparent 40%), #030916;
+}
+.au-stage::before { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+  background-image: linear-gradient(#4a779112 1px, transparent 1px), linear-gradient(90deg, #4a779112 1px, transparent 1px);
+  background-size: 48px 48px; mask-image: radial-gradient(ellipse, #000, transparent 75%); }
+.au-space { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab; }
+.au-space:active { cursor: grabbing; }
+.au-star { fill: #aacce9; opacity: .35; pointer-events: none; }
+.au-orbit { fill: none; stroke: var(--domain); stroke-width: 1; stroke-dasharray: 3 9; opacity: .2; }
+.au-domain-name { fill: var(--domain); font: 9px Consolas, monospace; letter-spacing: 1.4px; pointer-events: none; }
+.au-link { fill: none; stroke: #7996d3; stroke-width: .7; opacity: .075; pointer-events: none; }
+.au-link.au-relevant { stroke: #80eaff; opacity: .8; stroke-width: 1.2; }
+.au-link .au-route-trace { stroke: #e3fbff; stroke-dasharray: 3 25; stroke-width: 1.7; animation: au-route 6s linear infinite; opacity: .65; }
+@keyframes au-route { to { stroke-dashoffset: -112; } }
+.au-node { --node: var(--domain); cursor: pointer; }
+.au-node.au-down { --node: #e58493; }
+.au-node.au-degraded, .au-node.au-stale { --node: #f5bd68; }
+.au-node.au-unknown, .au-node.au-disabled, .au-node.au-standby { --node: #8091ac; }
+.au-node.au-measured { --node: #60eaff; }
+.au-node.au-selected { --node: #edfeff; }
+.au-core { fill: var(--node); stroke: #defaff; stroke-width: .5; filter: drop-shadow(0 0 5px var(--node)); }
+.au-halo { fill: var(--node); opacity: .09; }
+.au-hub-ring { fill: none; stroke: var(--node); stroke-width: .6; opacity: .5; }
+.au-workload { fill: none; stroke: #f5bd68; stroke-width: 1.5; stroke-dasharray: 2 8; animation: au-route 6s linear infinite; }
+.au-hit { fill: transparent; stroke: none; }
+.au-node text { fill: #dbeaff; font: 11px var(--font); paint-order: stroke; stroke: #030916; stroke-width: 4px; stroke-linejoin: round; }
+.au-node text.au-node-state { fill: var(--node); font: 9px Consolas, monospace; }
+.au-node.au-selected .au-hub-ring, .au-node:focus-visible .au-hub-ring { stroke-width: 2; opacity: 1; }
+.au-node:focus-visible .au-core { stroke-width: 3; }
+.au-node.au-measured .au-halo { animation: au-health 3.8s ease-in-out infinite; }
+@keyframes au-health { 50% { opacity: .25; } }
+.au-dim { opacity: .13; }
+.au-link.au-dim { opacity: .02; }
+.au-domains { position: absolute; top: 12px; left: 12px; display: flex; gap: 4px; flex-wrap: wrap; max-width: min(650px, calc(100% - 24px)); }
+.au-domains button { font: 9px/1.4 Consolas, monospace; min-height: 30px; padding: 6px 8px; background: #081325df; border-color: #254155; }
+.au-domains button::before { content: ''; display: inline-block; width: 4px; height: 4px; background: var(--domain); border-radius: 50%; margin-right: 5px; }
+.au-location { position: absolute; bottom: 14px; left: 16px; right: 16px; pointer-events: none; color: #a3c4da; font: 11px Consolas, monospace; text-shadow: 0 1px 4px #000; }
+.au-hud { position: absolute; right: 14px; top: 110px; bottom: 42px; width: min(320px, 38%); overflow: auto; overscroll-behavior: contain;
+  padding: 16px; background: #071323f2; backdrop-filter: blur(18px); border: 1px solid #548397;
+  border-radius: 10px; box-shadow: 0 0 32px #34c7ee12, 0 20px 60px #0007; }
+.au-hud-actions { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.au-hud h3 { font-size: 20px; overflow-wrap: anywhere; }
+.au-hud p { color: #a8bed4; font-size: 12px; line-height: 1.6; }
+.au-status { color: #a7b8ce; font: 12px Consolas, monospace; margin: 10px 0; }
+.au-status.au-live { color: #60eaff; }
+.au-status.au-down { color: #e58493; }
+.au-status.au-degraded, .au-status.au-stale { color: #f5bd68; }
+.au-status small { color: #a3b4ca; display: block; margin-top: 5px; }
+.au-hud dl { margin: 12px 0; }
+.au-hud .au-essential { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.au-hud details { margin-top: 16px; }
+.au-hud summary { color: #c3deed; font-size: 12px; cursor: pointer; padding: 8px 0; }
+.au-hud dl > div { padding: 7px 0; border-bottom: 1px solid #26384b; }
+.au-hud dt { font-size: 10px; color: #8daac2; }
+.au-hud dd { margin: 3px 0 0; font-size: 12px; color: #e0f0fc; overflow-wrap: anywhere; }
+.au-hud h4 { color: #60eaff; font: 10px Consolas, monospace; text-transform: uppercase; margin: 18px 0 8px; letter-spacing: .12em; }
+.au-peers { display: flex; gap: 6px; flex-wrap: wrap; }
+.au-peers button { text-align: left; max-width: 100%; }
+.au-peers span { display: block; color: #9baecb; font-size: 10px; }
+.au-caveat { font-size: 10px !important; }
+.arch-universe footer { display: grid; gap: 5px; color: #99afc7; padding: 12px 18px; border-top: 1px solid #203148; font-size: 10px; line-height: 1.5; }
+.au-help { color: #c3d9ea; }
+.au-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.au-paused .au-route-trace, .au-paused .au-halo, .au-paused .au-workload { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .arch-universe .au-route-trace, .arch-universe .au-halo, .arch-universe .au-workload { animation: none !important; }
+}
+@media (max-width: 600px) {
+  .au-header { align-items: stretch; flex-direction: column; padding: 14px; gap: 8px; }
+  .au-search { width: 100%; }
+  .au-toolbar { padding: 0 14px 12px; }
+  .arch-universe button { min-height: 40px; }
+  .au-toolbar button { flex: 1 0 auto; }
+  .au-stage { height: 700px; }
+  .au-domains { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100% - 24px); padding-bottom: 6px; }
+  .au-domains button { flex-shrink: 0; }
+  .au-hud { width: auto; left: 10px; right: 10px; top: auto; bottom: 36px; max-height: 42%; padding: 12px; }
+  .au-node text { font-size: 12px; }
+  .au-location { font-size: 10px; }
+}
+
 /* ---- tabs ---------------------------------------------------------------- */
 
 .arch-view-menu {
