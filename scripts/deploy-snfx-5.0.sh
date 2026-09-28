@@ -59,6 +59,11 @@
 #
 set -uo pipefail
 
+say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+ok()   { printf '    \033[32mok\033[0m   %s\n' "$*"; }
+warn() { printf '    \033[33mwarn\033[0m %s\n' "$*"; }
+die()  { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
+
 PAYLOAD="${1:-}"
 
 # BACKUP-ONLY MODE. `deploy-snfx-5.0.sh --backup-only [label]` runs the Backing
@@ -103,11 +108,6 @@ case "$DRY_RUN" in
 esac
 [ "$DRY_RUN" = 0 ] || [ -n "$BACKUP_ONLY" ] ||
   die "DRY_RUN=1 requires --backup-only"
-
-say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
-ok()   { printf '    \033[32mok\033[0m   %s\n' "$*"; }
-warn() { printf '    \033[33mwarn\033[0m %s\n' "$*"; }
-die()  { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 say "Preflight"

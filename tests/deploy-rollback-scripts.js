@@ -38,6 +38,12 @@ check('the rollback script exists', fs.existsSync(rollbackPath));
 const deploy = fs.readFileSync(deployPath, 'utf8');
 const rollback = fs.readFileSync(rollbackPath, 'utf8');
 
+const dieDefinition = deploy.indexOf('die()');
+const firstDieCall = deploy.search(/\bdie\s+"/);
+check('deploy helpers are defined before their first call',
+  dieDefinition >= 0 && firstDieCall >= 0 && dieDefinition < firstDieCall,
+  'an unresolved shell function reports command not found and then continues');
+
 // ---------------------------------------------------------------------------
 // line endings
 // ---------------------------------------------------------------------------
