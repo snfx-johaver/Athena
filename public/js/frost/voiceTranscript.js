@@ -1,4 +1,5 @@
 const OFFICE_JORIS_ALIAS = /\b(office\s+)(?:doris|eurus|yoris)\b/gi;
+const OPENCLAW_ALIAS = /\bopenclock\b/gi;
 
 /**
  * Correct narrow, measured speech-recognition aliases for known local names.
@@ -9,5 +10,7 @@ const OFFICE_JORIS_ALIAS = /\b(office\s+)(?:doris|eurus|yoris)\b/gi;
  * acoustic evidence gate.
  */
 export function normalizeVoiceTranscript(text) {
-  return String(text || '').replace(OFFICE_JORIS_ALIAS, '$1Joris');
+  return String(text || '')
+    .replace(OFFICE_JORIS_ALIAS, '$1Joris')
+    .replace(OPENCLAW_ALIAS, 'OpenClaw');
 }

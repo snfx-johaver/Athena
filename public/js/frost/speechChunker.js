@@ -188,8 +188,13 @@ function createSpeechChunker(options) {
         for (let i = 0; i < buffer.length; i += 1) {
           if (isSentenceEnd(buffer, i, true)) {
             // Only consider a boundary once there is enough text before it to be
-            // worth speaking on its own.
-            if (i + 1 >= threshold()) { cut = i + 1; break; }
+            // worth speaking on its own. A real sentence end does not override
+            // the provider ceiling: one 297-character production sentence
+            // selected its final period before the max-length fallback ran.
+            if (i + 1 >= threshold()) {
+              if (i + 1 <= maxChars) cut = i + 1;
+              break;
+            }
           }
         }
 
@@ -208,13 +213,22 @@ function createSpeechChunker(options) {
     },
 
     // Emit whatever is left, at end of stream. The final chunk has no length
-    // requirement: a trailing "Yes." must still be spoken.
+    // minimum: a trailing "Yes." must still be spoken. It DOES keep the
+    // maximum. A provider may deliver the final model delta as one large block;
+    // emitting that whole tail bypasses push()'s ceiling and sends XTTS into
+    // its optional spaCy sentence splitter. Keep draining at bounded soft
+    // boundaries before returning the final remainder.
     flush() {
-      const chunk = buffer.trim();
-      buffer = '';
-      if (!chunk) return [];
-      emitted += 1;
-      return [chunk];
+      const out = [];
+      while (buffer.trim().length > maxChars) {
+        const soft = findSoftBreak(buffer, maxChars);
+        const chunk = take(soft > 0 ? soft : maxChars);
+        if (!chunk) break;
+        out.push(chunk);
+      }
+      const tail = take(buffer.length);
+      if (tail) out.push(tail);
+      return out;
     },
 
     // Discard everything without speaking it. Used when the user interrupts:

@@ -44,6 +44,7 @@ const {
 } = require('./lib/uploadFilename');
 const {
   resolveFrostEnabled,
+  isFrostVoice,
   shouldProbeXtts,
   selectTtsProvider,
   createXttsHealthChecker,
@@ -5919,6 +5920,10 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
 // Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  const providerPin = String(req.body.providerPin || '').trim().toLowerCase();
+  if (providerPin && !['xtts', 'kokoro', 'openai', 'localai'].includes(providerPin)) {
+    return res.status(400).json({ error: 'Invalid TTS provider pin' });
+  }
   // `text` alongside `inputLen`, because a length cannot tell an overlap from a
   // clean split. The owner reports Frost repeating parts of a reply and
   // dropping others; the client-side cause (the reveal timer) is fixed in
@@ -5943,6 +5948,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 
     // OpenAI TTS — use their native API
     if (ttsRoute === 'openai') {
+      if (providerPin && providerPin !== 'openai') {
+        return res.status(409).json({ error: 'TTS provider changed during this response' });
+      }
       const apiKey = getOpenAIKey();
       const openaiVoice = String(voice || int.openaiTtsVoice || 'nova').slice(0, 50);
       const endpoint = 'https://api.openai.com/v1/audio/speech';
@@ -5994,19 +6002,36 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     // flag means XTTS is never contacted at all.
     const frostEnabled = getFrostEnabled();
     const coquiBase = getCoquiTtsUrl();
-    let xttsHealthy = null;
-    let xttsDetail = '';
-    if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
-      xttsHealthy = await checkXttsHealth(coquiBase);
-      // The probe's own account of itself, so a degradation can say WHY. A
-      // stopped container and a container busy synthesising both used to
-      // report the same bare "probe failed".
-      const verdict = typeof checkXttsHealth.lastVerdict === 'function'
-        ? checkXttsHealth.lastVerdict(coquiBase)
-        : null;
-      xttsDetail = (verdict && verdict.detail) || '';
+    let selection;
+    if (providerPin === 'xtts') {
+      if (!frostEnabled || !isFrostVoice(voiceName)) {
+        return res.status(409).json({ error: 'Pinned XTTS voice is unavailable' });
+      }
+      selection = { provider: 'xtts', fellBack: false, reason: '' };
+    } else if (providerPin === 'kokoro') {
+      selection = {
+        provider: 'kokoro',
+        fellBack: true,
+        reason: 'response remains pinned to its initial Kokoro fallback',
+      };
+    } else {
+      if (providerPin && providerPin !== 'localai') {
+        return res.status(409).json({ error: 'TTS provider changed during this response' });
+      }
+      let xttsHealthy = null;
+      let xttsDetail = '';
+      if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
+        xttsHealthy = await checkXttsHealth(coquiBase);
+        // The probe's own account of itself, so a degradation can say WHY. A
+        // stopped container and a container busy synthesising both used to
+        // report the same bare "probe failed".
+        const verdict = typeof checkXttsHealth.lastVerdict === 'function'
+          ? checkXttsHealth.lastVerdict(coquiBase)
+          : null;
+        xttsDetail = (verdict && verdict.detail) || '';
+      }
+      selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy, xttsDetail });
     }
-    const selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy, xttsDetail });
     const useXtts = selection.provider === 'xtts';
     // A degradation must be VISIBLE. Hearing the wrong voice is the whole
     // failure mode this guards against, and it is not something a caller can

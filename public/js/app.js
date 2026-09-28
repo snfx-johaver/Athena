@@ -8474,20 +8474,27 @@
         isStreaming = true;
         sendBtn.disabled = true;
         showTyping();
-        fetch('/api/frost/tasks', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
-          },
-          body: JSON.stringify({
-            title: objective.slice(0, 120),
-            objective: objective,
-            runtimeId: currentProvider,
-            allowedCapabilityProfiles: currentProvider === 'copilot'
-              ? ['conversation-basic', 'web-research', 'coding']
-              : ['conversation-basic', 'web-research'],
-          }),
+        var contextualObjective = window.SNFXChatHistoryState
+          .buildAgentTaskObjective(chatHistory, objective);
+        Promise.resolve(historyWriteChain).then(function() {
+          return ensureConversation(objective);
+        }).then(function(conversationId) {
+          return fetch('/api/frost/tasks', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+            },
+            body: JSON.stringify({
+              title: objective.slice(0, 120),
+              objective: contextualObjective,
+              correlationId: conversationId,
+              runtimeId: currentProvider,
+              allowedCapabilityProfiles: currentProvider === 'copilot'
+                ? ['conversation-basic', 'web-research', 'coding']
+                : ['conversation-basic', 'web-research'],
+            }),
+          });
         }).then(function(response) {
           return response.json().catch(function() { return {}; }).then(function(payload) {
             if (!response.ok) {

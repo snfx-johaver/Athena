@@ -47,6 +47,34 @@
     return provider ? mode + ' · ' + provider : mode;
   }
 
+  function buildAgentTaskObjective(history, currentObjective) {
+    const objective = String(currentObjective || '').replace(/\s+/g, ' ').trim();
+    if (!objective) return '';
+    const messages = Array.isArray(history) ? history : [];
+    const turns = messages.filter(function(message) {
+      return message
+        && (message.role === 'user' || message.role === 'assistant')
+        && typeof message.content === 'string'
+        && message.content.trim();
+    });
+    if (turns.length) {
+      const last = turns[turns.length - 1];
+      if (last.role === 'user'
+        && last.content.replace(/\s+/g, ' ').trim() === objective) {
+        turns.pop();
+      }
+    }
+    const recent = turns.slice(-8).map(function(message) {
+      const label = message.role === 'assistant' ? 'Assistant' : 'User';
+      return label + ': ' + message.content.replace(/\s+/g, ' ').trim().slice(0, 1200);
+    });
+    if (!recent.length) return objective;
+    const context = recent.join('\n').slice(-6000);
+    return 'Continue the active conversation below. Resolve pronouns and short follow-ups from '
+      + 'that context; do not ask the user to repeat information already present.\n\n'
+      + 'Recent conversation:\n' + context + '\n\nCurrent request:\nUser: ' + objective;
+  }
+
   function createActiveThreadStore(storage, key) {
     const storageKey = key || 'frost:active-conversation';
     const newThreadValue = '__new_chat__';
@@ -79,5 +107,11 @@
     return { clear, read, resolve, write };
   }
 
-  return { chooseActive, createActiveThreadStore, modeLabel, resume };
+  return {
+    buildAgentTaskObjective,
+    chooseActive,
+    createActiveThreadStore,
+    modeLabel,
+    resume,
+  };
 }));

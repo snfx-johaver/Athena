@@ -414,6 +414,12 @@ console.log('\n7. the voice client');
   eq(normalize('Turn off the lights in Office North.'),
     'Turn off the lights in Office North.',
     'unrelated Home Assistant area names remain untouched');
+  eq(normalize('Tell me about all my agents in OpenClock.'),
+    'Tell me about all my agents in OpenClaw.',
+    'the measured OpenClock transcription resolves to OpenClaw');
+  eq(normalize('Open clock settings.'),
+    'Open clock settings.',
+    'ordinary two-word clock commands are not rewritten');
 }
 
 ok(/surface: 'voice'/.test(VC_JS),

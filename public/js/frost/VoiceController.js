@@ -2,7 +2,7 @@ import { VOICE_CONFIG } from './config.js?v=10';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
 import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=5';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
-import { normalizeVoiceTranscript } from './voiceTranscript.js?v=1';
+import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -2608,6 +2608,11 @@ export class VoiceController {
     }
 
     const chunker = chunkerApi.createSpeechChunker();
+    // One answer must have one voice. The first successful synthesis pins the
+    // provider for every remaining chunk, so an XTTS failure cannot turn the
+    // second half of Frost's answer into Kokoro's voice.
+    this._ttsProviderPin = '';
+    this._ttsReportedDegradation = false;
     // Cleared per utterance, not per chunk: `_playSynthesized` uses it to tell
     // "first chunk of this answer" from "continuation". See the separator
     // restoration there.
@@ -2753,11 +2758,10 @@ export class VoiceController {
   //
   // TWO SIGNALS, BECAUSE THEY ANSWER DIFFERENT QUESTIONS
   //
-  //   `frost:activity` (right rail) is a LOG. It is emitted only on a
-  //   degradation, carries the verbatim server reason, and is marked ok:false
-  //   so it renders with the rail's existing failure styling. It is history:
-  //   it should still be there afterwards, because "it degraded twice during
-  //   that call" is exactly the thing worth knowing later.
+  //   `frost:activity` (right rail) is a LOG. It is emitted once per degraded
+  //   response, carries the verbatim server reason, and is marked ok:false so
+  //   it renders with the rail's existing failure styling. Repeating the same
+  //   warning for every sentence would hide other useful activity.
   //
   //   `frost:voice-engine` (left rail) is a STATUS. It is emitted on EVERY
   //   response, including healthy ones, which is what makes it self-clearing:
@@ -2777,10 +2781,11 @@ export class VoiceController {
       const events = api.ttsEngineEvents(report);
       if (!events.status) return;
 
-      if (events.activity) {
+      if (events.activity && !this._ttsReportedDegradation) {
         const a = events.activity;
         console.warn(`[Frost] TTS degraded: spoke via ${report.engine} -- ${report.reason}`);
         recordVoiceActivity(a.kind, a.label, a.detail, a.ms, a.ok);
+        this._ttsReportedDegradation = true;
       }
 
       if (typeof window === 'undefined') return;
@@ -2824,6 +2829,7 @@ export class VoiceController {
           input: spoken,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
+          providerPin: this._ttsProviderPin || undefined,
         }),
       }, { timeoutMs: TTS_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 
@@ -2832,6 +2838,11 @@ export class VoiceController {
         console.error('[Frost] TTS failed:', res.status, errText.slice(0, 200));
         throw new Error('TTS returned ' + res.status);
       }
+      const provider = String(res.headers.get('X-TTS-Provider') || '').trim().toLowerCase();
+      if (this._ttsProviderPin && provider !== this._ttsProviderPin) {
+        throw new Error(`TTS provider changed from ${this._ttsProviderPin} to ${provider || 'unknown'}`);
+      }
+      if (!this._ttsProviderPin && provider) this._ttsProviderPin = provider;
       // Only on a successful response. A 502 carries no provider headers, and
       // reporting "engine: unknown, not degraded" from one would CLEAR a real
       // degradation that is still in force.
@@ -2994,6 +3005,8 @@ export class VoiceController {
     }
 
     try {
+      this._ttsProviderPin = '';
+      this._ttsReportedDegradation = false;
       // Pause BOTH trigger sources. Paired with the site in
       // _speakChunked(); see _pauseTriggerSources() for why they must not
       // drift apart.

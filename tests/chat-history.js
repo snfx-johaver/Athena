@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
 const {
+  buildAgentTaskObjective,
   chooseActive,
   createActiveThreadStore,
   modeLabel,
@@ -165,6 +166,22 @@ async function main() {
   assert.strictEqual(resumed.messages[2].content, 'Interrupted answer text remains visible.');
   assert.strictEqual(modeLabel(agentRestored), 'Agent · openclaw');
 
+  const contextualObjective = buildAgentTaskObjective([
+    { role: 'system', content: 'private system prompt' },
+    { role: 'user', content: 'Tell me about my agents in OpenClaw.' },
+    { role: 'assistant', content: 'Only main is configured; seven described agents are not provisioned.' },
+    { role: 'user', content: 'yes set them up' },
+  ], 'yes set them up');
+  assert.match(contextualObjective, /Only main is configured/);
+  assert.match(contextualObjective, /Current request:\nUser: yes set them up$/);
+  assert(!contextualObjective.includes('private system prompt'),
+    'agent task context must not copy the browser system prompt');
+  assert.strictEqual(
+    buildAgentTaskObjective([{ role: 'user', content: 'Inspect deployment' }], 'Inspect deployment'),
+    'Inspect deployment',
+    'a standalone first task must not invent conversation context',
+  );
+
   const storageValues = new Map();
   const storage = {
     getItem(key) { return storageValues.has(key) ? storageValues.get(key) : null; },
@@ -231,6 +248,12 @@ async function main() {
     'a first turn must wait for active-thread restoration instead of creating a command-sized row');
   assert(/if \(currentConversationId\) return openConversation\(currentConversationId\)/.test(app),
     'history readiness must include the restored conversation load');
+  assert(/buildAgentTaskObjective\(chatHistory, objective\)/.test(app),
+    'Agent tasks must carry the active conversation into pronoun-heavy follow-ups');
+  assert(/correlationId:\s*conversationId/.test(app),
+    'Agent tasks in one chat must reuse one OpenClaw session key');
+  assert(/Promise\.resolve\(historyWriteChain\)[\s\S]*ensureConversation\(objective\)/.test(app),
+    'Agent dispatch must wait until the active durable conversation has an ID');
   assert(!app.includes('frost-conversation-select'),
     'history must be a drawer, not a command-sized select control');
   assert(/\.frost-history-drawer\s*\{[\s\S]*?transform:\s*translateX\(-105%\)/.test(css));

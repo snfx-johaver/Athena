@@ -398,7 +398,14 @@ function fakeXtts({ up = true } = {}) {
   // `ttsRoute` defaults to 'coqui' -- the new decoupled default -- so every
   // existing assertion below still exercises the self-hosted path unless a
   // test explicitly asks for 'openai'.
-  async function invokeTts({ voice, env = {}, integrations = {}, xtts = 'up', ttsRoute = 'coqui' }) {
+  async function invokeTts({
+    voice,
+    env = {},
+    integrations = {},
+    xtts = 'up',
+    ttsRoute = 'coqui',
+    providerPin = '',
+  }) {
     const fetched = [];
     const headers = {};
     const chunks = [];
@@ -415,6 +422,7 @@ function fakeXtts({ up = true } = {}) {
       URL,
       process: { env },
       resolveFrostEnabled,
+      isFrostVoice,
       shouldProbeXtts,
       selectTtsProvider,
       readJSON: () => JSON.parse(JSON.stringify(settings)),
@@ -453,7 +461,7 @@ function fakeXtts({ up = true } = {}) {
         return upstream({ contentType: null, payload: 'ID3MP3' });
       },
       req: {
-        body: { input: 'hello', voice },
+        body: { input: 'hello', voice, providerPin },
         on() {},
       },
       res: {
@@ -503,6 +511,14 @@ function fakeXtts({ up = true } = {}) {
       const r = await invokeTts({ voice: 'frost_clean', xtts: 'up' });
       eq(r.headers['X-TTS-Provider'], 'xtts', 'frost_clean also routes to xtts when healthy');
     }
+    {
+      const r = await invokeTts({ voice: 'frost', xtts: 'down', providerPin: 'xtts' });
+      eq(r.statusCode, 502, 'a response pinned to XTTS surfaces its synthesis failure');
+      ok(r.urls.some(u => u === COQUI_BASE + '/tts_to_audio/'),
+        'the XTTS pin bypasses a new health selection and retries the same voice');
+      ok(!r.urls.some(u => u.startsWith(KOKORO_BASE)),
+        'an XTTS-pinned response never switches to Kokoro mid-answer');
+    }
 
     // ---- (b) XTTS unhealthy -> Kokoro, request still succeeds, header says so ----
     {
@@ -539,6 +555,20 @@ function fakeXtts({ up = true } = {}) {
       const kokoroCall = r.fetched.find(f => f.url.startsWith(KOKORO_BASE));
       eq(JSON.parse(kokoroCall.opts.body).voice, 'af_bella',
         'TTS_FALLBACK_VOICE overrides the fallback voice without a code change');
+    }
+    {
+      const r = await invokeTts({ voice: 'frost', xtts: 'up', providerPin: 'kokoro' });
+      eq(r.statusCode, 200, 'a response pinned to Kokoro continues successfully');
+      eq(r.headers['X-TTS-Provider'], 'kokoro', 'the Kokoro pin remains visible');
+      ok(!r.urls.some(u => u.startsWith(COQUI_BASE)),
+        'a Kokoro-pinned response does not switch back to XTTS mid-answer');
+      ok(r.urls.some(u => u.startsWith(KOKORO_BASE)),
+        'the pinned fallback continues through Kokoro');
+    }
+    {
+      const r = await invokeTts({ voice: 'frost', providerPin: 'invented-engine' });
+      eq(r.statusCode, 400, 'an unknown provider pin is rejected');
+      eq(r.fetched.length, 0, 'an invalid pin reaches no upstream');
     }
 
     // ---- (c) FROST_ENABLED=false -> XTTS is never contacted ----
