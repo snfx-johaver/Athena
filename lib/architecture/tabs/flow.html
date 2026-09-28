@@ -5,15 +5,22 @@
 </div>
 
 <div class="zone blue">
-  <h2>Connected architecture</h2>
-  <div class="hint">Explore the raised 3D map or switch to the flat diagram. Select a component to trace its connections.
+  <h2>Whole-system blueprint</h2>
+  <div class="hint">Explore the complete component catalogue across network entry, applications, agents,
+    inference, tool adapters, media, home automation, storage, observability and physical hosts.
+    Drag the perspective blueprint to rotate, Shift-drag to pan, or use Flat diagram.
+    Click a component or choose it from the component picker to open essential configuration,
+    timestamped probe readings and clickable dependencies. AI routing detail keeps the focused request-path view available.
     Moving lines illustrate streaming, audio and tool paths; they are not live traffic or health measurements.
-    On smaller screens, scroll inside the map to explore every tool.</div>
+    On smaller screens, scroll inside the flat map to explore every tool. Telemetry uses the existing
+    Gateway, Stack Pulse and infrastructure widget providers; missing readings remain explicitly unmeasured.</div>
   <div class="arch-routing"></div>
   <div class="call">
     <span class="cap">Reading the connections</span>
     Arrows show request or data-flow direction; responses may use the same connection.
-    The tool map shows configured integration paths, not grants to every caller.
+    Lines show integration routes, not enablement or grants to every caller.
+    Component badges and inspectors provide current configuration and measured readiness.
+    Hosting connections are shown when a component is selected, keeping the overall blueprint readable.
     Direct MCP is available for Local, OpenAI and Hermes under capability policy; Anthropic has no website MCP loop.
     OpenClaw applies its own agent policy. Browser Talk is turn-based with interruption, not continuous duplex transcription.
     Copilot produces work boards independently; its Agent Fabric task transport remains standby.

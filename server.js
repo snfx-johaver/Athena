@@ -1814,10 +1814,58 @@ function architectureHeaders(res) {
 }
 
 app.get('/api/architecture/topology', requireAuth, (req, res) => {
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  const endpoints = architecture.getEndpoints();
+  const gateway = getGatewayEnv();
+  const origin = architectureTopology.endpointOrigin;
+  const provider = (id, model) => ({
+    configured: isChatProviderUsable(id, int),
+    model,
+    websiteMcp: isMcpEnabledFor(id, int),
+  });
   architectureHeaders(res);
   res.json(architectureTopology.getTopology({
     appVersion: pkg.version,
     nodeVersion: process.version,
+    configuration: {
+      checkedAt: Date.now(),
+      source: 'Effective SNFX getters (stored settings, environment and application defaults)',
+      providers: {
+        local: provider('local', int.localaiChatModel || 'qwen3:8b'),
+        openai: provider('openai', int.openaiModel || 'gpt-4o'),
+        anthropic: provider('anthropic', int.anthropicModel || 'claude-sonnet-4-20250514'),
+        hermes: provider('hermes', 'hermes-agent'),
+        openclaw: provider('openclaw', null),
+      },
+      origins: {
+        ollama: origin(endpoints.ollamaUrl),
+        search: origin(endpoints.searxngUrl),
+        whisper: origin(endpoints.sttUrl),
+        xtts: origin(endpoints.xttsUrl),
+        loki: origin(endpoints.lokiUrl),
+        grafana: origin(endpoints.grafanaUrl),
+        alloy: origin(endpoints.alloyUrl),
+        gateway: origin(gateway.OPENCLAW_GATEWAY_URL),
+        'hermes-api': origin(gateway.HERMES_BASE_URL),
+        plex: origin(plex.plexStatus().baseUrl),
+        seerr: origin(curatorServices.resolveServiceConfig('seerr', int).url),
+        radarr: origin(curatorServices.resolveServiceConfig('radarr', int).url),
+        sonarr: origin(curatorServices.resolveServiceConfig('sonarr', int).url),
+        homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
+      },
+      mcp: resolveMcpServers(int).map(server => ({
+        name: server.name,
+        enabled: server.enabled === true,
+        origin: origin(server.url),
+      })),
+      hubCandidates: (endpoints.hubOrigins || []).map(origin).filter(Boolean),
+      voice: { enabled: getFrostEnabled(), chat: getVoiceChatRoute(), stt: getSttRoute(), tts: getTtsRoute() },
+      rag: {
+        enabled: loadSocialSettings().embeddings?.enabled === true,
+        source: 'blog posts only; visibility before ranking; bounded citations',
+      },
+    },
   }));
 });
 

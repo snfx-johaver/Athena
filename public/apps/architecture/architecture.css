@@ -591,6 +591,10 @@
   color: var(--f-dim);
 }
 .arch-routing-toolbar input { width: 110px; accent-color: var(--f-accent); }
+.arch-routing-toolbar select {
+  max-width: min(290px, 65vw); min-height: 44px; padding: 8px;
+  background: var(--f-deep); color: var(--f-ink); border: 1px solid var(--f-edge); border-radius: 8px;
+}
 .arch-routing-toolbar button:focus-visible,
 .arch-routing-toolbar input:focus-visible,
 .arch-routing-viewport:focus-visible {
@@ -614,23 +618,55 @@
 .arch-routing .is-tool { --route-color: var(--f-blue); }
 .arch-routing .is-data { --route-color: var(--f-amber); }
 .arch-routing .is-request, .arch-routing .is-runtime { --route-color: var(--f-violet); }
+.arch-routing .is-hosting { --route-color: var(--f-faint); }
 .arch-routing-viewport {
   overflow: auto;
   max-height: 78vh;
   border: 1px solid var(--f-edge);
   border-radius: 14px;
   background:
-    radial-gradient(ellipse at 45% 30%, color-mix(in srgb, var(--f-accent) 12%, transparent), transparent 65%),
-    var(--f-panel);
+    linear-gradient(90deg, color-mix(in srgb, var(--f-cyan) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(color-mix(in srgb, var(--f-cyan) 6%, transparent) 1px, transparent 1px),
+    radial-gradient(ellipse at 45% 30%, color-mix(in srgb, var(--f-cyan) 14%, transparent), transparent 70%), var(--f-deep);
+  background-size: 40px 40px, 40px 40px, auto;
+  box-shadow: inset 0 0 50px color-mix(in srgb, var(--f-cyan) 7%, transparent);
   scrollbar-color: var(--f-accent) var(--f-deep);
 }
+.arch-routing:not(.is-flat) .arch-routing-viewport { touch-action: none; cursor: grab; }
+.arch-routing:not(.is-flat) .arch-routing-viewport:active { cursor: grabbing; }
+.arch-routing-help { color: var(--f-dim); font-size: 13px; }
+.arch-routing-layers { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.arch-routing-layers button { min-height: 44px; padding: 6px 10px; background: var(--f-deep); color: var(--f-ink); border: 1px solid var(--f-edge); border-radius: 8px; font: inherit; font-size: 11px; cursor: pointer; }
+.arch-routing-layers button:focus-visible { outline: 2px solid var(--f-accent); outline-offset: 2px; }
+.arch-routing-layer path { fill: var(--f-deep); stroke: var(--f-cyan); stroke-width: 1.5; }
+.arch-routing-layer .arch-layer-plane { fill: color-mix(in srgb, var(--f-cyan) 5%, var(--f-deep)); }
+.arch-routing-layer .arch-layer-depth { fill: color-mix(in srgb, var(--f-cyan) 19%, var(--f-deep)); stroke-opacity: .7; }
+.arch-routing-layer .arch-layer-grid { fill: url(#arch-blueprint-grid); color: var(--f-cyan); opacity: .2; stroke: none; }
+.arch-routing-layer text { fill: var(--f-cyan); font-size: 23px; font-weight: 700; letter-spacing: 3px; }
+.arch-blueprint-coverage { display: grid; gap: 6px; padding: 12px 16px; border-left: 3px solid var(--f-cyan); background: var(--f-deep); }
+.arch-blueprint-coverage strong { color: var(--f-cyan); letter-spacing: .08em; text-transform: uppercase; }
+.arch-blueprint-coverage span { color: var(--f-dim); font-size: 12px; }
+.arch-routing-health { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 12px 0; font-size: 12px; color: var(--f-dim); }
+.arch-routing-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
+.arch-routing-metrics > div { padding: 12px; border: 1px solid var(--f-edge); border-radius: 10px; background: var(--f-deep); }
+.arch-routing-metrics span, .arch-routing-metrics small { display: block; color: var(--f-dim); font-size: 12px; }
+.arch-routing-metrics strong { display: block; font-size: 21px; color: var(--f-ink); margin: 6px 0; }
+.arch-routing-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.arch-routing-facts div { min-width: 0; padding: 10px; background: var(--f-deep); border-radius: 8px; }
+.arch-routing-facts dt { font-size: 12px; color: var(--f-dim); }
+.arch-routing-facts dd { margin: 4px 0 0; color: var(--f-ink); overflow-wrap: anywhere; }
 .arch-routing-svg {
   display: block;
   width: 100%;
-  min-width: 960px;
+  min-width: 1550px;
   height: auto;
   font-family: var(--font-body);
+  margin-inline: auto;
 }
+.arch-routing.is-system .arch-routing-name { font-size: 26px; }
+.arch-routing.is-system .arch-routing-detail { font-size: 15px; }
+.arch-routing.is-system .arch-routing-layer text { font-size: 34px; letter-spacing: 4px; }
+.arch-routing.is-system .arch-routing-node rect { filter: drop-shadow(0 8px 7px color-mix(in srgb, var(--route-color) 22%, transparent)); }
 .arch-routing-floor {
   fill: color-mix(in srgb, var(--f-accent) 4%, var(--f-panel));
   stroke: var(--f-edge);
@@ -662,15 +698,22 @@
   stroke-width: 1;
 }
 .arch-routing-rim { fill: none; stroke: var(--route-color); opacity: 0.65; }
-.arch-routing-name { fill: var(--f-ink); font-size: 15px; font-weight: 650; }
-.arch-routing-detail { fill: var(--f-dim); font-size: 12px; }
+.arch-routing-name { fill: var(--f-ink); font-size: 21px; font-weight: 650; }
+.arch-routing-detail { fill: var(--f-dim); font-size: 14px; }
+.arch-routing-status { fill: var(--f-dim); font-size: 16px; font-weight: 600; }
+.arch-routing-status.is-live { fill: var(--f-live); }
+.arch-routing-status.is-down { fill: var(--f-down); }
+.arch-routing-status.is-stale { fill: var(--f-amber); }
+.arch-routing-status.is-degraded { fill: var(--f-amber); }
+.arch-count .arch-dot.is-degraded { background: var(--f-amber); }
+.arch-routing-status.is-implemented { fill: var(--f-violet); }
 .arch-routing-node:hover rect,
 .arch-routing-node:focus-visible rect,
 .arch-routing-node.is-selected rect {
   stroke-width: 3;
   fill: color-mix(in srgb, var(--route-color) 12%, var(--f-panel));
 }
-.arch-routing-node:focus-visible { outline: none; }
+.arch-routing .arch-routing-node:focus-visible { outline: none; opacity: 1; }
 .arch-routing .is-muted { opacity: 0.15; }
 .arch-routing-edge.is-muted .arch-routing-signal { animation-play-state: paused; }
 .arch-routing-selection {
@@ -684,7 +727,33 @@
 .arch-routing-selection p { margin: 0; }
 .arch-routing-selection ul { margin: 0; padding-left: 18px; }
 .arch-routing-selection li + li { margin-top: 6px; }
-.arch-routing.is-flat .arch-routing-floor { visibility: hidden; }
+.arch-routing-selection button,
+.arch-component-dialog button {
+  min-height: 44px; border: 1px solid var(--f-edge); border-radius: 7px; padding: 6px 10px;
+  background: var(--f-deep); color: var(--f-cyan); font: inherit; cursor: pointer;
+}
+.arch-component-dialog {
+  box-sizing: border-box; width: min(900px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
+  padding: 0; color: var(--f-ink); background: var(--f-panel);
+  border: 1px solid var(--f-cyan); border-radius: 16px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--f-cyan) 9%, transparent), 0 24px 100px #0008;
+}
+.arch-component-dialog::backdrop { background: #000a; backdrop-filter: blur(6px); }
+.arch-component-dialog header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 12px 20px; background: var(--f-deep); border-bottom: 1px solid var(--f-edge);
+}
+.arch-component-dialog header span { color: var(--f-cyan); letter-spacing: .12em; font-size: 11px; }
+.arch-component-dialog header > div { display: flex; gap: 8px; flex-shrink: 0; }
+.arch-component-body { padding: 20px; }
+.arch-component-body h3 { margin: 0; font-size: 24px; color: var(--f-cyan); }
+.arch-component-body h4 { margin-top: 22px; }
+.arch-component-body ul { padding-left: 20px; line-height: 1.7; }
+.arch-component-body li + li { margin-top: 10px; }
+.arch-component-dialog footer { padding: 14px 20px; color: var(--f-dim); border-top: 1px solid var(--f-edge); font-size: 12px; }
+.arch-component-dialog button:focus-visible,
+.arch-routing-toolbar select:focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
+.arch-routing-facts progress { display: block; width: 100%; height: 7px; margin-top: 8px; accent-color: var(--f-cyan); }
 .arch-routing.is-paused .arch-routing-signal { animation-play-state: paused; }
 @keyframes arch-routing-flow { to { stroke-dashoffset: -88; } }
 @media (prefers-reduced-motion: reduce) {
