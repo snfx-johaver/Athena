@@ -1436,6 +1436,13 @@
                 <option value="on">On</option>
               </select>
             </div>
+            <div class="form-group">
+              <label for="set-default-frost-mic">Frost microphone on by default</label>
+              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
+                <option value="off">Off (privacy default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
             <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
             <div id="defaults-status" class="status-msg"></div>
           </div>
@@ -1716,7 +1723,7 @@
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/js/embedding-status.js?v=1"></script>
-  <script src="/js/admin.js?v=75"></script>
+  <script src="/js/admin.js?v=76"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

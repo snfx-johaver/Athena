@@ -3019,6 +3019,8 @@
     // documented default.
     document.getElementById('set-default-music-loggedin').value =
       defaults.musicLoggedIn === true ? 'on' : 'off';
+    document.getElementById('set-default-frost-mic').value =
+      defaults.frostMicEnabled === true ? 'on' : 'off';
 
     // Load available models for dropdowns
     try {
@@ -3340,6 +3342,7 @@
         theme: document.getElementById('set-default-theme').value,
         music: musicValue,
         musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
+        frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
       },
     };
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });

@@ -7,7 +7,14 @@
   gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
 
   // ---- LOAD FEATURE DEFAULTS FROM SERVER ----
-  let featureDefaults = { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: 'random' };
+  let featureDefaults = {
+    jellyfish: true,
+    bubbles: false,
+    snowflakes: false,
+    theme: 'dark',
+    music: 'random',
+    frostMicEnabled: false,
+  };
   let msClientId = '';
   const defaultsReady = fetch('/api/settings/public')
     .then(r => r.json())
@@ -16,6 +23,14 @@
       msClientId = settings.msClientId || '';
     })
     .catch(() => {});
+  window.SNFXFeatureDefaultsReady = defaultsReady.then(() => featureDefaults);
+  window.SNFXFrostMutePreference = Object.freeze({
+    resolve(stored, micEnabledByDefault) {
+      if (stored === 'true') return true;
+      if (stored === 'false') return false;
+      return micEnabledByDefault !== true;
+    },
+  });
 
   // ---- CURSOR ----
   // --- PERFORMANCE: rAF-throttled custom cursor ---
@@ -7026,7 +7041,12 @@
       // The choice persists, and unmuting initialises the voice pipeline lazily. ---
       var FROST_MUTE_KEY = 'frost:muted';
       function frostReadMuted() {
-        try { return localStorage.getItem(FROST_MUTE_KEY) !== 'false'; } catch (e) { return true; }
+        try {
+          return window.SNFXFrostMutePreference.resolve(
+            localStorage.getItem(FROST_MUTE_KEY),
+            featureDefaults.frostMicEnabled === true
+          );
+        } catch (e) { return true; }
       }
       function frostWriteMuted(v) {
         try { localStorage.setItem(FROST_MUTE_KEY, v ? 'true' : 'false'); } catch (e) { /* ignore */ }
@@ -9280,12 +9300,12 @@
 
     // Check auth and show widget if logged in
     fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' }).then(function(r) { return r.json(); }).then(function(data) {
-      if (data.authenticated) buildFrostWidget();
+      if (data.authenticated) defaultsReady.then(buildFrostWidget);
     }).catch(function() {});
 
     // Also listen for login events (the site dispatches custom events)
     document.addEventListener('snfx-auth', function(e) {
-      if (e.detail && e.detail.authenticated) buildFrostWidget();
+      if (e.detail && e.detail.authenticated) defaultsReady.then(buildFrostWidget);
     });
   })();
 

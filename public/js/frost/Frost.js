@@ -111,6 +111,13 @@ async function setupVoice() {
   }
 
   const statusEl = panel.querySelector('.frost-header-status');
+  let micEnabledByDefault = false;
+  try {
+    const defaults = await (window.SNFXFeatureDefaultsReady || Promise.resolve({}));
+    micEnabledByDefault = defaults && defaults.frostMicEnabled === true;
+  } catch {
+    // Missing public settings keeps the privacy-preserving muted default.
+  }
 
   // The resting label for the panel's status line.
   //
@@ -3119,13 +3126,15 @@ async function setupVoice() {
     return false;
   }
 
-  // --- Frost is MUTED by default. Nothing opens the microphone until the listener
-  // is explicitly enabled, so a first-time visitor gets no permission prompt and
-  // no always-on mic. The preference persists once it is changed. ---
+  // An explicit browser choice wins. Otherwise the Admin default decides
+  // whether a first visit starts armed; the repository default remains muted.
   const FROST_MUTE_KEY = 'frost:muted';
   let startMuted = true;
   try {
-    startMuted = localStorage.getItem(FROST_MUTE_KEY) !== 'false';
+    startMuted = window.SNFXFrostMutePreference.resolve(
+      localStorage.getItem(FROST_MUTE_KEY),
+      micEnabledByDefault
+    );
   } catch {
     // storage unavailable (private mode) — stay muted, the safer default
   }
