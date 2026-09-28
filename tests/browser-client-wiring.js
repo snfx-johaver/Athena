@@ -62,6 +62,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         currentProvider: 'local', interactionMode: 'direct',
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
+        persistDurableMessage() {},
         canContinueBrowserTask: () => false,
         isBrowserFollowUp: () => false,
         continueBrowserTask: value => calls.push(['follow-up', value]),
@@ -167,7 +168,8 @@ async function checkVoiceDispatch() {
         return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
       },
       _createStreamingSpeech: () => ({ finish: async () => {}, feed() {} }),
-      isMcpEnabled: () => false, onError: message => { throw new Error(message); },
+      isMcpEnabled: () => false, onResponseComplete() {},
+      onError: message => { throw new Error(message); },
     };
     const context = {
       controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,

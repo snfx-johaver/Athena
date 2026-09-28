@@ -97,6 +97,7 @@ const {
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
 const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
+const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
   applyGatewayRuntimeEnv,
@@ -160,6 +161,8 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createRuntimeAdapters } = require('./lib/agentRuntimeAdapters');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter } = require('./lib/agentRouter');
+const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
+const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const { resolveJobConnection } = require('./lib/jobs/connection');
 const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('./lib/capabilityProfiles');
@@ -1100,6 +1103,9 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
     return { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   },
   audit: (...args) => dal.audit.log(...args),
+}));
+app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
+  repository: createChatHistoryRepository(dal.getPool()),
 }));
 
 // ---- PUBLIC API ----
@@ -5569,22 +5575,24 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
-      // Every other provider branch registers `req.on('close')` to cancel its
-      // upstream reader. This one had no reader to cancel and therefore had no
-      // close handler at all -- so a client that went away left the agent run
-      // executing on the gateway, tools and all. An AbortController is the
-      // equivalent handle for a request/response upstream; see the
-      // `sessions.abort` note in lib/openclawAgent.js for why an abandoned run
-      // has to actually stop rather than merely stop being awaited.
       const openclawAbort = new AbortController();
-      req.on('close', () => openclawAbort.abort());
-      const result = await runOpenclawAgentTurn({
-        env: getGatewayEnv(),
-        messages: modelMessages,
-        sessionId: req.sessionID,
-        clientVersion: pkg.version,
-        signal: openclawAbort.signal,
-      });
+      // IncomingMessage "close" also fires after a normal request body has
+      // completed, so it is not evidence that the browser left. Abort only on
+      // an explicitly aborted request or a response socket that closes before
+      // the response finishes.
+      const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
+      let result;
+      try {
+        result = await runOpenclawAgentTurn({
+          env: getGatewayEnv(),
+          messages: modelMessages,
+          sessionId: req.sessionID,
+          clientVersion: pkg.version,
+          signal: openclawAbort.signal,
+        });
+      } finally {
+        unbindClientAbandonment();
+      }
       // The caller is gone. Writing a response to a closed socket would throw,
       // and there is nobody to tell about it either way.
       if (result.reason === 'client_gone' || res.writableEnded) return;
@@ -6369,6 +6377,23 @@ initData().then(async () => {
   } catch (err) {
     console.warn('[DAL] Agent Fabric schema note:', err.message);
   }
+  // Apply the owner-scoped chat-history tables. This block only creates new
+  // tables and indexes; settings.json and existing integration rows are never
+  // read or rewritten by the migration.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const historyBlock = schemaSrc.split('-- >>> FROST CHAT HISTORY BEGIN')[1];
+    const historySql = historyBlock && historyBlock.split('-- <<< FROST CHAT HISTORY END')[0];
+    if (historySql && historySql.trim()) {
+      await dal.getPool().query(historySql);
+      console.log('[DAL] Frost chat history schema applied');
+    } else {
+      console.warn('[DAL] Frost chat history schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Frost chat history schema note:', err.message);
+  }
   // Apply the short-links table, for exactly the same reason as the Frost block
   // directly above: schema.sql as a whole is only run by migrate/run.js, so
   // without this extraction a plain `docker compose up -d --build` would ship a
@@ -6738,10 +6763,11 @@ initData().then(async () => {
           ...turn,
           clientVersion: pkg.version,
         }),
-        synthesize: async (text) => xttsSynthesisQueue(async () => {
+        synthesize: async (text, options = {}) => xttsSynthesisQueue(async () => {
           const response = await fetch(`${getCoquiTtsUrl().replace(/\/+$/, '')}/tts_to_audio/`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: options.signal,
             body: JSON.stringify({
               text: String(text).slice(0, 5000),
               speaker_wav: integrations.coquiSpeaker || 'frost',

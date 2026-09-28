@@ -189,6 +189,7 @@ function converse(turns, searchEveryNth) {
     recordActivity() {},
     hideTyping() {},
     appendMessage() {},
+    persistDurableMessage() {},
     canContinueBrowserTask() { return false; },
     isBrowserFollowUp() { return false; },
     continueBrowserTask() {},

@@ -1,5 +1,5 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
-import { VoiceController } from './VoiceController.js?v=53';
+import { VoiceController } from './VoiceController.js?v=55';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -2591,11 +2591,26 @@ async function setupVoice() {
       }
       // Display user transcript in chat (for both realtime and HTTP fallback)
       appendMessageToChat(panel, 'user', text);
+      if (window._frostPersistChatMessage) {
+        window._frostPersistChatMessage('user', text, {
+          surface: 'talk',
+          provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
+        });
+      }
     },
 
     onResponse: (textDelta) => {
       // Realtime pipeline streams text — append to assistant message
       appendDeltaToChat(panel, textDelta);
+    },
+
+    onResponseComplete: (text) => {
+      if (window._frostPersistChatMessage) {
+        window._frostPersistChatMessage('assistant', text, {
+          surface: 'talk',
+          provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
+        });
+      }
     },
 
     onError: (msg) => {

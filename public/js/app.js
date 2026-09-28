@@ -7048,6 +7048,10 @@
             '</div>' +
           '</div>' +
           '<div class="frost-model-row">' +
+            '<select class="frost-conversation-select" title="Conversation history" aria-label="Conversation history">' +
+              '<option value="">Loading conversations…</option>' +
+            '</select>' +
+            '<button class="frost-new-conversation" type="button" title="Start a new conversation">New</button>' +
             '<select class="frost-mode-select" title="Interaction mode">' +
               '<option value="direct">Direct</option>' +
               '<option value="agent">Agent</option>' +
@@ -7517,7 +7521,186 @@
       var providerSelect = panel.querySelector('.frost-provider-select');
       var modeSelect = panel.querySelector('.frost-mode-select');
       var capabilitySelect = panel.querySelector('.frost-capability-select');
+      var conversationSelect = panel.querySelector('.frost-conversation-select');
+      var newConversationBtn = panel.querySelector('.frost-new-conversation');
       var closeBtn = panel.querySelector('.frost-close-btn');
+      var currentConversationId = '';
+      var currentConversationTitle = '';
+      var historyWriteChain = Promise.resolve();
+
+      function historyHeaders() {
+        return {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+        };
+      }
+
+      function renderEmptyConversation(message) {
+        messagesEl.innerHTML = '';
+        var empty = document.createElement('div');
+        empty.className = 'frost-msg frost-msg-assistant';
+        empty.setAttribute('data-frost-greeting', '');
+        empty.textContent = message || 'Hey 👋 Ask me anything.';
+        messagesEl.appendChild(empty);
+      }
+
+      function refreshConversationList(selectId) {
+        conversationSelect.disabled = true;
+        conversationSelect.innerHTML = '<option value="">Loading conversations…</option>';
+        return fetch('/api/frost/conversations?limit=30', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Conversation history unavailable');
+          return response.json();
+        }).then(function(payload) {
+          var conversations = payload.conversations || [];
+          conversationSelect.innerHTML = '';
+          if (!conversations.length) {
+            conversationSelect.innerHTML = '<option value="">No saved conversations</option>';
+            conversationSelect.disabled = true;
+            return [];
+          }
+          conversations.forEach(function(conversation) {
+            var option = document.createElement('option');
+            option.value = conversation.id;
+            option.textContent = conversation.title;
+            conversationSelect.appendChild(option);
+          });
+          conversationSelect.disabled = false;
+          var chosen = selectId || currentConversationId || conversations[0].id;
+          conversationSelect.value = chosen;
+          return conversations;
+        }).catch(function() {
+          conversationSelect.innerHTML = '<option value="">History failed to load</option>';
+          conversationSelect.disabled = true;
+          return [];
+        });
+      }
+
+      function openConversation(id) {
+        if (!id) return Promise.resolve();
+        conversationSelect.disabled = true;
+        return fetch('/api/frost/conversations/' + encodeURIComponent(id), {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Conversation could not be opened');
+          return response.json();
+        }).then(function(payload) {
+          var conversation = payload.conversation;
+          currentConversationId = conversation.id;
+          currentConversationTitle = conversation.title;
+          var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
+          interactionMode = resumed.mode;
+          currentProvider = resumed.provider || (interactionMode === 'agent' ? 'openclaw' : 'local');
+          frostWriteStoredMode(interactionMode);
+          frostWriteStoredProvider(currentProvider);
+          renderInteractionMode();
+          chatHistory = resumed.chatHistory;
+          messagesEl.innerHTML = '';
+          resumed.messages.forEach(function(message) {
+            appendMessage(message.role, message.content);
+          });
+          if (!resumed.messages.length) {
+            renderEmptyConversation('No messages yet. Past Agent tasks remain available in Command Centre.');
+          }
+          conversationSelect.value = conversation.id;
+        }).catch(function(error) {
+          renderEmptyConversation(error.message || 'Conversation could not be opened.');
+        }).finally(function() {
+          conversationSelect.disabled = false;
+        });
+      }
+
+      function ensureConversation(firstContent) {
+        if (currentConversationId) return Promise.resolve(currentConversationId);
+        currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
+          || 'New conversation';
+        return fetch('/api/frost/conversations', {
+          method: 'POST',
+          headers: historyHeaders(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            title: currentConversationTitle,
+            mode: interactionMode,
+            provider: currentProvider,
+          }),
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Conversation could not be saved');
+          return response.json();
+        }).then(function(payload) {
+          currentConversationId = payload.conversation.id;
+          return refreshConversationList(currentConversationId).then(function() {
+            return currentConversationId;
+          });
+        });
+      }
+
+      function persistDurableMessage(role, content, metadata) {
+        var clean = String(content || '').trim();
+        if (!clean) return historyWriteChain;
+        historyWriteChain = historyWriteChain.then(function() {
+          return ensureConversation(role === 'user' ? clean : currentConversationTitle);
+        }).then(function(id) {
+          return fetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
+            method: 'POST',
+            headers: historyHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify({ role: role, content: clean, metadata: metadata || {} }),
+          }).then(function(response) {
+            if (!response.ok) throw new Error('Conversation message could not be saved');
+            return response.json();
+          });
+        }).then(function() {
+          return refreshConversationList(currentConversationId);
+        }).catch(function(error) {
+          console.warn('[Frost] Chat history write failed:', error.message);
+        });
+        return historyWriteChain;
+      }
+
+      function updateConversationMetadata() {
+        if (!currentConversationId) return;
+        fetch('/api/frost/conversations/' + encodeURIComponent(currentConversationId), {
+          method: 'PATCH',
+          headers: historyHeaders(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            title: currentConversationTitle,
+            mode: interactionMode,
+            provider: currentProvider,
+          }),
+        }).catch(function() {});
+      }
+
+      window._frostPersistChatMessage = function(role, content, metadata) {
+        if (role !== 'user' && role !== 'assistant') return;
+        var clean = String(content || '').trim();
+        if (!clean) return;
+        chatHistory.push({ role: role, content: clean });
+        persistDurableMessage(role, clean, metadata);
+      };
+
+      conversationSelect.addEventListener('change', function() {
+        openConversation(conversationSelect.value);
+      });
+      newConversationBtn.addEventListener('click', function() {
+        currentConversationId = '';
+        currentConversationTitle = '';
+        chatHistory = [{ role: 'system', content: systemPrompt }];
+        var newOption = conversationSelect.querySelector('option[value=""]');
+        if (!newOption) {
+          newOption = document.createElement('option');
+          newOption.value = '';
+          conversationSelect.insertBefore(newOption, conversationSelect.firstChild);
+        }
+        newOption.textContent = 'New conversation';
+        conversationSelect.disabled = false;
+        conversationSelect.value = '';
+        renderEmptyConversation();
+        inputEl.focus();
+      });
       renderCapabilityProfiles();
 
       // Show orb
@@ -7556,6 +7739,7 @@
           // overwrites the browser's real preference.
           currentProvider = providerSelect.value;
           frostWriteStoredProvider(currentProvider);
+          updateConversationMetadata();
           // The grant is per provider, so the toggle has to be re-derived --
           // and switching away from a granted provider disarms it.
           if (frostRenderMcpToggle) frostRenderMcpToggle();
@@ -7568,8 +7752,13 @@
           currentProvider = interactionMode === 'agent' ? 'openclaw' : 'local';
           renderInteractionMode();
           frostWriteStoredProvider(currentProvider);
+          updateConversationMetadata();
         });
       }
+      refreshConversationList().then(function(conversations) {
+        if (conversations.length) openConversation(conversationSelect.value || conversations[0].id);
+        else renderEmptyConversation();
+      });
 
       // Toggle panel
       orb.addEventListener('click', function() {
@@ -8236,6 +8425,10 @@
         inputEl.style.height = 'auto';
         appendMessage('user', text);
         chatHistory.push({ role: 'user', content: text });
+        persistDurableMessage('user', text, {
+          mode: interactionMode,
+          provider: currentProvider,
+        });
         // Before the history is resent -- which is the moment the cost of an
         // old search block is actually paid.
         boundSearchContext();
@@ -8305,52 +8498,47 @@
           hideTyping();
           var taskMessage = appendMessage('assistant',
             '**' + (task.title || 'Agent task') + '**\n\nStatus: queued');
-          var source = new EventSource('/api/frost/tasks/' + encodeURIComponent(task.id) + '/events/stream');
-          var finished = false;
-          function finishTask(event) {
-            if (finished) return;
-            finished = true;
-            source.close();
-            var terminalStatus = event && typeof event.type === 'string'
-              ? event.type.replace(/^task\./, '')
-              : 'finished';
-            fetch('/api/frost/tasks/' + encodeURIComponent(task.id), { cache: 'no-store' })
-              .then(function(r) { return r.json(); })
-              .then(function(payload) {
-                var latest = payload.task || task;
-                var body = '**' + (latest.title || 'Agent task') + '**\n\nStatus: ' + latest.status;
-                if (latest.result_summary) body += '\n\n' + latest.result_summary;
-                if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                taskMessage.innerHTML = formatMarkdown(body);
-              })
-              .catch(function() {
-                taskMessage.innerHTML = formatMarkdown(
-                  '**' + (task.title || 'Agent task') + '**\n\nStatus: '
-                  + terminalStatus + '\n\nFinal task details are unavailable.'
-                );
-              })
-              .then(endChatTurn);
-          }
-          ['task.created', 'task.queued', 'task.started', 'task.progress',
-            'task.cancellation_requested'].forEach(function(eventType) {
-            source.addEventListener(eventType, function(event) {
-              var data = JSON.parse(event.data);
+          window.SNFXAgentTaskRecovery.create({
+            task: task,
+            fetch: fetch,
+            EventSource: EventSource,
+            onProgress: function(data) {
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
               );
-            });
-          });
-          ['task.completed', 'task.failed', 'task.cancelled'].forEach(function(eventType) {
-            source.addEventListener(eventType, finishTask);
-          });
-          source.onerror = function() {
-            if (!finished) {
+            },
+            onReconnecting: function(latest) {
+              if (latest && latest.current_activity) {
+                taskMessage.innerHTML = formatMarkdown(
+                  '**' + (latest.title || task.title || 'Agent task')
+                  + '**\n\n' + latest.current_activity
+                  + '\n\nLive updates interrupted; reconnecting.'
+                );
+                return;
+              }
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task')
                 + '**\n\nLive updates interrupted; reconnecting.'
               );
-            }
-          };
+            },
+            onTerminal: function(latest) {
+              var body = '**' + (latest.title || task.title || 'Agent task')
+                + '**\n\nStatus: ' + latest.status;
+              if (latest.result_summary) body += '\n\n' + latest.result_summary;
+              if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
+              taskMessage.innerHTML = formatMarkdown(body);
+              var durableResult = latest.result_summary
+                || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
+              chatHistory.push({ role: 'assistant', content: durableResult });
+              persistDurableMessage('assistant', durableResult, {
+                mode: 'agent',
+                runtimeId: latest.runtime_id || currentProvider,
+                taskId: latest.id || task.id,
+                taskStatus: latest.status,
+              });
+              endChatTurn();
+            },
+          }).start();
         }).catch(function(error) {
           hideTyping();
           var suffix = error.task && error.task.id
@@ -9011,6 +9199,10 @@
               if (result.done) {
                 chatHistory.push({ role: 'assistant', content: assistantText });
                 appendRagCitations(msgDiv, ragSources);
+                persistDurableMessage('assistant', assistantText, {
+                  mode: 'direct',
+                  provider: currentProvider,
+                });
                 endChatTurn();
                 recordActivity(
                   'model',

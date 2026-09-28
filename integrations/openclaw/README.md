@@ -73,6 +73,12 @@ The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
 4. synthesizes the verified agent result with local XTTS; and
 5. returns 24 kHz PCM16 audio on the same socket.
 
+During playback the browser continues measuring the shared echo-cancelled
+microphone. Three consecutive speech frames (about 512 ms at the relay's frame
+size) cancel the active OpenClaw generation, stop already-scheduled audio, and
+stream the buffered interruption through the same Whisper socket. Late
+agent/TTS results from the cancelled generation are discarded.
+
 This is an SNFX-owned OpenClaw WebSocket relay, not a claim that a cloud
 WebRTC provider is configured. No Gateway password, device token, private
 service URL, or long-lived provider credential reaches the browser. Failure

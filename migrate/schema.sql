@@ -480,6 +480,48 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_agent_approvals_source
 -- <<< AGENT FABRIC END
 
 -- ============================================================================
+-- >>> FROST CHAT HISTORY BEGIN
+-- Per-user durable conversations. No existing table is altered or backfilled:
+-- historical Agent tasks remain authoritative in frost_agent_tasks and are not
+-- rewritten into fictional chat turns.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS frost_chat_conversations (
+  id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  owner       VARCHAR(255) NOT NULL,
+  title       VARCHAR(120) NOT NULL,
+  mode        VARCHAR(20) NOT NULL DEFAULT 'direct',
+  provider    VARCHAR(80) NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT frost_chat_conversations_owner_key UNIQUE (id, owner),
+  CONSTRAINT frost_chat_conversations_mode_check CHECK (mode IN ('direct', 'agent'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_chat_conversations_owner
+  ON frost_chat_conversations(owner, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS frost_chat_messages (
+  id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  conversation_id  UUID NOT NULL,
+  owner             VARCHAR(255) NOT NULL,
+  role              VARCHAR(20) NOT NULL,
+  content           TEXT NOT NULL,
+  metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT frost_chat_messages_owner_fk
+    FOREIGN KEY (conversation_id, owner)
+    REFERENCES frost_chat_conversations(id, owner) ON DELETE CASCADE,
+  CONSTRAINT frost_chat_messages_role_check CHECK (role IN ('user', 'assistant')),
+  CONSTRAINT frost_chat_messages_content_check CHECK (char_length(content) BETWEEN 1 AND 20000)
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_chat_messages_conversation
+  ON frost_chat_messages(conversation_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_frost_chat_messages_owner
+  ON frost_chat_messages(owner, created_at DESC);
+-- <<< FROST CHAT HISTORY END
+
+-- ============================================================================
 -- >>> SHORT LINKS BEGIN
 -- Admin-managed URL shortener. snfx.nl/<slug> redirects to target_url.
 --

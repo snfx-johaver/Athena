@@ -1004,6 +1004,7 @@ snfx-online/
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
+    clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
@@ -1042,6 +1043,7 @@ snfx-online/
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
     agentRouter.js            Authenticated task/runtime/capability API and SSE
+    chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
     jobs/
       agentDispatch.js        Separate BullMQ agent dispatch queue and worker
       connection.js           Shared Redis connection resolution for agent jobs
@@ -1092,6 +1094,7 @@ snfx-online/
     run.js                    Migration CLI (dry-run, verify, phased)
     dal.js                    Data Access Layer (dual-write)
     agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
+    chatHistoryRepository.js  Owner-scoped Frost conversations and messages
     _inspect.js               Schema inspection utility
 
   public/
@@ -1112,6 +1115,8 @@ snfx-online/
     images/                   Static images
     js/
       app.js                  Public site logic
+      agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
+      chat-history-state.js   Durable conversation resume and model-history reconstruction
       admin.js                Admin panel logic
       scene.js                Three.js 3D scene
       frost/
@@ -1182,11 +1187,14 @@ snfx-online/
 
   tests/
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
+    agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
     browser-client-wiring.js  Explicit browser dispatch, floating controls and mobile layout
     browser-compose-isolation.js No host port, mounts or privileged integrations
     browser-policy.js         Private-network blocking and action approval classes
     browser-task-client.js    Worker authentication and per-user task ownership
+    chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
+    client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
@@ -1214,6 +1222,7 @@ snfx-online/
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     openclaw-local-voice.js   Local XTTS adapter output and failure contract
+    openclaw-barge-in.js      Sustained-speech interruption and microphone frame forwarding
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
     openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds

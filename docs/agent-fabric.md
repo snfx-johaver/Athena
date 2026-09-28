@@ -107,14 +107,30 @@ the Tools switch. The selection applies to the next request and is validated
 again by the server; selecting a profile cannot grant a capability that is not
 in `DIRECT_TOOL_DEFAULTS`, and disabling Tools sends no capability request.
 
+## Conversation continuity
+
+Authenticated Frost conversations are stored per session username in
+`frost_chat_conversations` and `frost_chat_messages`. Every list, read, update
+and message write includes the owner in its database predicate. The browser
+restores the selected conversation's durable user/assistant messages plus its
+Direct/Agent mode and provider/runtime selection. Reconnecting banners, typing
+indicators, partial transcripts and other provisional state are never stored.
+
+Direct completions, terminal Agent task summaries and OpenClaw Talk
+transcript/assistant text use the same history contract. Existing Agent Fabric
+tasks are not backfilled into invented dialogue; they remain discoverable in
+the Command Centre Agent Tasks widget.
+
 ## Voice ownership
 
-Voice remains independent from chat/runtime selection. The current
-AudioHub/Whisper/XTTS/Kokoro pipeline remains the implemented browser voice
-path. OpenClaw Talk is represented as a separate `voice-runtime`, currently
-`standby`; the application does not claim support for its conversation,
-interruption, or synthesis hooks because no compatible installed interface has
-been verified.
+Voice remains independent from chat/runtime selection. OpenClaw browser Talk
+uses the shared AudioHub microphone, local Whisper streaming, the paired
+OpenClaw `main` agent, and local XTTS over the authenticated SNFX WebSocket
+relay. Playback remains in the visible Frost chat. Sustained speech during
+playback cancels the active agent/TTS generation, immediately stops scheduled
+audio, and commits the interruption as the next turn on the same session.
+Echo cancellation is requested by AudioHub; its acoustic effectiveness still
+requires verification on the production microphone and speakers.
 
 ## Operations
 

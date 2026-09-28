@@ -218,6 +218,11 @@ const SILENCE_BEFORE_SPEECH_MS = 2500;
  * `loudFrames: 0` on turns Whisper transcribes, this number is still too high.
  */
 const SPEECH_LEVEL_THRESHOLD = 10;
+// Three consecutive 4096-sample frames at 24 kHz are about 512 ms. Requiring
+// sustained speech for that bounded window lets the shared stream keep
+// measuring during playback without treating a single echo-canceller leak,
+// click or plosive as an interruption.
+const BARGE_IN_ONSET_FRAMES = 3;
 
 /**
  * How often a wake word measurement window is shipped to the server.
@@ -421,6 +426,7 @@ export class VoiceController {
     // treats it as onTranscript would dispatch several chats per utterance.
     this.onPartialTranscript = callbacks.onPartialTranscript || null;
     this.onResponse = callbacks.onResponse || (() => {});
+    this.onResponseComplete = callbacks.onResponseComplete || (() => {});
     this.onError = callbacks.onError || (() => {});
     this.onWakeWord = callbacks.onWakeWord || (() => {});
     this.onAudioLevel = callbacks.onAudioLevel || null;
@@ -522,6 +528,7 @@ export class VoiceController {
     this.audioQueue = [];
     this.isPlayingAudio = false;
     this._processAudioQueue = null;
+    this._realtimeAssistantText = '';
   }
 
   _setState(key, value) {
@@ -1196,10 +1203,10 @@ export class VoiceController {
       this._realtimeHeardSound = false;
       this._realtimeTurnCommitted = false;
       this._realtimeLastSoundAt = Date.now();
+      this._bargeInCandidateFrames = [];
 
       processor.onaudioprocess = (e) => {
         if (!this.realtimeWs || this.realtimeWs.readyState !== WebSocket.OPEN) return;
-        if (this.isSpeaking || this._realtimeTurnCommitted) return;
 
         const pcmFloat = e.inputBuffer.getChannelData(0);
         const pcm16 = new Int16Array(pcmFloat.length);
@@ -1211,6 +1218,33 @@ export class VoiceController {
         }
 
         const b64 = this._arrayBufferToBase64(pcm16.buffer);
+
+        if (this.isSpeaking) {
+          if (peak <= SPEECH_LEVEL_THRESHOLD) {
+            this._bargeInCandidateFrames = [];
+            return;
+          }
+          this._bargeInCandidateFrames.push(b64);
+          if (this._bargeInCandidateFrames.length < BARGE_IN_ONSET_FRAMES) return;
+
+          this.realtimeWs.send(JSON.stringify({ type: 'response.cancel' }));
+          this._stopAudioPlayback();
+          this._realtimeTurnCommitted = false;
+          this._realtimeHeardSound = true;
+          this._realtimeLastSoundAt = Date.now();
+          this._setStates({ isSpeaking: false, isProcessing: false, isRecording: true });
+          if (window._frostSetListening) window._frostSetListening(true);
+          for (const audio of this._bargeInCandidateFrames) {
+            this.realtimeWs.send(JSON.stringify({
+              type: 'input_audio_buffer.append',
+              audio: audio,
+            }));
+          }
+          this._bargeInCandidateFrames = [];
+          return;
+        }
+
+        if (this._realtimeTurnCommitted) return;
         this.realtimeWs.send(JSON.stringify({
           type: 'input_audio_buffer.append',
           audio: b64,
@@ -1252,6 +1286,7 @@ export class VoiceController {
 
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
+        this._realtimeAssistantText = '';
         this._setStates({ isRecording: true, isSpeaking: false });
         this._stopAudioPlayback();
         if (window._frostSetListening) window._frostSetListening(true);
@@ -1289,12 +1324,28 @@ export class VoiceController {
 
       case 'response.audio_transcript.delta':
         if (event.delta) {
+          this._realtimeAssistantText += event.delta;
           this.onResponse(event.delta);
         }
         break;
 
       case 'response.done':
+        if (this._realtimeAssistantText) {
+          this.onResponseComplete(this._realtimeAssistantText);
+          this._realtimeAssistantText = '';
+        }
         this._setState('isProcessing', false);
+        break;
+
+      case 'response.cancelled':
+        if (this._realtimeAssistantText) {
+          this.onResponseComplete(this._realtimeAssistantText);
+          this._realtimeAssistantText = '';
+        }
+        this._realtimeTurnCommitted = false;
+        this._realtimeHeardSound = true;
+        this._realtimeLastSoundAt = Date.now();
+        this._setStates({ isSpeaking: false, isProcessing: false, isRecording: true });
         break;
 
       case 'error':
@@ -1323,6 +1374,8 @@ export class VoiceController {
     this._cleanupRealtime();
     this._realtimeTurnCommitted = false;
     this._realtimeHeardSound = false;
+    this._bargeInCandidateFrames = [];
+    this._realtimeAssistantText = '';
     this._setStates({ isProcessing: false, isRecording: false, isSpeaking: false });
     this.onError(message);
 
@@ -1447,6 +1500,7 @@ export class VoiceController {
     this.audioQueue = [];
     this.isPlayingAudio = false;
     this._processAudioQueue = null;
+    this._bargeInCandidateFrames = [];
 
     // Stop everything already scheduled, not just what was still queued.
     // Chunks are scheduled ahead of ctx.currentTime by design (see
@@ -2487,6 +2541,7 @@ export class VoiceController {
 
       this._setState('isStreaming', false);
       this.chatHistory.push({ role: 'assistant', content: assistantText });
+      this.onResponseComplete(assistantText);
       this._setState('isProcessing', false);
       recordVoiceActivity(
         'model',

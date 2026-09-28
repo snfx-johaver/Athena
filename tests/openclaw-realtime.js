@@ -116,6 +116,60 @@ async function main() {
   assert.strictEqual(whisperSockets.length, 2);
   session.close();
 
+  const interruptClient = new FakeSocket();
+  interruptClient.readyState = 1;
+  const interruptWhisper = [];
+  let firstSignal;
+  let resolveFirst;
+  let turns = 0;
+  const interrupted = createOpenclawRealtimeSession({
+    clientWs: interruptClient,
+    createWhisperSocket() {
+      const socket = new FakeSocket();
+      interruptWhisper.push(socket);
+      return socket;
+    },
+    runAgentTurn(request) {
+      turns += 1;
+      if (turns === 1) {
+        firstSignal = request.signal;
+        return new Promise((resolve) => { resolveFirst = resolve; });
+      }
+      return Promise.resolve({ ok: true, text: 'Second answer' });
+    },
+    async synthesize() {
+      return wav24k([40, 50, 60]);
+    },
+    logger: { warn() {}, error() {} },
+  });
+  interrupted.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  interruptWhisper[0].open();
+  interruptWhisper[0].emit('message', Buffer.from('first question'));
+  const firstTurn = interrupted.commitTurn();
+  await new Promise((resolve) => setImmediate(resolve));
+  interrupted.handleMessage(JSON.stringify({ type: 'response.cancel' }));
+  assert.strictEqual(firstSignal.aborted, true);
+  assert.strictEqual(interruptWhisper.length, 2);
+  const beforeLateResult = interruptClient.sent.length;
+  resolveFirst({ ok: true, text: 'Late first answer' });
+  await firstTurn;
+  assert.strictEqual(interruptClient.sent.length, beforeLateResult,
+    'an interrupted generation must not emit late transcript, audio or errors');
+  interruptWhisper[1].open();
+  interruptWhisper[1].emit('message', Buffer.from('interrupting question'));
+  await interrupted.commitTurn();
+  const interruptEvents = interruptClient.sent.map((value) => JSON.parse(value));
+  assert(interruptEvents.some((event) => event.type === 'response.cancelled'));
+  assert(interruptEvents.some((event) => (
+    event.type === 'conversation.item.input_audio_transcription.completed'
+    && event.transcript === 'interrupting question'
+  )));
+  assert(interruptEvents.some((event) => (
+    event.type === 'response.audio_transcript.delta'
+    && event.delta === 'Second answer'
+  )));
+  interrupted.close();
+
   const voice = fs.readFileSync(
     path.join(__dirname, '../public/js/frost/VoiceController.js'),
     'utf8'
@@ -126,7 +180,7 @@ async function main() {
   assert.match(voice, /ws\.onclose = null/);
   assert.match(voice, /if \(shouldContinue\) this\.startRecording\(\)/);
 
-  console.log('OpenClaw browser realtime: 17 checks passed');
+  console.log('OpenClaw browser realtime: 24 checks passed');
 }
 
 main().catch((error) => {
