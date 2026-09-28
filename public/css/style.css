@@ -2839,6 +2839,164 @@ body.cursor-hover .cursor-ring {
   transform: scale(1);
 }
 
+.frost-history-toggle {
+  position: absolute;
+  top: 24px;
+  left: 32px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid rgba(108, 140, 255, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.75);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.frost-history-toggle:hover,
+.frost-history-toggle[aria-expanded="true"] {
+  border-color: rgba(108, 140, 255, 0.5);
+  background: rgba(108, 99, 255, 0.14);
+  color: #fff;
+}
+.frost-history-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  background: rgba(0, 0, 0, 0.28);
+}
+.frost-history-backdrop[hidden] {
+  display: none;
+}
+.frost-history-drawer {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100vw - 56px));
+  padding: 24px 18px;
+  border-right: 1px solid rgba(108, 140, 255, 0.22);
+  background: rgba(8, 11, 24, 0.98);
+  box-shadow: 20px 0 50px rgba(0, 0, 0, 0.35);
+  transform: translateX(-105%);
+  visibility: hidden;
+  transition: transform 0.25s ease, visibility 0.25s;
+}
+.frost-history-drawer.open {
+  transform: translateX(0);
+  visibility: visible;
+}
+.frost-history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.frost-history-header strong,
+.frost-history-header span {
+  display: block;
+}
+.frost-history-header strong {
+  color: var(--text-primary, #e2e0dd);
+  font-size: 18px;
+}
+.frost-history-header span {
+  margin-top: 3px;
+  color: rgba(255, 255, 255, 0.46);
+  font-size: 11px;
+}
+.frost-history-close {
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 22px;
+  cursor: pointer;
+}
+.frost-new-conversation {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(108, 140, 255, 0.32);
+  border-radius: 10px;
+  background: rgba(108, 99, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.frost-history-status {
+  padding: 18px 10px;
+  color: rgba(255, 255, 255, 0.48);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.frost-history-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.frost-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  text-align: left;
+  cursor: pointer;
+}
+.frost-history-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.frost-history-item[aria-selected="true"] {
+  border-color: rgba(108, 140, 255, 0.32);
+  background: rgba(108, 99, 255, 0.14);
+  color: #fff;
+}
+.frost-history-item strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frost-history-item span {
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 10px;
+}
+@media (max-width: 600px) {
+  .frost-history-toggle {
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    left: 14px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .frost-history-toggle span:last-child {
+    display: none;
+  }
+  .frost-history-drawer {
+    width: min(88vw, 340px);
+    padding-top: calc(18px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* Close button */
 .frost-panel > .frost-close-btn {
   position: absolute;
@@ -3417,9 +3575,7 @@ body.cursor-hover .cursor-ring {
 .frost-model-select,
 .frost-mode-select,
 .frost-provider-select,
-.frost-capability-select,
-.frost-conversation-select,
-.frost-new-conversation {
+.frost-capability-select {
   background: rgba(108, 140, 255, 0.04);
   border: 1px solid rgba(108, 140, 255, 0.15);
   border-radius: 8px;
@@ -3433,21 +3589,13 @@ body.cursor-hover .cursor-ring {
 .frost-model-select option,
 .frost-mode-select option,
 .frost-provider-select option,
-.frost-capability-select option,
-.frost-conversation-select option {
+.frost-capability-select option {
   background: #1a1a2e;
   color: #e2e0dd;
 }
 .frost-provider-select option:disabled {
   color: rgba(226, 224, 221, 0.35);
 }
-.frost-conversation-select {
-  max-width: 220px;
-}
-.frost-new-conversation {
-  font-weight: 600;
-}
-
 /* Light theme overrides */
 [data-theme="light"] .frost-panel {
   background: rgba(250, 250, 255, 0.96);
@@ -3456,6 +3604,40 @@ body.cursor-hover .cursor-ring {
   background: rgba(0, 0, 0, 0.05);
   border-color: rgba(108, 99, 255, 0.2);
   color: #333;
+}
+[data-theme="light"] .frost-history-toggle,
+[data-theme="light"] .frost-history-close {
+  border-color: rgba(108, 99, 255, 0.2);
+  background: rgba(0, 0, 0, 0.05);
+  color: #333;
+}
+[data-theme="light"] .frost-history-drawer {
+  border-color: rgba(108, 99, 255, 0.18);
+  background: rgba(250, 250, 255, 0.99);
+  box-shadow: 20px 0 50px rgba(15, 23, 42, 0.16);
+}
+[data-theme="light"] .frost-history-header strong,
+[data-theme="light"] .frost-history-item[aria-selected="true"] {
+  color: #1a1a2e;
+}
+[data-theme="light"] .frost-history-header span,
+[data-theme="light"] .frost-history-status,
+[data-theme="light"] .frost-history-item span {
+  color: rgba(26, 26, 46, 0.55);
+}
+[data-theme="light"] .frost-history-item {
+  color: rgba(26, 26, 46, 0.78);
+}
+[data-theme="light"] .frost-history-item:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+[data-theme="light"] .frost-history-item[aria-selected="true"],
+[data-theme="light"] .frost-new-conversation {
+  border-color: rgba(108, 99, 255, 0.24);
+  background: rgba(108, 99, 255, 0.1);
+}
+[data-theme="light"] .frost-new-conversation {
+  color: #3730a3;
 }
 [data-theme="light"] .frost-panel > .frost-close-btn:hover {
   background: rgba(0, 0, 0, 0.1);
@@ -3546,9 +3728,7 @@ body.cursor-hover .cursor-ring {
 [data-theme="light"] .frost-model-select,
 [data-theme="light"] .frost-mode-select,
 [data-theme="light"] .frost-provider-select,
-[data-theme="light"] .frost-capability-select,
-[data-theme="light"] .frost-conversation-select,
-[data-theme="light"] .frost-new-conversation {
+[data-theme="light"] .frost-capability-select {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.12);
   color: #555;
@@ -3556,8 +3736,7 @@ body.cursor-hover .cursor-ring {
 [data-theme="light"] .frost-model-select option,
 [data-theme="light"] .frost-mode-select option,
 [data-theme="light"] .frost-provider-select option,
-[data-theme="light"] .frost-capability-select option,
-[data-theme="light"] .frost-conversation-select option {
+[data-theme="light"] .frost-capability-select option {
   background: #fff;
   color: #333;
 }

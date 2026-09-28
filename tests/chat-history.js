@@ -4,7 +4,12 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
-const { resume } = require('../public/js/chat-history-state');
+const {
+  chooseActive,
+  createActiveThreadStore,
+  modeLabel,
+  resume,
+} = require('../public/js/chat-history-state');
 
 class MemoryPool {
   constructor() {
@@ -158,6 +163,28 @@ async function main() {
     'system', 'assistant', 'user', 'assistant',
   ]);
   assert.strictEqual(resumed.messages[2].content, 'Interrupted answer text remains visible.');
+  assert.strictEqual(modeLabel(agentRestored), 'Agent · openclaw');
+
+  const storageValues = new Map();
+  const storage = {
+    getItem(key) { return storageValues.has(key) ? storageValues.get(key) : null; },
+    setItem(key, value) { storageValues.set(key, value); },
+    removeItem(key) { storageValues.delete(key); },
+  };
+  const firstWidget = createActiveThreadStore(storage);
+  assert.strictEqual(firstWidget.resolve([direct, agent], agent.id), agent.id);
+  assert.strictEqual(firstWidget.read(), agent.id);
+  const rebuiltWidget = createActiveThreadStore(storage);
+  assert.strictEqual(rebuiltWidget.resolve([direct, agent]), agent.id,
+    'rebuilding the Frost panel must resume the same active thread');
+  assert.strictEqual(chooseActive([direct], agent.id), direct.id,
+    'a stale or differently-owned stored id must not bypass the authenticated list');
+  rebuiltWidget.clear();
+  assert.strictEqual(rebuiltWidget.read(), '',
+    'New chat must be the only action that clears the active thread');
+  const rebuiltAfterNewChat = createActiveThreadStore(storage);
+  assert.strictEqual(rebuiltAfterNewChat.resolve([direct, agent]), '',
+    'an explicit New chat must survive panel reconstruction instead of reopening the latest old chat');
 
   const bounded = await afterReload.create('alice', {
     title: 'x'.repeat(200),
@@ -195,7 +222,21 @@ async function main() {
   assert(!/\b(?:writeJSON|readJSON)\s*\(/.test(bootBlock),
     'boot migration must not read or rewrite settings or integration configuration');
 
-  console.log('Chat history: 25 persistence, isolation, resume and coverage checks passed');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public/js/app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public/css/style.css'), 'utf8');
+  assert(app.includes('class="frost-history-drawer"'));
+  assert(app.includes('createActiveThreadStore(localStorage)'));
+  assert(app.includes("activeConversationStore.clear()"));
+  assert(/historyWriteChain = historyWriteChain\.then\(function\(\) \{\s*return historyReady;/.test(app),
+    'a first turn must wait for active-thread restoration instead of creating a command-sized row');
+  assert(/if \(currentConversationId\) return openConversation\(currentConversationId\)/.test(app),
+    'history readiness must include the restored conversation load');
+  assert(!app.includes('frost-conversation-select'),
+    'history must be a drawer, not a command-sized select control');
+  assert(/\.frost-history-drawer\s*\{[\s\S]*?transform:\s*translateX\(-105%\)/.test(css));
+  assert(/\.frost-history-drawer\.open\s*\{[\s\S]*?transform:\s*translateX\(0\)/.test(css));
+
+  console.log('Chat history: 39 persistence, isolation, active-thread and drawer checks passed');
 }
 
 main().catch((error) => {

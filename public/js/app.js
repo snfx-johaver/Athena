@@ -6928,6 +6928,19 @@
             '<span class="frost-panel-icon">❄️</span>' +
           '</div>' +
         '</div>' +
+        '<button class="frost-history-toggle" type="button" aria-expanded="false" aria-controls="frost-history-drawer" title="Open chat history">' +
+          '<span aria-hidden="true">☰</span><span>Chats</span>' +
+        '</button>' +
+        '<div class="frost-history-backdrop" hidden></div>' +
+        '<aside class="frost-history-drawer" id="frost-history-drawer" aria-label="Chat history" aria-hidden="true">' +
+          '<div class="frost-history-header">' +
+            '<div><strong>Chats</strong><span>Resume a conversation</span></div>' +
+            '<button class="frost-history-close" type="button" aria-label="Close chat history">×</button>' +
+          '</div>' +
+          '<button class="frost-new-conversation" type="button">＋ New chat</button>' +
+          '<div class="frost-history-status" role="status">Loading conversations…</div>' +
+          '<div class="frost-history-list" role="listbox" aria-label="Saved conversations"></div>' +
+        '</aside>' +
         '<div class="frost-panel-mid">' +
           '<div class="frost-header-status">Ollama models</div>' +
           '<div class="frost-messages">' +
@@ -6996,10 +7009,6 @@
             '</div>' +
           '</div>' +
           '<div class="frost-model-row">' +
-            '<select class="frost-conversation-select" title="Conversation history" aria-label="Conversation history">' +
-              '<option value="">Loading conversations…</option>' +
-            '</select>' +
-            '<button class="frost-new-conversation" type="button" title="Start a new conversation">New</button>' +
             '<select class="frost-mode-select" title="Interaction mode">' +
               '<option value="direct">Direct</option>' +
               '<option value="agent">Agent</option>' +
@@ -7469,12 +7478,56 @@
       var providerSelect = panel.querySelector('.frost-provider-select');
       var modeSelect = panel.querySelector('.frost-mode-select');
       var capabilitySelect = panel.querySelector('.frost-capability-select');
-      var conversationSelect = panel.querySelector('.frost-conversation-select');
+      var historyToggle = panel.querySelector('.frost-history-toggle');
+      var historyDrawer = panel.querySelector('.frost-history-drawer');
+      var historyBackdrop = panel.querySelector('.frost-history-backdrop');
+      var historyCloseBtn = panel.querySelector('.frost-history-close');
+      var historyStatus = panel.querySelector('.frost-history-status');
+      var historyList = panel.querySelector('.frost-history-list');
       var newConversationBtn = panel.querySelector('.frost-new-conversation');
       var closeBtn = panel.querySelector('.frost-close-btn');
       var currentConversationId = '';
       var currentConversationTitle = '';
+      var conversationCache = [];
       var historyWriteChain = Promise.resolve();
+      var historyReady = Promise.resolve();
+      var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
+
+      function setHistoryDrawer(open) {
+        historyDrawer.classList.toggle('open', open);
+        historyDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+        historyToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        historyBackdrop.hidden = !open;
+      }
+
+      function renderConversationList(conversations) {
+        historyList.innerHTML = '';
+        historyStatus.hidden = !!conversations.length;
+        historyStatus.textContent = conversations.length
+          ? ''
+          : 'No saved chats yet. Start a message to create one.';
+        conversations.forEach(function(conversation) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'frost-history-item';
+          button.dataset.conversationId = conversation.id;
+          button.setAttribute('role', 'option');
+          button.setAttribute('aria-selected', conversation.id === currentConversationId ? 'true' : 'false');
+          var title = document.createElement('strong');
+          title.textContent = conversation.title;
+          var meta = document.createElement('span');
+          meta.textContent = window.SNFXChatHistoryState.modeLabel(conversation);
+          button.appendChild(title);
+          button.appendChild(meta);
+          button.addEventListener('click', function() {
+            openConversation(conversation.id).then(function() {
+              setHistoryDrawer(false);
+              inputEl.focus();
+            });
+          });
+          historyList.appendChild(button);
+        });
+      }
 
       function historyHeaders() {
         return {
@@ -7493,8 +7546,8 @@
       }
 
       function refreshConversationList(selectId) {
-        conversationSelect.disabled = true;
-        conversationSelect.innerHTML = '<option value="">Loading conversations…</option>';
+        historyStatus.hidden = false;
+        historyStatus.textContent = 'Loading conversations…';
         return fetch('/api/frost/conversations?limit=30', {
           cache: 'no-store',
           credentials: 'same-origin',
@@ -7503,32 +7556,25 @@
           return response.json();
         }).then(function(payload) {
           var conversations = payload.conversations || [];
-          conversationSelect.innerHTML = '';
-          if (!conversations.length) {
-            conversationSelect.innerHTML = '<option value="">No saved conversations</option>';
-            conversationSelect.disabled = true;
-            return [];
-          }
-          conversations.forEach(function(conversation) {
-            var option = document.createElement('option');
-            option.value = conversation.id;
-            option.textContent = conversation.title;
-            conversationSelect.appendChild(option);
-          });
-          conversationSelect.disabled = false;
-          var chosen = selectId || currentConversationId || conversations[0].id;
-          conversationSelect.value = chosen;
+          conversationCache = conversations;
+          currentConversationId = activeConversationStore.resolve(
+            conversations,
+            selectId || currentConversationId
+          );
+          renderConversationList(conversations);
           return conversations;
         }).catch(function() {
-          conversationSelect.innerHTML = '<option value="">History failed to load</option>';
-          conversationSelect.disabled = true;
+          historyList.innerHTML = '';
+          historyStatus.hidden = false;
+          historyStatus.textContent = 'History failed to load. Your current chat is still available.';
           return [];
         });
       }
 
       function openConversation(id) {
         if (!id) return Promise.resolve();
-        conversationSelect.disabled = true;
+        historyStatus.hidden = false;
+        historyStatus.textContent = 'Opening chat…';
         return fetch('/api/frost/conversations/' + encodeURIComponent(id), {
           cache: 'no-store',
           credentials: 'same-origin',
@@ -7539,6 +7585,7 @@
           var conversation = payload.conversation;
           currentConversationId = conversation.id;
           currentConversationTitle = conversation.title;
+          activeConversationStore.write(currentConversationId);
           var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
           interactionMode = resumed.mode;
           currentProvider = resumed.provider || (interactionMode === 'agent' ? 'openclaw' : 'local');
@@ -7553,11 +7600,14 @@
           if (!resumed.messages.length) {
             renderEmptyConversation('No messages yet. Past Agent tasks remain available in Command Centre.');
           }
-          conversationSelect.value = conversation.id;
+          Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
+            item.setAttribute('aria-selected', item.dataset.conversationId === conversation.id ? 'true' : 'false');
+          });
+          historyStatus.hidden = true;
         }).catch(function(error) {
+          historyStatus.hidden = false;
+          historyStatus.textContent = error.message || 'Conversation could not be opened.';
           renderEmptyConversation(error.message || 'Conversation could not be opened.');
-        }).finally(function() {
-          conversationSelect.disabled = false;
         });
       }
 
@@ -7579,6 +7629,7 @@
           return response.json();
         }).then(function(payload) {
           currentConversationId = payload.conversation.id;
+          activeConversationStore.write(currentConversationId);
           return refreshConversationList(currentConversationId).then(function() {
             return currentConversationId;
           });
@@ -7589,6 +7640,8 @@
         var clean = String(content || '').trim();
         if (!clean) return historyWriteChain;
         historyWriteChain = historyWriteChain.then(function() {
+          return historyReady;
+        }).then(function() {
           return ensureConversation(role === 'user' ? clean : currentConversationTitle);
         }).then(function(id) {
           return fetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
@@ -7630,24 +7683,25 @@
         persistDurableMessage(role, clean, metadata);
       };
 
-      conversationSelect.addEventListener('change', function() {
-        openConversation(conversationSelect.value);
+      historyToggle.addEventListener('click', function() {
+        setHistoryDrawer(historyToggle.getAttribute('aria-expanded') !== 'true');
       });
+      historyCloseBtn.addEventListener('click', function() { setHistoryDrawer(false); });
+      historyBackdrop.addEventListener('click', function() { setHistoryDrawer(false); });
       newConversationBtn.addEventListener('click', function() {
         currentConversationId = '';
         currentConversationTitle = '';
+        activeConversationStore.clear();
         chatHistory = [{ role: 'system', content: systemPrompt }];
-        var newOption = conversationSelect.querySelector('option[value=""]');
-        if (!newOption) {
-          newOption = document.createElement('option');
-          newOption.value = '';
-          conversationSelect.insertBefore(newOption, conversationSelect.firstChild);
-        }
-        newOption.textContent = 'New conversation';
-        conversationSelect.disabled = false;
-        conversationSelect.value = '';
+        renderConversationList(conversationCache);
+        setHistoryDrawer(false);
         renderEmptyConversation();
         inputEl.focus();
+      });
+      document.addEventListener('keydown', function(event) {
+        if (event.key === 'Escape' && historyToggle.getAttribute('aria-expanded') === 'true') {
+          setHistoryDrawer(false);
+        }
       });
       renderCapabilityProfiles();
 
@@ -7703,8 +7757,8 @@
           updateConversationMetadata();
         });
       }
-      refreshConversationList().then(function(conversations) {
-        if (conversations.length) openConversation(conversationSelect.value || conversations[0].id);
+      historyReady = refreshConversationList().then(function(conversations) {
+        if (currentConversationId) return openConversation(currentConversationId);
         else renderEmptyConversation();
       });
 
@@ -7720,6 +7774,7 @@
       });
 
       closeBtn.addEventListener('click', function() {
+        setHistoryDrawer(false);
         panel.classList.remove('open');
         orb.style.visibility = 'visible';
         orb.style.opacity = '1';

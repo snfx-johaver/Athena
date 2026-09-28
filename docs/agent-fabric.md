@@ -112,9 +112,15 @@ in `DIRECT_TOOL_DEFAULTS`, and disabling Tools sends no capability request.
 Authenticated Frost conversations are stored per session username in
 `frost_chat_conversations` and `frost_chat_messages`. Every list, read, update
 and message write includes the owner in its database predicate. The browser
-restores the selected conversation's durable user/assistant messages plus its
-Direct/Agent mode and provider/runtime selection. Reconnecting banners, typing
-indicators, partial transcripts and other provisional state are never stored.
+shows those conversations in an expandable Chats drawer at the left edge of
+the Frost interface. A thread remains active across panel recreation and page
+reload, and every subsequent Direct, Agent or Talk turn appends to that thread
+until the user explicitly chooses **New chat** or selects another saved chat.
+The stored active ID is accepted only when it appears in the current
+authenticated owner's list. Opening a chat restores its durable user/assistant
+messages plus its Direct/Agent mode and provider/runtime selection.
+Reconnecting banners, typing indicators, partial transcripts and other
+provisional state are never stored.
 
 Direct completions, terminal Agent task summaries and OpenClaw Talk
 transcript/assistant text use the same history contract. Existing Agent Fabric
