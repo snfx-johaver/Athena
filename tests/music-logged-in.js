@@ -51,6 +51,7 @@ const SERVER_JS = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public/js/admin.js'), 'utf8');
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
+const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
 
 // ---------------------------------------------------------------------------
 // A. The settings sanitiser -- the whole-object literal that silently drops keys
@@ -223,27 +224,27 @@ if (LISTENER_SRC) {
 }
 
 // ---------------------------------------------------------------------------
-// C. Suppression actually stops the playback paths
+// C. Music starts only from an explicit player action
 // ---------------------------------------------------------------------------
-console.log('\n  suppression vs the autoplay paths (app.js)');
+console.log('\n  explicit music start boundary (app.js)');
 
 const START_SRC = extractFn(APP_JS, 'startMusic');
-const UNLOCK_SRC = extractFn(APP_JS, '_registerMusicUnlock');
 ok(typeof START_SRC === 'string' && START_SRC.length > 40, 'startMusic was lifted out of app.js');
-ok(typeof UNLOCK_SRC === 'string' && UNLOCK_SRC.length > 40, '_registerMusicUnlock was lifted out of app.js');
+ok(!APP_JS.includes('_registerMusicUnlock'),
+  'the generic first-interaction autoplay unlock no longer exists');
+ok(!/startMusic\(\)/.test(APP_JS),
+  'no call can start music without naming an explicit player origin');
+ok(/<audio id="bgMusic" preload="none"><\/audio>/.test(INDEX_HTML),
+  'the page carries no implicit background.mp3 source and does not preload audio');
 
-// A sandbox carrying the collaborators these two functions touch. `plays`
+// A sandbox carrying the collaborators startMusic touches. `plays`
 // counts calls to bgMusic.play(), which is the observable that matters.
 function musicSandbox(state) {
   const sandbox = Object.assign({
     plays: 0,
     pauses: 0,
-    userStarted: false,
-    musicDefaultEnabled: true,
     musicAuthSuppressed: false,
     songSourceReady: true,
-    _musicUnlockRegistered: false,
-    handlers: {},
   }, state || {});
   sandbox.bgMusic = {
     paused: true,
@@ -251,52 +252,24 @@ function musicSandbox(state) {
     pause() { sandbox.pauses++; sandbox.bgMusic.paused = true; },
   };
   sandbox.musicToggle = { classList: { add() {}, remove() {} } };
-  sandbox.document = {
-    addEventListener(type, fn) { sandbox.handlers[type] = fn; },
-    removeEventListener() {},
-  };
   vm.createContext(sandbox);
   return sandbox;
 }
 
 if (START_SRC) {
-  const allowed = musicSandbox({ musicAuthSuppressed: false });
-  vm.runInContext(START_SRC + '\nstartMusic();', allowed);
-  ok(allowed.plays === 1,
-    'startMusic plays when nothing suppresses it (positive control)',
-    `expected 1 play, got ${allowed.plays} -- if this is 0 the negative case below proves nothing`);
+  const explicit = musicSandbox();
+  vm.runInContext(START_SRC + "\nstartMusic('toggle');", explicit);
+  ok(explicit.plays === 1,
+    'the music toggle still starts playback (positive control)',
+    `expected 1 play, got ${explicit.plays}`);
 
-  const blocked = musicSandbox({ musicAuthSuppressed: true });
-  vm.runInContext(START_SRC + '\nstartMusic();', blocked);
-  ok(blocked.plays === 0,
-    'startMusic does not play while a logged-in session suppresses music',
-    `autoplay ignored the suppression and called play() ${blocked.plays} time(s)`);
-}
-
-if (UNLOCK_SRC) {
-  // The question the brief asked: can the unlock listeners resurrect music the
-  // login pause just stopped? Register them, then fire the click handler.
-  const resurrect = musicSandbox({ musicAuthSuppressed: true });
-  vm.runInContext(UNLOCK_SRC + '\n_registerMusicUnlock();', resurrect);
-  ok(typeof resurrect.handlers.click === 'function',
-    'the unlock listeners were registered (positive control)',
-    'no click handler was attached -- the assertion below would pass for the wrong reason');
-  if (typeof resurrect.handlers.click === 'function') {
-    resurrect.handlers.click();
-    ok(resurrect.plays === 0,
-      'a click does NOT resurrect music while the logged-in setting suppresses it',
-      `the unlock handler called play() ${resurrect.plays} time(s) behind the setting's back`);
-  }
-
-  // Positive control on the same closure: with suppression off it still works,
-  // so the assertion above is about the suppression and not a broken harness.
-  const normal = musicSandbox({ musicAuthSuppressed: false });
-  vm.runInContext(UNLOCK_SRC + '\n_registerMusicUnlock();', normal);
-  if (typeof normal.handlers.click === 'function') {
-    normal.handlers.click();
-    ok(normal.plays === 1,
-      'a click still unlocks music for an anonymous visitor (positive control)',
-      `expected 1 play, got ${normal.plays}`);
+  for (const origin of [undefined, 'load', 'scroll', 'click', 'keydown']) {
+    const passive = musicSandbox();
+    const arg = origin === undefined ? '' : JSON.stringify(origin);
+    vm.runInContext(START_SRC + `\nstartMusic(${arg});`, passive);
+    ok(passive.plays === 0,
+      `${origin || 'missing'} origin cannot start background audio`,
+      `called play() ${passive.plays} time(s)`);
   }
 }
 
@@ -351,7 +324,7 @@ if (LISTENER_SRC && DECISION_SRC) {
       'logging in actually pauses the audio when the logged-in setting is off',
       `expected exactly 1 pause, got ${live.pauses}`);
     ok(live.musicAuthSuppressed === true,
-      'logging in actually sets the suppression flag, so the unlock listeners stay inert');
+      'logging in records suppression while passive interaction paths remain inert');
 
     // THE TRAP, driven end to end this time rather than as a table lookup.
     live.fire(true);
@@ -469,7 +442,6 @@ if (LOAD_SRC) {
 // ---------------------------------------------------------------------------
 console.log('\n  cache busting');
 
-const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
 const appRef = /app\.js\?v=(\d+)/.exec(INDEX_HTML);
 const adminRef = /admin\.js\?v=(\d+)/.exec(ADMIN_HTML);
 ok(appRef && Number(appRef[1]) >= 22,

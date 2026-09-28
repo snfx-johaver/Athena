@@ -115,7 +115,6 @@
     let songs = [];
     let currentSong = '';
     let selectorOpen = false;
-    let userStarted = false;
 
     // Audio analyser is now managed by the shared SNFXAudio module
     // (connects automatically on first play via the audioEl events)
@@ -140,18 +139,14 @@
       }).join('');
     }
 
-    function playSong(filename) {
+    function playSong(filename, origin = 'selection') {
       currentSong = filename;
       bgMusic.src = '/audio/' + encodeURIComponent(filename);
       bgMusic.load();
-      bgMusic.play().then(() => {
-        musicToggle.classList.add('playing');
-        userStarted = true;
-      }).catch(() => {});
+      startMusic(origin);
       renderSongList();
     }
 
-    let musicDefaultEnabled = true;
     let musicDefaultSong = null; // null = random, string = specific filename
     // The logged-in music setting. Off (false) is the default and means music is
     // suppressed once the visitor authenticates.
@@ -161,36 +156,16 @@
     // `music` setting describes, rather than permanently clearing it.
     let musicAuthSuppressed = false;
 
-    // Attempt music playback; if browser blocks autoplay, retry on user interaction
-    let _musicUnlockRegistered = false;
-    function _registerMusicUnlock() {
-      if (_musicUnlockRegistered) return;
-      _musicUnlockRegistered = true;
-      const unlock = () => {
-        if (userStarted || !musicDefaultEnabled || musicAuthSuppressed) return;
-        bgMusic.play().then(() => {
-          musicToggle.classList.add('playing');
-          userStarted = true;
-          document.removeEventListener('click', unlock);
-          document.removeEventListener('keydown', unlock);
-          document.removeEventListener('touchstart', unlock);
-          document.removeEventListener('scroll', unlock);
-        }).catch(() => {}); // keep listeners for next interaction
-      };
-      document.addEventListener('click', unlock);
-      document.addEventListener('keydown', unlock);
-      document.addEventListener('touchstart', unlock);
-      document.addEventListener('scroll', unlock, { passive: true });
-    }
-
-    function startMusic() {
-      if (!bgMusic.paused || userStarted || !musicDefaultEnabled || musicAuthSuppressed || !songSourceReady) return;
-      bgMusic.play().then(() => {
+    // Music is explicit opt-in. Page load, scrolling, keyboard navigation and
+    // unrelated clicks must never start audio.
+    function startMusic(origin) {
+      if (!['toggle', 'selection', 'ended'].includes(origin) || !songSourceReady) {
+        return Promise.resolve(false);
+      }
+      return bgMusic.play().then(() => {
         musicToggle.classList.add('playing');
-        userStarted = true;
-      }).catch(() => {
-        _registerMusicUnlock();
-      });
+        return true;
+      }).catch(() => false);
     }
 
     // Apply server music default
@@ -199,8 +174,6 @@
       let musicSetting = featureDefaults.music;
       if (musicSetting === true) musicSetting = 'random';
       else if (musicSetting === false) musicSetting = 'off';
-
-      musicDefaultEnabled = musicSetting !== 'off';
 
       // Separate setting, separate meaning: this one governs logged-in visitors
       // only. Anything other than an explicit true reads as off, so a missing
@@ -271,8 +244,6 @@
             bgMusic.src = '/audio/' + encodeURIComponent(currentSong);
             songSourceReady = true;
             renderSongList();
-            // Attempt autoplay now that source is ready
-            startMusic();
           });
         } else {
           renderSongList();
@@ -326,10 +297,7 @@
       }
       // Toggle play/pause
       if (bgMusic.paused) {
-        bgMusic.play().then(() => {
-          musicToggle.classList.add('playing');
-          userStarted = true;
-        }).catch(() => {});
+        startMusic('toggle');
       } else {
         bgMusic.pause();
         musicToggle.classList.remove('playing');
@@ -348,28 +316,8 @@
     bgMusic.addEventListener('ended', () => {
       const idx = songs.indexOf(currentSong);
       const next = songs[(idx + 1) % songs.length];
-      playSong(next);
+      playSong(next, 'ended');
     });
-
-    // Try autoplay once loader hides (scene ready)
-    const loaderForMusic = document.getElementById('loader');
-    if (loaderForMusic) {
-      const mo = new MutationObserver(() => {
-        if (loaderForMusic.classList.contains('hidden')) {
-          mo.disconnect();
-          startMusic();
-        }
-      });
-      mo.observe(loaderForMusic, { attributes: true, attributeFilter: ['class'] });
-    }
-
-    // Fallback: play on first user interaction if autoplay was blocked
-    const interactionEvents = ['click', 'scroll', 'touchstart', 'keydown'];
-    function onFirstInteraction() {
-      startMusic();
-      interactionEvents.forEach(ev => window.removeEventListener(ev, onFirstInteraction));
-    }
-    interactionEvents.forEach(ev => window.addEventListener(ev, onFirstInteraction, { once: false, passive: true }));
   }
 
   // ---- NAV SMOOTH SCROLL ----
