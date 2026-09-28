@@ -1163,28 +1163,12 @@ export class VoiceController {
 
       ws.onclose = () => {
         console.log('[Frost] Realtime pipeline disconnected');
-        this._cleanupRealtime();
-        if (this.conversationActive) {
-          // `conversationActive` is IN the emitted snapshot, so assigning it
-          // after the flags emitted left the last snapshot of this teardown
-          // claiming a conversation that had already ended. Batched here so the
-          // one emission reports all three fields as they now are.
-          this._setStates({
-            isRecording: false,
-            isSpeaking: false,
-            conversationActive: false,
-          });
-          this.resumeListening();
-        }
+        this._fallbackFromRealtime('Realtime connection closed — using standard voice mode.');
       };
 
       ws.onerror = () => {
         console.error('[Frost] Realtime WebSocket error');
-        this.onError('Realtime connection failed — falling back to HTTP.');
-        this._cleanupRealtime();
-        if (this.conversationActive) {
-          this.startRecording();
-        }
+        this._fallbackFromRealtime('Realtime connection failed — using standard voice mode.');
       };
     } catch (err) {
       console.error('[Frost] Failed to start realtime session:', err.message);
@@ -1315,12 +1299,36 @@ export class VoiceController {
 
       case 'error':
         console.error('[Frost] Realtime error:', event.error);
-        this._realtimeTurnCommitted = false;
-        this._realtimeHeardSound = false;
-        this._setStates({ isProcessing: false, isRecording: true });
-        this.onError(event.error?.message || 'Pipeline error');
+        this._fallbackFromRealtime(
+          (event.error && event.error.message)
+            ? `${event.error.message} Switching to standard voice mode.`
+            : 'Realtime voice failed — using standard voice mode.'
+        );
         break;
     }
+  }
+
+  _fallbackFromRealtime(message) {
+    if (this._realtimeFallbackPending) return;
+    this._realtimeFallbackPending = true;
+    this.config.OPENCLAW_BROWSER_TALK = false;
+
+    const ws = this.realtimeWs;
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+    }
+    this._cleanupRealtime();
+    this._realtimeTurnCommitted = false;
+    this._realtimeHeardSound = false;
+    this._setStates({ isProcessing: false, isRecording: false, isSpeaking: false });
+    this.onError(message);
+
+    const shouldContinue = this.conversationActive;
+    this._realtimeFallbackPending = false;
+    if (shouldContinue) this.startRecording();
   }
 
   async _playAudioQueue() {

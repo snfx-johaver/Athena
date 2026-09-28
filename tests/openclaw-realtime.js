@@ -2,6 +2,8 @@
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
 const {
   createOpenclawRealtimeSession,
   extractPcm16Wav,
@@ -114,7 +116,17 @@ async function main() {
   assert.strictEqual(whisperSockets.length, 2);
   session.close();
 
-  console.log('OpenClaw browser realtime: 12 checks passed');
+  const voice = fs.readFileSync(
+    path.join(__dirname, '../public/js/frost/VoiceController.js'),
+    'utf8'
+  );
+  assert.match(voice, /ws\.onerror = \(\) => \{[\s\S]*?_fallbackFromRealtime\(/);
+  assert.match(voice, /case 'error':[\s\S]*?_fallbackFromRealtime\(/);
+  assert.match(voice, /_fallbackFromRealtime\(message\)[\s\S]*?OPENCLAW_BROWSER_TALK = false/);
+  assert.match(voice, /ws\.onclose = null/);
+  assert.match(voice, /if \(shouldContinue\) this\.startRecording\(\)/);
+
+  console.log('OpenClaw browser realtime: 17 checks passed');
 }
 
 main().catch((error) => {
