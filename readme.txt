@@ -1054,6 +1054,7 @@ snfx-online/
     agentFabric.js            Durable agent task lifecycle and normalized events
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
+    embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
     jobs/
       agentDispatch.js        Separate BullMQ agent dispatch queue and worker
       connection.js           Shared Redis connection resolution for agent jobs
@@ -1127,6 +1128,7 @@ snfx-online/
       app.js                  Public site logic
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
+      embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
       scene.js                Three.js 3D scene
       frost/

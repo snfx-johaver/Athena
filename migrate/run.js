@@ -378,8 +378,8 @@ async function migratePhase3() {
   // Attempt to generate embeddings via LocalAI
   const localaiUrl = process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
   const localaiKey = process.env.LOCALAI_API_KEY || '';
-  const embeddingModel = process.env.EMBEDDING_MODEL || 'text-embedding-ada-002';
-  const embeddingDimensions = parseInt(process.env.EMBEDDING_DIMENSIONS || '1536', 10);
+  const embeddingModel = process.env.EMBEDDING_MODEL || 'nomic-embed-text:latest';
+  const embeddingDimensions = parseInt(process.env.EMBEDDING_DIMENSIONS || '768', 10);
 
   for (const post of postsWithout) {
     // Strip HTML for embedding

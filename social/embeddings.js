@@ -1,10 +1,14 @@
 'use strict';
 
 const { getPool } = require('./db');
+const {
+  DEFAULT_EMBEDDING_DIMENSIONS,
+  DEFAULT_EMBEDDING_MODEL,
+} = require('../lib/embeddingAdmin');
 
 const SOURCE_BLOG_POST = 'blog_post';
-const DEFAULT_MODEL = 'text-embedding-ada-002';
-const DEFAULT_DIMENSIONS = 1536;
+const DEFAULT_MODEL = DEFAULT_EMBEDDING_MODEL;
+const DEFAULT_DIMENSIONS = DEFAULT_EMBEDDING_DIMENSIONS;
 const MAX_QUERY_CHARS = 500;
 const MAX_INPUT_CHARS = 8000;
 const CHUNK_CHARS = 1200;

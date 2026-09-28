@@ -4059,8 +4059,8 @@
       document.getElementById('db-redis-port').value = settings.redis?.port || 6379;
 
       document.getElementById('db-emb-enabled').checked = !!settings.embeddings?.enabled;
-      document.getElementById('db-emb-model').value = settings.embeddings?.model || 'text-embedding-ada-002';
-      document.getElementById('db-emb-dimensions').value = settings.embeddings?.dimensions || 1536;
+      document.getElementById('db-emb-model').value = settings.embeddings?.model || 'nomic-embed-text:latest';
+      document.getElementById('db-emb-dimensions').value = settings.embeddings?.dimensions || 768;
 
       document.getElementById('db-li-client-id').value = settings.linkedin?.clientId || '';
       document.getElementById('db-li-client-secret').value = settings.linkedin?.clientSecret || '';
@@ -4156,24 +4156,9 @@
 
       renderLinkedInStatus(liStatus, status.linkedin, status.linkedinScheduledAtRisk);
       if (embStatus) {
-        const emb = status.embeddings || { state: 'error' };
-        const count = `${emb.indexedSources || 0} posts / ${emb.indexedChunks || 0} chunks`;
-        if (emb.state === 'disabled') {
-          embStatus.textContent = 'Disabled — no embedding or retrieval calls are made';
-          embStatus.className = 'integration-status';
-        } else if (emb.state === 'indexing') {
-          embStatus.textContent = `Indexing — ${count}`;
-          embStatus.className = 'integration-status warning';
-        } else if (emb.state === 'ready') {
-          embStatus.textContent = `Ready — ${count} with ${emb.model} (${emb.dimensions} dimensions)`;
-          embStatus.className = 'integration-status connected';
-        } else if (emb.state === 'needs_rebuild') {
-          embStatus.textContent = `Rebuild required — ${count}; legacy or missing rows are not searchable`;
-          embStatus.className = 'integration-status warning';
-        } else {
-          embStatus.textContent = `Error — ${emb.lastError || 'embedding index unavailable'}`;
-          embStatus.className = 'integration-status error';
-        }
+        const presentation = window.SNFXEmbeddingStatus.format(status.embeddings);
+        embStatus.textContent = presentation.text;
+        embStatus.className = presentation.className;
       }
     } catch {
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
@@ -4302,7 +4287,10 @@
           body: JSON.stringify(settings),
         });
         if (res.ok) {
-          statusEl.textContent = '✓ Settings saved';
+          const result = await res.json();
+          statusEl.textContent = result.embeddingsRebuildStarted
+            ? '✓ Settings saved — blog index rebuild started'
+            : '✓ Settings saved';
           statusEl.className = 'status-msg success';
           saveBtn.textContent = '✓ Saved!';
           saveBtn.classList.add('btn-saved');
@@ -4343,8 +4331,8 @@
         });
         const result = await res.json();
         if (!res.ok) throw new Error(result.error || 'Rebuild failed');
-        statusEl.textContent = `Rebuild complete — ${result.indexed} indexed, ${result.failed} failed, ${result.deletedStale} stale rows removed`;
-        statusEl.className = result.failed ? 'integration-status warning' : 'integration-status connected';
+        statusEl.textContent = 'Indexing — rebuild started in the background';
+        statusEl.className = 'integration-status warning';
         await checkDbStatus();
       } catch (err) {
         statusEl.textContent = 'Error — ' + err.message;

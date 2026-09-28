@@ -4,10 +4,22 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const rag = require('../social/embeddings');
+const embeddingStatus = require('../public/js/embedding-status');
+const {
+  DEFAULT_EMBEDDING_DIMENSIONS,
+  DEFAULT_EMBEDDING_MODEL,
+  applyEmbeddingUpdate,
+  createRebuildController,
+  deriveEmbeddingState,
+} = require('../lib/embeddingAdmin');
 
 const ROOT = path.join(__dirname, '..');
 const serverSource = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 const adminSource = fs.readFileSync(path.join(ROOT, 'public', 'js', 'admin.js'), 'utf8');
+const embeddingStatusSource = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'embedding-status.js'),
+  'utf8'
+);
 const appSource = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
 const migrationSource = fs.readFileSync(path.join(ROOT, 'migrate', 'run.js'), 'utf8');
 
@@ -36,6 +48,150 @@ async function withFetch(fake, fn) {
     /expected 3, received 2/,
     'dimension mismatches must fail closed'
   );
+  assert.strictEqual(DEFAULT_EMBEDDING_MODEL, process.env.EMBEDDING_MODEL || 'nomic-embed-text:latest');
+  assert.strictEqual(
+    DEFAULT_EMBEDDING_DIMENSIONS,
+    Number.parseInt(process.env.EMBEDDING_DIMENSIONS || '768', 10)
+  );
+
+  const runtime = { indexing: false, lastError: '', lastRunAt: null, lastRun: null };
+  let rebuildCalls = 0;
+  let releaseRebuild;
+  const controller = createRebuildController({
+    runtime,
+    rebuild: async () => {
+      rebuildCalls++;
+      await new Promise(resolve => { releaseRebuild = resolve; });
+      return { processed: 11, indexed: 11, failed: 0, deletedStale: 0 };
+    },
+  });
+  const persisted = [];
+  const enabled = await applyEmbeddingUpdate({
+    current: { enabled: false, model: 'old', dimensions: 1536 },
+    update: { enabled: true, model: 'nomic-embed-text:latest', dimensions: 768 },
+    runtime,
+    probe: async (next, text) => {
+      assert.strictEqual(next.dimensions, 768);
+      assert.match(text, /compatibility probe/);
+    },
+    persist: async next => persisted.push(next),
+    startRebuild: next => controller.start(next),
+  });
+  assert.strictEqual(enabled.rebuildStarted, true);
+  assert.strictEqual(persisted.length, 1);
+  assert.strictEqual(runtime.indexing, true);
+  assert.strictEqual(controller.start(enabled.next), false, 'concurrent rebuilds must be refused');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(rebuildCalls, 1);
+  releaseRebuild();
+  await controller.waitForIdle();
+  assert.strictEqual(runtime.indexing, false);
+  assert.strictEqual(runtime.lastRun.indexed, 11);
+  let changedModelRebuilds = 0;
+  await applyEmbeddingUpdate({
+    current: enabled.next,
+    update: { enabled: true, model: 'next-model', dimensions: 768 },
+    runtime,
+    probe: async () => {},
+    persist: async next => persisted.push(next),
+    startRebuild: () => { changedModelRebuilds++; },
+  });
+  assert.strictEqual(changedModelRebuilds, 1, 'changing an enabled model must rebuild');
+
+  let unchangedRebuilds = 0;
+  await applyEmbeddingUpdate({
+    current: enabled.next,
+    update: { enabled: true, model: enabled.next.model, dimensions: enabled.next.dimensions },
+    runtime,
+    probe: async () => { throw new Error('unchanged settings must not probe'); },
+    persist: async next => persisted.push(next),
+    startRebuild: () => { unchangedRebuilds++; },
+  });
+  assert.strictEqual(unchangedRebuilds, 0, 'unchanged enabled settings must not rebuild');
+
+  let disabledRebuilds = 0;
+  await applyEmbeddingUpdate({
+    current: enabled.next,
+    update: { enabled: false },
+    runtime,
+    probe: async () => { throw new Error('disabled settings must not probe'); },
+    persist: async next => persisted.push(next),
+    startRebuild: () => { disabledRebuilds++; },
+  });
+  assert.strictEqual(disabledRebuilds, 0, 'disabling embeddings must not rebuild');
+
+  let rejectedPersisted = false;
+  await assert.rejects(
+    applyEmbeddingUpdate({
+      current: { enabled: false, model: 'old', dimensions: 1536 },
+      update: { enabled: true, model: 'missing-model', dimensions: 768 },
+      runtime,
+      probe: async () => {
+        throw new Error('Embedding generation failed (HTTP 404): secret backend body');
+      },
+      persist: async () => { rejectedPersisted = true; },
+      startRebuild: () => {},
+    }),
+    error => error.statusCode === 400
+      && /model "missing-model" is unavailable or rejected \(HTTP 404\)/.test(error.message)
+      && !/secret backend body/.test(error.message)
+  );
+  assert.strictEqual(rejectedPersisted, false, 'incompatible settings must not persist');
+
+  await assert.rejects(
+    applyEmbeddingUpdate({
+      current: { enabled: false, model: 'old', dimensions: 1536 },
+      update: { enabled: true, model: 'nomic-embed-text:latest', dimensions: 768 },
+      runtime,
+      probe: async () => {
+        throw new Error('Embedding dimension mismatch: expected 768, received 1536');
+      },
+      persist: async () => {},
+      startRebuild: () => {},
+    }),
+    error => /expected 768 dimensions.*returned 1536/.test(error.message)
+  );
+  assert.deepStrictEqual(embeddingStatus.format({
+    state: 'needs_rebuild',
+    indexedSources: 0,
+    totalSources: 11,
+    indexedChunks: 0,
+  }), {
+    text: 'Rebuild required — 0 of 11 posts / 0 chunks; legacy or missing rows are not searchable',
+    className: 'integration-status warning',
+  });
+  assert.match(embeddingStatus.format({
+    state: 'ready',
+    indexedSources: 11,
+    totalSources: 11,
+    indexedChunks: 24,
+    model: 'nomic-embed-text:latest',
+    dimensions: 768,
+  }).text, /^Ready — 11 of 11 posts \/ 24 chunks/);
+  assert.strictEqual(deriveEmbeddingState({
+    enabled: true,
+    indexing: false,
+    lastError: '',
+    status: { indexedSources: 0, totalSources: 11, legacyRows: 0 },
+  }), 'needs_rebuild');
+  assert.strictEqual(deriveEmbeddingState({
+    enabled: true,
+    indexing: true,
+    lastError: '',
+    status: { indexedSources: 0, totalSources: 11, legacyRows: 0 },
+  }), 'indexing');
+  assert.strictEqual(deriveEmbeddingState({
+    enabled: true,
+    indexing: false,
+    lastError: '',
+    status: { indexedSources: 11, totalSources: 11, legacyRows: 1 },
+  }), 'needs_rebuild');
+  assert.strictEqual(deriveEmbeddingState({
+    enabled: true,
+    indexing: false,
+    lastError: '',
+    status: { indexedSources: 11, totalSources: 11, legacyRows: 0 },
+  }), 'ready');
 
   await withFetch(async (_url, init) => {
     assert(!String(init.headers.Authorization || '').includes('site-secret-in-response'));
@@ -157,7 +313,8 @@ async function withFetch(fake, fn) {
   assert.match(appSource, /document\.createElement\('a'\)/);
   assert.match(appSource, /link\.textContent =/);
   assert.doesNotMatch(appSource, /frost-msg-citations[\s\S]{0,500}innerHTML/);
-  assert.match(adminSource, /emb\.state === 'disabled'/);
+  assert.match(embeddingStatusSource, /embedding\.state === 'disabled'/);
+  assert.match(adminSource, /SNFXEmbeddingStatus\.format\(status\.embeddings\)/);
   assert.match(adminSource, /Rebuild Blog Index|db-emb-rebuild-btn/);
   const phase3 = migrationSource.slice(
     migrationSource.indexOf('async function migratePhase3'),
@@ -166,6 +323,8 @@ async function withFetch(fake, fn) {
   assert.match(phase3, /ORDER BY bp\.id[\s\S]*LIMIT 500/);
   assert.match(phase3, /embedding_model, embedding_dimensions, visibility/);
   assert.match(phase3, /NOT EXISTS \(SELECT 1 FROM blog_posts/);
+  assert.match(migrationSource, /EMBEDDING_MODEL \|\| 'nomic-embed-text:latest'/);
+  assert.match(migrationSource, /EMBEDDING_DIMENSIONS \|\| '768'/);
 
   console.log('site-rag: permission filters, framing, compatibility, stale cleanup, citations, and disabled gating verified');
 })().catch(err => {

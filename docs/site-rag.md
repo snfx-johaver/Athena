@@ -26,7 +26,9 @@ links with DOM text nodes and a relative-URL allowlist.
 ## Model compatibility and lifecycle
 
 Admin settings retain the existing `enabled` and `model` fields and add an
-explicit `dimensions` field (default `1536`). The embedding response must match
+explicit `dimensions` field (default `768`). The repository default is
+`nomic-embed-text:latest`, overridable with `EMBEDDING_MODEL` and
+`EMBEDDING_DIMENSIONS`. The embedding response must match
 that exact dimension count and contain only finite numbers. Search selects only
 rows with the configured model and dimensions. Legacy rows are marked
 `visibility = legacy` and are not searchable.
@@ -36,7 +38,12 @@ Updates replace all chunks in a transaction after generating the new vectors;
 if generation fails, old chunks are deleted so stale or newly-private text
 cannot remain retrievable. Deletes remove their chunks. The Admin Database &
 Services panel reports disabled, indexing, ready, rebuild-required, or error,
-including indexed post/chunk counts, and exposes a rebuild capped at 100 posts.
+including indexed/total post and chunk counts. Enabling embeddings or changing
+an enabled model/dimension pair first runs a bounded real compatibility probe;
+incompatible settings are rejected before persistence. A successful change
+starts the capped 100-post rebuild asynchronously, with concurrent rebuilds
+refused and failures retained in runtime status. The panel also exposes a
+manual rebuild using the same managed job.
 `npm run migrate:phase3` provides an id-ordered rebuild capped at 500 posts.
 
 Only `blog_posts` are supported. Social scheduler posts, site sections,

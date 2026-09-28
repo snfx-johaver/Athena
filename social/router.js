@@ -22,6 +22,13 @@ const {
   resolveRedisPort,
 } = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
+const {
+  DEFAULT_EMBEDDING_DIMENSIONS,
+  DEFAULT_EMBEDDING_MODEL,
+  applyEmbeddingUpdate,
+  createRebuildController,
+  deriveEmbeddingState,
+} = require('../lib/embeddingAdmin');
 const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
 const { countAtRiskSchedules, describeScheduleWarning } = require('../lib/socialTokenPreflight');
 const { describeTokenError } = require('../lib/oauthTokenError');
@@ -38,7 +45,22 @@ const embeddingRuntime = {
   lastError: '',
   lastRunAt: null,
   lastRun: null,
+  promise: null,
 };
+const embeddingRebuildController = createRebuildController({
+  runtime: embeddingRuntime,
+  rebuild(config, limit) {
+    return embeddings.rebuildBlogPosts(config, {
+      limit,
+      onError(post, err) {
+        console.warn(`[Embeddings] Rebuild failed for ${post.id}:`, err.message);
+      },
+    });
+  },
+  logError(error) {
+    console.error('[Embeddings] Rebuild failed:', error.message);
+  },
+});
 
 // ---- Auth Middleware (applied to all routes in this router) ----
 // --- SECURITY: This is the same guard server.js applies at the /social mount,
@@ -115,7 +137,11 @@ function loadSocialSettings() {
     redis: { host: DEFAULT_REDIS_HOST, port: DEFAULT_REDIS_PORT },
     linkedin: { clientId: '', clientSecret: '', redirectUri: '' },
     instagram: { clientId: '', clientSecret: '', redirectUri: '' },
-    embeddings: { enabled: false, model: 'text-embedding-ada-002', dimensions: 1536 },
+    embeddings: {
+      enabled: false,
+      model: DEFAULT_EMBEDDING_MODEL,
+      dimensions: DEFAULT_EMBEDDING_DIMENSIONS,
+    },
   };
 }
 
@@ -1231,7 +1257,9 @@ router.get('/api/status', async (req, res) => {
       state: 'disabled',
       enabled: false,
       indexedSources: 0,
+      totalSources: 0,
       indexedChunks: 0,
+      legacyRows: 0,
       model: '',
       dimensions: 0,
       lastError: embeddingRuntime.lastError,
@@ -1319,25 +1347,25 @@ router.get('/api/status', async (req, res) => {
 
       const settings = loadSocialSettings();
       status.embeddings.enabled = settings.embeddings?.enabled === true;
-      status.embeddings.model = String(settings.embeddings?.model || 'text-embedding-ada-002');
-      status.embeddings.dimensions = Number.parseInt(settings.embeddings?.dimensions, 10) || 1536;
-      if (!status.embeddings.enabled) {
-        status.embeddings.state = 'disabled';
-      } else if (embeddingRuntime.indexing) {
-        status.embeddings.state = 'indexing';
-      } else {
+      status.embeddings.model = String(settings.embeddings?.model || DEFAULT_EMBEDDING_MODEL);
+      status.embeddings.dimensions = Number.parseInt(
+        settings.embeddings?.dimensions,
+        10
+      ) || DEFAULT_EMBEDDING_DIMENSIONS;
+      if (status.embeddings.enabled) {
         try {
           const embeddingStatus = await embeddings.getStatus(embeddingConfig(settings, db));
           Object.assign(status.embeddings, embeddingStatus);
-          status.embeddings.state = embeddingRuntime.lastError
-            ? 'error'
-            : (embeddingStatus.indexedSources === embeddingStatus.totalSources
-              && embeddingStatus.legacyRows === 0 ? 'ready' : 'needs_rebuild');
         } catch (err) {
-          status.embeddings.state = 'error';
           status.embeddings.lastError = err.message || 'Embedding status unavailable';
         }
       }
+      status.embeddings.state = deriveEmbeddingState({
+        enabled: status.embeddings.enabled,
+        indexing: embeddingRuntime.indexing,
+        lastError: status.embeddings.lastError,
+        status: status.embeddings,
+      });
     }
   } catch {}
   // Redis check from persisted social settings
@@ -1370,10 +1398,11 @@ router.get('/api/admin/settings', (req, res) => {
   res.json(masked);
 });
 
-router.put('/api/admin/settings', (req, res) => {
+router.put('/api/admin/settings', async (req, res) => {
   try {
     const current = loadSocialSettings();
     const update = req.body;
+    let embeddingsRebuildStarted = false;
 
     // Merge settings, preserving masked passwords
     if (update.postgres) {
@@ -1392,57 +1421,45 @@ router.put('/api/admin/settings', (req, res) => {
       current.instagram = { ...current.instagram, ...update.instagram };
     }
     if (update.embeddings !== undefined) {
-      const model = String(update.embeddings.model || current.embeddings?.model || '').trim().slice(0, 200);
-      const dimensions = Number.parseInt(update.embeddings.dimensions ?? current.embeddings?.dimensions ?? 1536, 10);
-      if (!model) return res.status(400).json({ error: 'Embedding model is required' });
-      if (!Number.isInteger(dimensions) || dimensions < 1 || dimensions > 65535) {
-        return res.status(400).json({ error: 'Embedding dimensions must be between 1 and 65535' });
-      }
-      current.embeddings = {
-        ...current.embeddings,
-        enabled: update.embeddings.enabled === true,
-        model,
-        dimensions,
-      };
+      const result = await applyEmbeddingUpdate({
+        current: current.embeddings,
+        update: update.embeddings,
+        runtime: embeddingRuntime,
+        probe(next, text) {
+          return embeddings.generateEmbedding(text, embeddingConfig({ embeddings: next }));
+        },
+        persist(next) {
+          current.embeddings = next;
+          saveSocialSettings(current);
+        },
+        startRebuild(next) {
+          embeddingRebuildController.start(embeddingConfig({ embeddings: next }), 100);
+        },
+      });
+      embeddingsRebuildStarted = result.rebuildStarted;
+    } else {
+      saveSocialSettings(current);
     }
 
-    saveSocialSettings(current);
-    res.json({ success: true });
+    res.json({
+      success: true,
+      embeddingsRebuildStarted,
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 
-router.post('/api/admin/embeddings/rebuild', async (req, res) => {
-  if (embeddingRuntime.indexing) {
-    return res.status(409).json({ error: 'Embedding rebuild already in progress' });
-  }
+router.post('/api/admin/embeddings/rebuild', (req, res) => {
   const settings = loadSocialSettings();
   if (!settings.embeddings?.enabled) {
     return res.status(409).json({ error: 'Enable embeddings before rebuilding' });
   }
   const limit = Math.min(Number.parseInt(req.body?.limit, 10) || 100, 500);
-  embeddingRuntime.indexing = true;
-  embeddingRuntime.lastError = '';
-  try {
-    const stats = await embeddings.rebuildBlogPosts(embeddingConfig(settings), {
-      limit,
-      onError(post, err) {
-        console.warn(`[Embeddings] Rebuild failed for ${post.id}:`, err.message);
-      },
-    });
-    embeddingRuntime.lastRunAt = new Date().toISOString();
-    embeddingRuntime.lastRun = stats;
-    if (stats.failed > 0) {
-      embeddingRuntime.lastError = `${stats.failed} source${stats.failed === 1 ? '' : 's'} failed to index`;
-    }
-    return res.json(stats);
-  } catch (err) {
-    embeddingRuntime.lastError = err.message || 'Embedding rebuild failed';
-    return res.status(500).json({ error: embeddingRuntime.lastError });
-  } finally {
-    embeddingRuntime.indexing = false;
+  if (!embeddingRebuildController.start(embeddingConfig(settings), limit)) {
+    return res.status(409).json({ error: 'Embedding rebuild already in progress' });
   }
+  return res.status(202).json({ started: true });
 });
 
 router.post('/api/admin/test-db', async (req, res) => {

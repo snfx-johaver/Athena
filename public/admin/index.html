@@ -1199,7 +1199,7 @@
           <!-- pgvector -->
           <div class="content-block">
             <h3>🧠 pgvector (AI Memory)</h3>
-            <p class="block-desc">Opt-in retrieval for Frost over blog posts. Drafts remain restricted to authenticated administrators.</p>
+            <p class="block-desc">Opt-in retrieval for Frost over blog posts. Enabling or changing the model validates LocalAI first, then rebuilds the bounded blog index automatically. Drafts remain restricted to authenticated administrators.</p>
             <div class="integration-status" id="db-emb-status"></div>
             <div class="form-group">
               <label class="toggle-row">
@@ -1209,11 +1209,11 @@
             </div>
             <div class="form-group">
               <label for="db-emb-model">Embedding Model</label>
-              <input type="text" id="db-emb-model" class="input" value="text-embedding-ada-002" />
+              <input type="text" id="db-emb-model" class="input" value="nomic-embed-text:latest" />
             </div>
             <div class="form-group">
               <label for="db-emb-dimensions">Vector Dimensions</label>
-              <input type="number" id="db-emb-dimensions" class="input" value="1536" min="1" max="65535" />
+              <input type="number" id="db-emb-dimensions" class="input" value="768" min="1" max="65535" />
             </div>
             <div class="form-group form-group--row">
               <button class="btn btn-secondary" id="db-emb-rebuild-btn">Rebuild Blog Index</button>
@@ -1715,7 +1715,8 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=74"></script>
+  <script src="/js/embedding-status.js?v=1"></script>
+  <script src="/js/admin.js?v=75"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
