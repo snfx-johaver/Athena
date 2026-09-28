@@ -262,11 +262,21 @@ const PKG_PATH = path.join(ROOT, 'package.json');
 eq(fs.existsSync(PKG_PATH), true, 'package.json is readable');
 if (fs.existsSync(PKG_PATH)) {
   const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
-  const unit = (pkg.scripts && pkg.scripts['test:unit']) || '';
+  const scripts = pkg.scripts || {};
+  const unit = scripts['test:unit'] || '';
+  function expandScript(name, visiting = new Set()) {
+    if (visiting.has(name)) return '';
+    const command = scripts[name] || '';
+    const nextVisiting = new Set(visiting).add(name);
+    const nested = [...command.matchAll(/npm\s+run\s+([\w:-]+)/g)]
+      .map(match => expandScript(match[1], nextVisiting));
+    return [command, ...nested].join(' && ');
+  }
+  const unitGraph = expandScript('test:unit');
   // Anti-vacuous: an empty or renamed script would make the check below pass
   // for the wrong reason on a chain that runs nothing.
   eq(unit.length > 0, true, 'a test:unit script exists to be checked');
-  eq(/node\s+tests\/suite-enrolment\.js/.test(unit), true,
+  eq(/node\s+tests\/suite-enrolment\.js/.test(unitGraph), true,
     'the test enrolment guard is itself wired into test:unit');
 }
 
