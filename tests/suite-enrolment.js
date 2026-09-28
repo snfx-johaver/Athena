@@ -73,6 +73,10 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
+  'site-rag.js':
+    'Runs through npm test as the separate test:rag step. Keeping it outside the ' +
+    'single Windows test:unit shell chain prevents that already-near-limit command ' +
+    'from exceeding cmd.exe length after the parent theme suite was added.',
   'xtts-concurrency-regression.js':
     'Not a unit test: it fires two real syntheses at a NAS host and needs ' +
     'XTTS_REGRESSION_URL to be set, skipping (exit 0) otherwise. A unit suite ' +
