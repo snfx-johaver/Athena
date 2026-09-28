@@ -204,9 +204,11 @@ check('browser routes are separate from chat and preserve request-scoped provide
   const moduleSource = fs.readFileSync(path.join(root, 'lib', 'widgetData.js'), 'utf8');
   const isolated = { exports: {} };
   const requested = [];
+  const requestHeaders = [];
   let complete = true;
-  const fakeFetch = async (url) => {
+  const fakeFetch = async (url, init = {}) => {
     requested.push(url);
+    requestHeaders.push({ url, headers: init.headers || {} });
     const data = url === 'https://metrics.example.com' ? { cpuPercent: 9, memoryPercent: 21, diskPercent: 42, uptimeSeconds: 60 }
       : url.includes('/search/issues?') ? { total_count: url.includes('is%3Apr') ? 123 : 456, incomplete_results: !complete }
         : url.includes('/repos/') ? { full_name: 'owner/repo', workflow_runs: [{ conclusion: 'success' }] }
@@ -245,6 +247,21 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.strictEqual(second.github.openIssues, 456);
     assert.ok(requested.some(url => url.includes('is%3Aissue')));
     assert.ok(requested.some(url => url.includes('is%3Apr')));
+  });
+  const savedGithub = await isolated.exports.buildWidgetData({
+    ...options,
+    github: {
+      repository: 'saved/private',
+      token: 'saved-token',
+    },
+  });
+  check('saved GitHub widget settings override environment defaults', () => {
+    assert.ok(savedGithub.github);
+    assert.ok(requested.some(url => url.includes('/repos/saved/private')));
+    assert.ok(requested.some(url => url.includes('repo%3Asaved%2Fprivate')));
+    assert.ok(requestHeaders.some(request =>
+      request.url.includes('/repos/saved/private')
+      && request.headers.Authorization === 'Bearer saved-token'));
   });
   const githubRequestCount = requested.filter(url => url.includes('api.github.com')).length;
   const withoutGithubToken = await isolated.exports.buildWidgetData({

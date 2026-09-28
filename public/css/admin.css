@@ -2618,6 +2618,16 @@ input:checked + .toggle-slider--auth {
   gap: 32px;
 }
 
+.widget-admin-settings {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.widget-admin-settings .form-group:last-child {
+  margin-bottom: 0;
+}
+
 /* ---- TIMELINE EDITOR ---- */
 .timeline-items-editor {
   display: flex;

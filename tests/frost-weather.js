@@ -101,16 +101,20 @@ ok(/generation !== weatherGeneration/.test(frost),
   'a close-and-reopen race cannot leave duplicate weather timers running');
 
 for (const id of [
-  'int-weather-enabled',
-  'int-weather-location',
-  'int-weather-latitude',
-  'int-weather-longitude',
-  'int-weather-timezone',
-  'int-weather-refresh',
+  'widget-weather-location',
+  'widget-weather-latitude',
+  'widget-weather-longitude',
+  'widget-weather-timezone',
+  'widget-weather-refresh',
 ]) {
   ok(adminHtml.includes(`id="${id}"`) && adminJs.includes(`getElementById('${id}')`),
-    `${id} is wired through the admin panel`);
+    `${id} is wired through the widget admin panel`);
 }
+ok(/id="widget-weather-settings-template"/.test(adminHtml)
+  && !/id="int-weather-enabled"/.test(adminHtml),
+  'weather configuration lives with the Weather catalogue card, whose checkbox owns enablement');
+ok(/applyWeatherUpdate\(normalized\.settings\.integrations \|\| \{\}, weatherUpdate\)/.test(server),
+  'the widget save route validates and persists weather configuration through the canonical helper');
 
 ok(/@keyframes frost-cc-weather-float/.test(css)
   && /prefers-reduced-motion[^]*?frost-cc-weather-icon/.test(css),

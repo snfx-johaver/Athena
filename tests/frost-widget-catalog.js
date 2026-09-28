@@ -12,6 +12,7 @@ const css = read('public/ui/styles/frost-command-center.css');
 const adminHtml = read('public/admin/index.html');
 const adminJs = read('public/js/admin.js');
 const index = read('public/index.html');
+const server = read('server.js');
 
 let checks = 0;
 function check(label, fn) {
@@ -132,11 +133,26 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.match(adminJs, /fetch\('\/api\/frost\/widgets'/);
   assert.match(adminJs, /fetch\('\/api\/admin\/frost\/widgets', \{/);
   assert.match(adminJs, /method: 'PUT'/);
-  assert.match(adminJs, /body: JSON\.stringify\(\{ enabled, homeAssistantUrl \}\)/);
+  assert.match(adminJs, /githubRepository/);
+  assert.match(adminJs, /githubToken/);
+  assert.match(adminJs, /clearGithubToken/);
   assert.match(adminJs, /headers: headers\(\)/);
-  assert.match(adminJs, /typeof data\.settings\.homeAssistantUrl === 'string'/);
-  assert.match(adminJs, /homeAssistantUrl\.value = data\.settings/);
+  assert.match(adminJs, /typeof settings\.homeAssistantUrl === 'string'/);
+  assert.match(adminJs, /setValue\('widget-home-assistant-url'/);
   assert.match(adminHtml, /id="widget-home-assistant-url"/);
+  assert.match(adminHtml, /id="widget-github-repository"/);
+  assert.match(adminHtml, /id="widget-github-token"/);
+  assert.match(adminHtml, /id="widget-weather-settings-template"/);
+  assert.match(adminHtml, /id="widget-github-settings-template"/);
+  assert.match(adminHtml, /id="widget-home-assistant-settings-template"/);
+  assert.match(adminJs, /document\.getElementById\(`widget-\$\{item\.id\}-settings-template`\)/);
+  assert.match(adminJs, /checkbox\.setAttribute\('aria-labelledby', title\.id\)/);
+  assert.match(adminHtml, /github\.com\/settings\/personal-access-tokens\/new/);
+  assert.match(adminHtml, /read-only Metadata, Issues, Pull requests, and Actions permissions/);
+  assert.match(adminHtml, /saved token is encrypted server-side/);
+  assert.match(server, /githubTokenEncrypted:\s*githubToken \? encrypt\(githubToken\) : ''/);
+  assert.match(server, /decrypt\(String\(widgetSettings\.githubTokenEncrypted \|\| ''\)\)/);
+  assert.doesNotMatch(server, /settings:\s*\{[^}]*githubTokenEncrypted/);
 });
 
 check('catalogue styling supports a mobile sheet and reduced motion', () => {
@@ -162,7 +178,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=22/);
   assert.match(index, /Frost\.js\?v=77/);
-  assert.match(adminHtml, /admin\.js\?v=72/);
+  assert.match(adminHtml, /admin\.js\?v=73/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {

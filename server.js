@@ -134,6 +134,7 @@ const {
   publicCatalog: publicWidgetCatalog,
 } = require('./lib/widgetCatalog');
 const { buildWidgetData } = require('./lib/widgetData');
+const { encrypt, decrypt } = require('./social/crypto');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { createBrowserTaskClient } = require('./lib/browserTaskClient');
 const {
@@ -1488,7 +1489,15 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
 // not offered to any client.
 app.get('/api/frost/widgets', requireAuth, (req, res) => {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
-  const enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  let enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  const widgetSettings = settings.frostWidgets || {};
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  const weather = resolveWeatherConfig(integrations);
+  if (!weather.enabled) enabled = enabled.filter((id) => id !== 'weather');
+  const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
+  const githubToken = widgetSettings.githubTokenDisabled === true
+    ? ''
+    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({
@@ -1496,8 +1505,22 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
     enabled,
     settings: {
       homeAssistantUrl: normalizeWidgetHttpUrl(
-        settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
+        widgetSettings.homeAssistantUrl
       ),
+      githubRepository: String(
+        widgetSettings.githubRepository
+          || process.env.GITHUB_WIDGET_REPOSITORY
+          || 'snfx-johaver/snfx-online'
+      ).trim(),
+      githubToken: githubToken
+        ? `••••••••${githubToken.slice(-4)}`
+        : '',
+      githubTokenConfigured: Boolean(githubToken),
+      weatherLocation: weather.location,
+      weatherLatitude: weather.latitude,
+      weatherLongitude: weather.longitude,
+      weatherTimezone: weather.timezone,
+      weatherRefreshMinutes: weather.refreshMinutes,
     },
   });
 });
@@ -1523,13 +1546,66 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
   if (rawHomeAssistantUrl && !homeAssistantUrl) {
     return res.status(400).json({ error: 'Home Assistant URL must be an HTTP or HTTPS URL without embedded credentials' });
   }
+  const rawGithubRepository = Object.prototype.hasOwnProperty.call(req.body, 'githubRepository')
+    ? String(req.body.githubRepository || '').trim()
+    : String(currentWidgetSettings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim();
+  const githubRepository = rawGithubRepository || 'snfx-johaver/snfx-online';
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
+    return res.status(400).json({ error: 'GitHub repository must use the owner/repository format' });
+  }
+  const storedGithubToken = decrypt(String(currentWidgetSettings.githubTokenEncrypted || ''));
+  let githubToken = currentWidgetSettings.githubTokenDisabled === true
+    ? ''
+    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  let githubTokenDisabled = currentWidgetSettings.githubTokenDisabled === true;
+  if (req.body.clearGithubToken === true) {
+    githubToken = '';
+    githubTokenDisabled = true;
+  } else if (Object.prototype.hasOwnProperty.call(req.body, 'githubToken')) {
+    const submittedToken = String(req.body.githubToken || '').trim().slice(0, 500);
+    if (submittedToken && !submittedToken.startsWith('••')) {
+      if (!/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(submittedToken)) {
+        return res.status(400).json({ error: 'GitHub token format is not recognized' });
+      }
+      githubToken = submittedToken;
+      githubTokenDisabled = false;
+    }
+  }
+  let integrations;
+  try {
+    const weatherUpdate = { weatherEnabled: enabled.includes('weather') };
+    for (const key of [
+      'weatherLocation',
+      'weatherLatitude',
+      'weatherLongitude',
+      'weatherTimezone',
+      'weatherRefreshMinutes',
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(req.body, key)) {
+        weatherUpdate[key] = req.body[key];
+      }
+    }
+    integrations = applyWeatherUpdate(normalized.settings.integrations || {}, weatherUpdate);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
   normalized.settings.frostWidgets = {
+    ...currentWidgetSettings,
     enabled,
     homeAssistantUrl,
+    githubRepository,
+    githubTokenEncrypted: githubToken ? encrypt(githubToken) : '',
+    githubTokenDisabled,
   };
+  delete normalized.settings.frostWidgets.githubToken;
+  normalized.settings.integrations = integrations;
   writeJSON('settings.json', normalized.settings);
-  dal.audit.log(req.session.username, 'frost.widgets.updated', { enabled }, req.ip);
-  res.json({ success: true, enabled });
+  dal.audit.log(req.session.username, 'frost.widgets.updated', {
+    enabled,
+    githubRepository,
+    githubTokenConfigured: Boolean(githubToken),
+  }, req.ip);
+  res.json({ success: true, enabled, githubTokenConfigured: Boolean(githubToken) });
 });
 
 function homeAssistantWidgetSnapshot() {
@@ -1563,6 +1639,14 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
     const payload = await buildWidgetData({
       dataDir: DATA_DIR,
       env: process.env,
+      github: {
+        repository: settings.frostWidgets && settings.frostWidgets.githubRepository,
+        token: settings.frostWidgets && settings.frostWidgets.githubTokenDisabled === true
+          ? ''
+          : decrypt(String(
+            settings.frostWidgets && settings.frostWidgets.githubTokenEncrypted || ''
+          )) || process.env.GITHUB_WIDGET_TOKEN,
+      },
       username: req.session.username,
       dal,
       homeAssistant: {

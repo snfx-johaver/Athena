@@ -54,7 +54,7 @@ test('integrations are divided into four complete categories', () => {
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<div class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 17, 'unexpected integration card count');
+  assert.strictEqual(blocks.length, 16, 'unexpected integration card count');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
 });
 
@@ -91,8 +91,8 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=29'));
-  assert(html.includes('/js/admin.js?v=72'));
+  assert(html.includes('/css/admin.css?v=30'));
+  assert(html.includes('/js/admin.js?v=73'));
   assert(html.includes('/ui/styles/navigation.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
 });

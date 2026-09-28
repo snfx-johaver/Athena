@@ -2855,16 +2855,9 @@
       }
       const enabled = new Set(Array.isArray(data.enabled) ? data.enabled : []);
       const catalog = Array.isArray(data.catalog) ? data.catalog : [];
-      const homeAssistantUrl = document.getElementById('widget-home-assistant-url');
-      if (homeAssistantUrl) {
-        homeAssistantUrl.value = data.settings
-          && typeof data.settings.homeAssistantUrl === 'string'
-          ? data.settings.homeAssistantUrl
-          : '';
-      }
       list.replaceChildren();
       for (const item of catalog) {
-        const row = document.createElement('label');
+        const row = document.createElement('div');
         row.className = 'content-block';
         row.style.display = 'grid';
         row.style.gridTemplateColumns = 'auto minmax(0, 1fr)';
@@ -2876,20 +2869,46 @@
         checkbox.checked = enabled.has(item.id);
         checkbox.dataset.widgetId = item.id;
         checkbox.style.marginTop = '4px';
-        const copy = document.createElement('span');
+        const copy = document.createElement('div');
         const title = document.createElement('strong');
+        title.id = `widget-${item.id}-title`;
         title.textContent = item.title || item.id;
+        checkbox.setAttribute('aria-labelledby', title.id);
         const description = document.createElement('span');
         description.className = 'block-desc';
         description.style.display = 'block';
         description.textContent = item.description || '';
         copy.append(title, description);
+        const settingsTemplate = document.getElementById(`widget-${item.id}-settings-template`);
+        if (settingsTemplate) copy.append(settingsTemplate.content.cloneNode(true));
         row.append(checkbox, copy);
         list.appendChild(row);
       }
       if (!catalog.length) {
         list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
       }
+      const settings = data.settings || {};
+      const setValue = (id, value) => {
+        const input = document.getElementById(id);
+        if (input) input.value = value == null ? '' : value;
+      };
+      setValue('widget-home-assistant-url',
+        typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
+      setValue('widget-github-repository',
+        typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
+      setValue('widget-github-token',
+        typeof settings.githubToken === 'string' ? settings.githubToken : '');
+      setValue('widget-weather-location', settings.weatherLocation || 'Naarden, Netherlands');
+      setValue('widget-weather-latitude', settings.weatherLatitude || '52.29583');
+      setValue('widget-weather-longitude', settings.weatherLongitude || '5.1625');
+      setValue('widget-weather-timezone', settings.weatherTimezone || 'Europe/Amsterdam');
+      setValue('widget-weather-refresh', settings.weatherRefreshMinutes || '30');
+      const githubToken = document.getElementById('widget-github-token');
+      if (githubToken) {
+        githubToken.placeholder = settings.githubTokenConfigured ? 'Configured' : 'Not configured';
+      }
+      const clearGithubToken = document.getElementById('widget-github-token-clear');
+      if (clearGithubToken) clearGithubToken.checked = false;
       widgetsLoaded = true;
       saveButton.disabled = false;
     } catch (error) {
@@ -2908,6 +2927,14 @@
     const enabled = Array.from(document.querySelectorAll('#widgets-list [data-widget-id]:checked'))
       .map(input => input.dataset.widgetId);
     const homeAssistantUrl = document.getElementById('widget-home-assistant-url').value.trim();
+    const githubRepository = document.getElementById('widget-github-repository').value.trim();
+    const githubToken = document.getElementById('widget-github-token').value.trim();
+    const clearGithubToken = document.getElementById('widget-github-token-clear').checked;
+    const weatherLocation = document.getElementById('widget-weather-location').value.trim();
+    const weatherLatitude = document.getElementById('widget-weather-latitude').value.trim();
+    const weatherLongitude = document.getElementById('widget-weather-longitude').value.trim();
+    const weatherTimezone = document.getElementById('widget-weather-timezone').value.trim();
+    const weatherRefreshMinutes = document.getElementById('widget-weather-refresh').value.trim();
     button.disabled = true;
     statusEl.textContent = 'Saving…';
     statusEl.className = 'status-msg';
@@ -2916,7 +2943,18 @@
         method: 'PUT',
         credentials: 'same-origin',
         headers: headers(),
-        body: JSON.stringify({ enabled, homeAssistantUrl }),
+        body: JSON.stringify({
+          enabled,
+          homeAssistantUrl,
+          githubRepository,
+          githubToken,
+          clearGithubToken,
+          weatherLocation,
+          weatherLatitude,
+          weatherLongitude,
+          weatherTimezone,
+          weatherRefreshMinutes,
+        }),
       });
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
@@ -3332,12 +3370,6 @@
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
       document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
-      document.getElementById('int-weather-enabled').checked = data.weatherEnabled !== false;
-      document.getElementById('int-weather-location').value = data.weatherLocation || 'Naarden, Netherlands';
-      document.getElementById('int-weather-latitude').value = data.weatherLatitude || '52.29583';
-      document.getElementById('int-weather-longitude').value = data.weatherLongitude || '5.1625';
-      document.getElementById('int-weather-timezone').value = data.weatherTimezone || 'Europe/Amsterdam';
-      document.getElementById('int-weather-refresh').value = data.weatherRefreshMinutes || '30';
       // Empty when unset, so the field shows the placeholder (1500) rather
       // than a number the operator never chose. `|| ''` is safe here because
       // 0 is not a legal value -- the server floor is 500.
@@ -3754,12 +3786,6 @@
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
       voiceChatProvider: document.getElementById('int-voice-chat-provider').value,
-      weatherEnabled: document.getElementById('int-weather-enabled').checked,
-      weatherLocation: document.getElementById('int-weather-location').value.trim(),
-      weatherLatitude: document.getElementById('int-weather-latitude').value.trim(),
-      weatherLongitude: document.getElementById('int-weather-longitude').value.trim(),
-      weatherTimezone: document.getElementById('int-weather-timezone').value.trim(),
-      weatherRefreshMinutes: document.getElementById('int-weather-refresh').value.trim(),
       // Sent as the raw trimmed string. Deliberately NOT parsed here: the
       // server is the only validator, so a browser that disagrees about what
       // counts as a number cannot smuggle a value past the range check or
