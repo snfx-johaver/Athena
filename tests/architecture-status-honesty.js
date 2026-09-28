@@ -53,6 +53,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const status = require('../lib/architectureStatus');
@@ -84,6 +85,76 @@ function control(label, fn) {
   assert.ok(threw, 'MUST-FAIL CONTROL PASSED (so the check above proves nothing): ' + label);
   checks++;
   console.log('  ok  control: ' + label);
+}
+
+function rendererHarness(mutate = source => source) {
+  const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+  const created = [];
+  function element(tag) {
+    const classes = new Set();
+    classes.toggle = (name, on) => on ? classes.add(name) : classes.delete(name);
+    const el = {
+      tag, open: false, childNodes: [], classList: classes, attributes: {},
+      append(...children) { this.childNodes.push(...children); },
+      appendChild(child) { this.append(child); },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      replaceWith(replacement) { this.replacement = replacement; },
+      querySelector() { return null; },
+      closest() { return null; },
+      contains() { return false; },
+    };
+    created.push(el);
+    return el;
+  }
+  const window = {};
+  vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
+    window.test = {
+      initialState, compactArchitecturePanel, routingPoint, paintRouting,
+      toggleAllSections, updateExpandControl, shell, routingShell,
+      setState(value) { state = value; }
+    };
+  })();`), {
+    window, document: { createElement: element, activeElement: null },
+  });
+  assert.ok(window.test, 'the real renderer must be loaded by the harness');
+  return { api: window.test, element, created };
+}
+
+function assertExpandedRenderer(mutate) {
+  const { api, element, created } = rendererHarness(mutate);
+  const call = element('call');
+  const heading = { textContent: 'Layer' };
+  const zone = element('zone');
+  zone.classList.add('zone');
+  zone.querySelector = () => heading;
+  zone.childNodes = [heading, element('body')];
+  const row = element('row');
+  const label = element('label');
+  label.querySelector = () => heading;
+  const body = element('body');
+  row.querySelector = selector => selector.includes('fwlbl') ? label : body;
+  const panel = {
+    querySelectorAll(selector) {
+      return {
+        '.call': [call], '.zone': [zone], '.fwrow': [row],
+        details: created.filter(el => el.tag === 'details'),
+      }[selector] || [];
+    },
+  };
+  api.compactArchitecturePanel(panel);
+  const details = created.filter(el => el.tag === 'details');
+  assert.strictEqual(details.length, 3, 'exercise notes, ordinary sections and framework layers');
+  assert.ok(details.every(el => el.open), 'all generated disclosures must start open');
+  assert.match(api.shell({ tabs: [] }), /<details class="arch-inventory" open>/);
+  const button = element('button');
+  const host = { querySelector: () => button, querySelectorAll: () => details };
+  api.updateExpandControl(host);
+  assert.strictEqual(button.attributes['aria-label'], 'Collapse all sections');
+  api.toggleAllSections(host);
+  assert.ok(details.every(el => !el.open));
+  assert.strictEqual(button.attributes['aria-label'], 'Expand all sections');
+  api.toggleAllSections(host);
+  assert.ok(details.every(el => el.open));
 }
 
 // ---------------------------------------------------------------------------
@@ -493,14 +564,98 @@ async function main() {
     'control: the order check accepts inventory placed before navigation');
   });
 
-  check('runtime inventory is collapsed by default', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
-    assert.ok(src.includes('<details class="arch-inventory">'),
-      'runtime inventory is not a disclosure');
-    assert.ok(!/<details class="arch-inventory"\s+open/.test(src),
-      'runtime inventory is expanded by default');
-    assert.ok(/<summary>Runtime inventory/.test(src),
-      'runtime inventory has no useful disclosure label');
+  check('all disclosures start expanded and the shared control closes and reopens them', () => {
+    assertExpandedRenderer();
+  });
+
+  control('collapsed-by-default mutation is rejected by executable disclosure checks', () => {
+    assertExpandedRenderer(source => source.replace(/\.open = true/g, '.open = false'));
+  });
+
+  check('routing is second with all compatible tab IDs preserved', () => {
+    assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
+      ['now', 'flow', 'agent-fabric', 'framework', 'proposed', 'evidence']);
+  });
+
+  check('the authenticated routing model has valid endpoints and scoped tool connections', () => {
+    const { nodes, edges } = topology.getTopology().routing;
+    const ids = new Set(nodes.map(node => node.id));
+    assert.strictEqual(ids.size, nodes.length);
+    assert.ok(edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
+    const upstreams = ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect'];
+    for (const upstream of upstreams) {
+      assert.ok(edges.some(edge => edge.from === 'hub' && edge.to === upstream + '-tool'));
+      assert.strictEqual(edges.some(edge => edge.from === 'mcpo' && edge.to === upstream + '-tool'),
+        !['network', 'protect'].includes(upstream));
+    }
+    assert.ok(edges.some(edge => edge.label.includes('/api/ai/openclaw/realtime')));
+    assert.ok(!edges.some(edge => edge.from === 'scout' && edge.to === 'agent'),
+      'standby Copilot task transport must not be drawn as implemented');
+  });
+
+  check('real diagram renderer projects depth, supports flat mode and highlights labelled connections', () => {
+    const { api, element } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    api.setState(state);
+    assert.strictEqual(state.routing.mode, '3d');
+    const node = state.topology.routing.nodes[0];
+    const projected = api.routingPoint(node);
+    assert.notStrictEqual(projected.y, node.y);
+    state.routing.angle = 12;
+    assert.notStrictEqual(api.routingPoint(node).x, projected.x);
+    const svg = element('svg');
+    const selection = element('selection');
+    const motion = element('button');
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector.includes('selection') ? selection : motion;
+    const host = { querySelector: () => root };
+    api.paintRouting(host);
+    assert.match(svg.innerHTML, /arch-routing-plinth/);
+    assert.strictEqual((svg.innerHTML.match(/data-routing-node=/g) || []).length,
+      state.topology.routing.nodes.length);
+    assert.strictEqual((svg.innerHTML.match(/class="arch-routing-track"/g) || []).length,
+      state.topology.routing.edges.length);
+    state.routing.selected = 'talk';
+    state.routing.motion = false;
+    api.paintRouting(host);
+    assert.match(selection.innerHTML, /WS \/api\/ai\/openclaw\/realtime/);
+    assert.match(selection.innerHTML, /whole agent response/);
+    assert.match(svg.innerHTML, /is-muted/);
+    assert.ok(root.classList.has('is-paused'));
+    state.routing.mode = 'flat';
+    api.paintRouting(host);
+    assert.strictEqual(api.routingPoint(node).y, node.y);
+    assert.doesNotMatch(svg.innerHTML, /arch-routing-plinth/);
+    state.topology.routing = {
+      nodes: [{ ...node, label: '<script>untrusted</script>' }], edges: [],
+    };
+    state.routing.selected = null;
+    api.paintRouting(host);
+    assert.doesNotMatch(svg.innerHTML, /<script>/);
+    assert.match(svg.innerHTML, /&lt;script&gt;/);
+  });
+
+  control('a flattened 3D projection fails the depth assertion', () => {
+    const { api } = rendererHarness(source =>
+      source.replace("state.routing.mode === 'flat'", 'true'));
+    api.setState(api.initialState());
+    const node = topology.getTopology().routing.nodes[0];
+    assert.notStrictEqual(api.routingPoint(node).y, node.y);
+  });
+
+  check('diagram motion is illustrative, pausable and disabled for reduced motion', () => {
+    const styles = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(styles, /\.arch-routing\.is-paused \.arch-routing-signal\s*\{\s*animation-play-state: paused/);
+    assert.match(styles, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.arch-routing \.arch-routing-signal\s*\{\s*animation: none/);
+    const { api } = rendererHarness();
+    assert.match(api.routingShell(), /data-routing-mode="3d"/);
+    assert.match(api.routingShell(), /data-routing-mode="flat"/);
+    assert.match(api.routingShell(), /aria-label="Rotate 3D map"/);
+    assert.match(topology.getTopology().tabs.find(tab => tab.id === 'flow').html,
+      /not live traffic or health measurements/);
   });
 
   check('architecture views render as an icon menu with one expand-all control', () => {

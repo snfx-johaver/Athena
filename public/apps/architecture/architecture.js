@@ -73,7 +73,10 @@
   let pollTimer = null;
 
   function initialState() {
-    return { loaded: false, topology: null, status: null, tab: null, busy: false };
+    return {
+      loaded: false, topology: null, status: null, tab: null, busy: false,
+      routing: { mode: '3d', motion: true, angle: 0, selected: null },
+    };
   }
 
   function hosts() {
@@ -301,6 +304,7 @@
       if (call.closest('.arch-note')) return;
       const cap = call.querySelector('.cap');
       const details = document.createElement('details');
+      details.open = true;
       details.className = 'arch-note';
       const summary = document.createElement('summary');
       summary.textContent = cap ? cap.textContent.trim() : 'Context';
@@ -313,6 +317,7 @@
       const heading = zone.querySelector(':scope > h2');
       if (!heading) return;
       const details = document.createElement('details');
+      details.open = true;
       details.className = 'arch-section ' + Array.from(zone.classList)
         .filter(name => name !== 'zone').join(' ');
       const summary = document.createElement('summary');
@@ -331,6 +336,7 @@
       const body = row.querySelector(':scope > .fwbody');
       if (!label || !body) return;
       const details = document.createElement('details');
+      details.open = true;
       details.className = 'arch-section arch-framework-section';
       const summary = document.createElement('summary');
       const title = label.querySelector('b');
@@ -341,6 +347,126 @@
       details.append(summary, body);
       row.replaceWith(details);
     });
+    panel.querySelectorAll('details').forEach(details => { details.open = true; });
+  }
+
+  function routingPoint(node) {
+    if (state.routing.mode === 'flat') return { x: node.x, y: node.y };
+    const angle = state.routing.angle * Math.PI / 180;
+    const depth = 100 - node.y * 0.04;
+    const x = node.x - 515;
+    const y = node.y - 650;
+    return {
+      x: 515 + x * Math.cos(angle) - y * Math.sin(angle) * 0.3,
+      y: 650 + y * 0.88 + x * Math.sin(angle) * 0.3 - depth * 0.6,
+    };
+  }
+
+  function routingShell() {
+    return '<div class="arch-routing-toolbar" role="group" aria-label="Diagram controls">'
+      + '<button type="button" data-routing-mode="3d">3D map</button>'
+      + '<button type="button" data-routing-mode="flat">Flat diagram</button>'
+      + '<button type="button" data-routing-motion>Pause animation</button>'
+      + '<button type="button" data-routing-reset>Show all connections</button>'
+      + '<label>Rotate <input type="range" min="-18" max="18" value="0" step="1"'
+        + ' data-routing-angle aria-label="Rotate 3D map"></label>'
+      + '</div>'
+      + '<div class="arch-routing-legend">'
+        + '<span class="is-stream">Stream / SSE</span><span class="is-audio">Audio</span>'
+        + '<span class="is-tool">Tool call</span><span class="is-data">Persistence / boards</span>'
+        + '<span class="is-request">Request / result</span>'
+      + '</div>'
+      + '<div class="arch-routing-viewport" tabindex="0" role="region"'
+        + ' aria-label="Scrollable routing map">'
+        + '<svg class="arch-routing-svg" viewBox="-50 -50 1130 1400"'
+          + ' role="group" aria-label="Interactive routing and tool connections"></svg>'
+      + '</div>'
+      + '<div class="arch-routing-selection" aria-live="polite"></div>';
+  }
+
+  function paintRouting(host) {
+    const root = host.querySelector('.arch-routing');
+    const graph = state.topology && state.topology.routing;
+    if (!root) return;
+    if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+      root.textContent = 'Routing map unavailable. The route tables below remain available.';
+      return;
+    }
+    if (!root.querySelector('.arch-routing-svg')) root.innerHTML = routingShell();
+    const view = state.routing;
+    const points = new Map(graph.nodes.map(node => [node.id, routingPoint(node)]));
+    const related = new Set(view.selected ? [view.selected] : graph.nodes.map(node => node.id));
+    const connections = graph.edges.filter(edge => !view.selected
+      || edge.from === view.selected || edge.to === view.selected);
+    connections.forEach(edge => { related.add(edge.from); related.add(edge.to); });
+    root.classList.toggle('is-paused', !view.motion);
+    root.classList.toggle('is-flat', view.mode === 'flat');
+    root.querySelectorAll('[data-routing-mode]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.routingMode === view.mode));
+    });
+    const motion = root.querySelector('[data-routing-motion]');
+    motion.textContent = view.motion ? 'Pause animation' : 'Resume animation';
+    motion.setAttribute('aria-pressed', String(!view.motion));
+    const angle = root.querySelector('[data-routing-angle]');
+    angle.disabled = view.mode === 'flat';
+    angle.value = view.angle;
+
+    const svg = root.querySelector('svg');
+    const focused = svg.contains(document.activeElement)
+      ? document.activeElement.getAttribute('data-routing-node') : null;
+    let markup = '<title>Routing and tool flow</title>'
+      + '<desc>Illustrative architecture, not live traffic. Select a component to read its connections below the map.</desc>'
+      + '<path class="arch-routing-floor" d="M0 100 L1000 40 L1050 1280 L50 1350 Z"/>';
+    graph.edges.forEach(edge => {
+      const a = points.get(edge.from);
+      const b = points.get(edge.to);
+      if (!a || !b) return;
+      const active = !view.selected || edge.from === view.selected || edge.to === view.selected;
+      const down = b.y >= a.y ? 1 : -1;
+      const y1 = a.y + down * 34;
+      const y2 = b.y - down * 34;
+      const bend = Math.max(65, Math.abs(y2 - y1) * 0.45);
+      const d = 'M' + a.x + ' ' + y1 + ' C' + a.x + ' ' + (y1 + down * bend)
+        + ' ' + b.x + ' ' + (y2 - down * bend) + ' ' + b.x + ' ' + y2;
+      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active ? '' : ' is-muted') + '">'
+        + '<title>' + esc(edge.label) + '</title>'
+        + '<path class="arch-routing-track" d="' + d + '"/>'
+        + '<path class="arch-routing-signal" d="' + d + '"/>'
+        + '<path class="arch-routing-arrow" d="M' + (b.x - 4) + ' ' + (y2 - down * 8)
+          + ' L' + b.x + ' ' + y2 + ' L' + (b.x + 4) + ' ' + (y2 - down * 8) + '"/>'
+        + '</g>';
+    });
+    graph.nodes.forEach(node => {
+      const p = points.get(node.id);
+      const lifted = view.mode === '3d';
+      const selected = node.id === view.selected;
+      markup += '<g class="arch-routing-node is-' + esc(node.kind)
+        + (related.has(node.id) ? '' : ' is-muted') + (selected ? ' is-selected' : '')
+        + '" transform="translate(' + p.x + ' ' + p.y + ')"'
+        + ' role="button" tabindex="0" data-routing-node="' + esc(node.id) + '"'
+        + ' aria-pressed="' + selected + '" aria-label="' + esc(node.label + ': ' + node.detail) + '">'
+        + '<title>' + esc(node.detail) + '</title>'
+        + (lifted ? '<path class="arch-routing-plinth" d="M-106 -26 L-92 -42 H120 V22 L106 36 H-106 Z"/>'
+          + '<path class="arch-routing-rim" d="M-106 -26 L-92 -42 H120 L106 -26 M106 -26 L120 -42 V22 L106 36"/>'
+          : '')
+        + '<rect x="-106" y="-26" width="212" height="62" rx="10"/>'
+        + '<text class="arch-routing-name" text-anchor="middle" y="-1">' + esc(node.label) + '</text>'
+        + '<text class="arch-routing-detail" text-anchor="middle" y="19">' + esc(node.detail) + '</text>'
+        + '</g>';
+    });
+    svg.innerHTML = markup;
+    if (focused) {
+      Array.from(svg.querySelectorAll('[data-routing-node]'))
+        .find(node => node.dataset.routingNode === focused)?.focus({ preventScroll: true });
+    }
+    const selected = graph.nodes.find(node => node.id === view.selected);
+    const names = new Map(graph.nodes.map(node => [node.id, node.label]));
+    root.querySelector('.arch-routing-selection').innerHTML = selected
+      ? '<h3>' + esc(selected.label) + '</h3><ul>'
+        + connections.map(edge => '<li><b>' + esc(names.get(edge.from)) + ' → '
+          + esc(names.get(edge.to)) + '</b>: ' + esc(edge.label) + '</li>').join('') + '</ul>'
+      : '<p>Select a component to highlight its paths and read each connection. '
+        + 'Animation is illustrative, not measured activity. Reduced-motion settings stop all line animations.</p>';
   }
 
   function paintTab(host) {
@@ -350,7 +476,9 @@
     const tab = t.tabs.filter(x => x.id === state.tab)[0] || t.tabs[0];
     if (!panel || !tab) return;
     panel.innerHTML = tab.html;
+    panel.dataset.archTab = tab.id;
     compactArchitecturePanel(panel);
+    paintRouting(host);
     panel.setAttribute('aria-labelledby', 'arch-tab-' + tab.id);
     host.querySelectorAll('.arch-tab').forEach(b => {
       const on = b.dataset.archTab === tab.id;
@@ -364,7 +492,7 @@
   function updateExpandControl(host) {
     const button = host.querySelector('.arch-expand-all');
     if (!button) return;
-    const sections = Array.from(host.querySelectorAll('.arch-panel details.arch-section'));
+    const sections = Array.from(host.querySelectorAll('.arch-panel details, .arch-inventory'));
     const allOpen = sections.length > 0 && sections.every(section => section.open);
     button.textContent = allOpen ? '⤡' : '⤢';
     button.setAttribute('aria-label', allOpen ? 'Collapse all sections' : 'Expand all sections');
@@ -373,7 +501,7 @@
   }
 
   function toggleAllSections(host) {
-    const sections = Array.from(host.querySelectorAll('.arch-panel details.arch-section'));
+    const sections = Array.from(host.querySelectorAll('.arch-panel details, .arch-inventory'));
     if (!sections.length) return;
     const open = !sections.every(section => section.open);
     sections.forEach(section => { section.open = open; });
@@ -386,7 +514,9 @@
       paintCounts(host);
       paintFigures(host);
       paintLists(host);
-      paintTab(host);
+      const panel = host.querySelector('.arch-panel');
+      if (!panel || panel.dataset.archTab !== state.tab) paintTab(host);
+      else paintDots(host);
     });
   }
 
@@ -413,7 +543,7 @@
         + '</div>'
       + '</nav>'
       + '<div class="arch-panel" role="tabpanel"></div>'
-      + '<details class="arch-inventory">'
+      + '<details class="arch-inventory" open>'
         + '<summary>Runtime inventory'
           + '<span>Speakers, models and MCP upstreams</span></summary>'
         + '<div class="arch-lists"></div>'
@@ -453,7 +583,30 @@
   }
 
   function wire(host) {
+    host.addEventListener('input', (e) => {
+      if (!e.target.matches('[data-routing-angle]')) return;
+      state.routing.angle = Number(e.target.value);
+      paintRouting(host);
+    });
+    host.addEventListener('keydown', (e) => {
+      const node = e.target.closest('[data-routing-node]');
+      if (!node || !['Enter', ' '].includes(e.key)) return;
+      e.preventDefault();
+      node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     host.addEventListener('click', (e) => {
+      const routing = e.target.closest('[data-routing-mode], [data-routing-motion], [data-routing-reset], [data-routing-node]');
+      if (routing) {
+        if (routing.hasAttribute('data-routing-mode')) state.routing.mode = routing.dataset.routingMode;
+        if (routing.hasAttribute('data-routing-motion')) state.routing.motion = !state.routing.motion;
+        if (routing.hasAttribute('data-routing-reset')) state.routing.selected = null;
+        if (routing.hasAttribute('data-routing-node')) {
+          state.routing.selected = state.routing.selected === routing.dataset.routingNode
+            ? null : routing.dataset.routingNode;
+        }
+        paintRouting(host);
+        return;
+      }
       const tabBtn = e.target.closest('.arch-tab');
       if (tabBtn) {
         state.tab = tabBtn.dataset.archTab;
@@ -469,7 +622,7 @@
       if (btn && !state.busy) doRefresh(host, btn);
     });
     host.addEventListener('toggle', (e) => {
-      if (e.target.matches('.arch-panel details.arch-section')) {
+      if (e.target.matches('.arch-panel details, .arch-inventory')) {
         updateExpandControl(host);
       }
     }, true);

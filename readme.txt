@@ -999,7 +999,7 @@ snfx-online/
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
     architectureService.js    Architecture page hourly snapshot cache, cross-sweep MCP hub pin and endpoint resolution (stored -> env -> measured default)
-    architecture/topology.js  Architecture page content model, 32-node binding table and the captured-vs-live figures; kept out of public/ because the markup carries internal addresses
+    architecture/topology.js  Auth-gated Architecture content, status bindings and connected routing model; expanded views with Routing second, animated 3D/flat diagrams and reduced-motion support
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation

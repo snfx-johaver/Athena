@@ -505,8 +505,10 @@
 .arch-panel {
   display: grid;
   gap: 7px;
+  min-width: 0;
 }
 .arch-section {
+  min-width: 0;
   border: 1px solid var(--f-edge);
   border-radius: var(--radius-sm);
   background: var(--f-deep);
@@ -555,6 +557,144 @@
 .arch-panel .fwgrp { padding: 6px 8px; }
 .arch-panel svg.wire {
   max-height: 68vh;
+}
+
+/* ---- projected 3D routing map ------------------------------------------- */
+.arch-routing { min-width: 0; }
+.arch-routing-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.arch-routing-toolbar button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--f-edge);
+  border-radius: 9px;
+  color: var(--f-ink);
+  background: var(--f-panel);
+  font: inherit;
+  cursor: pointer;
+}
+.arch-routing-toolbar button[aria-pressed="true"] {
+  color: var(--f-accent);
+  border-color: var(--f-accent);
+  background: color-mix(in srgb, var(--f-accent) 12%, var(--f-panel));
+}
+.arch-routing-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--f-dim);
+}
+.arch-routing-toolbar input { width: 110px; accent-color: var(--f-accent); }
+.arch-routing-toolbar button:focus-visible,
+.arch-routing-toolbar input:focus-visible,
+.arch-routing-viewport:focus-visible {
+  outline: 2px solid var(--f-accent);
+  outline-offset: 3px;
+}
+.arch-routing-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-bottom: 12px;
+}
+.arch-routing-legend span { display: flex; align-items: center; gap: 7px; color: var(--route-color); }
+.arch-routing-legend span::before {
+  content: "";
+  width: 20px;
+  border-top: 3px solid currentColor;
+}
+.arch-routing .is-stream, .arch-routing .is-surface { --route-color: var(--f-cyan); }
+.arch-routing .is-audio, .arch-routing .is-voice { --route-color: var(--f-rose); }
+.arch-routing .is-tool { --route-color: var(--f-blue); }
+.arch-routing .is-data { --route-color: var(--f-amber); }
+.arch-routing .is-request, .arch-routing .is-runtime { --route-color: var(--f-violet); }
+.arch-routing-viewport {
+  overflow: auto;
+  max-height: 78vh;
+  border: 1px solid var(--f-edge);
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 45% 30%, color-mix(in srgb, var(--f-accent) 12%, transparent), transparent 65%),
+    var(--f-panel);
+  scrollbar-color: var(--f-accent) var(--f-deep);
+}
+.arch-routing-svg {
+  display: block;
+  width: 100%;
+  min-width: 960px;
+  height: auto;
+  font-family: var(--font-body);
+}
+.arch-routing-floor {
+  fill: color-mix(in srgb, var(--f-accent) 4%, var(--f-panel));
+  stroke: var(--f-edge);
+  stroke-dasharray: 5 8;
+}
+.arch-routing-edge { color: var(--route-color); }
+.arch-routing-edge path { fill: none; stroke: currentColor; }
+.arch-routing-track { stroke-width: 1.3; opacity: 0.38; }
+.arch-routing-signal {
+  stroke-width: 2;
+  stroke-dasharray: 5 17;
+  animation: arch-routing-flow 3s linear infinite;
+}
+.arch-routing-edge.is-audio .arch-routing-signal { stroke-dasharray: 2 7; animation-duration: 1.6s; }
+.arch-routing-edge.is-stream .arch-routing-signal { stroke-dasharray: 12 10; animation-duration: 1.8s; }
+.arch-routing-edge.is-data .arch-routing-signal,
+.arch-routing-edge.is-request .arch-routing-signal { animation: none; stroke-dasharray: 3 6; opacity: 0.6; }
+.arch-routing-arrow { stroke-width: 2.5; }
+.arch-routing-node { cursor: pointer; }
+.arch-routing-node rect {
+  fill: var(--f-panel);
+  stroke: var(--route-color);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 6px 5px color-mix(in srgb, var(--f-ink) 10%, transparent));
+}
+.arch-routing-plinth {
+  fill: color-mix(in srgb, var(--route-color) 18%, var(--f-deep));
+  stroke: var(--route-color);
+  stroke-width: 1;
+}
+.arch-routing-rim { fill: none; stroke: var(--route-color); opacity: 0.65; }
+.arch-routing-name { fill: var(--f-ink); font-size: 15px; font-weight: 650; }
+.arch-routing-detail { fill: var(--f-dim); font-size: 12px; }
+.arch-routing-node:hover rect,
+.arch-routing-node:focus-visible rect,
+.arch-routing-node.is-selected rect {
+  stroke-width: 3;
+  fill: color-mix(in srgb, var(--route-color) 12%, var(--f-panel));
+}
+.arch-routing-node:focus-visible { outline: none; }
+.arch-routing .is-muted { opacity: 0.15; }
+.arch-routing-edge.is-muted .arch-routing-signal { animation-play-state: paused; }
+.arch-routing-selection {
+  margin-top: 12px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--f-accent);
+  background: var(--f-panel);
+  color: var(--f-dim);
+}
+.arch-routing-selection h3 { color: var(--f-ink); margin: 0 0 8px; }
+.arch-routing-selection p { margin: 0; }
+.arch-routing-selection ul { margin: 0; padding-left: 18px; }
+.arch-routing-selection li + li { margin-top: 6px; }
+.arch-routing.is-flat .arch-routing-floor { visibility: hidden; }
+.arch-routing.is-paused .arch-routing-signal { animation-play-state: paused; }
+@keyframes arch-routing-flow { to { stroke-dashoffset: -88; } }
+@media (prefers-reduced-motion: reduce) {
+  .arch-routing .arch-routing-signal { animation: none; }
+}
+@media (max-width: 600px) {
+  .arch-routing-toolbar button { flex: 1 1 42%; }
+  .arch-routing-toolbar label { width: 100%; }
+  .arch-routing-toolbar input { flex: 1; }
+  .arch-routing-viewport { max-height: 65vh; }
 }
 
 /* ---- zones and nodes ----------------------------------------------------- */

@@ -4,6 +4,22 @@
   before any model, tool or runtime receives the request.
 </div>
 
+<div class="zone blue">
+  <h2>Connected architecture</h2>
+  <div class="hint">Explore the raised 3D map or switch to the flat diagram. Select a component to trace its connections.
+    Moving lines illustrate streaming, audio and tool paths; they are not live traffic or health measurements.
+    On smaller screens, scroll inside the map to explore every tool.</div>
+  <div class="arch-routing"></div>
+  <div class="call">
+    <span class="cap">Reading the connections</span>
+    Arrows show request or data-flow direction; responses may use the same connection.
+    The tool map shows configured integration paths, not grants to every caller.
+    Direct MCP is available for Local, OpenAI and Hermes under capability policy; Anthropic has no website MCP loop.
+    OpenClaw applies its own agent policy. Browser Talk is turn-based with interruption, not continuous duplex transcription.
+    Copilot produces work boards independently; its Agent Fabric task transport remains standby.
+  </div>
+</div>
+
 <div class="zone green">
   <h2>Typed chat and Agent tasks</h2>
   <table>
