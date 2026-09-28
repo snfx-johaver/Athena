@@ -1814,7 +1814,10 @@ function architectureHeaders(res) {
 
 app.get('/api/architecture/topology', requireAuth, (req, res) => {
   architectureHeaders(res);
-  res.json(architectureTopology.getTopology());
+  res.json(architectureTopology.getTopology({
+    appVersion: pkg.version,
+    nodeVersion: process.version,
+  }));
 });
 
 app.get('/api/architecture/status', requireAuth, async (req, res) => {

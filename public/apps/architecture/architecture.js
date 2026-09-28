@@ -17,7 +17,7 @@
 //
 // THE OTHER RULE: this file decides nothing about health.
 //
-// live / down / unknown / stale / captured / standby is computed server-side,
+// live / down / unknown / stale / implemented / standby is computed server-side,
 // which is the copy the tests exercise. A second opinion implemented here would
 // eventually disagree with the tested one, and the untested copy is the one
 // people would be looking at. So the renderer only maps a state it was handed
@@ -35,7 +35,7 @@
     down: 'is-down',
     unknown: 'is-unknown',
     stale: 'is-stale',
-    captured: 'is-captured',
+    implemented: 'is-implemented',
     standby: 'is-standby',
     disabled: 'is-disabled',
   };
@@ -126,16 +126,10 @@
     return hrs === 1 ? '1-hour' : hrs + '-hour';
   }
 
-  // ---- live vs captured -----------------------------------------------------
+  // ---- live figures ---------------------------------------------------------
   //
-  // Both numbers, always, side by side. A live number alone cannot tell you
-  // whether what you are seeing is normal; a captured number alone quietly
-  // becomes a lie. Together, a divergence reads as a divergence.
-  //
-  // A missing live reading renders as an explicit dash and the words "not
-  // measured", never as the captured value standing in for it. Substituting
-  // there would turn "we could not measure this" into "we measured this and it
-  // is fine", which is the whole failure this page exists to avoid.
+  // A missing live reading renders as an explicit dash and "not measured".
+  // Static historical values are never substituted for current evidence.
   // A ring encodes a PROPORTION, so it may only be drawn where a real
   // denominator exists. `upstreamsReady / upstreamsTotal` is one. `toolsExposed`
   // is not — there is no total, so any fill percentage would be invented, and
@@ -156,7 +150,7 @@
       + ' role="img" aria-label="' + esc(ready + ' of ' + total + ' ready') + '"></div>';
   }
 
-  function figure(label, live, captured, capturedOn, note, proportion) {
+  function figure(label, live, note, proportion) {
     const has = live !== null && live !== undefined && live !== '';
     // The ring is a live reading too: without one there is no proportion to
     // draw, and the card falls back to the plain layout rather than showing an
@@ -170,9 +164,7 @@
       + '<div class="arch-fig-main">'
       + '<div class="arch-fig-k">' + esc(label) + '</div>'
       + '<div class="arch-fig-v">' + (has ? esc(live) : '—') + '</div>'
-      + '<div class="arch-fig-c">'
-      + (has ? '' : '<span class="arch-fig-nores">not measured</span> · ')
-      + 'was ' + esc(captured) + ' on ' + esc(capturedOn) + '</div>'
+      + (has ? '' : '<div class="arch-fig-c"><span class="arch-fig-nores">not measured</span></div>')
       + (note ? '<div class="arch-fig-n">' + esc(note) + '</div>' : '')
       + '</div>'
       + '</div>';
@@ -184,28 +176,22 @@
     const t = state.topology;
     if (!t) { el.innerHTML = ''; return; }
     const s = state.status;
-    const cap = t.captured || {};
-    const on = t.capturedOn || '';
     const live = (s && s.live) || {};
+    const runtime = t.runtime || {};
 
     const upLive = (live.upstreamsReady === null || live.upstreamsReady === undefined)
       ? null : live.upstreamsReady + '/' + live.upstreamsTotal;
     const lokiWin = s && s.loki ? windowLabel(s.loki.windowMs) : '';
-    const capWin = windowLabel(cap.containersWindowMs);
 
     el.innerHTML = ''
-      + figure('Tools exposed', live.toolsExposed, cap.toolsExposed, on)
-      + figure('MCP upstreams ready', upLive, cap.upstreamsReady + '/' + cap.upstreamsTotal, on,
+      + figure('SNFX version', runtime.appVersion)
+      + figure('Node runtime', runtime.nodeVersion)
+      + figure('Tools exposed', live.toolsExposed)
+      + figure('MCP upstreams ready', upLive,
         '', { ready: live.upstreamsReady, total: live.upstreamsTotal })
-      + figure('Registry version', live.registryVersion, cap.registryVersion, on)
-      + figure('Containers logging', live.containers, cap.containers, on,
-        // The two counts use different windows and are NOT comparable. Saying so
-        // is the difference between an interesting number and a false alarm
-        // about containers disappearing.
-        lokiWin && capWin
-          ? 'Live is a ' + lokiWin + ' window; captured was a ' + capWin
-            + ' window. Different windows — a lower live number is not a fault.'
-          : '');
+      + figure('Registry version', live.registryVersion)
+      + figure('Containers logging', live.containers,
+        lokiWin ? 'Observed in the current ' + lokiWin + ' log window. Quiet is not down.' : '');
   }
 
   function pill(text, cls) {
@@ -217,7 +203,6 @@
     if (!el) return;
     const t = state.topology;
     if (!t) { el.innerHTML = ''; return; }
-    const cap = t.captured || {};
     const live = (state.status && state.status.live) || {};
     let html = '';
 
@@ -226,8 +211,7 @@
         ? '<div class="arch-list-v">' + live.speakers.map(v =>
           pill(v, /^frost/.test(v) ? 'is-key' : '')).join('') + '</div>'
         : '<div class="arch-list-v is-missing">— not measured</div>')
-      + '<div class="arch-list-c">was ' + esc((cap.speakers || []).join(', '))
-      + ' on ' + esc(t.capturedOn) + '</div></div>';
+      + '</div>';
 
     html += '<div class="arch-list"><div class="arch-list-k">Ollama models loaded</div>'
       + (Array.isArray(live.models)
@@ -258,7 +242,7 @@
       const st = (n && STATE_CLASS[n.state]) ? n.state : 'unknown';
       dot.classList.remove(
         'is-live', 'is-down', 'is-unknown', 'is-stale',
-        'is-captured', 'is-standby', 'is-disabled', 'is-weak'
+        'is-implemented', 'is-standby', 'is-disabled', 'is-weak'
       );
       dot.classList.add(STATE_CLASS[st]);
       if (n && n.weak) dot.classList.add('is-weak');
@@ -301,11 +285,11 @@
     const el = host.querySelector('.arch-counts');
     if (!el) return;
     const nodes = (state.status && state.status.nodes) || {};
-    const tally = { live: 0, down: 0, unknown: 0, stale: 0, captured: 0, standby: 0, disabled: 0 };
+    const tally = { live: 0, down: 0, unknown: 0, stale: 0, implemented: 0, standby: 0, disabled: 0 };
     Object.keys(nodes).forEach(k => {
       tally[STATE_CLASS[nodes[k].state] ? nodes[k].state : 'unknown']++;
     });
-    el.innerHTML = ['live', 'down', 'unknown', 'stale', 'captured', 'standby', 'disabled'].map(k =>
+    el.innerHTML = ['live', 'down', 'unknown', 'stale', 'implemented', 'standby', 'disabled'].map(k =>
       '<span class="arch-count"><i class="arch-dot ' + STATE_CLASS[k] + '"></i>'
       + tally[k] + ' ' + k + '</span>').join('');
   }

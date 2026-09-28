@@ -224,7 +224,7 @@
   color: var(--f-dim);
 }
 
-/* ---- live vs captured ---------------------------------------------------- */
+/* ---- live measurements --------------------------------------------------- */
 
 .arch-figures {
   display: grid;
@@ -651,7 +651,7 @@
   background: var(--f-amber);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--f-amber) 24%, transparent);
 }
-.arch-root .dot.is-captured {
+.arch-root .dot.is-implemented {
   background: var(--f-violet);
   border-radius: 2px;
 }
@@ -696,7 +696,7 @@
 .arch-count .arch-dot.is-down { background: var(--f-down); }
 .arch-count .arch-dot.is-unknown { background: transparent; border: 1.5px dashed var(--f-unknown); }
 .arch-count .arch-dot.is-stale { background: var(--f-amber); }
-.arch-count .arch-dot.is-captured { background: var(--f-violet); border-radius: 2px; }
+.arch-count .arch-dot.is-implemented { background: var(--f-violet); border-radius: 2px; }
 .arch-count .arch-dot.is-standby { background: transparent; border: 2px solid var(--f-amber); }
 .arch-count .arch-dot.is-disabled { background: transparent; border: 1.5px solid var(--f-unknown); opacity: 0.55; }
 

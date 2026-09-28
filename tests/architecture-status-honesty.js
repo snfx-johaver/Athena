@@ -408,9 +408,9 @@ async function main() {
     assert.ok(status.isHubPayload({ message: 'not a hub' }), 'inverse: this must not be a hub');
   });
 
-  // --- Property 6: a captured figure never poses as a live one -------------
+  // --- Property 6: static facts never pose as live measurements ------------
 
-  check('with no snapshot, every live figure is null — not the captured value', () => {
+  check('with no snapshot, every live figure is null', () => {
     const d = topology.describeSnapshot(null);
     const live = d.live || {};
     for (const key of Object.keys(live)) {
@@ -419,10 +419,10 @@ async function main() {
         'live.' + key + ' had a value with nothing measured: ' + JSON.stringify(live[key])
       );
     }
-    // And the captured figures are still present, separately, so the page can
-    // show them clearly labelled as a past measurement.
-    assert.ok(topology.CAPTURED && Object.keys(topology.CAPTURED).length > 0);
-    assert.ok(topology.CAPTURED_ON, 'captured figures must carry their capture date');
+    assert.ok(!Object.hasOwn(d, 'captured'), 'snapshot still exposes frozen figures');
+    assert.ok(!Object.hasOwn(d, 'capturedOn'), 'snapshot still exposes a frozen date');
+    assert.ok(!Object.hasOwn(topology, 'CAPTURED'), 'topology still exports frozen figures');
+    assert.ok(!Object.hasOwn(topology, 'CAPTURED_ON'), 'topology still exports a frozen date');
   });
 
   check('a live figure is reported only when it was actually measured', () => {
@@ -432,16 +432,12 @@ async function main() {
       loki: { ok: true, containers: ['a', 'b'], windowMs: 600000 },
     });
     assert.strictEqual(d.live.toolsExposed, 175);
-    assert.notStrictEqual(d.live.toolsExposed, topology.CAPTURED.toolsExposed === 175 ? null : topology.CAPTURED.toolsExposed);
   });
 
-  control('describeSnapshot does not simply echo the captured figures', () => {
+  control('a missing measurement cannot be mistaken for a number', () => {
     const d = topology.describeSnapshot(null);
-    assert.strictEqual(
-      d.live.toolsExposed,
-      topology.CAPTURED.toolsExposed,
-      'inverse: live must NOT equal captured when nothing was measured'
-    );
+    assert.strictEqual(typeof d.live.toolsExposed, 'number',
+      'inverse: no snapshot must not produce a numeric live value');
   });
 
   // --- Property 7: no internal address reaches the client ------------------
@@ -559,38 +555,65 @@ async function main() {
       .filter(name => name.endsWith('.html'))
       .map(name => fs.readFileSync(path.join(tabsDir, name), 'utf8'))
       .join('\n');
-    assert.ok(!/LOCAL cannot touch your MCP tools/i.test(tabs),
-      'routing still claims LOCAL cannot use MCP');
-    assert.ok(!/OpenClaw does not use the hub/i.test(tabs),
-      'routing still claims OpenClaw bypasses the hub');
-    assert.ok(!/0 refs?(?:erences)? to :10550/i.test(tabs),
-      'architecture still reports the old zero-reference OpenClaw measurement');
-    assert.ok(/OpenClaw now uses one[\s\S]*mcp-hub/i.test(tabs),
-      'the current OpenClaw hub route is not documented');
-    assert.ok(/LOCAL, OPENAI and HERMES can use the shared/i.test(tabs),
-      'the MCP-capable website providers are not documented');
-    assert.ok(!/registry v\d+/i.test(tabs),
-      'an ephemeral hub registry generation is frozen into a static architecture view');
-    assert.ok(!/40 containers|42 containers|19 of 40|35 of 42/i.test(tabs),
-      'stale container or Docker-network counts remain in the architecture views');
-    assert.ok(!/HSTS preload/i.test(tabs),
-      'the architecture claims preload while the measured max-age is below one year');
-    assert.ok(!/Withheld from every chat UI|never bridged to a chat UI/i.test(tabs),
-      'tool exposure is still described as global instead of consumer-specific');
-    assert.ok(!/agent loop[\s\S]{0,80}does not exist|MCP client in server\.js|app needs a client/i.test(tabs),
-      'a completed snfx.nl MCP client or tool loop is still presented as missing');
-    assert.ok(/6 local MCP processes — no network hub by design/i.test(tabs),
-      'Scout local MCP processes are not distinguished from the Frost hub');
-    assert.ok(/HTTP port 80[\s\S]{0,120}200 DSM page/i.test(tabs),
-      'the unresolved HTTP redirect defect is not documented with current evidence');
-    assert.ok(/5\.29\.18/.test(tabs),
-      'the current deployed application version is absent from the evidence register');
+    for (const required of [
+      /OpenClaw Talk/i,
+      /\/api\/ai\/openclaw\/realtime/,
+      /owner-scoped/i,
+      /server-sent events|SSE interruption/i,
+      /permission-aware RAG|RAG visibility/i,
+      /capability profiles/i,
+      /Board producers/i,
+      /browser task/i,
+      /Turn-based/i,
+      /response\.cancel/,
+      /HTTP front door[\s\S]{0,180}DSM landing page/i,
+    ]) {
+      assert.ok(required.test(tabs), 'required current capability or constraint is absent: ' + required);
+    }
+    for (const banned of [
+      /5\.29\.18/,
+      /originally confirmed/i,
+      /no voice of its own/i,
+      /no tools yet/i,
+      /resolved since/i,
+      /rechecked on/i,
+      /CAPTURED_ON/,
+      /\bProposed\b/,
+      /migration history/i,
+    ]) {
+      assert.ok(!banned.test(tabs), 'retrospective or stale architecture wording remains: ' + banned);
+    }
+  });
+
+  check('the topology reports process versions dynamically rather than freezing them in prose', () => {
+    const current = topology.getTopology({
+      appVersion: '5.29.20-test',
+      nodeVersion: 'v24.20.0-test',
+    });
+    assert.deepStrictEqual(current.runtime, {
+      appVersion: '5.29.20-test',
+      nodeVersion: 'v24.20.0-test',
+    });
+    const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+    assert.ok(/getTopology\(\{\s*appVersion:\s*pkg\.version,\s*nodeVersion:\s*process\.version/s.test(server),
+      'the Architecture endpoint does not source version values from the running process');
+  });
+
+  check('the renderer has no frozen-figure fallback or historical comparison language', () => {
+    const renderer = fs.readFileSync(
+      path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.ok(/figure\('SNFX version', runtime\.appVersion\)/.test(renderer),
+      'the current application version is not rendered');
+    assert.ok(/figure\('Node runtime', runtime\.nodeVersion\)/.test(renderer),
+      'the current Node runtime is not rendered');
+    assert.ok(!/capturedOn|t\.captured|was ['"]?\s*\+/.test(renderer),
+      'the renderer still compares current values with frozen history');
   });
 
   check('implemented paths and live-bound transports use distinct evidence states', () => {
     const d = topology.describeSnapshot(null);
     assert.deepStrictEqual(d.nodes['direct-runtime-path'], {
-      state: 'captured',
+      state: 'implemented',
       source: 'static',
       reason: 'implemented-path',
     });
@@ -614,7 +637,7 @@ async function main() {
     });
     assert.strictEqual(d.nodes['snfx-redis'].state, 'stale');
     assert.strictEqual(d.nodes['snfx-redis'].reason, 'stale-reading');
-    assert.strictEqual(d.nodes['direct-runtime-path'].state, 'captured');
+    assert.strictEqual(d.nodes['direct-runtime-path'].state, 'implemented');
     assert.strictEqual(d.nodes['openclaw-talk-runtime'].state, 'unknown');
     const live = topology.describeSnapshot({
       checkedAt: Date.now(),
