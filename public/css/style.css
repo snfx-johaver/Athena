@@ -853,6 +853,9 @@ body.cursor-hover .cursor-ring {
 #scroll-container {
   position: relative;
   z-index: 1;
+}
+
+.section:not(.section-hero) {
   background: var(--canvas-content-wash);
 }
 
@@ -5527,7 +5530,7 @@ body.blog-reader-open .blog-card {
   align-items: center;
   gap: 6px;
   padding: 6px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   flex: 0 0 auto;
@@ -6379,7 +6382,7 @@ body.blog-reader-open .blog-card {
   align-items: center;
   gap: 6px;
   padding: 6px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   flex: 0 0 auto;
@@ -6461,7 +6464,7 @@ body.blog-reader-open .blog-card {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--surface-inset);
 }
 .kmt-workflow div { display: grid; gap: 2px; text-align: center; }
 .kmt-workflow span { color: var(--muted); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.08em; }

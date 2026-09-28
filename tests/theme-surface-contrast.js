@@ -73,9 +73,11 @@ const lightMuted = declaration(tokens, '[data-theme="light"]', '--muted');
 const lightBackground = declaration(tokens, '[data-theme="light"]', '--bg');
 const canvasWash = declaration(tokens, '[data-theme="light"]', '--canvas-content-wash');
 const glass = declaration(tokens, '[data-theme="light"]', '--surface-glass-strong');
+const inset = declaration(tokens, '[data-theme="light"]', '--surface-inset');
 const darkestCanvas = '#000000';
 const washedCanvas = composite(canvasWash, darkestCanvas);
 const glassOnCanvas = composite(glass, darkestCanvas);
+const insetOnPage = composite(inset, lightBackground);
 
 const oldBrokenRatio = contrast('#1a1a2e', '#050508');
 ok(oldBrokenRatio < 1.2,
@@ -97,8 +99,18 @@ ok(adminRatio >= 4.5,
   'Admin light text stays readable on the shared strong glass surface',
   `ratio ${adminRatio.toFixed(2)}:1 from ${lightText} over ${glass} on ${darkestCanvas}`);
 
-ok(/#scroll-container\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
-  'public sections use the shared canvas contrast wash');
+const priorGrayInset = composite('rgba(0, 0, 0, 0.28)', lightBackground);
+ok(priorGrayInset.every(channel => channel < 180),
+  'CONTROL: prior dark inset fill becomes a gray bar in light mode',
+  `composite rgb(${priorGrayInset.map(Math.round).join(', ')})`);
+ok(insetOnPage.every(channel => channel >= 240),
+  'light inset surfaces remain light instead of compositing to gray',
+  `composite rgb(${insetOnPage.map(Math.round).join(', ')})`);
+
+ok(!/#scroll-container\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
+  'public hero is not covered by the canvas contrast wash');
+ok(/\.section:not\(\.section-hero\)\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
+  'text-bearing public sections retain the shared canvas contrast wash');
 ok(/#login-screen\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss)
     && /#admin-dashboard\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss),
   'Admin login and dashboard use the shared canvas contrast wash');
@@ -107,6 +119,10 @@ ok(/\.login-container\s*\{[^}]*background:\s*var\(--surface-glass-strong\)/s.tes
 ok(/--fcc-surface:\s*var\(--surface-glass-strong\)/.test(siteCss)
     && /--kmt-surface:\s*var\(--surface-glass-strong\)/.test(siteCss),
   'public command-centre surfaces inherit theme-aware shared glass');
+ok(/\.fcc-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
+    && /\.kmt-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
+    && /\.kmt-workflow\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss),
+  'public command-centre navigation bars inherit the theme-aware inset surface');
 
 const sandbox = {
   window: {
