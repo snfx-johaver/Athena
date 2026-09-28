@@ -2988,6 +2988,17 @@ body.cursor-hover .cursor-ring {
   margin: 6px 0;
   font-size: 12px;
 }
+.frost-msg-citations {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(108, 140, 255, 0.15);
+  color: var(--text-secondary, #a8a6a3);
+  font-size: 11px;
+}
+.frost-msg-citations a {
+  color: rgba(108, 140, 255, 0.95);
+  text-decoration: none;
+}
 .frost-msg-search {
   align-self: flex-start;
   background: rgba(56, 189, 248, 0.06);

@@ -8501,6 +8501,35 @@
           .replace(/\n/g, '<br>');
       }
 
+      function readRagSources(response) {
+        var encoded = response.headers.get('X-SNFX-RAG-Sources');
+        if (!encoded) return [];
+        try {
+          var parsed = JSON.parse(decodeURIComponent(encoded));
+          return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function appendRagCitations(messageEl, sources) {
+        if (!messageEl || !sources.length) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'frost-msg-citations';
+        var label = document.createElement('strong');
+        label.textContent = 'Sources: ';
+        wrap.appendChild(label);
+        sources.forEach(function(source, index) {
+          if (index) wrap.appendChild(document.createTextNode(' · '));
+          var link = document.createElement('a');
+          var url = String(source && source.url || '');
+          link.href = /^\/(?!\/)/.test(url) ? url : '#';
+          link.textContent = '[' + (index + 1) + '] ' + String(source && source.title || 'Blog post').slice(0, 200);
+          wrap.appendChild(link);
+        });
+        messageEl.appendChild(wrap);
+      }
+
       // How long the search may take before the turn proceeds without it.
       //
       // The number has to sit ABOVE the real worst case, not near it. A
@@ -8927,6 +8956,7 @@
         .then(function(response) {
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
+          var ragSources = readRagSources(response);
           if (!response.ok) {
             // Carry the status AND the honest reason/provider the server sent
             // (e.g. `not_configured` for a provider the picker offered but
@@ -8980,6 +9010,7 @@
             reader.read().then(function(result) {
               if (result.done) {
                 chatHistory.push({ role: 'assistant', content: assistantText });
+                appendRagCitations(msgDiv, ragSources);
                 endChatTurn();
                 recordActivity(
                   'model',

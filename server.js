@@ -19,6 +19,7 @@ const compression = require('compression');
 const tubeqrRouter = require('./apps/tubeqr/router');
 const social = require('./social');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
+const siteEmbeddings = require('./social/embeddings');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
@@ -3772,6 +3773,11 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
   const publicScrubWarnings = previewPublicScrub(newPost);
   try {
     await dal.posts.create(newPost);
+    try {
+      await syncBlogPostEmbedding(newPost.id, req.session.username);
+    } catch (embeddingErr) {
+      console.error('[RAG] Post create indexing failed:', embeddingErr.message);
+    }
     dal.audit.log(req.session.username, 'post_created', { postId: newPost.id, title: newPost.title }, req.ip);
     console.log(`[ADMIN] Post created: ${newPost.id} by ${req.session.username}`);
     // Additive, and ABSENT when there is nothing to say: a clean save answers
@@ -3822,6 +3828,11 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   const publicScrubWarnings = previewPublicScrub(savedPost);
   try {
     await dal.posts.update(req.params.id, updated);
+    try {
+      await syncBlogPostEmbedding(req.params.id, req.session.username);
+    } catch (embeddingErr) {
+      console.error('[RAG] Post update indexing failed:', embeddingErr.message);
+    }
     dal.audit.log(req.session.username, 'post_updated', { postId: req.params.id, title: updated.title }, req.ip);
     console.log(`[ADMIN] Post updated: ${req.params.id} by ${req.session.username}`);
     res.json(publicScrubWarnings.length ? { ...savedPost, publicScrubWarnings } : savedPost);
@@ -4026,6 +4037,9 @@ app.post('/api/admin/posts/:id/move', requireAuth, verifyCsrf, async (req, res) 
 
 app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   try {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_BLOG_POST, req.params.id, {
+      db: dal.getPool(),
+    });
     await dal.posts.delete(req.params.id);
     dal.audit.log(req.session.username, 'post_deleted', { postId: req.params.id }, req.ip);
     console.log(`[ADMIN] Post deleted: ${req.params.id} by ${req.session.username}`);
@@ -4665,6 +4679,78 @@ function getLocalAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.localaiKey) || process.env.LOCALAI_API_KEY || '';
 }
+
+function getSiteRagConfig(settings = loadSocialSettings()) {
+  return {
+    db: dal.getPool(),
+    localaiUrl: getLocalAIBase(),
+    localaiKey: getLocalAIKey(),
+    embeddingModel: settings.embeddings?.model,
+    embeddingDimensions: settings.embeddings?.dimensions,
+  };
+}
+
+async function syncBlogPostEmbedding(postId, ownerUsername) {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  if (!settings.embeddings?.enabled) {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_BLOG_POST, postId, config);
+    return;
+  }
+  const post = await dal.posts.getIndexSource(postId);
+  if (!post) {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_BLOG_POST, postId, config);
+    return;
+  }
+  await siteEmbeddings.embedBlogPost(post.id, post.title, post.content, config, {
+    slug: post.slug,
+    published: post.published,
+    ownerUsername: post.owner_username || ownerUsername || null,
+    updatedAt: post.updated_at,
+  });
+}
+
+function setSiteRagHeaders(res, state, sources = []) {
+  res.setHeader('X-SNFX-RAG-State', state);
+  if (sources.length) {
+    res.setHeader('X-SNFX-RAG-Sources', encodeURIComponent(JSON.stringify(sources)));
+  }
+}
+
+async function withSiteRag(messages, req, res) {
+  const settings = loadSocialSettings();
+  if (!settings.embeddings?.enabled) {
+    setSiteRagHeaders(res, 'disabled');
+    return messages;
+  }
+  const query = [...messages].reverse().find(message => message.role === 'user')?.content || '';
+  if (!query.trim()) {
+    setSiteRagHeaders(res, 'empty_query');
+    return messages;
+  }
+  try {
+    const results = await siteEmbeddings.search(query, getSiteRagConfig(settings), {
+      sourceType: siteEmbeddings.SOURCE_BLOG_POST,
+      limit: 4,
+      username: req.session?.username,
+      // Every authenticated account currently has access to the same admin
+      // surface. Keep this explicit so a future lower-privilege role must
+      // change this verdict before it can inherit draft retrieval.
+      isAdmin: true,
+    });
+    const context = siteEmbeddings.buildContext(results);
+    setSiteRagHeaders(res, context.sources.length ? 'ready' : 'no_results', context.sources);
+    if (!context.message) return messages;
+    const lastUser = messages.map(message => message.role).lastIndexOf('user');
+    const enhanced = messages.slice();
+    enhanced.splice(lastUser < 0 ? enhanced.length : lastUser, 0, context.message);
+    return enhanced;
+  } catch (err) {
+    console.error('[RAG] Retrieval unavailable:', err.message);
+    setSiteRagHeaders(res, 'error');
+    return messages;
+  }
+}
 function describeAiProxyFailure(status) {
   if (status === 401 || status === 403) {
     return { status, error: `AI backend authentication failed (HTTP ${status})` };
@@ -5221,6 +5307,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     provider = getCloudProvider();
   }
 
+  const modelMessages = await withSiteRag(clean, req, res);
+
   // ---- MCP TOOL PATH ----
   //
   // TWO independent conditions, both required. The admin checkbox grants the
@@ -5295,7 +5383,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let result;
       try {
         result = await runOpenAiToolLoop({
-          messages: withMcpToolInstructions(clean, {
+          messages: withMcpToolInstructions(modelMessages, {
             userName: resolveMcpUserName(req.session && req.session.username, int),
           }),
           tools,
@@ -5338,7 +5426,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ model: openaiModel, messages: clean, stream: true }),
+        body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -5370,8 +5458,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const int = settings.integrations || {};
       const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
       // Convert OpenAI-style messages to Anthropic format
-      const systemMsg = clean.find(m => m.role === 'system');
-      const nonSystemMsgs = clean.filter(m => m.role !== 'system');
+      const systemMsg = modelMessages.find(m => m.role === 'system');
+      const nonSystemMsgs = modelMessages.filter(m => m.role !== 'system');
       const anthropicBody = {
         model: anthropicModel,
         max_tokens: 4096,
@@ -5445,7 +5533,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(424).json({ error: 'Hermes chat is missing its API key', provider: 'hermes', reason: 'missing_api_key' });
       }
       const hermesModel = model || 'hermes-agent';
-      const hermesBody = { model: hermesModel, messages: clean, stream: true };
+      const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
       const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -5492,7 +5580,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       req.on('close', () => openclawAbort.abort());
       const result = await runOpenclawAgentTurn({
         env: getGatewayEnv(),
-        messages: clean,
+        messages: modelMessages,
         sessionId: req.sessionID,
         clientVersion: pkg.version,
         signal: openclawAbort.signal,
@@ -5536,7 +5624,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // and produces text that no client in this codebase ever reads.
       const chatBody = buildLocalChatBody({
         model: localModel,
-        messages: clean,
+        messages: modelMessages,
         stream: true,
         reasoningEffort: getReasoningEffort(),
       });

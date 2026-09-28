@@ -4060,6 +4060,7 @@
 
       document.getElementById('db-emb-enabled').checked = !!settings.embeddings?.enabled;
       document.getElementById('db-emb-model').value = settings.embeddings?.model || 'text-embedding-ada-002';
+      document.getElementById('db-emb-dimensions').value = settings.embeddings?.dimensions || 1536;
 
       document.getElementById('db-li-client-id').value = settings.linkedin?.clientId || '';
       document.getElementById('db-li-client-secret').value = settings.linkedin?.clientSecret || '';
@@ -4123,6 +4124,7 @@
     const pgStatus = document.getElementById('db-pg-status');
     const redisStatus = document.getElementById('db-redis-status');
     const liStatus = document.getElementById('db-li-status');
+    const embStatus = document.getElementById('db-emb-status');
     try {
       const res = await fetch('/social/api/status', { headers: headers() });
       if (!res.ok) throw new Error('Status check failed');
@@ -4153,6 +4155,26 @@
       });
 
       renderLinkedInStatus(liStatus, status.linkedin, status.linkedinScheduledAtRisk);
+      if (embStatus) {
+        const emb = status.embeddings || { state: 'error' };
+        const count = `${emb.indexedSources || 0} posts / ${emb.indexedChunks || 0} chunks`;
+        if (emb.state === 'disabled') {
+          embStatus.textContent = 'Disabled — no embedding or retrieval calls are made';
+          embStatus.className = 'integration-status';
+        } else if (emb.state === 'indexing') {
+          embStatus.textContent = `Indexing — ${count}`;
+          embStatus.className = 'integration-status warning';
+        } else if (emb.state === 'ready') {
+          embStatus.textContent = `Ready — ${count} with ${emb.model} (${emb.dimensions} dimensions)`;
+          embStatus.className = 'integration-status connected';
+        } else if (emb.state === 'needs_rebuild') {
+          embStatus.textContent = `Rebuild required — ${count}; legacy or missing rows are not searchable`;
+          embStatus.className = 'integration-status warning';
+        } else {
+          embStatus.textContent = `Error — ${emb.lastError || 'embedding index unavailable'}`;
+          embStatus.className = 'integration-status error';
+        }
+      }
     } catch {
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
       pgStatus.className = 'integration-status error';
@@ -4259,6 +4281,7 @@
         embeddings: {
           enabled: document.getElementById('db-emb-enabled').checked,
           model: document.getElementById('db-emb-model').value,
+          dimensions: parseInt(document.getElementById('db-emb-dimensions').value, 10),
         },
         linkedin: {
           clientId: document.getElementById('db-li-client-id').value,
@@ -4290,6 +4313,7 @@
           statusEl.className = 'status-msg error';
           saveBtn.textContent = '✕ Error';
         }
+
       } catch (e) {
         statusEl.textContent = '✕ ' + e.message;
         statusEl.className = 'status-msg error';
@@ -4301,6 +4325,33 @@
         saveBtn.disabled = false;
         saveBtn.classList.remove('btn-saved');
       }, 2500);
+    });
+  }
+
+  if (document.getElementById('db-emb-rebuild-btn')) {
+    document.getElementById('db-emb-rebuild-btn').addEventListener('click', async () => {
+      const button = document.getElementById('db-emb-rebuild-btn');
+      const statusEl = document.getElementById('db-emb-status');
+      button.disabled = true;
+      statusEl.textContent = 'Indexing — rebuilding up to 100 blog posts...';
+      statusEl.className = 'integration-status warning';
+      try {
+        const res = await fetch('/social/api/admin/embeddings/rebuild', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ limit: 100 }),
+        });
+        const result = await res.json();
+        if (!res.ok) throw new Error(result.error || 'Rebuild failed');
+        statusEl.textContent = `Rebuild complete — ${result.indexed} indexed, ${result.failed} failed, ${result.deletedStale} stale rows removed`;
+        statusEl.className = result.failed ? 'integration-status warning' : 'integration-status connected';
+        await checkDbStatus();
+      } catch (err) {
+        statusEl.textContent = 'Error — ' + err.message;
+        statusEl.className = 'integration-status error';
+      } finally {
+        button.disabled = false;
+      }
     });
   }
 

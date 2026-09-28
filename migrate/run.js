@@ -348,22 +348,26 @@ async function migratePhase3() {
     return stats;
   }
 
-  // Find blog posts without embeddings
+  // Deterministic bounded rebuild. Existing rows are replaced because a row
+  // can be present with stale content, visibility, model, or dimensions.
   const { rows: postsWithout } = await pool.query(`
-    SELECT bp.id, bp.title, bp.content
+    SELECT bp.id, bp.title, bp.slug, bp.content, bp.published, bp.updated_at,
+           su.session_username AS owner_username
     FROM blog_posts bp
-    LEFT JOIN embeddings e ON e.source_type = 'blog_post' AND e.source_id = bp.id
-    WHERE e.id IS NULL AND bp.content IS NOT NULL AND bp.content != ''
+    LEFT JOIN social_users su ON su.id = bp.user_id
+    WHERE bp.content IS NOT NULL AND bp.content != ''
+    ORDER BY bp.id
+    LIMIT 500
   `);
 
   stats.processed = postsWithout.length;
 
   if (postsWithout.length === 0) {
-    info('  All blog posts already have embeddings (or no posts exist)');
+    info('  No blog posts require indexing');
     return stats;
   }
 
-  info(`  Found ${postsWithout.length} posts without embeddings`);
+  info(`  Rebuilding ${postsWithout.length} blog post embeddings`);
 
   if (DRY_RUN) {
     info(`  [DRY RUN] Would generate embeddings for ${postsWithout.length} posts`);
@@ -374,6 +378,8 @@ async function migratePhase3() {
   // Attempt to generate embeddings via LocalAI
   const localaiUrl = process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
   const localaiKey = process.env.LOCALAI_API_KEY || '';
+  const embeddingModel = process.env.EMBEDDING_MODEL || 'text-embedding-ada-002';
+  const embeddingDimensions = parseInt(process.env.EMBEDDING_DIMENSIONS || '1536', 10);
 
   for (const post of postsWithout) {
     // Strip HTML for embedding
@@ -390,7 +396,7 @@ async function migratePhase3() {
           'Content-Type': 'application/json',
           ...(localaiKey ? { 'Authorization': `Bearer ${localaiKey}` } : {}),
         },
-        body: JSON.stringify({ model: 'text-embedding-ada-002', input: plainText.slice(0, 8000) }),
+        body: JSON.stringify({ model: embeddingModel, input: plainText.slice(0, 8000) }),
       });
 
       if (!resp.ok) {
@@ -402,21 +408,36 @@ async function migratePhase3() {
       const data = await resp.json();
       const embedding = data.data?.[0]?.embedding;
 
-      if (!embedding || embedding.length !== 1536) {
+      if (!embedding || embedding.length !== embeddingDimensions) {
         stats.skipped++;
-        warn(`  Embedding dimension mismatch for ${post.id}`);
+        warn(`  Embedding dimension mismatch for ${post.id}: expected ${embeddingDimensions}, received ${embedding?.length || 0}`);
         continue;
       }
 
+      await pool.query(
+        `DELETE FROM embeddings WHERE source_type = 'blog_post' AND source_id = $1`,
+        [post.id]
+      );
       await pool.query(`
-        INSERT INTO embeddings (source_type, source_id, chunk_index, content_preview, embedding, metadata)
-        VALUES ('blog_post', $1, 0, $2, $3, $4)
-        ON CONFLICT DO NOTHING
+        INSERT INTO embeddings (
+          source_type, source_id, chunk_index, content, content_preview,
+          embedding, embedding_model, embedding_dimensions, visibility,
+          owner_username, title, slug, source_updated_at, metadata
+        )
+        VALUES ('blog_post', $1, 0, $2, $3, $4::vector, $5, $6, $7, $8, $9, $10, $11, $12)
       `, [
         post.id,
+        plainText.slice(0, 8000),
         plainText.slice(0, 200),
         `[${embedding.join(',')}]`,
-        JSON.stringify({ title: post.title }),
+        embeddingModel,
+        embeddingDimensions,
+        post.published ? 'public' : 'private',
+        post.owner_username,
+        post.title,
+        post.slug || '',
+        post.updated_at,
+        JSON.stringify({ published: post.published }),
       ]);
 
       stats.inserted++;
@@ -426,7 +447,14 @@ async function migratePhase3() {
     }
   }
 
-  info(`  Embeddings: ${stats.inserted} generated, ${stats.skipped} skipped`);
+  const stale = await pool.query(`
+    DELETE FROM embeddings e
+    WHERE e.source_type = 'blog_post'
+      AND NOT EXISTS (SELECT 1 FROM blog_posts bp WHERE bp.id = e.source_id)
+  `);
+  stats.updated = stale.rowCount;
+
+  info(`  Embeddings: ${stats.inserted} generated, ${stats.skipped} skipped, ${stats.updated} stale deleted`);
   await logMigration('phase3_embeddings', 'phase3', stats);
   return stats;
 }

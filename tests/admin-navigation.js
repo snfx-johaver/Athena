@@ -92,7 +92,7 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 
 test('admin navigation assets are cache-busted together', () => {
   assert(html.includes('/css/admin.css?v=31'));
-  assert(html.includes('/js/admin.js?v=73'));
+  assert(html.includes('/js/admin.js?v=74'));
   assert(html.includes('/ui/styles/navigation.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
 });

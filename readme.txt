@@ -40,6 +40,8 @@ AI / MACHINE LEARNING
 - Wake Word:        ONNX Runtime Web (browser-side inference)
 - Speech-to-Text:   Whisper (via LocalAI backend)
 - Chat LLM:         Phi-3-mini / Dolphin-2.6-Mistral (via LocalAI)
+- Site RAG:         Opt-in pgvector retrieval over blog posts, with visibility
+                    filtering, citations, and exact model/dimension matching
 - Text-to-Speech:   Coqui XTTS custom "frost" voice, health-first with Kokoro
                     fallback (see FROST VOICE TTS below)
 - Training:         Python 3.9+, librosa, scikit-learn, openWakeWord
@@ -136,6 +138,7 @@ POSTGRESQL (primary for structured data)
     social_posts       Draft/scheduled/published social content
     publish_logs       Publish attempt audit trail
     blog_posts         Blog articles (PostgreSQL source of truth)
+    embeddings         Permission-aware blog chunks for opt-in Frost retrieval
 
   Tables (managed by migrate/schema.sql):
     scheduled_jobs     Timed job execution queue
@@ -166,6 +169,11 @@ MIGRATION TOOLING (migrate/)
     npm run migrate:phase1     Users + blog posts only
     npm run migrate:phase2     Social publish logs + scheduled jobs
     npm run migrate:phase3     Embeddings backfill (requires pgvector)
+
+  The embeddings backfill is bounded to 500 posts per run and ordered by post
+  id. The Admin "Rebuild Blog Index" action processes up to 100 posts per click.
+  Legacy embedding rows without model, dimensions, and visibility metadata are
+  deliberately excluded from retrieval until rebuilt.
 
 CONTENT.JSON SCHEMA
 -------------------
@@ -1185,6 +1193,7 @@ snfx-online/
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks
+    site-rag.js               RAG permissions, prompt framing, compatibility, sync, citations
     docker-build-context.js   COPY sources survive .dockerignore
     redis-defaults.js         Redis defaults & compose topology
     compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:

@@ -257,6 +257,18 @@ const posts = {
     return mapPostRow(rows[0]);
   },
 
+  async getIndexSource(id) {
+    const { rows } = await getPool().query(
+      `SELECT bp.id, bp.title, bp.slug, bp.content, bp.published, bp.updated_at,
+              su.session_username AS owner_username
+         FROM blog_posts bp
+         LEFT JOIN social_users su ON su.id = bp.user_id
+        WHERE bp.id = $1`,
+      [id]
+    );
+    return rows[0] || null;
+  },
+
   async create(post) {
     const id = post.id || require('crypto').randomUUID();
     const title = formatter.normalizeForLinkedIn(post.title || '');

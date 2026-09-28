@@ -149,12 +149,29 @@ async function migrate() {
         source_type VARCHAR(50) NOT NULL,
         source_id UUID NOT NULL,
         chunk_index INTEGER DEFAULT 0,
+        content TEXT NOT NULL DEFAULT '',
         content_preview TEXT,
-        embedding vector(1536),
+        embedding vector NOT NULL,
+        embedding_model VARCHAR(200),
+        embedding_dimensions INTEGER,
+        visibility VARCHAR(20) NOT NULL DEFAULT 'legacy',
+        owner_username VARCHAR(255),
+        title VARCHAR(500) NOT NULL DEFAULT '',
+        slug VARCHAR(500) NOT NULL DEFAULT '',
+        source_updated_at TIMESTAMPTZ,
         metadata JSONB DEFAULT '{}',
         created_at TIMESTAMPTZ DEFAULT NOW()
       )
     `);
+    await db.query(`ALTER TABLE embeddings ALTER COLUMN embedding TYPE vector USING embedding::vector`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT ''`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(200)`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_dimensions INTEGER`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'legacy'`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_username VARCHAR(255)`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS title VARCHAR(500) NOT NULL DEFAULT ''`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS slug VARCHAR(500) NOT NULL DEFAULT ''`);
+    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ`);
   }
 
   // Indexes
@@ -209,6 +226,7 @@ async function migrate() {
   }
   if (pgvectorAvailable) {
     await db.query(`CREATE INDEX IF NOT EXISTS idx_embeddings_source ON embeddings(source_type, source_id)`);
+    await db.query(`CREATE INDEX IF NOT EXISTS idx_embeddings_compatibility ON embeddings(source_type, embedding_model, embedding_dimensions, visibility)`);
   }
   await db.query(`CREATE INDEX IF NOT EXISTS idx_blog_posts_slug ON blog_posts(slug)`);
 

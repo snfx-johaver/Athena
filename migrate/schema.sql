@@ -53,6 +53,51 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- pgvector remains optional so a deployment can run the site without RAG.
+-- The unbounded vector type is deliberate: compatibility is enforced by the
+-- embedding_model + embedding_dimensions predicates, rather than silently
+-- treating every configured model as though it emitted 1536 values.
+DO $$ BEGIN
+  CREATE EXTENSION IF NOT EXISTS "vector";
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'pgvector unavailable; embeddings schema skipped';
+END $$;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+    CREATE TABLE IF NOT EXISTS embeddings (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      source_type VARCHAR(50) NOT NULL,
+      source_id UUID NOT NULL,
+      chunk_index INTEGER DEFAULT 0,
+      content TEXT NOT NULL DEFAULT '',
+      content_preview TEXT,
+      embedding vector NOT NULL,
+      embedding_model VARCHAR(200),
+      embedding_dimensions INTEGER,
+      visibility VARCHAR(20) NOT NULL DEFAULT 'legacy',
+      owner_username VARCHAR(255),
+      title VARCHAR(500) NOT NULL DEFAULT '',
+      slug VARCHAR(500) NOT NULL DEFAULT '',
+      source_updated_at TIMESTAMPTZ,
+      metadata JSONB DEFAULT '{}',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    ALTER TABLE embeddings ALTER COLUMN embedding TYPE vector USING embedding::vector;
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT '';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(200);
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_dimensions INTEGER;
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'legacy';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_username VARCHAR(255);
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS title VARCHAR(500) NOT NULL DEFAULT '';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS slug VARCHAR(500) NOT NULL DEFAULT '';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ;
+    CREATE INDEX IF NOT EXISTS idx_embeddings_source ON embeddings(source_type, source_id);
+    CREATE INDEX IF NOT EXISTS idx_embeddings_compatibility
+      ON embeddings(source_type, embedding_model, embedding_dimensions, visibility);
+  END IF;
+END $$;
+
 -- ============================================================================
 -- ALTER blog_posts: Add columns needed by SNFX that social module didn't create
 -- ============================================================================
