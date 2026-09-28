@@ -1337,7 +1337,7 @@ async function setupVoice() {
     let homeAssistantRequested = false;
     function syncHomeAssistant() {
       const visible = [homeAssistantPanel, securityPanel].some(panel =>
-        (panel.parentNode === railLeft || panel.parentNode === railRight)
+        widgetConnected(panel)
         && !panel.classList.contains('is-minimized'));
       if (homeAssistantRequested && visible && !document.hidden && navigator.onLine !== false) homeAssistantWidget.start();
       else homeAssistantWidget.stop();
@@ -1363,22 +1363,85 @@ async function setupVoice() {
     };
 
     function widgetRail(panel) {
-      return panel.parentNode === railRight ? 'right' : 'left';
+      return railRight.contains(panel) ? 'right' : 'left';
+    }
+
+    function widgetConnected(panel) {
+      return railLeft.contains(panel) || railRight.contains(panel);
+    }
+
+    function visibleWidgetColumnCount(side) {
+      const cap = window.matchMedia('(min-width: 3000px)').matches ? 3
+        : window.matchMedia('(min-width: 2000px)').matches ? 2 : 1;
+      return Math.min(columnPreferences[side], cap);
+    }
+
+    function widgetColumns(rail) {
+      let columns = Array.from(rail.children).filter(child => child.classList.contains('frost-cc-widget-column'));
+      if (!columns.length) {
+        columns = [0, 1, 2].map(index => {
+          const column = document.createElement('div');
+          column.className = 'frost-cc-widget-column';
+          column.dataset.columnIndex = String(index);
+          column.setAttribute('role', 'group');
+          column.setAttribute('aria-label', `${rail === railLeft ? 'Left' : 'Right'} widget column ${index + 1}`);
+          rail.appendChild(column);
+          return column;
+        });
+      }
+      const count = visibleWidgetColumnCount(rail === railLeft ? 'left' : 'right');
+      columns.forEach((column, index) => { column.hidden = index >= count; });
+      return columns;
+    }
+
+    function widgetColumn(panel, side) {
+      const saved = savedWidgetLayout[panel.dataset.widgetId] || {};
+      const column = panel.dataset.widgetColumn === undefined ? saved.column : Number(panel.dataset.widgetColumn);
+      if (Number.isInteger(column) && column >= 0 && column < 3) return column;
+      const order = Number.isInteger(saved.order) ? saved.order : defaultOrder[panel.dataset.widgetId];
+      return Math.max(0, order ?? 0) % columnPreferences[side];
+    }
+
+    function widgetColumnTarget(side, column) {
+      const rail = side === 'right' ? railRight : railLeft;
+      return widgetColumns(rail)[Math.min(column, visibleWidgetColumnCount(side) - 1)];
+    }
+
+    function reflowWidgetColumns() {
+      const focused = document.activeElement;
+      for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
+        const panels = Array.from(rail.querySelectorAll('.frost-cc-widget'));
+        panels.sort((a, b) =>
+          (savedWidgetLayout[a.dataset.widgetId]?.order ?? defaultOrder[a.dataset.widgetId])
+          - (savedWidgetLayout[b.dataset.widgetId]?.order ?? defaultOrder[b.dataset.widgetId]));
+        widgetColumns(rail);
+        for (const panel of panels) {
+          const column = widgetColumn(panel, side);
+          panel.dataset.widgetColumn = String(column);
+          widgetColumnTarget(side, column).appendChild(panel);
+        }
+      }
+      refreshWidgetColumns();
+      if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
     }
 
     function refreshWidgetColumns() {
-      surface.classList.toggle('frost-cc-with-left', railLeft.childElementCount > 0);
-      surface.classList.toggle('frost-cc-with-right', railRight.childElementCount > 0);
+      for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
+        const hasWidgets = rail.querySelectorAll('.frost-cc-widget').length > 0;
+        surface.classList.toggle(`frost-cc-with-${side}`, hasWidgets);
+        rail.classList.toggle('is-empty', !hasWidgets);
+      }
       syncHomeAssistant();
     }
 
     function persistWidgetLayout() {
       const next = {};
       for (const [id, panel] of widgetRegistry.entries()) {
-        const parent = panel.parentNode;
-        const connected = parent === railLeft || parent === railRight;
+        const connected = widgetConnected(panel);
+        const side = connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail);
         next[id] = {
-          rail: connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail),
+          rail: side,
+          column: widgetColumn(panel, side),
           order: savedWidgetLayout[id]?.order ?? defaultOrder[id],
           minimized: panel.classList.contains('is-minimized'),
           removed: !connected && savedWidgetLayout[id]?.removed === true,
@@ -1387,7 +1450,7 @@ async function setupVoice() {
       // Keep slots for detached cards so removal cannot give two cards the
       // same order. Re-adding then restores position even across reloads.
       for (const [railName, rail] of [['left', railLeft], ['right', railRight]]) {
-        const ordered = Array.from(rail.children).map(panel => panel.dataset.widgetId);
+        const ordered = Array.from(rail.querySelectorAll('.frost-cc-widget')).map(panel => panel.dataset.widgetId);
         const detached = Object.keys(next)
           .filter(id => next[id].rail === railName && !ordered.includes(id))
           .sort((a, b) => next[a].order - next[b].order);
@@ -1398,7 +1461,7 @@ async function setupVoice() {
       try {
         localStorage.setItem(WIDGET_LAYOUT_KEY, JSON.stringify(next));
       } catch (e) {
-        // The controls still work for this session when storage is unavailable.
+        console.warn('[Frost] Widget positions changed for this visit but could not be saved:', e);
       }
     }
 
@@ -1408,8 +1471,10 @@ async function setupVoice() {
       if (savedWidgetLayout[id]?.removed === true) return;
       if (panel.dataset.widgetReady === 'false') return;
       const saved = savedWidgetLayout[id] || {};
-      const railName = requestedRail || saved.rail || panel.dataset.defaultRail;
-      const target = railName === 'right' ? railRight : railLeft;
+      const railName = (requestedRail || saved.rail || panel.dataset.defaultRail) === 'right' ? 'right' : 'left';
+      const column = widgetColumn(panel, railName);
+      panel.dataset.widgetColumn = String(column);
+      const target = widgetColumnTarget(railName, column);
       const wantedOrder = Number.isInteger(saved.order) ? saved.order : defaultOrder[id];
       const before = Array.from(target.children).find(child => {
         if (child === panel) return false;
@@ -1421,6 +1486,13 @@ async function setupVoice() {
         return childOrder > wantedOrder;
       });
       target.insertBefore(panel, before || null);
+      refreshWidgetColumns();
+    }
+
+    function moveWidget(panel, target, before = null, column = Number(target.dataset.columnIndex)) {
+      panel.dataset.widgetColumn = String(column);
+      target.insertBefore(panel, before);
+      persistWidgetLayout();
       refreshWidgetColumns();
     }
 
@@ -1471,7 +1543,7 @@ async function setupVoice() {
       panel.appendChild(controls);
       widgetRegistry.set(id, panel);
       setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
-      if (panel.parentNode === railLeft || panel.parentNode === railRight) placeWidget(panel);
+      if (widgetConnected(panel)) placeWidget(panel);
     }
 
     widgetManager = {
@@ -1482,7 +1554,7 @@ async function setupVoice() {
       reconcile() {
         for (const [id, panel] of widgetRegistry.entries()) {
           if (!enabledWidgetIds || !enabledWidgetIds.has(id) || savedWidgetLayout[id]?.removed === true) {
-            if (panel.parentNode === railLeft || panel.parentNode === railRight) panel.remove();
+            if (widgetConnected(panel)) panel.remove();
             continue;
           }
           if (panel.dataset.widgetReady === 'false') continue;
@@ -1535,7 +1607,7 @@ async function setupVoice() {
     catalogStatus.setAttribute('role', 'status');
     const catalogHelp = document.createElement('p');
     catalogHelp.className = 'frost-cc-empty-state';
-    catalogHelp.textContent = 'Choose the maximum columns for each side. Wide screens (2000px+) allow two; ultrawide screens (3000px+) allow three. Smaller screens use one, with chat first on mobile. Drag a heading or use arrows to reorder left-to-right, then down. At a side edge, an arrow moves the widget to the other side. Removed widgets keep their position.';
+    catalogHelp.textContent = 'Each column is an independent stack. Drag a heading above or below a widget, or into empty column space. Other columns stay put. Arrows move within a column, then across columns at an edge; the placement menu below also works by keyboard or touch. Wide screens (2000px+) allow two columns per side; ultrawide screens (3000px+) allow three. Smaller layouts combine columns without forgetting their positions, with chat first on mobile. Removed widgets keep their position.';
     const columnSettings = document.createElement('fieldset');
     columnSettings.className = 'frost-cc-column-settings';
     const columnLegend = document.createElement('legend');
@@ -1588,6 +1660,7 @@ async function setupVoice() {
         }
         columnPreferences[side] = count;
         surface.style.setProperty(`--frost-cc-${side}-max`, String(count));
+        reflowWidgetColumns();
         try {
           localStorage.setItem(WIDGET_COLUMNS_KEY, JSON.stringify(columnPreferences));
           columnStatus.textContent = 'Column preferences saved. The layout adapts to the available screen width.';
@@ -1609,6 +1682,7 @@ async function setupVoice() {
 
     function renderCatalog() {
       const focusedId = document.activeElement?.dataset.catalogWidget;
+      const focusedPlacement = document.activeElement?.dataset.widgetPlacement;
       catalogList.replaceChildren();
       catalogStatus.textContent = catalogError || (!catalogLoaded ? 'Loading widget catalogue…' : '');
       const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id));
@@ -1645,7 +1719,7 @@ async function setupVoice() {
           copy.append(title, description);
           const button = document.createElement('button');
           button.type = 'button';
-          const attached = panel.parentNode === railLeft || panel.parentNode === railRight;
+          const attached = widgetConnected(panel);
           button.dataset.catalogWidget = item.id;
           button.dataset.catalogAction = attached ? 'remove' : 'add';
           button.textContent = attached ? 'Remove' : 'Add';
@@ -1654,6 +1728,24 @@ async function setupVoice() {
           button.disabled = (attached && item.removable === false)
             || (!attached && panel.dataset.widgetReady === 'false');
           card.append(copy, button);
+          const placementLabel = document.createElement('label');
+          placementLabel.className = 'frost-cc-widget-placement';
+          placementLabel.textContent = `Placement for ${item.title || item.id}`;
+          const placement = document.createElement('select');
+          placement.dataset.widgetPlacement = item.id;
+          placement.disabled = !attached;
+          for (const side of ['left', 'right']) {
+            for (let column = 0; column < 3; column += 1) {
+              const option = document.createElement('option');
+              option.value = `${side}:${column}`;
+              option.textContent = `${side === 'left' ? 'Left' : 'Right'} column ${column + 1}`;
+              placement.appendChild(option);
+            }
+          }
+          const side = attached ? widgetRail(panel) : (savedWidgetLayout[item.id]?.rail || panel.dataset.defaultRail);
+          placement.value = `${side}:${widgetColumn(panel, side)}`;
+          placementLabel.appendChild(placement);
+          card.appendChild(placementLabel);
           group.appendChild(card);
         }
         catalogList.appendChild(group);
@@ -1661,6 +1753,10 @@ async function setupVoice() {
       if (focusedId) {
         const replacement = Array.from(catalogList.querySelectorAll('[data-catalog-widget]'))
           .find(button => button.dataset.catalogWidget === focusedId && !button.disabled);
+        (replacement || catalogClose).focus();
+      } else if (focusedPlacement) {
+        const replacement = Array.from(catalogList.querySelectorAll('[data-widget-placement]'))
+          .find(select => select.dataset.widgetPlacement === focusedPlacement && !select.disabled);
         (replacement || catalogClose).focus();
       }
     }
@@ -1730,6 +1826,22 @@ async function setupVoice() {
       renderCatalog();
     });
 
+    catalogList.addEventListener('change', (event) => {
+      const select = event.target.closest('[data-widget-placement]');
+      if (!select) return;
+      const panel = widgetRegistry.get(select.dataset.widgetPlacement);
+      if (!panel || !widgetConnected(panel)) return;
+      const match = /^(left|right):([0-2])$/.exec(select.value);
+      if (!match) {
+        catalogStatus.textContent = 'Choose a valid widget column.';
+        return;
+      }
+      const side = match[1];
+      const column = Number(match[2]);
+      moveWidget(panel, widgetColumnTarget(side, column), null, column);
+      renderCatalog();
+    });
+
     async function refreshWidgetCatalog() {
       try {
         const response = await fetch('/api/frost/widgets', { cache: 'no-store' });
@@ -1779,19 +1891,23 @@ async function setupVoice() {
       if (!panel) return;
       if (button.dataset.widgetAction === 'move-up') {
         const previous = panel.previousElementSibling;
-        if (previous) panel.parentNode.insertBefore(panel, previous);
-        else if (panel.parentNode === railRight) railLeft.appendChild(panel);
-        persistWidgetLayout();
-        refreshWidgetColumns();
+        if (previous) moveWidget(panel, panel.parentNode, previous);
+        else {
+          const columns = [...widgetColumns(railLeft), ...widgetColumns(railRight)].filter(column => !column.hidden);
+          const target = columns[columns.indexOf(panel.parentNode) - 1];
+          if (target) moveWidget(panel, target);
+        }
         button.focus();
         return;
       }
       if (button.dataset.widgetAction === 'move-down') {
         const next = panel.nextElementSibling;
-        if (next) panel.parentNode.insertBefore(next, panel);
-        else if (panel.parentNode === railLeft) railRight.insertBefore(panel, railRight.firstElementChild);
-        persistWidgetLayout();
-        refreshWidgetColumns();
+        if (next) moveWidget(panel, panel.parentNode, next.nextElementSibling);
+        else {
+          const columns = [...widgetColumns(railLeft), ...widgetColumns(railRight)].filter(column => !column.hidden);
+          const target = columns[columns.indexOf(panel.parentNode) + 1];
+          if (target) moveWidget(panel, target, target.firstElementChild);
+        }
         button.focus();
         return;
       }
@@ -1800,6 +1916,31 @@ async function setupVoice() {
     });
 
     let draggedWidget = null;
+
+    function clearWidgetDrop() {
+      for (const element of surface.querySelectorAll('.is-drop-target, .is-drop-before, .is-drop-after')) {
+        element.classList.remove('is-drop-target', 'is-drop-before', 'is-drop-after');
+      }
+    }
+
+    function widgetDropTarget(event) {
+      const rail = event.target.closest('.frost-cc-rail');
+      if (!rail) return null;
+      const columns = widgetColumns(rail).filter(column => !column.hidden);
+      const column = event.target.closest('.frost-cc-widget-column') || columns.reduce((nearest, candidate) => {
+        const distance = element => {
+          const bounds = element.getBoundingClientRect();
+          return Math.abs(event.clientX - bounds.left - bounds.width / 2);
+        };
+        return distance(candidate) < distance(nearest) ? candidate : nearest;
+      });
+      const before = Array.from(column.children).find(panel => {
+        if (panel === draggedWidget) return false;
+        const bounds = panel.getBoundingClientRect();
+        return event.clientY < bounds.top + bounds.height / 2;
+      }) || null;
+      return { column, before };
+    }
 
     surface.addEventListener('dragstart', (event) => {
       const heading = event.target.closest('.frost-cc-widget-heading');
@@ -1817,45 +1958,33 @@ async function setupVoice() {
 
     surface.addEventListener('dragover', (event) => {
       if (!draggedWidget) return;
-      const targetWidget = event.target.closest('.frost-cc-widget');
-      const targetRail = event.target.closest('.frost-cc-rail');
-      if (!targetRail) return;
+      clearWidgetDrop();
+      const target = widgetDropTarget(event);
+      if (!target) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-
-      if (!targetWidget || targetWidget === draggedWidget) {
-        if (!targetWidget && draggedWidget.parentNode !== targetRail) {
-          targetRail.appendChild(draggedWidget);
-          refreshWidgetColumns();
-        }
-        return;
+      target.column.classList.add('is-drop-target');
+      if (target.before) target.before.classList.add('is-drop-before');
+      else {
+        const last = Array.from(target.column.children).filter(panel => panel !== draggedWidget).at(-1);
+        if (last) last.classList.add('is-drop-after');
       }
-
-      const bounds = targetWidget.getBoundingClientRect();
-      const railStyle = getComputedStyle(targetRail);
-      const multiColumn = railStyle.display === 'grid' && railStyle.gridTemplateColumns.split(' ').length > 1;
-      const insertAfter = multiColumn
-        ? event.clientX > bounds.left + bounds.width / 2
-        : event.clientY > bounds.top + bounds.height / 2;
-      targetRail.insertBefore(
-        draggedWidget,
-        insertAfter ? targetWidget.nextElementSibling : targetWidget,
-      );
-      refreshWidgetColumns();
     });
 
     surface.addEventListener('drop', (event) => {
       if (!draggedWidget) return;
+      const target = widgetDropTarget(event);
+      if (!target) return;
       event.preventDefault();
-      persistWidgetLayout();
-      refreshWidgetColumns();
+      clearWidgetDrop();
+      moveWidget(draggedWidget, target.column, target.before);
     });
 
     surface.addEventListener('dragend', () => {
       if (!draggedWidget) return;
       draggedWidget.classList.remove('is-dragging');
       surface.classList.remove('is-widget-dragging');
-      persistWidgetLayout();
+      clearWidgetDrop();
       refreshWidgetColumns();
       draggedWidget = null;
     });
@@ -1863,20 +1992,10 @@ async function setupVoice() {
     surface.appendChild(railLeft);
     surface.appendChild(main);
     surface.appendChild(railRight);
-    refreshWidgetColumns();
-
-    // The grid tracks are driven by explicit classes rather than by `:has()`
-    // alone, so the column count is decided by the code that knows whether it
-    // filled a rail instead of being re-derived from the DOM. `:empty` still
-    // hides an empty rail visually; this stops it leaving a blank column
-    // behind when it does.
-    //
-    // Only the LEFT rail is decided here. The right rail is empty at build
-    // time by design -- it has had no activity to report yet -- so a
-    // child-count check at this point could only ever be false. `addActivity`
-    // adds `frost-cc-with-right` at the moment it attaches the panel, which is
-    // the moment the column has something to hold.
-    if (railLeft.childElementCount > 0) surface.classList.add('frost-cc-with-left');
+    reflowWidgetColumns();
+    for (const query of ['(min-width: 2000px)', '(min-width: 3000px)']) {
+      window.matchMedia(query).addEventListener('change', reflowWidgetColumns);
+    }
 
     document.body.appendChild(scrim);
     document.body.appendChild(surface);

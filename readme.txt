@@ -266,8 +266,13 @@ from widget position/minimize/remove settings. Existing layouts default to one.
 At 2000 CSS pixels wide each side can use two columns; at 3000 it can use three.
 Below 2000 each side uses one; at 900 and below chat comes first and rails stack,
 and phones use the full-width scrolling layout with touch-sized controls.
-Reordering follows left-to-right, then down within each side. Changing screen
-size does not rewrite the saved column preference or widget order.
+Each column is an independent stack: drop a widget above/below another widget
+or into empty column space without shifting widgets in other columns. Placement
+menus in Widgets also let keyboard/touch users choose any side and column.
+Arrow buttons reorder vertically and move across columns at an edge.
+Smaller layouts combine columns without rewriting their saved positions; they
+return to their assigned columns when space allows. Removed widgets keep their
+column and position when re-added. Existing flat layouts migrate automatically.
 
 Home Assistant widget:
 The compact badges mirror the dashboard's exact entities, MDI icons, conditions

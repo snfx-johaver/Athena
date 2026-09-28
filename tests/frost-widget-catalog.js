@@ -176,8 +176,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=23/);
-  assert.match(index, /Frost\.js\?v=81/);
+  assert.match(index, /frost-command-center\.css\?v=24/);
+  assert.match(index, /Frost\.js\?v=82/);
   assert.match(adminHtml, /admin\.js\?v=75/);
 });
 
@@ -185,9 +185,32 @@ check('Website Sections titles share the Infrastructure subcard type size', () =
   assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*0\.8rem;\s*\}/);
 });
 
-function layoutHarness(saved = {}) {
-  const makeRail = () => ({
-    children: [],
+function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
+  let width = 3440;
+  const makeRail = () => {
+    const classes = new Set();
+    return {
+    children: [], dataset: {}, parentNode: null,
+    get className() { return [...classes].join(' '); },
+    set className(value) { classes.clear(); value.split(' ').filter(Boolean).forEach(name => classes.add(name)); },
+    classList: {
+      contains: name => classes.has(name),
+      add: (...names) => names.forEach(name => classes.add(name)),
+      remove: (...names) => names.forEach(name => classes.delete(name)),
+      toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
+    },
+    setAttribute() {},
+    contains(panel) { return panel === this || this.children.some(child => child.contains(panel)); },
+    querySelectorAll(selector) {
+      return this.children.flatMap(child => [
+        ...(child.classList.contains(selector.slice(1)) ? [child] : []), ...child.querySelectorAll(selector),
+      ]);
+    },
+    closest(selector) {
+      return this.classList.contains(selector.slice(1)) ? this : this.parentNode?.closest(selector) || null;
+    },
+    getBoundingClientRect() { return this.bounds; },
+    get firstElementChild() { return this.children[0] || null; },
     get childElementCount() { return this.children.length; },
     insertBefore(panel, before) {
       if (before === panel) return;
@@ -198,43 +221,56 @@ function layoutHarness(saved = {}) {
       panel.parentNode = this;
     },
     appendChild(panel) { this.insertBefore(panel, null); },
-  });
-  const railLeft = makeRail();
-  const railRight = makeRail();
-  const widgetRegistry = new Map(['clock', 'github', 'infrastructure'].map(id => [id, {
-    dataset: { widgetId: id, defaultRail: id === 'github' ? 'right' : 'left' },
-    classList: { contains: () => false },
-    parentNode: null,
     remove() {
+      if (!this.parentNode) return;
       this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
       this.parentNode = null;
     },
-  }]));
+  };
+  };
+  const railLeft = makeRail();
+  const railRight = makeRail();
+  railLeft.className = railRight.className = 'frost-cc-rail';
+  const widgetRegistry = new Map([...new Set(['clock', 'github', 'infrastructure', ...Object.keys(saved)])].map(id => {
+    const panel = makeRail();
+    panel.dataset = { widgetId: id, defaultRail: id === 'github' ? 'right' : 'left' };
+    panel.className = 'frost-cc-widget';
+    return [id, panel];
+  }));
   let click;
   let stored;
   const layoutStart = frost.indexOf('    function widgetRail(panel)');
   const layoutEnd = frost.indexOf('    function setWidgetMinimized(', layoutStart);
   const actionStart = frost.indexOf("    catalogList.addEventListener('click'");
   const actionEnd = frost.indexOf('    async function refreshWidgetCatalog()', actionStart);
+  const dropStart = frost.indexOf('    function widgetDropTarget(event)');
+  const dropEnd = frost.indexOf("    surface.addEventListener('dragstart'", dropStart);
   assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
-  const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved',
+  const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved', 'columnPreferences', 'document', 'window',
     `let savedWidgetLayout = saved;
      const WIDGET_LAYOUT_KEY = 'test';
      const enabledWidgetIds = new Set(widgetRegistry.keys());
-     const defaultOrder = { clock: 0, github: 0, infrastructure: 1 };
+     const defaultOrder = { clock: 0, weather: 1, github: 0, infrastructure: 1 };
      function renderCatalog() {}
      function syncHomeAssistant() {}
+     let draggedWidget = null;
      ${frost.slice(layoutStart, layoutEnd)}
      ${frost.slice(actionStart, actionEnd)}
-     return { placeWidget, persistWidgetLayout };`
+     ${frost.slice(dropStart, dropEnd)}
+     return { placeWidget, persistWidgetLayout, moveWidget, widgetColumns, reflowWidgetColumns, widgetDropTarget,
+       drag(panel) { draggedWidget = panel; } };`
   )(widgetRegistry, railLeft, railRight,
     { classList: { toggle() {} } },
     { setItem(_key, value) { stored = JSON.parse(value); } },
-    { addEventListener(_name, handler) { click = handler; } }, saved);
+    { addEventListener(name, handler) { if (name === 'click') click = handler; } }, saved, preferences,
+    { createElement: makeRail },
+    { matchMedia: query => ({ matches: width >= Number(query.match(/\d+/)[0]) }) });
   return {
     ...api, railLeft, railRight, widgetRegistry,
     saved: () => stored,
-    order: rail => rail.children.map(panel => panel.dataset.widgetId),
+    order: rail => rail.querySelectorAll('.frost-cc-widget').map(panel => panel.dataset.widgetId),
+    column: (rail, index = 0) => api.widgetColumns(rail)[index],
+    resize(value) { width = value; api.reflowWidgetColumns(); },
     action(id, action) {
       const button = { dataset: { catalogWidget: id, catalogAction: action } };
       click({ target: { closest: () => button } });
@@ -244,7 +280,7 @@ function layoutHarness(saved = {}) {
 
 check('actual catalogue removal/re-add preserves a dragged rail and order across reload', () => {
   const h = layoutHarness();
-  for (const id of ['github', 'clock', 'infrastructure']) h.railLeft.appendChild(h.widgetRegistry.get(id));
+  for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
   h.persistWidgetLayout(); // The drag/drop handler persists this exact DOM ordering.
   h.action('github', 'remove');
   const saved = h.saved();
@@ -264,7 +300,7 @@ check('actual catalogue removal/re-add preserves a dragged rail and order across
 
 check('multiple removals restored in reverse order do not lose their reserved positions', () => {
   const h = layoutHarness();
-  for (const id of ['github', 'clock', 'infrastructure']) h.railLeft.appendChild(h.widgetRegistry.get(id));
+  for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
   h.persistWidgetLayout();
   h.action('github', 'remove');
   h.action('clock', 'remove');
@@ -304,7 +340,7 @@ function columnHarness(stored = null, failSave = false, failRead = false) {
   const end = frost.indexOf('    let catalogLoaded =', start);
   assert.ok(start > 0 && end > start);
   const run = new Function('document', 'localStorage', 'surface', 'console',
-    frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
+    'function reflowWidgetColumns() {};' + frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
   const result = run({
     createElement(tag) {
       const node = { tag, children: [], dataset: {}, attributes: {}, handlers: {},
@@ -384,17 +420,75 @@ check('responsive rails cap each preference without stretching cards or changing
   assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
 });
 
-check('actual drag insertion uses horizontal halves in multiple columns and vertical halves in one', () => {
-  const start = frost.indexOf('      const bounds = targetWidget.getBoundingClientRect();');
-  const end = frost.indexOf('      targetRail.insertBefore(', start);
+check('independent column placement moves Weather below Clock without moving other columns', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 0 },
+    weather: { rail: 'left', order: 1, column: 1 },
+    github: { rail: 'left', order: 2, column: 2 },
+    infrastructure: { rail: 'left', order: 3, column: 0 },
+  }, { left: 3, right: 3 });
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  const weather = h.widgetRegistry.get('weather');
+  const clock = h.widgetRegistry.get('clock');
+  const infrastructure = h.widgetRegistry.get('infrastructure');
+  const target = h.column(h.railLeft);
+  clock.bounds = { left: 0, top: 0, width: 300, height: 80 };
+  infrastructure.bounds = { left: 0, top: 92, width: 300, height: 200 };
+  h.drag(weather);
+  const drop = h.widgetDropTarget({ target: clock, clientX: 10, clientY: 75 });
+  assert.equal(drop.column, target);
+  assert.equal(drop.before, infrastructure);
+  h.moveWidget(weather, drop.column, drop.before);
+  assert.deepStrictEqual(h.order(target), ['clock', 'weather', 'infrastructure']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), []);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
+  assert.equal(h.saved().weather.column, 0);
+  const reloaded = layoutHarness(h.saved(), { left: 3, right: 3 });
+  for (const panel of reloaded.widgetRegistry.values()) reloaded.placeWidget(panel);
+  assert.deepStrictEqual(reloaded.order(reloaded.column(reloaded.railLeft)), ['clock', 'weather', 'infrastructure']);
+  h.action('weather', 'remove');
+  h.action('weather', 'add');
+  assert.deepStrictEqual(h.order(target), ['clock', 'weather', 'infrastructure']);
+});
+
+check('responsive column merging restores assignments and legacy flat layouts migrate deterministically', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0 },
+    weather: { rail: 'left', order: 1 },
+    github: { rail: 'left', order: 2 },
+    infrastructure: { rail: 'left', order: 3 },
+  }, { left: 3, right: 3 });
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  h.persistWidgetLayout();
+  const saved = JSON.stringify(h.saved());
+  assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
+  h.resize(2560);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather', 'github']);
+  h.resize(390);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure', 'weather', 'github']);
+  h.resize(3440);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
+  assert.equal(JSON.stringify(h.saved()), saved, 'resize must not persist collapsed positions');
+});
+
+check('empty column space appends, drag hover never reorders, and accessible placement is wired', () => {
+  const h = layoutHarness({}, { left: 3, right: 3 });
+  const columns = h.widgetColumns(h.railLeft);
+  columns.forEach((column, index) => { column.bounds = { left: index * 320, width: 300 }; });
+  const drop = h.widgetDropTarget({ target: h.railLeft, clientX: 650, clientY: 500 });
+  assert.equal(drop.column, columns[2]);
+  assert.equal(drop.before, null);
+  const start = frost.indexOf("    surface.addEventListener('dragover'");
+  const end = frost.indexOf("    surface.addEventListener('drop'", start);
   assert.ok(start > 0 && end > start);
-  const decide = new Function('targetWidget', 'targetRail', 'getComputedStyle', 'event',
-    frost.slice(start, end) + ';return insertAfter;');
-  const target = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 300, height: 400 }) };
-  assert.equal(decide(target, {}, () => ({ display: 'grid', gridTemplateColumns: '300px 300px 300px' }), { clientX: 20, clientY: 400 }), false);
-  assert.equal(decide(target, {}, () => ({ display: 'grid', gridTemplateColumns: '300px 300px' }), { clientX: 290, clientY: 30 }), true);
-  assert.equal(decide(target, {}, () => ({ display: 'grid', gridTemplateColumns: '300px' }), { clientX: 290, clientY: 30 }), false);
-  assert.equal(decide(target, {}, () => ({ display: 'flex', gridTemplateColumns: 'none' }), { clientX: 20, clientY: 400 }), true);
+  assert.doesNotMatch(frost.slice(start, end), /insertBefore|appendChild|moveWidget\(/);
+  assert.match(frost, /placementLabel\.textContent = `Placement for/);
+  assert.match(frost, /moveWidget\(panel, widgetColumnTarget\(side, column\), null, column\)/);
+  assert.match(css, /\.frost-cc-widget-column\s*\{[^}]*flex-direction: column/);
+  assert.match(css, /\.frost-cc-widget-column > \.frost-cc-panel\s*\{[^}]*flex-shrink: 0/);
 });
 
 (async () => {

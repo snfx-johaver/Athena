@@ -274,6 +274,32 @@
   flex-shrink: 0;
 }
 
+.frost-cc-widget-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 72px;
+  flex-shrink: 0;
+}
+
+.frost-cc-widget-column[hidden] { display: none; }
+.frost-cc-widget-column > .frost-cc-panel { flex-shrink: 0; min-width: 0; }
+.frost-cc-widget-column.is-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.frost-cc-widget.is-drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.frost-cc-widget.is-drop-after { box-shadow: 0 3px 0 var(--accent); }
+.frost-cc-surface.is-widget-dragging .frost-cc-widget-column:empty::after {
+  content: 'Drop widget here';
+  padding: 16px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* The left rail's divider belongs on its inner edge, not its outer one. */
 .frost-cc-rail-left {
   border-left: none;
@@ -298,7 +324,10 @@
   display: none;
 }
 
-.frost-cc-surface.is-widget-dragging .frost-cc-rail:empty {
+.frost-cc-rail.is-empty { display: none; }
+
+.frost-cc-surface.is-widget-dragging .frost-cc-rail:empty,
+.frost-cc-surface.is-widget-dragging .frost-cc-rail.is-empty {
   display: flex;
   min-height: 72px;
   border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
@@ -315,7 +344,8 @@
   .frost-cc-surface { --frost-cc-column-cap: 2; }
 
   .frost-cc-rail,
-  .frost-cc-surface.is-widget-dragging .frost-cc-rail:empty {
+  .frost-cc-surface.is-widget-dragging .frost-cc-rail:empty,
+  .frost-cc-surface.is-widget-dragging .frost-cc-rail.is-empty {
     display: grid;
     grid-auto-rows: max-content;
     align-content: start;
@@ -333,6 +363,7 @@
 
   .frost-cc-rail > .frost-cc-panel { min-width: 0; }
   .frost-cc-rail:empty { display: none; }
+  .frost-cc-rail.is-empty { display: none; }
 }
 
 @media (min-width: 3000px) {
@@ -355,6 +386,15 @@
   gap: 6px;
 }
 
+.frost-cc-widget-placement {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.76rem;
+}
+
+.frost-cc-widget-placement select,
 .frost-cc-column-settings select {
   min-width: 0;
   min-height: 44px;
@@ -366,6 +406,7 @@
   font: inherit;
 }
 
+.frost-cc-widget-placement select:focus-visible,
 .frost-cc-column-settings select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

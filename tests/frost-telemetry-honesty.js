@@ -357,7 +357,7 @@ async function run() {
     'the widget manager does not implement the drag-and-drop lifecycle');
     assert.ok(/classList\.add\('is-widget-dragging'\)/.test(frostCode)
       && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
-      && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty\s*\{[^}]*display:\s*flex/.test(css),
+      && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty,\s*\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail\.is-empty\s*\{[^}]*display:\s*flex/.test(css),
     'an empty rail is not exposed as a reversible drop target while dragging');
     assert.ok(/\['move-up', '↑', 'Move widget up'\][\s\S]*\['move-down', '↓', 'Move widget down'\][\s\S]*\['toggle', '−', 'Minimize widget'\]/.test(frostCode)
       && /button\.dataset\.widgetAction = action/.test(frostCode),

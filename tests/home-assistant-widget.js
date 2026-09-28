@@ -207,20 +207,29 @@ async function main() {
     const start = frost.indexOf('    function syncHomeAssistant()');
     const end = frost.indexOf('    let catalog =', start);
     assert.ok(start > 0 && end > start);
-    const railLeft = {};
-    const railRight = {};
+    const makeRail = () => ({ contains(panel) {
+      for (let node = panel; node; node = node.parentNode) if (node === this) return true;
+      return false;
+    } });
+    const railLeft = makeRail();
+    const railRight = makeRail();
     const panel = { parentNode: railLeft, classList: { contains: () => false } };
     const security = { parentNode: null, classList: { contains: () => false } };
+    const connectedStart = frost.indexOf('    function widgetConnected(panel)');
+    const connectedEnd = frost.indexOf('    function visibleWidgetColumnCount(', connectedStart);
+    assert.ok(connectedStart > 0 && connectedEnd > connectedStart);
     let action;
     const run = new Function('homeAssistantRequested', 'homeAssistantPanel', 'securityPanel',
       'railLeft', 'railRight', 'document', 'navigator', 'homeAssistantWidget',
-      frost.slice(start, end) + ';syncHomeAssistant();');
+      frost.slice(connectedStart, connectedEnd) + frost.slice(start, end) + ';syncHomeAssistant();');
     const invoke = (requested = true, hidden = false, online = true) => {
       run(requested, panel, security, railLeft, railRight, { hidden }, { onLine: online },
         { start: () => { action = 'start'; }, stop: () => { action = 'stop'; } });
       return action;
     };
     assert.equal(invoke(), 'start');
+    panel.parentNode = { parentNode: railLeft };
+    assert.equal(invoke(), 'start', 'nested independent columns must not stop HA reads');
     assert.equal(invoke(false), 'stop');
     assert.equal(invoke(true, true), 'stop');
     assert.equal(invoke(true, false, false), 'stop');
