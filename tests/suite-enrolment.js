@@ -238,8 +238,26 @@ const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
 const scripts = pkg.scripts || {};
 const unitScript = scripts['test:unit'] || '';
 
-// Parse `node tests/<file>.js` out of the chain.
-const chained = [...unitScript.matchAll(/node\s+tests\/([\w.-]+\.js)/g)].map(m => m[1]);
+// Follow npm-run subchains before parsing `node tests/<file>.js`. Keeping the
+// suite in one shell command exceeds cmd.exe's command-line limit, so the
+// package script is deliberately split while this guard still judges the
+// complete executable graph.
+function collectScriptTests(name, visiting = new Set(), visited = new Set()) {
+  if (visited.has(name)) return [];
+  if (visiting.has(name)) throw new Error(`cyclic npm script chain at ${name}`);
+
+  const command = scripts[name] || '';
+  const nextVisiting = new Set(visiting).add(name);
+  const direct = [...command.matchAll(/node\s+tests\/([\w.-]+\.js)/g)].map(m => m[1]);
+  const nested = [...command.matchAll(/npm\s+run\s+([\w:-]+)/g)]
+    .flatMap(match => collectScriptTests(match[1], nextVisiting, visited));
+
+  visited.add(name);
+  return [...direct, ...nested];
+}
+
+const chained = collectScriptTests('test:unit');
+const unitSubchains = [...unitScript.matchAll(/npm\s+run\s+([\w:-]+)/g)].map(m => m[1]);
 
 // ---- ANTI-VACUOUS: non-emptiness BEFORE any judgement about contents ----
 // If either set is empty, every containment assertion below is trivially
@@ -251,6 +269,10 @@ ok(present.length >= 15,
 
 ok(unitScript.length > 0, 'package.json defines a test:unit script',
   'test:unit is missing or empty -- the chain cannot be checked');
+
+ok(unitSubchains.length >= 2,
+  `test:unit is split into executable subchains (${unitSubchains.length})`,
+  'the full direct chain exceeds cmd.exe length; keep at least two npm-run subchains');
 
 ok(chained.length >= 15,
   `the test:unit chain parsed a meaningful number of entries (${chained.length})`,
