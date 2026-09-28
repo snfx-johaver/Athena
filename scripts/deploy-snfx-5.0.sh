@@ -373,6 +373,44 @@ owned_backups() {
   done
 }
 
+backup_families() {
+  local dir="$1" suffix="$2" suffix_re f base
+  case "$suffix" in
+    .tar.gz) suffix_re='\.tar\.gz' ;;
+    .sql.gz) suffix_re='\.sql\.gz' ;;
+    *)
+      warn "retention: unsupported backup suffix '$suffix' -- pruning nothing."
+      return 0
+      ;;
+  esac
+  for f in "$dir"/*"$suffix"; do
+    [ -e "$f" ] || continue
+    base="${f##*/}"
+    if [[ "$base" =~ ^(.+)-[0-9]{8}-[0-9]{6}${suffix_re}$ ]]; then
+      printf '%s-\n' "${BASH_REMATCH[1]}"
+    fi
+  done | sort -u
+}
+
+prune_all_backups() {
+  local suffix="$1" keep="$2" families prefix
+  families="$(
+    {
+      backup_families "$BACKUP_DIR" "$suffix"
+      # A dry run has no new file on disk, but its would-be family must still
+      # be exercised exactly as a real backup made by this invocation would be.
+      if [ "$DRY_RUN" = 1 ]; then printf '%s-\n' "$LABEL"; fi
+    } | sort -u
+  )"
+  [ -n "$families" ] || return 0
+  while IFS= read -r prefix; do
+    [ -n "$prefix" ] || continue
+    prune_backups "$suffix" "$keep" "$prefix"
+  done <<BACKUP_FAMILIES
+$families
+BACKUP_FAMILIES
+}
+
 prune_backups() {
   local suffix="$1" keep="$2" list count newest doomed n f left sig
   # IDENTITY. The population a retention policy may delete has to be the
@@ -387,11 +425,11 @@ prune_backups() {
   # `ok: retention: pruned 24 old *.tar.gz, 10 remain of 34` -- with all three
   # numbers correct.
   #
-  # Scope the glob to the label this run owns, so what retention may delete
-  # equals what this run would have created. Each family is then retained
-  # independently and a singleton checkpoint is never in scope at all. The
-  # prefix is a parameter so the tests drive the same code path production
-  # does, rather than a permissive default that only they ever see.
+  # Scope this operation to exactly one label family. prune_all_backups()
+  # discovers every timestamp-shaped family and invokes this function once per
+  # family, so a label rename does not orphan the old series and no family can
+  # consume another family's keep budget. Singleton and two-file checkpoints
+  # remain below the threshold and are left untouched.
   #
   # The dumps have the same shape: 12 *.sql.gz across 3 families, 10 of them
   # this script's and the other two hand-made -- db-511, db-pre512 -- and being
@@ -552,7 +590,7 @@ prune_backups() {
   list="$(
     {
       owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix"
-      if [ "$DRY_RUN" = 1 ]; then
+      if [ "$DRY_RUN" = 1 ] && [ "$prefix" = "${LABEL-}-" ]; then
         case "$suffix" in
           .tar.gz) printf '%s\n' "$BACKUP" ;;
           .sql.gz) printf '%s\n' "$DB_BACKUP" ;;
@@ -606,7 +644,7 @@ prune_backups() {
   loose="$(
     {
       owned_backups "$BACKUP_DIR" "$prefix" '*' "$suffix"
-      if [ "$DRY_RUN" = 1 ]; then
+      if [ "$DRY_RUN" = 1 ] && [ "$prefix" = "${LABEL-}-" ]; then
         case "$suffix" in
           .tar.gz) printf '%s\n' "$BACKUP" ;;
           .sql.gz) printf '%s\n' "$DB_BACKUP" ;;
@@ -680,7 +718,7 @@ PRUNE_LIST
   ok "retention: pruned $n old *$suffix, $left remain of $count"
 }
 
-prune_backups '.tar.gz' "$KEEP_BACKUPS"
+prune_all_backups '.tar.gz' "$KEEP_BACKUPS"
 
 # GATE THE DUMP PRUNE ON THE VERDICT THIS SCRIPT ALREADY REACHED, rather than
 # on the weaker one prune_backups can reach by itself.
@@ -717,7 +755,7 @@ prune_backups '.tar.gz' "$KEEP_BACKUPS"
 # DRY_RUN has no dump to verify and must still exercise the retention report,
 # so it keeps the path it always had.
 if [ "$DRY_RUN" = 1 ] || [ -n "$DB_BACKUP_OK" ]; then
-  prune_backups '.sql.gz' "$KEEP_BACKUPS"
+  prune_all_backups '.sql.gz' "$KEEP_BACKUPS"
 else
   warn "retention: NOT pruning *.sql.gz -- no verified new dump this run. Old
        dumps are kept precisely because this run failed to replace them."

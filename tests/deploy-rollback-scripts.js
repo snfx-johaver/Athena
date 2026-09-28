@@ -213,7 +213,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 97;
+const BASH_BLOCK_CHECKS = 102;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -445,10 +445,11 @@ if (bash.status === 0) {
   // is `ls -t`, `wc`, `tail -n +N` and `rm` -- a mock would be a
   // reimplementation of the thing under test, and it would agree with itself.
   // -------------------------------------------------------------------------
-  // Extraction starts at the HELPER, not at prune_backups. owned_backups() is
-  // where the backup-set glob is composed, and prune_backups calls it three
-  // times; slicing from `prune_backups() {` yields a program that parses, runs,
-  // and quietly lists nothing, because the helper is simply absent from it.
+  // Extraction starts at the first HELPER, not at prune_backups.
+  // owned_backups() composes each family glob, backup_families() discovers the
+  // timestamp families, and prune_all_backups() drives the per-family function.
+  // Slicing from `prune_backups() {` would omit both layers and quietly test a
+  // narrower program than production runs.
   //
   // Measured, when this suite still sliced from prune_backups after the helper
   // was extracted out of it: 20 arms went red at once, reporting "15 files
@@ -481,6 +482,13 @@ if (bash.status === 0) {
     'the slice calls owned_backups but does not define it -- the arms below '
     + 'would run against a program whose file listing is always empty');
 
+  check('the extracted program discovers and prunes every timestamp family',
+    pruneFn.includes('backup_families() {')
+      && pruneFn.includes('prune_all_backups() {')
+      && pruneFn.includes('prune_backups "$suffix" "$keep" "$prefix"'),
+    'the production family-discovery wrapper is absent from the executable '
+    + 'test slice, so old labels could become ownerless without an oracle');
+
   // THE ASYMMETRY BETWEEN THE TWO SERIES, which is a property of the CALL SITES
   // and therefore invisible to every arm below -- those extract prune_backups
   // and drive it directly, so they cannot see what the script does or does not
@@ -509,7 +517,7 @@ if (bash.status === 0) {
   // Asserted structurally rather than by string, so a reword of the gate does
   // not pass and a deletion of it cannot.
   const sqlPruneIsGated = (src) => {
-    const at = src.indexOf("prune_backups '.sql.gz'");
+    const at = src.indexOf("prune_all_backups '.sql.gz'");
     if (at < 0) return false;
     const prior = src.slice(0, at).split('\n')
       .map((l) => l.trim())
@@ -520,7 +528,7 @@ if (bash.status === 0) {
 
   check('the *.sql.gz prune is gated on a verified dump, not on gzip -t alone',
     sqlPruneIsGated(deploy),
-    'prune_backups is invoked for *.sql.gz without DB_BACKUP_OK guarding it -- '
+    'prune_all_backups is invoked for *.sql.gz without DB_BACKUP_OK guarding it -- '
     + 'a run that took no dump, or took an incomplete one, will still delete '
     + 'the dumps it failed to replace');
 
@@ -545,7 +553,8 @@ if (bash.status === 0) {
   if (pruneFn) {
     // Returns the surviving basenames, sorted, so an assertion can name WHICH
     // files were kept rather than only how many.
-    const runPrune = (files, keep, suffix, prefix = 'snfx-5.0-', label = null) => {
+    const runPrune = (files, keep, suffix, prefix = 'snfx-5.0-', label = null,
+      allFamilies = false) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-prune-'));
       files.forEach((f, i) => {
         const abs = path.join(dir, f.name);
@@ -577,6 +586,7 @@ if (bash.status === 0) {
       const script = 'warn() { printf "WARN %s\\n" "$*"; }\n'
         + 'ok() { printf "OK %s\\n" "$*"; }\n'
         + `BACKUP_DIR=${JSON.stringify(dir)}\n`
+        + 'DRY_RUN=0\n'
         // When `label` is given, invoke with TWO arguments -- which is how both
         // production call sites at :472/:473 invoke it. The third argument is a
         // test affordance; passing it in every arm meant the `${3-${LABEL}-}`
@@ -584,9 +594,11 @@ if (bash.status === 0) {
         // takes and no arm ever reached. A mutation to it stayed green.
         + (label === null ? '' : `LABEL=${JSON.stringify(label)}\n`)
         + `${pruneFn}\n`
-        + (label === null
-          ? 'prune_backups "$1" "$2" "$3"'
-          : 'prune_backups "$1" "$2"');
+        + (allFamilies
+          ? 'prune_all_backups "$1" "$2"'
+          : (label === null
+            ? 'prune_backups "$1" "$2" "$3"'
+            : 'prune_backups "$1" "$2"'));
       const r = (() => {
         // TRANSPORT. `bash -c "$script"` is not the same instrument as
         // `bash script.sh` on Windows: MSYS re-parses the argv string, so a
@@ -1025,6 +1037,64 @@ if (bash.status === 0) {
       `the run said "${(boundary.out.match(/OK[^\n]*/) || ['(nothing)'])[0]}" -- `
       + 'expected a population of 12, not the 15 files in the directory');
 
+    // Production no longer supplies one current label to retention. It
+    // discovers every filename with the script's exact timestamp shape, then
+    // applies the same keep count independently to each label family. This is
+    // what prevents a release-label rename from orphaning the prior series
+    // forever without combining unrelated checkpoints into one deletion pool.
+    const historical = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        ({ name: `snfx-5.0-202607${String(i + 1).padStart(2, '0')}-100000.tar.gz`,
+          mtime: 1700010000 + i })),
+      ...Array.from({ length: 12 }, (_, i) =>
+        ({ name: `snfx-5.0.2-202608${String(i + 1).padStart(2, '0')}-110000.tar.gz`,
+          mtime: 1700020000 + i })),
+      { name: 'pre-5.5.2-20260903-031323.tar.gz', mtime: 1700000001 },
+      { name: 'pre-5.5.2-20260903-031339.tar.gz', mtime: 1700000002 },
+      { name: 'handmade-without-a-stamp.tar.gz', mtime: 1700000003 },
+    ];
+    const allFamilies = runPrune(
+      historical, 10, '.tar.gz', undefined, 'snfx-5.0', true);
+    check('production retention prunes old release-label families independently',
+      allFamilies.left.filter((nm) => nm.startsWith('snfx-5.0-')).length === 10
+      && allFamilies.left.filter((nm) => nm.startsWith('snfx-5.0.2-')).length === 10,
+      `survivors were ${allFamilies.left.join(',')} -- expected ten from each `
+      + 'of the current and historical release-label families');
+
+    check('multi-family retention leaves small checkpoint families and unshaped files untouched',
+      allFamilies.left.filter((nm) => nm.startsWith('pre-5.5.2-')).length === 2
+      && allFamilies.left.includes('handmade-without-a-stamp.tar.gz')
+      && allFamilies.left.length === 23,
+      `survivors were ${allFamilies.left.join(',')} -- a small checkpoint `
+      + 'family or a non-script-shaped archive entered the destructive set');
+
+    check('multi-family reporting remains partitioned by the family actually pruned',
+      (allFamilies.out.match(/OK retention: pruned 2 old \*\.tar\.gz, 10 remain of 12/g) || [])
+        .length === 2
+      && /OK retention: 2 \*\.tar\.gz, at or under the 10 kept/.test(allFamilies.out),
+      `report was "${allFamilies.out.trim()}" -- expected two independent 12-to-10 `
+      + 'prunes and one untouched two-file checkpoint family');
+
+    // A corrupt newest file must stop deletion in its own family, but must not
+    // turn a stale label into a global retention kill switch. The family-level
+    // function remains fail-closed; the wrapper merely continues to the next
+    // independently justified population.
+    const corruptFamily = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        ({ name: `snfx-5.0-202607${String(i + 1).padStart(2, '0')}-120000.tar.gz`,
+          mtime: 1700030000 + i, corrupt: i === 11 })),
+      ...Array.from({ length: 12 }, (_, i) =>
+        ({ name: `snfx-5.0.4-202608${String(i + 1).padStart(2, '0')}-130000.tar.gz`,
+          mtime: 1700040000 + i })),
+    ];
+    const isolatedFailure = runPrune(
+      corruptFamily, 10, '.tar.gz', undefined, 'snfx-5.0', true);
+    check('a corrupt newest archive blocks deletion only in its own family',
+      isolatedFailure.left.filter((nm) => nm.startsWith('snfx-5.0-')).length === 12
+      && isolatedFailure.left.filter((nm) => nm.startsWith('snfx-5.0.4-')).length === 10,
+      `survivors were ${isolatedFailure.left.join(',')} -- expected the corrupt `
+      + 'family untouched and the unrelated healthy historical family pruned');
+
     // A type guard is not a value guard. Every character being a digit does not
     // make the readers of the string agree about the number: `[ "$keep" -lt 3 ]`
     // parses decimal and `$((keep + 1))` parses a leading zero as OCTAL. `0012`
@@ -1112,8 +1182,8 @@ if (bash.status === 0) {
   // already, one argument over. Assert the call sites, and assert they sit
   // BEFORE the backup-only exit -- a prune placed after it would run on
   // deploys and never on the ad-hoc backups that caused the growth.
-  const callTar = deploy.indexOf("prune_backups '.tar.gz'");
-  const callSql = deploy.indexOf("prune_backups '.sql.gz'");
+  const callTar = deploy.indexOf("prune_all_backups '.tar.gz'");
+  const callSql = deploy.indexOf("prune_all_backups '.sql.gz'");
   const exitIdx = deploy.indexOf('backup-only mode, nothing was deployed');
   check('retention is called for both backup kinds',
     callTar > 0 && callSql > 0,

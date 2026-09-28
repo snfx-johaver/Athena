@@ -275,7 +275,7 @@ const MUTATIONS = [
     'sort -k2,2'],
 
   ['M-k  the database dumps are never pruned',
-    "prune_backups '.sql.gz' \"$KEEP_BACKUPS\"",
+    "prune_all_backups '.sql.gz' \"$KEEP_BACKUPS\"",
     ':'],
 
   // The defect a peer proved, pinned so it cannot return. `[ "$keep" -lt 3 ]`
@@ -389,6 +389,14 @@ const MUTATIONS = [
   ['M-t  the label prefix loses its trailing token boundary',
     'local prefix="${3-${LABEL}-}"',
     'local prefix="${3-${LABEL}}"'],
+
+  // Label changes used to orphan every prior series because production passed
+  // only the current LABEL into the otherwise-correct family pruner. Discovery
+  // must come from the directory's exact script-shaped names, not from a
+  // maintained list or the label of the invocation happening today.
+  ['M-aa  historical timestamp families are replaced by the current label',
+    'backup_families "$BACKUP_DIR" "$suffix"',
+    'printf \'%s-\\n\' "$LABEL"'],
 
   // --- the wake-word graphs: presence AND identity -------------------------
   //
