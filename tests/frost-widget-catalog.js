@@ -176,8 +176,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=22/);
-  assert.match(index, /Frost\.js\?v=80/);
+  assert.match(index, /frost-command-center\.css\?v=23/);
+  assert.match(index, /Frost\.js\?v=81/);
   assert.match(adminHtml, /admin\.js\?v=74/);
 });
 
@@ -293,6 +293,108 @@ check('catalogue focus, unavailable states, and safe admin loading are wired', (
   assert.match(adminJs, /if \(!widgetsLoaded\) \{/);
   assert.match(adminJs, /button\.disabled = !widgetsLoaded/);
   assert.match(adminHtml, /id="save-widgets-btn" disabled/);
+});
+
+function columnHarness(stored = null, failSave = false, failRead = false) {
+  const nodes = [];
+  const warnings = [];
+  const properties = {};
+  let saved;
+  const start = frost.indexOf("    const columnSettings = document.createElement('fieldset');");
+  const end = frost.indexOf('    let catalogLoaded =', start);
+  assert.ok(start > 0 && end > start);
+  const run = new Function('document', 'localStorage', 'surface', 'console',
+    frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
+  const result = run({
+    createElement(tag) {
+      const node = { tag, children: [], dataset: {}, attributes: {}, handlers: {},
+        appendChild(child) { this.children.push(child); },
+        setAttribute(key, value) { this.attributes[key] = value; },
+        addEventListener(event, fn) { this.handlers[event] = fn; } };
+      nodes.push(node);
+      return node;
+    },
+  }, {
+    getItem(key) {
+      assert.equal(key, 'frost-command-center-columns-v1');
+      if (failRead) throw new Error('Storage blocked');
+      return stored;
+    },
+    setItem(key, value) {
+      assert.equal(key, 'frost-command-center-columns-v1');
+      if (failSave) throw new Error('Storage blocked');
+      saved = value;
+    },
+  }, { style: { setProperty(key, value) { properties[key] = value; } } },
+  { warn(...args) { warnings.push(args); } });
+  return { ...result, properties, warnings, saved: () => saved,
+    change(side, value) {
+      const select = nodes.find(node => node.dataset.widgetColumns === side);
+      select.value = String(value);
+      select.handlers.change();
+      return select;
+    } };
+}
+
+check('independent column preferences default to one, persist, and reload without touching widget positions', () => {
+  const h = columnHarness();
+  assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
+  h.change('left', 3);
+  h.change('right', 2);
+  assert.deepStrictEqual(JSON.parse(h.saved()), { left: 3, right: 2 });
+  const reloaded = columnHarness(h.saved());
+  assert.deepStrictEqual(reloaded.properties, { '--frost-cc-left-max': '3', '--frost-cc-right-max': '2' });
+  assert.equal(reloaded.columnSettings.tag, 'fieldset');
+  const labels = reloaded.columnSettings.children.filter(node => node.tag === 'label');
+  assert.equal(labels.length, 2);
+  for (const label of labels) {
+    assert.equal(label.children[0].tag, 'select');
+    assert.deepStrictEqual(label.children[0].children.map(option => option.value), ['1', '2', '3']);
+  }
+});
+
+check('malformed preferences and failed storage are observable, never success-shaped saves', () => {
+  for (const stored of ['{', 'null', '[]', '{"left":0}', '{"left":4}', '{"right":"3"}', '{"left":2.5}', '{"left":3,"right":0}']) {
+    const h = columnHarness(stored);
+    assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
+    assert.match(h.columnStatus.textContent, /could not be loaded/);
+    assert.equal(h.warnings.length, 1);
+  }
+  const denied = columnHarness(null, false, true);
+  assert.deepStrictEqual(denied.columnPreferences, { left: 1, right: 1 });
+  assert.match(denied.columnStatus.textContent, /could not be loaded/);
+  assert.equal(denied.warnings.length, 1);
+  const h = columnHarness(null, true);
+  h.change('right', 3);
+  assert.equal(h.properties['--frost-cc-right-max'], '3');
+  assert.match(h.columnStatus.textContent, /could not be saved/);
+  assert.equal(h.saved(), undefined);
+  h.change('right', 99);
+  assert.equal(h.columnPreferences.right, 3);
+  assert.match(h.columnStatus.textContent, /between one and three/);
+});
+
+check('responsive rails cap each preference without stretching cards or changing DOM order', () => {
+  assert.match(css, /--frost-cc-left-columns:\s*min\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-right-columns:\s*min\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /@media \(min-width: 2000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 2;/);
+  assert.match(css, /@media \(min-width: 3000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 3;/);
+  assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
+  assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
+  assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
+});
+
+check('actual drag insertion uses horizontal halves in multiple columns and vertical halves in one', () => {
+  const start = frost.indexOf('      const bounds = targetWidget.getBoundingClientRect();');
+  const end = frost.indexOf('      targetRail.insertBefore(', start);
+  assert.ok(start > 0 && end > start);
+  const decide = new Function('targetWidget', 'targetRail', 'getComputedStyle', 'event',
+    frost.slice(start, end) + ';return insertAfter;');
+  const target = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 300, height: 400 }) };
+  assert.equal(decide(target, {}, () => ({ display: 'grid', gridTemplateColumns: '300px 300px 300px' }), { clientX: 20, clientY: 400 }), false);
+  assert.equal(decide(target, {}, () => ({ display: 'grid', gridTemplateColumns: '300px 300px' }), { clientX: 290, clientY: 30 }), true);
+  assert.equal(decide(target, {}, () => ({ display: 'grid', gridTemplateColumns: '300px' }), { clientX: 290, clientY: 30 }), false);
+  assert.equal(decide(target, {}, () => ({ display: 'flex', gridTemplateColumns: 'none' }), { clientX: 20, clientY: 400 }), true);
 });
 
 (async () => {

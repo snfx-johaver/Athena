@@ -259,6 +259,16 @@ Files:
   WakeWordDetector.js   ONNX-based wake word inference
   wake-word-processor.js AudioWorklet for real-time audio chunking
 
+Widget layout:
+Open Widgets to select a maximum of one, two or three columns independently
+for the left and right sides. Preferences are saved in this browser, separately
+from widget position/minimize/remove settings. Existing layouts default to one.
+At 2000 CSS pixels wide each side can use two columns; at 3000 it can use three.
+Below 2000 each side uses one; at 900 and below chat comes first and rails stack,
+and phones use the full-width scrolling layout with touch-sized controls.
+Reordering follows left-to-right, then down within each side. Changing screen
+size does not rewrite the saved column preference or widget order.
+
 Home Assistant widget:
 The compact badges mirror the dashboard's exact entities, MDI icons, conditions
 and links where exposed by MCP. It does not guess group counts or substitute

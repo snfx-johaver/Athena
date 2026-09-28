@@ -1535,12 +1535,75 @@ async function setupVoice() {
     catalogStatus.setAttribute('role', 'status');
     const catalogHelp = document.createElement('p');
     catalogHelp.className = 'frost-cc-empty-state';
-    catalogHelp.textContent = 'Drag a heading or use the arrow buttons to reorder widgets. At a column edge, an arrow moves the widget to the other column. Removed widgets keep their position when added again.';
+    catalogHelp.textContent = 'Choose the maximum columns for each side. Wide screens (2000px+) allow two; ultrawide screens (3000px+) allow three. Smaller screens use one, with chat first on mobile. Drag a heading or use arrows to reorder left-to-right, then down. At a side edge, an arrow moves the widget to the other side. Removed widgets keep their position.';
+    const columnSettings = document.createElement('fieldset');
+    columnSettings.className = 'frost-cc-column-settings';
+    const columnLegend = document.createElement('legend');
+    columnLegend.textContent = 'Widget columns';
+    columnSettings.appendChild(columnLegend);
+    const columnStatus = document.createElement('p');
+    columnStatus.className = 'frost-cc-empty-state';
+    columnStatus.setAttribute('role', 'status');
+    const WIDGET_COLUMNS_KEY = 'frost-command-center-columns-v1';
+    const columnPreferences = { left: 1, right: 1 };
+    function validColumnCount(value) {
+      return Number.isInteger(value) && value >= 1 && value <= 3;
+    }
+    try {
+      const storedColumns = JSON.parse(localStorage.getItem(WIDGET_COLUMNS_KEY) || '{}');
+      if (!storedColumns || typeof storedColumns !== 'object' || Array.isArray(storedColumns)) {
+        throw new Error('Invalid widget column preferences');
+      }
+      for (const side of ['left', 'right']) {
+        if (Object.hasOwn(storedColumns, side)) {
+          if (!validColumnCount(storedColumns[side])) throw new Error('Invalid widget column count');
+          columnPreferences[side] = storedColumns[side];
+        }
+      }
+    } catch (error) {
+      columnPreferences.left = 1;
+      columnPreferences.right = 1;
+      columnStatus.textContent = 'Saved column preferences could not be loaded. Using one column per side.';
+      console.warn('[Frost] Widget column preferences could not be loaded:', error);
+    }
+    for (const side of ['left', 'right']) {
+      surface.style.setProperty(`--frost-cc-${side}-max`, String(columnPreferences[side]));
+      const label = document.createElement('label');
+      label.textContent = side === 'left' ? 'Left side maximum' : 'Right side maximum';
+      const select = document.createElement('select');
+      select.dataset.widgetColumns = side;
+      for (const count of [1, 2, 3]) {
+        const option = document.createElement('option');
+        option.value = String(count);
+        option.textContent = `${count} ${count === 1 ? 'column' : 'columns'}`;
+        select.appendChild(option);
+      }
+      select.value = String(columnPreferences[side]);
+      select.addEventListener('change', () => {
+        const count = Number(select.value);
+        if (!validColumnCount(count)) {
+          select.value = String(columnPreferences[side]);
+          columnStatus.textContent = 'Choose between one and three columns.';
+          return;
+        }
+        columnPreferences[side] = count;
+        surface.style.setProperty(`--frost-cc-${side}-max`, String(count));
+        try {
+          localStorage.setItem(WIDGET_COLUMNS_KEY, JSON.stringify(columnPreferences));
+          columnStatus.textContent = 'Column preferences saved. The layout adapts to the available screen width.';
+        } catch (error) {
+          columnStatus.textContent = 'Columns changed for this visit, but the preference could not be saved.';
+          console.warn('[Frost] Widget column preferences could not be saved:', error);
+        }
+      });
+      label.appendChild(select);
+      columnSettings.appendChild(label);
+    }
     let catalogLoaded = false;
     let catalogError = '';
     let catalogInertElements = [];
     catalogHead.append(catalogTitle, catalogClose);
-    catalogDialog.append(catalogHead, catalogHelp, catalogStatus, catalogList);
+    catalogDialog.append(catalogHead, catalogHelp, columnSettings, columnStatus, catalogStatus, catalogList);
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);
 
@@ -1769,7 +1832,11 @@ async function setupVoice() {
       }
 
       const bounds = targetWidget.getBoundingClientRect();
-      const insertAfter = event.clientY > bounds.top + bounds.height / 2;
+      const railStyle = getComputedStyle(targetRail);
+      const multiColumn = railStyle.display === 'grid' && railStyle.gridTemplateColumns.split(' ').length > 1;
+      const insertAfter = multiColumn
+        ? event.clientX > bounds.left + bounds.width / 2
+        : event.clientY > bounds.top + bounds.height / 2;
       targetRail.insertBefore(
         draggedWidget,
         insertAfter ? targetWidget.nextElementSibling : targetWidget,
