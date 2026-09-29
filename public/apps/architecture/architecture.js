@@ -598,39 +598,43 @@
   }
 
   function routingShell() {
-    return '<div class="arch-routing-toolbar" role="group" aria-label="Diagram controls">'
+    return '<div class="arch-viewer-frame"><div class="arch-routing-toolbar" role="group" aria-label="Diagram controls">'
       + '<button type="button" data-routing-scope="system">Whole system</button>'
       + '<button type="button" data-routing-scope="routing">AI routing detail</button>'
       + '<button type="button" data-routing-mode="3d">3D universe</button>'
+      + '<span class="arch-viewer-label">Layer hierarchy</span>'
+      + '<details class="arch-viewer-menu"><summary>Controls</summary><div>'
       + '<button type="button" data-routing-mode="flat">Layer hierarchy</button>'
       + '<button type="button" data-routing-motion>Pause animation</button>'
       + '<button type="button" data-routing-reset>Show all connections</button>'
       + '<button type="button" data-routing-home>Reset camera</button>'
       + '<button type="button" data-routing-fit>Fit blueprint</button>'
+      + '<button type="button" data-routing-refresh>Refresh now</button>'
       + '<label>Rotate <input type="range" min="-65" max="65" value="0" step="1"'
         + ' data-routing-angle aria-label="Rotate 3D map"></label>'
       + '<label>Zoom <input type="range" min=".1" max="2.5" value="1" step=".05"'
         + ' data-routing-zoom aria-label="Zoom routing map"></label>'
       + '<label>Component <select data-routing-picker aria-label="Inspect a system component"></select></label>'
-      + '</div>'
+      + '</div></details><details class="arch-viewer-menu"><summary>Layers</summary>'
+      + '<nav class="arch-routing-layers" aria-label="Jump to architecture layer"></nav></details>'
+      + '<details class="arch-viewer-menu arch-viewer-help"><summary>Help &amp; sources</summary><div>'
       + '<p class="arch-routing-help">Top-down hierarchy groups components by functional layer, not by arbitrary card counts. '
         + 'Arrows show the existing connections between layers; this is a dependency graph, not an ownership tree. '
         + 'Use layer navigation, zoom and scroll to inspect, or return to the 3D universe. '
         + 'Select any component for configuration, measurements and labelled connections. Colours on lines identify protocols, not health.</p>'
       + '<div class="arch-routing-health"></div>'
       + '<div class="arch-blueprint-coverage"></div>'
-      + '<div class="arch-routing-metrics"></div>'
-      + '<nav class="arch-routing-layers" aria-label="Jump to architecture layer"></nav>'
       + '<div class="arch-routing-legend">'
         + '<span class="is-stream">Stream / SSE</span><span class="is-audio">Audio</span>'
         + '<span class="is-tool">Tool call</span><span class="is-data">Persistence / boards</span>'
         + '<span class="is-request">Request / result</span>'
-      + '</div>'
+      + '</div></div></details></div>'
+      + '<div class="arch-routing-metrics"></div>'
       + '<div class="arch-routing-viewport" tabindex="0" role="region"'
         + ' aria-label="Scrollable routing map">'
         + '<svg class="arch-routing-svg" viewBox="-60 -30 2520 2020"'
           + ' role="group" aria-label="Interactive routing and tool connections"></svg>'
-      + '</div>'
+      + '</div></div>'
       + '<div class="arch-routing-selection" aria-live="polite"></div>'
       + '<dialog class="arch-component-dialog" aria-labelledby="arch-component-title">'
         + '<header><span>COMPONENT TELEMETRY / CONFIGURATION</span>'
@@ -652,7 +656,7 @@
     }
     if (state.routing.mode === '3d' && window.ArchitectureUniverse) {
       const options = {
-        graph, evidence: routingEvidence, factLabels: FACT_LABELS,
+        graph, evidence: routingEvidence, factLabels: FACT_LABELS, metrics: compactMetrics(),
         select(id) { state.routing.selected = id; if (id) readComponentMedia(id); },
         flat() { state.routing.mode = 'flat'; paintRouting(host); },
         scope() {
@@ -833,22 +837,9 @@
           : graph.coverage.additionalLogSources + ' additional log sources. ') + graph.coverage.note
         : 'Detailed AI request, policy and tool paths. Use Whole system for the wider estate.') + '</span>';
     const metrics = root.querySelector('.arch-routing-metrics');
-    if (metrics) {
-      const infrastructure = state.readings.widgets?.data?.infrastructure;
-      const numeric = value => typeof value === 'number' && Number.isFinite(value) ? Number(value.toFixed(1)) : 'not measured';
-      const summary = [
-        ['MCP tools', snapshotValue('toolsExposed'), 'Architecture probe snapshot'],
-        ['Unraid CPU %', numeric(infrastructure?.unraid?.cpuPercent), 'Linux host sampling'],
-        ['Unraid GPU %', numeric(infrastructure?.unraid?.gpuPercent), 'Configured external metrics'],
-        ['Synology disk %', numeric(infrastructure?.synology?.diskPercent), 'External metrics / HA sensors'],
-        ['XTTS queue', numeric(state.readings.pulse?.data?.queue?.xtts?.depth), 'Process queue at request time'],
-      ];
-      metrics.innerHTML = summary.map(([label, value, source]) =>
-        '<div><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong><small>'
-        + esc(source) + '</small></div>').join('');
-    }
+    if (metrics) metrics.innerHTML = compactMetrics();
     const selection = root.querySelector('.arch-routing-selection');
-    selection.hidden = Boolean(selected);
+    selection.hidden = true;
     selection.innerHTML = selected
       ? '<h3>' + esc(selected.label) + '</h3><dl class="arch-routing-facts">'
         + routingEvidence(selected).rows.map(([key, value]) => '<div><dt>' + esc(FACT_LABELS[key] || key) + '</dt><dd>'
@@ -866,6 +857,26 @@
     else if (dialog?.open) root.querySelector('.arch-component-body').innerHTML =
       '<h3 id="arch-component-title">Component not currently observed</h3>'
       + '<p>This component is absent from the current discovery snapshot. A quiet or unavailable log window does not prove it is down.</p>';
+  }
+
+  function compactMetrics() {
+    const widgets = state.readings.widgets;
+    const metrics = widgets?.data?.infrastructure?.unraid;
+    const pulse = state.readings.pulse;
+    return [
+      ['CPU', metrics?.cpuPercent, widgets?.checkedAt, 'Linux host sampling', true],
+      ['GPU', metrics?.gpuPercent, widgets?.checkedAt, 'Configured external metrics', true],
+      ['XTTS queue', pulse?.data?.queue?.xtts?.depth, pulse?.checkedAt, 'Process queue snapshot', false],
+    ].map(([name, value, checked, source, percent]) => {
+      const measured = typeof value === 'number' && Number.isFinite(value);
+      const stale = checked && Date.now() - checked >= 90000;
+      const title = source + (checked ? ' / ' + new Date(checked).toISOString() : ' / not measured');
+      return '<div title="' + esc(title) + '"><span>' + name + '</span><strong>'
+        + (measured ? Number(value.toFixed(1)) + (percent ? '%' : '') : 'Unmeasured')
+        + (stale ? ' · stale' : '') + '</strong>'
+        + (percent && measured ? '<progress max="100" value="' + value + '" aria-label="' + name + ' utilization"></progress>' : '')
+        + '</div>';
+    }).join('');
   }
 
   function paintComponentDialog(root, node) {
@@ -914,6 +925,7 @@
     const panel = host.querySelector('.arch-panel');
     const tab = t.tabs.filter(x => x.id === state.tab)[0] || t.tabs[0];
     if (!panel || !tab) return;
+    host.querySelector('.arch-root')?.classList.toggle('is-viewer-first', tab.id === 'flow');
     clearUniverses(host);
     panel.innerHTML = tab.html;
     panel.dataset.archTab = tab.id;
@@ -1033,6 +1045,15 @@
   function wire(host) {
     let drag = null;
     let suppressClick = false;
+    host.addEventListener('toggle', e => {
+      if (!e.target.matches('.arch-viewer-menu') || !e.target.open) return;
+      host.querySelectorAll('.arch-viewer-menu').forEach(menu => { if (menu !== e.target) menu.open = false; });
+    }, true);
+    host.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      const menu = e.target.closest('.arch-viewer-menu[open]');
+      if (menu) { menu.open = false; menu.querySelector('summary').focus(); e.stopPropagation(); }
+    });
     host.addEventListener('pointerdown', e => {
       const viewport = e.target.closest('.arch-routing-viewport');
       if (!viewport || e.button !== 0 || state.routing.mode !== '3d') return;
@@ -1115,10 +1136,11 @@
           state.routing.fit = false;
           paintRouting(host);
         }
+        host.querySelectorAll('.arch-viewer-menu').forEach(menu => { menu.open = false; });
         const layer = host.querySelector('[data-routing-layer="' + jump.dataset.routingJump + '"]');
         const viewport = host.querySelector('.arch-routing-viewport');
         if (layer && viewport) {
-          viewport.scrollTop += layer.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 15;
+          viewport.scrollTop += layer.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 125;
           viewport.scrollLeft = 0;
           viewport.scrollIntoView({ block: 'start' });
         }

@@ -109,7 +109,7 @@ function rendererHarness(mutate = source => source) {
   const window = {};
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
-      initialState, compactArchitecturePanel, routingPoint, paintRouting, routingEvidence, wire,
+      initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, routingEvidence, wire,
       toggleAllSections, updateExpandControl, shell, routingShell,
       setState(value) { state = value; }
     };
@@ -796,10 +796,41 @@ async function main() {
     for (let i = 1; i < graph.layers.length; i++) assert.ok(graph.layers[i].y > graph.layers[i - 1].y);
     assert.ok(graph.edges.some(e => graph.nodes.find(n => n.id === e.from).layer !== graph.nodes.find(n => n.id === e.to).layer));
   });
+  function assertCompactMetrics(mutate) {
+    const { api } = rendererHarness(mutate);
+    const state = api.initialState();
+    api.setState(state);
+    assert.strictEqual((api.compactMetrics().match(/Unmeasured/g) || []).length, 3);
+    assert.doesNotMatch(api.compactMetrics(), /<progress/);
+    state.readings.widgets = { data: { infrastructure: { unraid: { cpuPercent: 12.34, gpuPercent: 0 } } }, checkedAt: Date.now() };
+    state.readings.pulse = { data: { queue: { xtts: { depth: 2 } } }, checkedAt: Date.now() - 100000 };
+    const html = api.compactMetrics();
+    assert.match(html, /12\.3%/);
+    assert.match(html, /0%/);
+    assert.match(html, /2 · stale/);
+    assert.strictEqual((html.match(/<progress/g) || []).length, 2);
+    assert.match(html, /Linux host sampling/);
+    assert.match(html, /Configured external metrics/);
+  }
+  check('compact charts retain measured zero, missing values, source timestamps and staleness', () => assertCompactMetrics());
+  control('compact charts cannot silently replace missing measurements with zero', () =>
+    assertCompactMetrics(source => source.replace(": 'Unmeasured'", ": '0'")));
+  check('viewers precede documentation and keep navigation and source detail inside the frame', () => {
+    const flow = topology.getTopology().tabs.find(t => t.id === 'flow').html.trim();
+    assert.ok(flow.startsWith('<div class="arch-routing"></div>'));
+    const { api } = rendererHarness();
+    const html = api.routingShell();
+    assert.ok(html.startsWith('<div class="arch-viewer-frame">'));
+    assert.match(html, /<details class="arch-viewer-menu arch-viewer-help"><summary>Help &amp; sources/);
+    assert.doesNotMatch(html, /<details[^>]+ open/);
+    const universe = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8');
+    assert.ok(universe.indexOf('<div class="au-stage">') < universe.indexOf('<header class="au-header">'));
+    assert.match(universe, /<details class="au-menu"><summary>Domains/);
+  });
   check('universe assets are loaded before integration and remain part of the authenticated Architecture surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=1') < index.indexOf('/apps/architecture/architecture.js?v=10'));
-    assert.match(index, /architecture\.css\?v=12/);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=2') < index.indexOf('/apps/architecture/architecture.js?v=11'));
+    assert.match(index, /architecture\.css\?v=13/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
     assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);

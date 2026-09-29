@@ -61,6 +61,7 @@
 
   function mount(host, options) {
     host.innerHTML = '<section class="arch-universe" aria-label="Interactive architecture universe">'
+      + '<div class="au-stage">'
       + '<header class="au-header"><div><span class="au-eyebrow">SNFX / SYSTEM NAVIGATION</span>'
       + '<h3>Architecture universe</h3></div><div class="au-search"><label>'
       + '<span class="au-sr">Search architecture components</span><input type="search" placeholder="Find a component…" '
@@ -68,20 +69,23 @@
       + '<div class="au-results" aria-label="Search results" hidden></div></div></header>'
       + '<div class="au-toolbar" role="group" aria-label="Universe navigation">'
       + '<button data-au-action="back" disabled>Back</button><button data-au-action="home">Home</button>'
+      + '<button data-au-action="in" aria-label="Zoom in">+</button><button data-au-action="out" aria-label="Zoom out">−</button>'
+      + '<button data-au-action="flat">Layer hierarchy</button>'
+      + '<details class="au-menu"><summary>Controls</summary><div>'
       + '<button data-au-action="fit">Fit universe</button><button data-au-action="orbit" aria-pressed="true">Orbit</button>'
       + '<button data-au-action="pan" aria-pressed="false">Pan</button>'
-      + '<button data-au-action="in" aria-label="Zoom in">+</button><button data-au-action="out" aria-label="Zoom out">−</button>'
       + '<button data-au-action="forward">Fly forward</button><button data-au-action="backward">Fly backward</button>'
       + '<button data-au-action="motion" aria-pressed="false">Pause motion</button>'
-      + '<button data-au-action="scope"></button><button data-au-action="flat">Layer hierarchy</button></div>'
-      + '<div class="au-stage"><svg class="au-space" role="group" tabindex="0" '
+      + '<button data-au-action="scope"></button></div></details>'
+      + '<details class="au-menu"><summary>Domains</summary><nav class="au-domains" aria-label="Architecture domains"></nav></details>'
+      + '<details class="au-menu"><summary>Help</summary><footer><button data-au-action="refresh">Refresh readings</button><span class="au-help">Drag: orbit · Shift / right-drag: pan · Scroll / pinch: fly · Arrows: orbit · Esc: back</span>'
+      + '<span>Probe snapshots, not a traffic feed. Connection motion traces structure; no packet counters are available. Logs do not prove Docker health. Select a component for timestamped sources.</span></footer></details></div>'
+      + '<svg class="au-space" role="group" tabindex="0" '
       + 'aria-label="Architecture star map. Drag to orbit, Shift-drag to pan, scroll to fly. Arrow keys orbit; plus and minus zoom." '
       + 'xmlns="http://www.w3.org/2000/svg"></svg>'
-      + '<nav class="au-domains" aria-label="Architecture domains"></nav>'
+      + '<div class="au-metrics arch-routing-metrics"></div>'
       + '<div class="au-location" aria-live="polite"></div>'
-      + '<aside class="au-hud" aria-label="Component details" hidden></aside></div>'
-      + '<footer><span class="au-help">Drag: orbit · Shift / right-drag: pan · Scroll / pinch: fly · Arrows: orbit · Esc: back</span>'
-      + '<span>Probe snapshots, not a traffic feed. Connection motion traces structure; no packet counters are available.</span></footer></section>';
+      + '<aside class="au-hud" aria-label="Component details" hidden></aside></div></section>';
     const surface = host.querySelector('.arch-universe');
     const svg = surface.querySelector('svg');
     const stage = surface.querySelector('.au-stage');
@@ -136,6 +140,7 @@
       if (save) remember();
       selected = id; domain = node.layer; hovered = null;
       results.hidden = true;
+      surface.querySelectorAll('.au-menu').forEach(menu => { menu.open = false; });
       hud.scrollTop = 0;
       renderHud();
       fly({ ...camera, x: node.x, y: node.y, z: node.z, distance: 440 });
@@ -145,6 +150,7 @@
     function jump(id) {
       const item = model.domains.find(d => d.id === id);
       if (!item) return;
+      surface.querySelectorAll('.au-menu').forEach(menu => { menu.open = false; });
       remember(); domain = id; selected = null; hovered = null; options.select(null);
       renderHud();
       fly({ ...camera, x: item.x, y: item.y, z: item.z, distance: 820 });
@@ -304,6 +310,7 @@
       if (hovered && !model.nodes.some(n => n.id === hovered)) hovered = null;
       if (initial) camera = fittedCamera();
       surface.querySelector('[data-au-action="scope"]').textContent = options.scopeLabel;
+      surface.querySelector('.au-metrics').innerHTML = options.metrics || '';
       evidence = new Map(model.nodes.map(n => [n.id, options.evidence(n)]));
       surface.querySelector('.au-domains').innerHTML = model.domains.map(d =>
         `<button data-au-domain="${escape(d.id)}" style="--domain:${d.color}" aria-pressed="${domain === d.id}">${escape(label(d))}</button>`).join('');
@@ -334,6 +341,15 @@
     });
     listen(hud, 'keydown', e => {
       if (e.key === 'Escape') { e.preventDefault(); back(); }
+    });
+    listen(surface, 'toggle', e => {
+      if (!e.target.matches('.au-menu') || !e.target.open) return;
+      surface.querySelectorAll('.au-menu').forEach(menu => { if (menu !== e.target) menu.open = false; });
+    }, { capture: true });
+    listen(surface, 'keydown', e => {
+      if (e.key !== 'Escape') return;
+      const menu = e.target.closest('.au-menu[open]');
+      if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
     });
     listen(surface, 'click', e => {
       const button = e.target.closest('[data-au-node], [data-au-domain], [data-au-action]');

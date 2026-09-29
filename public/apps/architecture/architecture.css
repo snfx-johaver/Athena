@@ -1404,3 +1404,76 @@
 @media (prefers-reduced-motion: reduce) {
   .arch-refresh { transition: none; }
 }
+
+/* Put the instrument first; reference material and source detail stay on demand. */
+.arch-root.is-viewer-first > .arch-bar,
+.arch-root.is-viewer-first > .arch-figures,
+.arch-root.is-viewer-first .arch-view-menu-head { display: none; }
+.arch-root.is-viewer-first .arch-view-menu { padding: 5px; margin-bottom: 6px; }
+.arch-root.is-viewer-first .arch-tab { padding: 6px; font-size: 11px; }
+.arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.arch-root.is-viewer-first .arch-tab:last-child { grid-column: auto; }
+.arch-root.is-viewer-first .arch-tab-icon { display: none; }
+.arch-viewer-frame { position: relative; isolation: isolate; }
+.arch-viewer-frame .arch-routing-toolbar,
+.arch-universe .au-header,
+.arch-universe .au-toolbar { position: absolute; z-index: 5; margin: 0; padding: 0; }
+.arch-viewer-frame .arch-routing-toolbar { top: 10px; left: 10px; right: 10px; gap: 5px; }
+.arch-viewer-frame .arch-routing-toolbar > button,
+.arch-viewer-menu > summary,
+.arch-universe .au-menu > summary {
+  box-sizing: border-box;
+  border: 1px solid var(--f-edge); border-radius: 7px; padding: 8px 10px; min-height: 36px;
+  background: var(--f-panel); color: var(--f-ink); font: 12px/1.5 var(--font); cursor: pointer;
+}
+.arch-viewer-label { display: none; }
+.arch-viewer-menu, .arch-universe .au-menu { position: static; }
+.arch-viewer-menu > :not(summary), .arch-universe .au-menu > :not(summary) {
+  position: absolute; top: calc(100% + 6px); left: 0; width: min(400px, 100%); max-height: 48vh;
+  overflow: auto; overscroll-behavior: contain; padding: 12px; margin: 0; border: 1px solid var(--f-edge);
+  border-radius: 9px; background: var(--f-panel); box-shadow: 0 12px 32px #0006;
+}
+.arch-viewer-menu > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.arch-viewer-help > div { display: block; }
+.arch-viewer-menu > summary:focus-visible, .arch-universe .au-menu > summary:focus-visible {
+  outline: 2px solid var(--f-accent); outline-offset: 2px;
+}
+.arch-viewer-frame .arch-routing-viewport { height: clamp(480px, 76vh, 820px); max-height: none; padding-top: 62px; scroll-padding-top: 70px; }
+.arch-routing-metrics {
+  position: absolute; z-index: 2; bottom: 12px; right: 12px; display: flex; gap: 5px;
+  width: min(360px, calc(100% - 24px)); margin: 0;
+}
+.arch-routing-metrics > div { flex: 1; min-width: 0; padding: 7px 9px; background: var(--f-panel); border-radius: 7px; }
+.arch-routing-metrics span { font-size: 10px; }
+.arch-routing-metrics strong { font-size: 13px; margin: 2px 0; }
+.arch-routing-metrics progress { display: block; width: 100%; height: 3px; accent-color: var(--f-cyan); }
+.arch-universe .au-header { top: 10px; right: 10px; left: auto; width: min(260px, 30%); }
+.arch-universe .au-header > div:first-child { display: none; }
+.arch-universe .au-search { width: 100%; }
+.arch-universe .au-search input { padding: 9px 10px; font-size: 12px; }
+.arch-universe .au-toolbar { top: 10px; left: 10px; right: calc(30% + 20px); gap: 4px; }
+.arch-universe .au-toolbar > button { min-height: 36px; padding: 7px 9px; }
+.arch-universe .au-menu > summary { color: #e4f3ff; background: #101c30; border-color: #284059; }
+.arch-universe .au-menu > :not(summary) { color: #e4f3ff; background: #071323; border-color: #284059; }
+.arch-universe .au-domains { position: absolute; flex-wrap: wrap; max-width: 100%; }
+.arch-universe .au-stage { height: clamp(480px, 76vh, 820px); }
+.arch-universe .au-metrics { bottom: 35px; right: 12px; }
+.arch-universe .au-metrics > div { background: #101c30; border-color: #284059; }
+.arch-universe .au-metrics span { color: #a8bed4; }
+.arch-universe .au-metrics strong { color: #e4f3ff; }
+.arch-universe .au-hud { bottom: 112px; }
+@media (max-width: 600px) {
+  .arch-root.is-viewer-first .arch-tabstrip { display: flex; overflow-x: auto; }
+  .arch-root.is-viewer-first .arch-tab { flex: 0 0 auto; min-height: 36px; }
+  .arch-viewer-frame .arch-routing-toolbar { gap: 4px; }
+  .arch-viewer-frame .arch-routing-toolbar > button,
+  .arch-viewer-menu > summary { font-size: 10px; padding: 8px; }
+  .arch-viewer-frame .arch-routing-toolbar > [data-routing-mode] { flex: 0 0 auto; }
+  .arch-viewer-frame .arch-routing-viewport { padding-top: 110px; scroll-padding-top: 118px; }
+  .arch-universe .au-header { width: auto; right: 10px; left: 10px; }
+  .arch-universe .au-toolbar { top: 56px; right: 10px; }
+  .arch-universe .au-toolbar > button { flex: 0 0 auto; }
+  .arch-universe .au-menu > summary { font-size: 11px; }
+  .arch-universe .au-hud { bottom: 112px; max-height: 38%; }
+  .arch-universe .au-stage, .arch-viewer-frame .arch-routing-viewport { height: 72vh; min-height: 500px; }
+}
