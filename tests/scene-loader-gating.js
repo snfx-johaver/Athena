@@ -116,6 +116,20 @@ test('MODEL READY is reported when the model is ready', () => {
     "'MODEL READY' must be tied to the load completing, not to construction");
 });
 
+test('the visual scene never creates or starts ambient audio', () => {
+  assert.doesNotMatch(src, /\bAmbientWind\b/,
+    'scene.js must not ship a separate wind/noise audio subsystem');
+  assert.doesNotMatch(src, /new\s+\(window\.AudioContext\s*\|\|\s*window\.webkitAudioContext\)/,
+    'scene.js must not create an AudioContext independently of the explicit audio controls');
+  assert.doesNotMatch(src, /createBufferSource\(\)|\.loop\s*=\s*true/,
+    'scene.js must not synthesize a looping noise source');
+});
+
+test('ordinary page interaction cannot unlock hidden scene audio', () => {
+  assert.doesNotMatch(src, /addEventListener\(['"](?:click|scroll|touchstart)['"][^]*?startWind/,
+    'clicking, scrolling, or touching the page must not start non-music audio');
+});
+
 test('the progress bar step count matches the steps actually reported', () => {
   const m = src.match(/const totalSteps = (\d+);/);
   assert.ok(m, 'totalSteps must be declared');

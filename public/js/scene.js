@@ -3080,78 +3080,6 @@ let fadeInStartTime = 0;
 // --- PERFORMANCE: Collect materials once to avoid per-frame full traverse ---
 let fadeInMaterials = null;
 
-// ---- AMBIENT ARCTIC WIND (Web Audio API — synthesized) ----
-class AmbientWind {
-  constructor() {
-    this.ctx = null;
-    this.started = false;
-  }
-
-  start() {
-    if (this.started) return;
-    try {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const bufferSize = 2 * this.ctx.sampleRate; // 2 seconds
-      const buffer = this.ctx.createBuffer(2, bufferSize, this.ctx.sampleRate);
-
-      // Fill with filtered noise
-      for (let ch = 0; ch < 2; ch++) {
-        const data = buffer.getChannelData(ch);
-        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-        for (let i = 0; i < bufferSize; i++) {
-          const white = Math.random() * 2 - 1;
-          // Pink noise approximation (Voss-McCartney)
-          b0 = 0.99886 * b0 + white * 0.0555179;
-          b1 = 0.99332 * b1 + white * 0.0750759;
-          b2 = 0.96900 * b2 + white * 0.1538520;
-          b3 = 0.86650 * b3 + white * 0.3104856;
-          b4 = 0.55000 * b4 + white * 0.5329522;
-          b5 = -0.7616 * b5 - white * 0.0168980;
-          data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
-          b6 = white * 0.115926;
-        }
-      }
-
-      const src = this.ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-
-      // Low-pass for deep wind rumble
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 400;
-      lp.Q.value = 0.5;
-
-      // Gentle LFO modulation on volume
-      const gain = this.ctx.createGain();
-      gain.gain.value = 0;
-
-      const lfo = this.ctx.createOscillator();
-      lfo.frequency.value = 0.15; // very slow modulation
-      const lfoGain = this.ctx.createGain();
-      lfoGain.gain.value = 0.015;
-
-      lfo.connect(lfoGain);
-      lfoGain.connect(gain.gain);
-      lfo.start();
-
-      src.connect(lp);
-      lp.connect(gain);
-      gain.connect(this.ctx.destination);
-      src.start();
-
-      this.gain = gain;
-      this.started = true;
-
-      // Fade in over 3 seconds
-      gain.gain.setValueAtTime(0, this.ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.06, this.ctx.currentTime + 3);
-    } catch (e) { /* Web Audio not available */ }
-  }
-}
-
-const ambientWind = new AmbientWind();
-
 // ---- INIT & ANIMATE ----
 let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
 let scrollProgress = 0;
@@ -3300,17 +3228,6 @@ async function init() {
       if (abstractBackground) abstractBackground.resize(w, h);
     }, 100);
   });
-
-  // Start ambient wind on first interaction
-  const startWind = () => {
-    ambientWind.start();
-    document.removeEventListener('click', startWind);
-    document.removeEventListener('scroll', startWind);
-    document.removeEventListener('touchstart', startWind);
-  };
-  document.addEventListener('click', startWind, { once: true });
-  document.addEventListener('scroll', startWind, { once: true });
-  document.addEventListener('touchstart', startWind, { once: true });
 
   updateLoader('READY');
 
