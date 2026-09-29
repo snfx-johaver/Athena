@@ -80,17 +80,36 @@ async function main() {
     }
     assert.match(snapshot.summary, /living room temperature is unavailable/);
   });
-  await check('HA template counts are explicitly unavailable even when member lists look complete', () => {
+  await check('Lights shows the reported group state without inventing member counts', () => {
     const states = fixture();
     states.get('light.all_lights').attributes.entity_id = ['light.kitchen'];
     states.set('light.kitchen', { entity_id: 'light.kitchen', state: 'on' });
+    for (const state of ['on', 'off']) {
+      states.get('light.all_lights').state = state;
+      const lights = badge(buildHomeSnapshot(states, options), 'light.all_lights');
+      assert.deepEqual(lights.values, [{ text: state }]);
+      assert.equal(lights.unavailable, false);
+      assert.equal(lights.reason, null);
+      assert.equal(lights.href, 'https://ha.example.test/dashboard-lights');
+    }
     const snapshot = buildHomeSnapshot(states, options);
-    assert.equal(badge(snapshot, 'light.all_lights').values[0].text, 'Unavailable');
-    assert.match(badge(snapshot, 'light.all_lights').reason, /template expansion/);
     assert.equal(snapshot.windowsOpen, null);
     assert.doesNotMatch(snapshot.summary, /counts are unavailable|MCP hub|template expansion/);
     assert.doesNotMatch(snapshot.summary, /lights.*are off|lights.*on in \d/);
     assert.equal(snapshot.greeting, undefined);
+  });
+  await check('Lights remains unavailable for unknown, malformed and missing readings', () => {
+    const states = fixture();
+    for (const state of ['unknown', 'unavailable', '', ' ', 'broken', 'ON', null, 0, {}, []]) {
+      states.get('light.all_lights').state = state;
+      const lights = badge(buildHomeSnapshot(states, options), 'light.all_lights');
+      assert.deepEqual(lights.values, [{ text: 'Unavailable' }]);
+      assert.equal(lights.unavailable, true);
+    }
+    states.delete('light.all_lights');
+    const lights = badge(buildHomeSnapshot(states, options), 'light.all_lights');
+    assert.deepEqual(lights.values, [{ text: 'Unavailable' }]);
+    assert.equal(lights.unavailable, true);
   });
   await check('conditional badges preserve literal tomorrow-birthday dependency', () => {
     const states = fixture();
@@ -147,6 +166,21 @@ async function main() {
     assert.equal(calls.length, 23);
     assert.equal(calls.includes('binary_sensor.hcn_nas_security_status'), false);
     assert.equal(errors.length, 0);
+    assert.deepEqual(badge(snapshot, 'light.all_lights').values, [{ text: 'on' }]);
+  });
+  await check('Lights refreshes on to off and clears the state when its entity read fails', async () => {
+    states.get('light.all_lights').state = 'off';
+    const off = await loadHomeAssistantSnapshot(config);
+    assert.deepEqual(badge(off, 'light.all_lights').values, [{ text: 'off' }]);
+    assert.equal(badge(off, 'light.all_lights').unavailable, false);
+    const failed = await loadHomeAssistantSnapshot({
+      ...config,
+      callTool: (route, name, args, callOptions) => args.entity_id === 'light.all_lights'
+        ? { ok: false } : config.callTool(route, name, args, callOptions),
+    });
+    assert.equal(failed.connected, true);
+    assert.deepEqual(badge(failed, 'light.all_lights').values, [{ text: 'Unavailable' }]);
+    assert.equal(badge(failed, 'light.all_lights').unavailable, true);
   });
   await check('concurrent viewers share only in-flight work without sharing navigation settings', async () => {
     calls.length = 0;
