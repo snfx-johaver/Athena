@@ -1173,6 +1173,7 @@
 }
 
 .frost-cc-catalog-button,
+.frost-cc-layout-action,
 .frost-cc-catalog-close,
 .frost-cc-catalog-item button,
 .frost-cc-widget-link {
@@ -1190,6 +1191,8 @@
 
 .frost-cc-catalog-button:hover,
 .frost-cc-catalog-button:focus-visible,
+.frost-cc-layout-action:hover,
+.frost-cc-layout-action:focus-visible,
 .frost-cc-catalog-close:hover,
 .frost-cc-catalog-close:focus-visible,
 .frost-cc-catalog-item button:hover,
@@ -1201,7 +1204,8 @@
   outline-offset: 2px;
 }
 
-.frost-cc-catalog-item button:disabled {
+.frost-cc-catalog-item button:disabled,
+.frost-cc-layout-action:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
@@ -1738,6 +1742,7 @@
   }
 
   .frost-cc-catalog-button,
+  .frost-cc-layout-action,
   .frost-cc-catalog-item button,
   .frost-cc-widget-link {
     min-height: 44px;
@@ -1786,6 +1791,7 @@
     grid-template-columns: 1fr;
   }
 
+  .frost-cc-layout-action,
   .frost-cc-catalog-item button {
     width: 100%;
   }
@@ -1899,6 +1905,7 @@
   .frost-cc-catalog,
   .frost-cc-widget-control,
   .frost-cc-catalog-button,
+  .frost-cc-layout-action,
   .frost-cc-catalog-item button,
   .frost-cc-widget-link {
     transition-duration: 1ms;

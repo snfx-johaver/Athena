@@ -164,6 +164,7 @@ const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter } = require('./lib/agentRouter');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
+const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const { resolveJobConnection } = require('./lib/jobs/connection');
 const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('./lib/capabilityProfiles');
@@ -1107,6 +1108,9 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 }));
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
+}));
+app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
+  pool: dal.getPool(), users: dal.users,
 }));
 
 // ---- PUBLIC API ----
@@ -3393,6 +3397,7 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
     }
     req.session.authenticated = true;
     req.session.username = username;
+    req.session.userId = `admin:${user.id}`;
     req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
     req.session.createdAt = Date.now();
     req.session.save((saveErr) => {
@@ -3413,6 +3418,7 @@ app.post('/api/logout', (req, res) => {
   // Clear auth data before destroy to prevent race with session auto-save
   req.session.authenticated = false;
   req.session.username = null;
+  req.session.userId = null;
   req.session.save((saveErr) => {
     if (saveErr) console.error('Session save before destroy failed:', saveErr.message);
     req.session.destroy((err) => {
@@ -3426,7 +3432,10 @@ app.post('/api/logout', (req, res) => {
 });
 
 app.get('/api/auth/check', (req, res) => {
-  res.json({ authenticated: !!req.session.authenticated });
+  res.json({
+    authenticated: !!req.session.authenticated,
+    accountScope: req.session.authenticated && req.session.userId ? widgetAccountScope(req.session.userId) : null,
+  });
 });
 
 // --- Microsoft Live ID login ---
@@ -3497,6 +3506,7 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
     }
     // --- SECURITY: Verify JWT signature against Microsoft's public keys ---
     const payload = await verifyMsIdToken(idToken, microsoftAuth.clientId);
+    const userId = microsoftWidgetOwner(payload);
 
     // Get email from verified token claims
     const email = (payload.email || payload.preferred_username || '').toLowerCase();
@@ -3516,6 +3526,8 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       }
       req.session.authenticated = true;
       req.session.username = email;
+      req.session.userId = userId;
+      req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
       req.session.csrfToken = oldCsrf;
       req.session.createdAt = Date.now();
       req.session.save((saveErr) => {

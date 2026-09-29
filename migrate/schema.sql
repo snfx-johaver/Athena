@@ -352,6 +352,13 @@ INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_orde
   ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12, 'grid'),
   ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13, 'hearth')
 ON CONFLICT (key) DO NOTHING;
+CREATE TABLE IF NOT EXISTS frost_widget_layouts (
+  owner_id    VARCHAR(255) PRIMARY KEY,
+  revision    INTEGER NOT NULL CHECK (revision > 0),
+  layout      JSONB NOT NULL CHECK (jsonb_typeof(layout) = 'object'),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 -- <<< FROST COMMAND CENTER END
 
 -- ============================================================================

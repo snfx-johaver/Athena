@@ -366,7 +366,7 @@ async function run() {
       assert.ok(!new RegExp(`dataset\\.widgetAction = '${action}'`).test(frostCode),
         `the obsolete ${action} button is still rendered`);
     }
-    assert.ok(/WIDGET_LAYOUT_KEY/.test(frostCode) && /localStorage\.setItem/.test(frostCode),
+    assert.ok(/createWidgetLayoutStore/.test(frostCode) && /layoutStore\.save/.test(frostCode),
       'widget layout is not persisted');
   });
   check('mobile keeps chat first and widgets available below it', function () {

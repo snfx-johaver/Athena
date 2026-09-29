@@ -5267,7 +5267,7 @@
       try {
         const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
         const data = await res.json();
-        showAuthState(!!data.authenticated);
+        showAuthState(!!data.authenticated, data.accountScope);
         return !!data.authenticated;
       } catch {
         showAuthState(false);
@@ -5359,9 +5359,9 @@
       }
     }
 
-    function showAuthState(authed) {
+    function showAuthState(authed, accountScope = null) {
       isAuthenticated = authed;
-      document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed } }));
+      document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed, accountScope } }));
       if (authed) {
         form.style.display = 'none';
         loggedInEl.classList.remove('hidden');

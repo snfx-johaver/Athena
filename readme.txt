@@ -261,8 +261,9 @@ Files:
 
 Widget layout:
 Open Widgets to select a maximum of one, two or three columns independently
-for the left and right sides. Preferences are saved in this browser, separately
-from widget position/minimize/remove settings. Existing layouts default to one.
+for the left and right sides. Columns, positions, minimized and removed states
+are saved together to your signed-in account in PostgreSQL. Clearing the browser
+cache or signing in on another device restores the account layout.
 At 2000 CSS pixels wide each side can use two columns; at 3000 it can use three.
 Below 2000 each side uses one; at 900 and below chat comes first and rails stack,
 and phones use the full-width scrolling layout with touch-sized controls.
@@ -273,6 +274,15 @@ Arrow buttons reorder vertically and move across columns at an edge.
 Smaller layouts combine columns without rewriting their saved positions; they
 return to their assigned columns when space allows. Removed widgets keep their
 column and position when re-added. Existing flat layouts migrate automatically.
+Browser-only preferences migrate only when the account has no saved layout;
+the original copy is kept until the server confirms a save. Account-scoped local
+copies provide offline recovery. Widgets shows loading/saving/saved/error status
+and retry controls. A newer layout from another tab or device produces a conflict
+instead of being overwritten; Reload saved layout archives the rejected local
+copy and restores the account version. Editing is gated during initial restore.
+Old Microsoft sessions need a fresh sign-in to establish a verified stable
+identity. Legacy password sessions with email-shaped usernames also require
+sign-in again; ambiguous identities are never guessed.
 
 Home Assistant widget:
 The compact badges mirror the dashboard's exact entities, MDI icons, conditions
@@ -1082,6 +1092,7 @@ snfx-online/
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
+    widgetLayout.js           Account-owned widget layouts and revision-checked saves
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
@@ -1153,6 +1164,7 @@ snfx-online/
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
+        widgetLayoutStore.js  Account layout restore, serialized saves and local recovery
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
         wake-word-processor.js AudioWorklet processor
@@ -1219,6 +1231,7 @@ snfx-online/
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
+    frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above

@@ -1,4 +1,5 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=1';
 import { VoiceController } from './VoiceController.js?v=57';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
@@ -1332,10 +1333,21 @@ async function setupVoice() {
     // layout. The chat is deliberately not a widget: it remains the fixed
     // centre and, on mobile, the first full viewport.
     const WIDGET_LAYOUT_KEY = 'frost-command-center-widgets-v1';
+    let widgetPreferencesReady = false;
     let savedWidgetLayout = {};
     try {
       const stored = JSON.parse(localStorage.getItem(WIDGET_LAYOUT_KEY) || '{}');
-      if (stored && typeof stored === 'object') savedWidgetLayout = stored;
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        for (const [id, entry] of Object.entries(stored)) {
+          if (!entry || typeof entry !== 'object') continue;
+          savedWidgetLayout[id] = {
+            ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
+            ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 3 ? { column: entry.column } : {}),
+            ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
+            minimized: entry.minimized === true, removed: entry.removed === true,
+          };
+        }
+      }
     } catch (e) {
       savedWidgetLayout = {};
     }
@@ -1465,11 +1477,7 @@ async function setupVoice() {
         ordered.forEach((id, order) => { next[id].order = order; });
       }
       savedWidgetLayout = next;
-      try {
-        localStorage.setItem(WIDGET_LAYOUT_KEY, JSON.stringify(next));
-      } catch (e) {
-        console.warn('[Frost] Widget positions changed for this visit but could not be saved:', e);
-      }
+      queueWidgetPreferences();
     }
 
     function placeWidget(panel, requestedRail) {
@@ -1659,6 +1667,7 @@ async function setupVoice() {
       }
       select.value = String(columnPreferences[side]);
       select.addEventListener('change', () => {
+        if (!widgetPreferencesReady) return;
         const count = Number(select.value);
         if (!validColumnCount(count)) {
           select.value = String(columnPreferences[side]);
@@ -1668,13 +1677,7 @@ async function setupVoice() {
         columnPreferences[side] = count;
         surface.style.setProperty(`--frost-cc-${side}-max`, String(count));
         reflowWidgetColumns();
-        try {
-          localStorage.setItem(WIDGET_COLUMNS_KEY, JSON.stringify(columnPreferences));
-          columnStatus.textContent = 'Column preferences saved. The layout adapts to the available screen width.';
-        } catch (error) {
-          columnStatus.textContent = 'Columns changed for this visit, but the preference could not be saved.';
-          console.warn('[Frost] Widget column preferences could not be saved:', error);
-        }
+        persistWidgetLayout();
       });
       label.appendChild(select);
       columnSettings.appendChild(label);
@@ -1732,7 +1735,7 @@ async function setupVoice() {
           button.textContent = attached ? 'Remove' : 'Add';
           if (!attached && panel.dataset.widgetReady === 'false') button.textContent = 'Awaiting data';
           button.setAttribute('aria-label', `${button.textContent} ${item.title || item.id}`);
-          button.disabled = (attached && item.removable === false)
+          button.disabled = !widgetPreferencesReady || (attached && item.removable === false)
             || (!attached && panel.dataset.widgetReady === 'false');
           card.append(copy, button);
           const placementLabel = document.createElement('label');
@@ -1740,7 +1743,7 @@ async function setupVoice() {
           placementLabel.textContent = `Placement for ${item.title || item.id}`;
           const placement = document.createElement('select');
           placement.dataset.widgetPlacement = item.id;
-          placement.disabled = !attached;
+          placement.disabled = !widgetPreferencesReady || !attached;
           for (const side of ['left', 'right']) {
             for (let column = 0; column < 3; column += 1) {
               const option = document.createElement('option');
@@ -1802,7 +1805,7 @@ async function setupVoice() {
       if (event.key !== 'Tab') return;
       const focusable = Array.from(catalogDialog.querySelectorAll(
         'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
-      ));
+      )).filter(element => !element.hidden && !element.closest('[hidden]'));
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
@@ -1815,6 +1818,7 @@ async function setupVoice() {
       }
     });
     catalogList.addEventListener('click', (event) => {
+      if (!widgetPreferencesReady) return;
       const button = event.target.closest('[data-catalog-widget]');
       if (!button) return;
       const id = button.dataset.catalogWidget;
@@ -1834,6 +1838,7 @@ async function setupVoice() {
     });
 
     catalogList.addEventListener('change', (event) => {
+      if (!widgetPreferencesReady) return;
       const select = event.target.closest('[data-widget-placement]');
       if (!select) return;
       const panel = widgetRegistry.get(select.dataset.widgetPlacement);
@@ -1892,6 +1897,7 @@ async function setupVoice() {
     }
 
     surface.addEventListener('click', (event) => {
+      if (!widgetPreferencesReady) return;
       const button = event.target.closest('.frost-cc-widget-control');
       if (!button) return;
       const panel = button.closest('.frost-cc-widget');
@@ -1952,7 +1958,7 @@ async function setupVoice() {
     surface.addEventListener('dragstart', (event) => {
       const heading = event.target.closest('.frost-cc-widget-heading');
       const panel = heading && heading.closest('.frost-cc-widget');
-      if (!panel) {
+      if (!panel || !widgetPreferencesReady) {
         event.preventDefault();
         return;
       }
@@ -1979,7 +1985,7 @@ async function setupVoice() {
     });
 
     surface.addEventListener('drop', (event) => {
-      if (!draggedWidget) return;
+      if (!draggedWidget || !widgetPreferencesReady) return;
       const target = widgetDropTarget(event);
       if (!target) return;
       event.preventDefault();
@@ -2003,6 +2009,142 @@ async function setupVoice() {
     for (const query of ['(min-width: 2000px)', '(min-width: 3000px)']) {
       window.matchMedia(query).addEventListener('change', reflowWidgetColumns);
     }
+
+    const layoutRetry = document.createElement('button');
+    layoutRetry.type = 'button';
+    layoutRetry.className = 'frost-cc-layout-action';
+    layoutRetry.textContent = 'Retry account save';
+    layoutRetry.hidden = true;
+    const layoutReload = document.createElement('button');
+    layoutReload.type = 'button';
+    layoutReload.className = 'frost-cc-layout-action';
+    layoutReload.textContent = 'Reload saved layout';
+    layoutReload.hidden = true;
+    catalogDialog.insertBefore(layoutRetry, catalogStatus);
+    catalogDialog.insertBefore(layoutReload, catalogStatus);
+    let layoutState = 'loading';
+    let restoreTask = null;
+    let restoreGeneration = 0;
+    const layoutStore = createWidgetLayoutStore({
+      storage: {
+        getItem: key => localStorage.getItem(key),
+        setItem: (key, value) => localStorage.setItem(key, value),
+      },
+      csrfToken: () => window.snfxCsrfToken?.() || '',
+      onStatus({ state, message }) {
+        layoutState = state;
+        columnStatus.textContent = message;
+        layoutRetry.hidden = !['error', 'signed-out'].includes(state);
+        layoutReload.hidden = state !== 'conflict';
+        catalogButton.title = message;
+        const label = { loading: 'Loading', saving: 'Saving', saved: 'Saved', error: 'Not saved', conflict: 'Not saved', 'signed-out': 'Sign in' }[state];
+        catalogButton.textContent = label ? `Widgets - ${label}` : 'Widgets';
+        catalogButton.setAttribute('aria-label', `Widget catalogue. ${message}`);
+        if (state === 'conflict') setWidgetEditing(false);
+        if (state === 'signed-out' || state === 'account-changed') clearAccountWidgets();
+      },
+    });
+
+    function setWidgetEditing(enabled) {
+      widgetPreferencesReady = enabled;
+      columnSettings.disabled = !enabled;
+      for (const panel of widgetRegistry.values()) {
+        const heading = panel.querySelector('.frost-cc-widget-heading');
+        if (heading) heading.draggable = enabled;
+        for (const button of panel.querySelectorAll('.frost-cc-widget-control')) button.disabled = !enabled;
+      }
+      if (!catalogBackdrop.hidden) renderCatalog();
+    }
+
+    function applyWidgetPreferences(layout) {
+      const focused = document.activeElement;
+      savedWidgetLayout = layout.widgets;
+      Object.assign(columnPreferences, layout.columns);
+      for (const side of ['left', 'right']) {
+        surface.style.setProperty(`--frost-cc-${side}-max`, String(columnPreferences[side]));
+        columnSettings.querySelector(`[data-widget-columns="${side}"]`).value = String(columnPreferences[side]);
+      }
+      for (const [id, panel] of widgetRegistry) {
+        panel.remove();
+        delete panel.dataset.widgetColumn;
+        setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
+      }
+      widgetManager.reconcile();
+      reflowWidgetColumns();
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
+    }
+
+    function clearAccountWidgets() {
+      setWidgetEditing(false);
+      applyWidgetPreferences({ columns: { left: 1, right: 1 }, widgets: {} });
+    }
+
+    function queueWidgetPreferences() {
+      if (!widgetPreferencesReady) return;
+      layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout }).then(saved => {
+        if (!saved) return;
+        try {
+          localStorage.removeItem(WIDGET_LAYOUT_KEY);
+          localStorage.removeItem(WIDGET_COLUMNS_KEY);
+        } catch (error) {
+          console.warn('[Frost] Migrated legacy widget preferences could not be removed:', error);
+        }
+      });
+    }
+
+    function restoreWidgetPreferences(discardRecovery = false) {
+      if (restoreTask) return restoreTask;
+      const token = restoreGeneration;
+      setWidgetEditing(false);
+      const task = layoutStore.load({ discardRecovery }).then(async result => {
+        if (token !== restoreGeneration || result.cancelled || result.signedOut || result.unavailable) return;
+        if (!result.layout) {
+          await refreshWidgetCatalog();
+          if (token !== restoreGeneration) return;
+          if (!catalogLoaded) {
+            columnStatus.textContent = 'Widget defaults could not be loaded. Retry before saving your layout.';
+            catalogButton.textContent = 'Widgets - Not saved';
+            layoutRetry.hidden = false;
+            return;
+          }
+        }
+        if (result.layout) applyWidgetPreferences(result.layout);
+        setWidgetEditing(!result.conflict);
+        if (!result.layout || result.needsSave) persistWidgetLayout();
+      });
+      restoreTask = task;
+      task.finally(() => { if (restoreTask === task) restoreTask = null; });
+      return task;
+    }
+
+    layoutRetry.addEventListener('click', () => restoreWidgetPreferences());
+    layoutReload.addEventListener('click', () => restoreWidgetPreferences(true));
+    document.addEventListener('snfx-auth', event => {
+      const detail = event.detail || {};
+      if (!detail.authenticated || (detail.accountScope
+          && detail.accountScope !== layoutStore.accountScope)) {
+        restoreGeneration += 1;
+        restoreTask = null;
+        layoutStore.reset();
+        clearAccountWidgets();
+        layoutState = 'signed-out';
+        columnStatus.textContent = 'Sign in to load and save widget settings.';
+        catalogButton.textContent = 'Widgets - Sign in';
+        catalogButton.title = columnStatus.textContent;
+        catalogButton.setAttribute('aria-label', `Widget catalogue. ${columnStatus.textContent}`);
+        layoutRetry.hidden = false;
+        layoutReload.hidden = true;
+      }
+      if (detail.authenticated && layoutState === 'signed-out') restoreWidgetPreferences();
+    });
+    window.addEventListener('beforeunload', event => {
+      if (layoutStore.dirty) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+    setWidgetEditing(false);
+    restoreWidgetPreferences();
 
     document.body.appendChild(scrim);
     document.body.appendChild(surface);

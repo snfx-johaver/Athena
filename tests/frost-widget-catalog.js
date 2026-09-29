@@ -176,8 +176,9 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=24/);
-  assert.match(index, /Frost\.js\?v=85/);
+  assert.match(index, /frost-command-center\.css\?v=25/);
+  assert.match(index, /Frost\.js\?v=86/);
+  assert.match(index, /app\.js\?v=93/);
   assert.match(adminHtml, /admin\.js\?v=76/);
 });
 
@@ -248,6 +249,8 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
   assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
   const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved', 'columnPreferences', 'document', 'window',
     `let savedWidgetLayout = saved;
+     let widgetPreferencesReady = true;
+     function queueWidgetPreferences() { localStorage.setItem('test', JSON.stringify(savedWidgetLayout)); }
      const WIDGET_LAYOUT_KEY = 'test';
      const enabledWidgetIds = new Set(widgetRegistry.keys());
      const defaultOrder = { clock: 0, weather: 1, github: 0, infrastructure: 1 };
@@ -339,8 +342,10 @@ function columnHarness(stored = null, failSave = false, failRead = false) {
   const start = frost.indexOf("    const columnSettings = document.createElement('fieldset');");
   const end = frost.indexOf('    let catalogLoaded =', start);
   assert.ok(start > 0 && end > start);
-  const run = new Function('document', 'localStorage', 'surface', 'console',
-    'function reflowWidgetColumns() {};' + frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
+  const run = new Function('document', 'localStorage', 'surface', 'console', 'save',
+    'let widgetPreferencesReady = true; function reflowWidgetColumns() {};' +
+    'function persistWidgetLayout() { save(columnPreferences, columnStatus); }' +
+    frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
   const result = run({
     createElement(tag) {
       const node = { tag, children: [], dataset: {}, attributes: {}, handlers: {},
@@ -362,7 +367,10 @@ function columnHarness(stored = null, failSave = false, failRead = false) {
       saved = value;
     },
   }, { style: { setProperty(key, value) { properties[key] = value; } } },
-  { warn(...args) { warnings.push(args); } });
+  { warn(...args) { warnings.push(args); } }, (preferences, status) => {
+    if (failSave) status.textContent = 'Widget settings could not be saved.';
+    else saved = JSON.stringify(preferences);
+  });
   return { ...result, properties, warnings, saved: () => saved,
     change(side, value) {
       const select = nodes.find(node => node.dataset.widgetColumns === side);
@@ -418,6 +426,7 @@ check('responsive rails cap each preference without stretching cards or changing
   assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
   assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
   assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
+  assert.match(css, /\.frost-cc-layout-action,\s*\.frost-cc-catalog-item button,\s*\.frost-cc-widget-link\s*\{\s*min-height: 44px/);
 });
 
 check('independent column placement moves Weather below Clock without moving other columns', () => {
