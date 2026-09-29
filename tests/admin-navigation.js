@@ -99,7 +99,7 @@ test('admin navigation assets are cache-busted together', () => {
 
 test('Frost microphone default is exposed and persisted by Site Defaults', () => {
   assert.match(html, /<label for="set-default-frost-mic">Frost microphone on by default<\/label>/);
-  assert.match(html, /<select id="set-default-frost-mic"[\s\S]*?<option value="off">Off \(privacy default\)<\/option>[\s\S]*?<option value="on">On<\/option>/);
+  assert.match(html, /<select id="set-default-frost-mic"[\s\S]*?<option value="off">Off<\/option>[\s\S]*?<option value="on">On \(default; requires microphone permission\)<\/option>/);
   assert(js.includes("defaults.frostMicEnabled === true ? 'on' : 'off'"));
   assert(js.includes("frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on'"));
 });

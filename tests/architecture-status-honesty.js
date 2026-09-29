@@ -829,7 +829,7 @@ async function main() {
   });
   check('universe assets are loaded before integration and remain part of the authenticated Architecture surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=2') < index.indexOf('/apps/architecture/architecture.js?v=11'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=2') < index.indexOf('/apps/architecture/architecture.js?v=12'));
     assert.match(index, /architecture\.css\?v=13/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
@@ -935,6 +935,41 @@ async function main() {
   check('camera reset restores the system perspective and exits fit mode', () => assertCameraReset());
   control('a camera reset trapped in fit mode is rejected', () =>
     assertCameraReset(source => source.replaceAll('zoom: 1, fit: false', 'zoom: 1, fit: true')));
+
+  function assertHierarchyWidth(mutate) {
+    const { api, element } = rendererHarness(mutate);
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    state.routing.mode = 'flat';
+    api.setState(state);
+    const svg = element('svg');
+    const control = element('control');
+    const viewport = { clientWidth: 390 };
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector === '.arch-routing-viewport' ? viewport : control;
+    const host = { querySelector: () => root };
+    for (const scope of ['system', 'routing']) {
+      state.routing.scope = scope;
+      for (const width of [390, 1440]) {
+        viewport.clientWidth = width;
+        state.routing.zoom = 1;
+        api.paintRouting(host);
+        assert.strictEqual(svg.style.width, '100%', 'opening must use responsive viewport width');
+        assert.strictEqual(svg.style.minWidth, '0', 'graph minimum must not clip the hierarchy');
+        state.routing.zoom = 1.5;
+        api.paintRouting(host);
+        assert.strictEqual(svg.style.width, '150%', 'manual zoom remains available');
+        state.routing.fit = true;
+        api.paintRouting(host);
+        assert.ok(parseFloat(svg.style.width) <= 100, 'Fit must not overflow either graph');
+      }
+    }
+  }
+  check('hierarchy opens at viewport width for both graphs and retains zoom and Fit', () => assertHierarchyWidth());
+  control('a fixed-width hierarchy that clips on opening is rejected', () =>
+    assertHierarchyWidth(source => source.replace("(view.zoom * 100) + '%'", "(view.zoom * baseWidth) + 'px'")));
 
   check('graph bindings execute real probes and preserve absent, stale and upstream failures', () => {
     const graph = topology.getTopology().routing;

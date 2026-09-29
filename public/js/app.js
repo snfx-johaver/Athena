@@ -13,7 +13,7 @@
     snowflakes: false,
     theme: 'dark',
     music: 'random',
-    frostMicEnabled: false,
+    frostMicEnabled: true,
   };
   let msClientId = '';
   const defaultsReady = fetch('/api/settings/public')
@@ -7037,8 +7037,8 @@
         '</div>';
 
       // Mute button next to the orb
-      // --- Frost starts muted: the mic is never opened until this is switched on.
-      // The choice persists, and unmuting initialises the voice pipeline lazily. ---
+      // A saved browser choice overrides the Admin microphone default.
+      // Arming still requires browser permission; muting releases the device.
       var FROST_MUTE_KEY = 'frost:muted';
       function frostReadMuted() {
         try {

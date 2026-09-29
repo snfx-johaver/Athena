@@ -3127,7 +3127,7 @@ async function setupVoice() {
   }
 
   // An explicit browser choice wins. Otherwise the Admin default decides
-  // whether a first visit starts armed; the repository default remains muted.
+  // whether a first visit starts unmuted; arming still requires permission.
   const FROST_MUTE_KEY = 'frost:muted';
   let startMuted = true;
   try {
@@ -3189,8 +3189,8 @@ async function setupVoice() {
   //      granted. A stored unmute is consent to use an already-granted
   //      device; it is not consent to be asked. A first-time visitor, or
   //      anyone who has revoked, gets no prompt out of a page load.
-  //   3. The default is still muted (`!== 'false'` above), so none of this is
-  //      reachable until the user deliberately turns it on once.
+  //   3. The Admin default applies only without a saved browser preference.
+  //      An explicit mute remains authoritative even when the default is on.
   //
   // `gum_before_any_click` will measure 1 again for an unmuted returning user.
   // That is the intended state, not a regression. The measurement was never

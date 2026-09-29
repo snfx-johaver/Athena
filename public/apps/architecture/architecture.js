@@ -658,7 +658,10 @@
       const options = {
         graph, evidence: routingEvidence, factLabels: FACT_LABELS, metrics: compactMetrics(),
         select(id) { state.routing.selected = id; if (id) readComponentMedia(id); },
-        flat() { state.routing.mode = 'flat'; paintRouting(host); },
+        flat() {
+          Object.assign(state.routing, { mode: 'flat', zoom: 1, fit: false });
+          paintRouting(host);
+        },
         scope() {
           clearUniverses(host);
           state.routing.scope = state.routing.scope === 'system' ? 'routing' : 'system';
@@ -735,16 +738,17 @@
     const viewHeight = Math.max(...bounds.map(p => p.y)) + 70 - top;
     svg.setAttribute('viewBox', [left, top, viewWidth, viewHeight].join(' '));
     const viewport = root.querySelector('.arch-routing-viewport');
-    const baseWidth = Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
-    if (view.fit && view.scope === 'system') {
+    const baseWidth = view.mode === 'flat' ? viewport?.clientWidth || 1550
+      : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
+    if (view.fit) {
       const availableWidth = viewport?.clientWidth || baseWidth;
       const availableHeight = (window.innerHeight || 1000) * .68;
       const fittedWidth = Math.min(availableWidth, availableHeight * viewWidth / viewHeight);
       view.zoom = Math.max(.1, fittedWidth / baseWidth);
       view.fit = false;
     }
-    svg.style && (svg.style.width = (view.zoom * baseWidth) + 'px');
-    svg.style && (svg.style.minWidth = (view.zoom * baseWidth) + 'px');
+    svg.style && (svg.style.width = view.mode === 'flat' ? (view.zoom * 100) + '%' : (view.zoom * baseWidth) + 'px');
+    svg.style && (svg.style.minWidth = view.mode === 'flat' ? '0' : (view.zoom * baseWidth) + 'px');
     if (zoom) zoom.value = view.zoom;
     const focused = svg.contains(document.activeElement)
       ? document.activeElement.getAttribute('data-routing-node') : null;
@@ -1157,11 +1161,10 @@
         }
         if (routing.hasAttribute('data-routing-fit')) {
           state.routing.fit = true;
-          if (state.routing.scope !== 'system') {
-            state.routing.zoom = Math.max(.1, host.querySelector('.arch-routing-viewport').clientWidth / 1550);
-          }
         }
-        if (routing.hasAttribute('data-routing-mode')) state.routing.mode = routing.dataset.routingMode;
+        if (routing.hasAttribute('data-routing-mode')) {
+          Object.assign(state.routing, { mode: routing.dataset.routingMode, zoom: 1, fit: false });
+        }
         if (routing.hasAttribute('data-routing-motion')) state.routing.motion = !state.routing.motion;
         if (routing.hasAttribute('data-routing-reset')) state.routing.selected = null;
         if (routing.hasAttribute('data-routing-home')) {

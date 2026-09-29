@@ -50,6 +50,7 @@ const APP_PATH = path.join(root, 'public/js/app.js');
 const frostSource = fs.readFileSync(FROST_PATH, 'utf8');
 const wwdSource = fs.readFileSync(WWD_PATH, 'utf8');
 const appSource = fs.readFileSync(APP_PATH, 'utf8');
+const { resolveDefaults } = require('../lib/featureDefaults');
 
 let passed = 0;
 let failed = 0;
@@ -322,13 +323,8 @@ function buildHarness(source, opts) {
   };
 
   const fakeWindow = {
-    SNFXFrostMutePreference: {
-      resolve(stored, enabledByDefault) {
-        if (stored === 'true') return true;
-        if (stored === 'false') return false;
-        return enabledByDefault !== true;
-      },
-    },
+    SNFXFrostMutePreference: new Function('return ({'
+      + extractBlock(appSource, 'resolve(stored, micEnabledByDefault) {') + '});')(),
     FrostAudioHub: {
       sharedAudioHub: {
         acquire: async () => { env.gumCalls += 1; },
@@ -408,7 +404,7 @@ check('...and the wake word can then actually open the command centre', async ()
     'onWakeWord did not reach panel.classList.add("open")');
 });
 
-check('first visit (no stored preference) does NOT acquire', async () => {
+check('Admin default off with no browser preference does NOT acquire', async () => {
   const h = buildHarness(frostSource, {
     stored: null,
     permission: 'granted',
@@ -429,6 +425,25 @@ check('Admin default on arms a first visit with no browser preference', async ()
   assert.strictEqual(h.api.startMuted, false, 'Admin default on must resolve to unmuted');
   await h.api.__runLoadArm();
   assert.strictEqual(h.env.initializeCalls, 1, 'the Admin default did not arm Frost');
+});
+
+check('repository default starts unmuted and arms only with existing permission', async () => {
+  const defaults = resolveDefaults({});
+  assert.strictEqual(defaults.frostMicEnabled, true);
+  const clientDefaults = new Function('return ('
+    + extractBlock(appSource, 'let featureDefaults =').replace('let featureDefaults =', '') + ');')();
+  assert.strictEqual(clientDefaults.frostMicEnabled, defaults.frostMicEnabled);
+  for (const permission of ['granted', 'prompt', 'denied']) {
+    const h = buildHarness(frostSource, { stored: null, permission, defaultMicEnabled: defaults.frostMicEnabled });
+    assert.strictEqual(h.api.startMuted, false);
+    await h.api.__runLoadArm();
+    assert.strictEqual(h.env.initializeCalls, permission === 'granted' ? 1 : 0);
+    if (permission !== 'granted') assert.strictEqual(h.env.gumCalls, 0, 'login must not prompt for microphone access');
+  }
+});
+
+check('an explicit Admin off setting survives the enabled repository default', () => {
+  assert.strictEqual(resolveDefaults({ frostMicEnabled: false }).frostMicEnabled, false);
 });
 
 check('an explicit browser mute overrides the Admin default', async () => {
