@@ -66,6 +66,13 @@ const {
 } = require('../lib/ttsProvider');
 
 const chatFailure = require('../public/js/chat-failure.js');
+const selectedVoiceProvider = (() => {
+  const start = VC_JS.indexOf('export function selectedVoiceChatProvider');
+  if (start < 0) return () => '';
+  const end = VC_JS.indexOf('\n}\n', start);
+  const source = VC_JS.slice(start, end + 2).replace('export function', 'function');
+  return vm.runInNewContext(source + '\nselectedVoiceChatProvider;');
+})();
 
 let checks = 0;
 let failed = 0;
@@ -305,6 +312,17 @@ ok(/provider: currentProvider/.test(APP_JS),
 ok(!/surface:\s*'voice'/.test(APP_JS),
   'the typed surface does NOT declare itself as voice');
 
+ok(/window\.SNFXFrostChatRouteSelection = route/.test(APP_JS)
+  && /mode:\s*interactionMode/.test(APP_JS)
+  && /provider:\s*currentProvider/.test(APP_JS),
+  'the picker publishes its current mode and provider for spoken turns',
+  'the visible Direct / Agent selection must route the next microphone turn too');
+
+ok(/modeSelect\.addEventListener\('change'[^]*?renderInteractionMode\(\)/.test(APP_JS)
+  && /renderInteractionMode\(\)[^]*?publishFrostChatRoute\(\)/.test(APP_JS),
+  'changing Direct / Agent publishes the new route synchronously',
+  'a reload or a later settings fetch must not be required before the route changes');
+
 {
   // The one that would actually have shipped a regression: a migration that
   // rewrote cloudProvider, or a default that reached text.
@@ -426,6 +444,16 @@ ok(/surface: 'voice'/.test(VC_JS),
   'VoiceController declares surface: "voice" on its chat request',
   'without this the server cannot route the turn and the change is inert');
 
+ok(/selectedVoiceChatProvider\(window\)/.test(VC_JS)
+  && /\.\.\.\(selectedProvider \? \{ provider: selectedProvider \} : \{\}\)/.test(VC_JS),
+  'VoiceController sends the live picker provider on the next spoken request',
+  'an explicit request provider wins over the independent Admin voice default');
+
+ok(/activityLabel = res\.headers\?\.get\?\.\('X-SNFX-AI-Label'\) \|\| activityLabel/.test(VC_JS)
+  && /recordVoiceActivity\([^]*?'model',\s*activityLabel/.test(VC_JS),
+  'spoken Activity uses the provider label returned by the server',
+  'the rail must not claim the configured local model after an OpenClaw turn');
+
 ok(/mcp: this\.isMcpEnabled\(\) === true/.test(VC_JS),
   'VoiceController sends the live MCP toggle state on spoken turns',
   'without this Tools can visibly be ON while the voice request silently\n      '
@@ -452,10 +480,14 @@ for (const [surface, source] of [['typed', APP_JS], ['spoken', FROST_CONFIG_JS]]
     `${surface} Frost rejects repetitive stock pleasantries`);
 }
 
-ok(!/provider:/.test(VC_JS.slice(
-  VC_JS.indexOf('CHAT_ENDPOINT'), VC_JS.indexOf('CHAT_ENDPOINT') + 1600)),
-  'VoiceController does NOT send a `provider` key',
-  'sending one would take the explicit branch and bypass voiceChatProvider');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
+  'Direct / Local routes spoken chat to Local immediately');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' } }), 'openclaw',
+  'Agent / OpenClaw routes spoken chat to OpenClaw immediately');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: '  OPENAI  ' } }), 'openai',
+  'the published provider is normalized before transport');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'invalid', provider: 'openclaw' } }), '',
+  'invalid published state cannot override the Admin voice route');
 
 {
   const i = VC_JS.indexOf('if (!res.ok) {');

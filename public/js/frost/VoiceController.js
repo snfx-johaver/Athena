@@ -47,6 +47,13 @@ function recordVoiceActivity(kind, label, detail, ms, ok) {
   }
 }
 
+export function selectedVoiceChatProvider(root) {
+  const scope = root || (typeof window !== 'undefined' ? window : null);
+  const route = scope && scope.SNFXFrostChatRouteSelection;
+  if (!route || (route.mode !== 'direct' && route.mode !== 'agent')) return '';
+  return typeof route.provider === 'string' ? route.provider.trim().toLowerCase() : '';
+}
+
 /**
  * What a microphone acquisition failure says about permission.
  *
@@ -2448,6 +2455,7 @@ export class VoiceController {
 
   async _doChat(userText) {
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    let activityLabel = this.config.CHAT_MODEL;
     let tokenCount = 0;
     try {
       const browserTask = this.tryBrowserTask(userText);
@@ -2468,6 +2476,9 @@ export class VoiceController {
         messages.push({ role: 'system', content: this.config.SYSTEM_PROMPT });
       }
       messages.push(...this.chatHistory);
+      const selectedProvider = typeof window !== 'undefined'
+        ? selectedVoiceChatProvider(window)
+        : '';
 
       const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
         method: 'POST',
@@ -2475,14 +2486,14 @@ export class VoiceController {
         body: JSON.stringify({
           model: this.config.CHAT_MODEL,
           messages,
-          // Declares this as a SPOKEN turn so the server routes it by
-          // voiceChatProvider instead of cloudProvider. Declared rather than
-          // inferred from the absent `provider` key: see the reasoning at the
-          // `surface === 'voice'` branch in server.js.
+          // Keep the voice surface as the fallback when no live picker route
+          // is available, while an explicit picker provider wins immediately.
           surface: 'voice',
+          ...(selectedProvider ? { provider: selectedProvider } : {}),
           mcp: this.isMcpEnabled() === true,
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
+      activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
 
       if (!res.ok) {
         // The server sends `provider` and `reason` on a 424 and a bare 401 on
@@ -2545,7 +2556,7 @@ export class VoiceController {
       this._setState('isProcessing', false);
       recordVoiceActivity(
         'model',
-        this.config.CHAT_MODEL,
+        activityLabel,
         tokenCount + (tokenCount === 1 ? ' token' : ' tokens'),
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
         true,
@@ -2562,7 +2573,7 @@ export class VoiceController {
       // have known the connection was the problem either.
       recordVoiceActivity(
         'model',
-        this.config.CHAT_MODEL,
+        activityLabel,
         'failed',
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
         false,

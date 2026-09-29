@@ -6792,6 +6792,14 @@
       function frostWriteStoredMode(value) {
         try { localStorage.setItem(FROST_MODE_KEY, value); } catch (e) { /* ignore */ }
       }
+      function publishFrostChatRoute() {
+        var route = Object.freeze({
+          mode: interactionMode,
+          provider: currentProvider,
+        });
+        window.SNFXFrostChatRouteSelection = route;
+        window.dispatchEvent(new CustomEvent('snfx-frost-route', { detail: route }));
+      }
       function renderInteractionMode() {
         if (!providerSelect || !modeSelect) return;
         var candidates = interactionMode === 'agent'
@@ -6834,6 +6842,7 @@
         modelSelect.hidden = interactionMode === 'agent';
         if (frostRenderSearchToggle) frostRenderSearchToggle();
         if (frostRenderMcpToggle) frostRenderMcpToggle();
+        publishFrostChatRoute();
       }
 
       function renderCapabilityProfiles() {
@@ -7765,6 +7774,7 @@
           // The grant is per provider, so the toggle has to be re-derived --
           // and switching away from a granted provider disarms it.
           if (frostRenderMcpToggle) frostRenderMcpToggle();
+          publishFrostChatRoute();
         });
       }
       if (modeSelect) {

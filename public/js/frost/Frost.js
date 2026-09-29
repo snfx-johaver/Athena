@@ -1,5 +1,5 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
-import { VoiceController } from './VoiceController.js?v=56';
+import { VoiceController } from './VoiceController.js?v=57';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
