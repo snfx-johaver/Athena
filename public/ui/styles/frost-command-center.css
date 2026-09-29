@@ -895,7 +895,11 @@
   outline-offset: 2px;
 }
 
-@media (pointer: coarse), (max-width: 560px) {
+@media (pointer: coarse) {
+  .frost-cc-weather-view button { min-height: 44px; }
+}
+
+@media (max-width: 560px) {
   .frost-cc-weather-view button { min-height: 44px; }
 }
 
