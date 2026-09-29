@@ -459,6 +459,11 @@
     update(options);
     return {
       update,
+      focusComponent(id) {
+        if (destroyed || !model.nodes.some(node => node.id === id)) return false;
+        inspect(id);
+        return true;
+      },
       destroy() { destroyed = true; stopFlight(); abort.abort(); resizeObserver.disconnect(); pointers.clear(); host.innerHTML = ''; },
     };
   }

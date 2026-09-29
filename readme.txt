@@ -284,6 +284,24 @@ Old Microsoft sessions need a fresh sign-in to establish a verified stable
 identity. Legacy password sessions with email-shaped usernames also require
 sign-in again; ambiguous identities are never guessed.
 
+Agent widgets:
+The catalogue includes separate cards for all 13 seeded agent identities, including
+Work/Life variants. Existing administrator availability lists remain authoritative:
+enable new cards in Admin > Widgets, then add or arrange them in Frost > Widgets.
+Placement, removal and minimization use the same account-backed layout as other cards.
+Each card's small arrow icon opens that exact agent's board, resolving Work/Life
+members through the existing role view. It has a labelled, keyboard-accessible target.
+Curator reads authenticated Plex/Radarr/Sonarr/Seerr projections; SABnzbd speed comes
+from the existing Home Assistant badge, not a new download-service credential.
+Grid counts actual architecture components, separating probed health from live-only
+evidence, degraded/offline and unknown/stale readings. It never infers health from
+missing logs. Its problem buttons focus the existing 3D map; unknown IDs fail visibly.
+Other cards show their own published briefings and recent owner-scoped tasks, with
+home/security or repository metrics where connected. No mail, calendar or memory
+connector is implied. Task summaries cover the latest 100 returned tasks, not totals.
+Sources refresh independently every 45 seconds while visible, stop when Frost closes,
+and clear on account changes. Failed reads show unavailable rather than retained zeros.
+
 Weather widget:
 The Daily / Hourly switch chooses five daily forecasts or the next five hourly
 forecasts. Hour labels use the configured weather location's time zone, not the
@@ -1171,6 +1189,7 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         widgetLayoutStore.js  Account layout restore, serialized saves and local recovery
         VoiceController.js    Voice recording & playback
@@ -1240,6 +1259,7 @@ snfx-online/
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
+    frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above

@@ -441,6 +441,7 @@ async function main() {
       const started = deferred();
       let account = 'a';
       const writes = [];
+      let agentResets = 0;
       const factory = options => createWidgetLayoutStore({
         ...options,
         fetchImpl: async (url, settings) => {
@@ -451,7 +452,8 @@ async function main() {
         },
       });
       const ui = new Function('createWidgetLayoutStore', 'deps', `
-        const { document, window, localStorage, panel, heading, controls, node } = deps;
+        const { document, window, localStorage, panel, heading, controls, node, agentWidgets } = deps;
+        const modes = { mode: 'command-center' };
         const columnStatus = node(), catalogButton = node(), catalogStatus = node();
         const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
         const columnSettings = { querySelector: selector => controls[selector.includes('"left"') ? 'left' : 'right'] };
@@ -474,6 +476,7 @@ async function main() {
           get ready() { return widgetPreferencesReady; }
         };
       `)(factory, {
+        agentWidgets: { start() {}, stop() { agentResets++; } },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
         document: { createElement: node, addEventListener: (name, listener) => { events[name] = listener; } },
         window: { snfxCsrfToken: () => 'fixture-token', addEventListener() {} },
@@ -490,6 +493,7 @@ async function main() {
       assert.equal(panel.placement.column, 0);
       assert.equal(panel.minimized, false);
       assert.equal(ui.ready, false);
+      assert.ok(agentResets > 0, 'account switch must clear private agent snapshots');
       assert.equal(heading.draggable, false);
       await started.promise;
       assert.deepEqual(writes, []);

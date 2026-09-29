@@ -1297,6 +1297,33 @@
   }
   window.loadArchitecture = loadArchitecture;
 
+  window.openArchitectureComponent = async function (id) {
+    if (typeof id !== 'string' || !id) return { ok: false, error: 'A component ID is required.' };
+    const current = state;
+    if (!state.topology) await loadArchitecture(false);
+    if (state !== current) return { ok: false, error: 'The architecture session changed. Try again.' };
+    const graph = state.status?.system || state.topology?.system;
+    if (!graph?.nodes?.some(node => node.id === id)) {
+      return { ok: false, error: 'Component is not present in the current system map.' };
+    }
+    const host = Array.from(hosts())[0];
+    if (!host || !state.topology?.tabs?.some(tab => tab.id === 'flow')) {
+      return { ok: false, error: 'Architecture view is unavailable.' };
+    }
+    state.tab = 'flow';
+    state.routing.scope = 'system';
+    paintTab(host);
+    const root = host.querySelector('.arch-routing');
+    const universe = universes.get(root);
+    if (universe) {
+      if (!universe.focusComponent(id)) return { ok: false, error: 'Component focus is unavailable.' };
+    } else {
+      inspectComponent(host, id);
+    }
+    host.closest('section')?.scrollIntoView({ block: 'start' });
+    return { ok: true, id };
+  };
+
   // On logout the section may survive in the DOM. Everything it holds — the
   // topology and every status reading — is private, so it all goes.
   //

@@ -1,5 +1,6 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=1';
+import { createAgentWidgets } from './agentWidgets.js?v=1';
 import { VoiceController } from './VoiceController.js?v=57';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
@@ -1203,6 +1204,12 @@ async function setupVoice() {
     sectionMetricsBody.className = 'frost-cc-section-metrics';
     sectionMetricsPanel.append(sectionMetricsTitle, sectionMetricsBody);
 
+    const agentWidgets = createAgentWidgets({
+      register: registerWidget,
+      visible: panel => widgetConnected(panel) && !panel.classList.contains('is-minimized'),
+      leave: () => closeBtn?.click(),
+    });
+
     function valueOrUnavailable(value, suffix) {
       return typeof value === 'number' && Number.isFinite(value)
         ? `${Math.round(value)}${suffix || ''}`
@@ -1344,6 +1351,7 @@ async function setupVoice() {
         ? `Checked ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
         : 'Checked: unavailable';
       const github = data.github || {};
+      agentWidgets.setGithub(github);
       summaryRows(githubBody, [
         ['Status', github.status],
         ['Repository', github.repository],
@@ -1568,6 +1576,7 @@ async function setupVoice() {
     }
 
     function registerWidget(panel, id, rail) {
+      if (!Number.isInteger(defaultOrder[id])) defaultOrder[id] = widgetRegistry.size;
       panel.classList.add('frost-cc-widget');
       panel.dataset.widgetId = id;
       panel.dataset.defaultRail = rail;
@@ -1578,7 +1587,7 @@ async function setupVoice() {
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');
-        heading.draggable = true;
+        heading.draggable = widgetPreferencesReady;
         heading.title = 'Drag widget';
       }
 
@@ -1593,6 +1602,7 @@ async function setupVoice() {
       ]) {
         const button = document.createElement('button');
         button.type = 'button';
+        button.disabled = !widgetPreferencesReady;
         button.className = 'frost-cc-widget-control';
         button.dataset.widgetAction = action;
         button.textContent = text;
@@ -1912,6 +1922,7 @@ async function setupVoice() {
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
+          agentWidgets.add(item);
           const panel = widgetRegistry.get(item.id);
           if (!panel) continue;
           if (item.defaultRail === 'left' || item.defaultRail === 'right') {
@@ -1922,6 +1933,7 @@ async function setupVoice() {
           }
         }
         widgetManager.reconcile();
+        agentWidgets.refresh();
       } catch (error) {
         // Keep the last known catalogue/layout. A failed policy read must not
         // reinterpret every locally arranged widget as disabled.
@@ -1931,12 +1943,15 @@ async function setupVoice() {
     }
 
     async function refreshWidgetData() {
+      const token = restoreGeneration;
       try {
         const response = await fetch('/api/frost/widgets/data', { cache: 'no-store' });
         if (!response.ok) throw new Error(`widget data HTTP ${response.status}`);
-        renderWidgetData(await response.json());
+        const data = await response.json();
+        if (token !== restoreGeneration) return;
+        renderWidgetData(data);
       } catch (error) {
-        renderWidgetData({});
+        if (token === restoreGeneration) renderWidgetData({});
       }
       if (!catalogBackdrop.hidden) renderCatalog();
     }
@@ -2120,6 +2135,7 @@ async function setupVoice() {
     }
 
     function clearAccountWidgets() {
+      agentWidgets.stop();
       setWidgetEditing(false);
       applyWidgetPreferences({ columns: { left: 1, right: 1 }, widgets: {} });
     }
@@ -2155,6 +2171,7 @@ async function setupVoice() {
         }
         if (result.layout) applyWidgetPreferences(result.layout);
         setWidgetEditing(!result.conflict);
+        if (modes.mode === 'command-center') agentWidgets.start();
         if (!result.layout || result.needsSave) persistWidgetLayout();
       });
       restoreTask = task;
@@ -2201,6 +2218,7 @@ async function setupVoice() {
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
       refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
+      agentWidgets,
       homeAssistantWidget: {
         start() { homeAssistantRequested = true; syncHomeAssistant(); },
         stop() { homeAssistantRequested = false; homeAssistantWidget.stop(); },
@@ -2707,9 +2725,11 @@ async function setupVoice() {
       if (widgetDataTimer !== null) return;
       surfaceEls.refreshWidgetCatalog();
       surfaceEls.refreshWidgetData();
+      surfaceEls.agentWidgets.start();
       widgetDataTimer = setInterval(surfaceEls.refreshWidgetData, 45000);
     };
     const stopWidgetData = () => {
+      surfaceEls.agentWidgets.stop();
       if (widgetDataTimer === null) return;
       clearInterval(widgetDataTimer);
       widgetDataTimer = null;

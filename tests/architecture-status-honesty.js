@@ -829,7 +829,8 @@ async function main() {
   });
   check('universe assets are loaded before integration and remain part of the authenticated Architecture surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=2') < index.indexOf('/apps/architecture/architecture.js?v=12'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=3') >= 0);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=3') < index.indexOf('/apps/architecture/architecture.js?v=13'));
     assert.match(index, /architecture\.css\?v=13/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);

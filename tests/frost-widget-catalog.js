@@ -65,7 +65,7 @@ check('widgets have pointer, keyboard, and mobile-friendly ordering controls', (
   assert.match(frost, /\['move-down', '↓', 'Move widget down'\]/);
   assert.match(frost, /button\.dataset\.widgetAction === 'move-up'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'move-down'/);
-  assert.match(frost, /heading\.draggable = true/);
+  assert.match(frost, /heading\.draggable = widgetPreferencesReady/);
 });
 
 check('widget data uses authenticated aggregate and Home Assistant refresh endpoints', () => {
@@ -176,9 +176,9 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=26/);
-  assert.match(index, /Frost\.js\?v=87/);
-  assert.match(index, /app\.js\?v=94/);
+  assert.match(index, /frost-command-center\.css\?v=27/);
+  assert.match(index, /Frost\.js\?v=88/);
+  assert.match(index, /app\.js\?v=95/);
   assert.match(adminHtml, /admin\.js\?v=76/);
 });
 

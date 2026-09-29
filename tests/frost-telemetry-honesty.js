@@ -350,7 +350,7 @@ async function run() {
     }
   });
   check('widget headers drag while controls expose reorder and minimize actions', function () {
-    assert.ok(/heading\.draggable = true/.test(frostCode), 'widget headings are not draggable');
+    assert.ok(/heading\.draggable = widgetPreferencesReady/.test(frostCode), 'widget headings must follow account restore readiness');
     assert.ok(/addEventListener\('dragstart'/.test(frostCode)
       && /addEventListener\('dragover'/.test(frostCode)
       && /addEventListener\('drop'/.test(frostCode),

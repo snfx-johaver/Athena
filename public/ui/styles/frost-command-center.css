@@ -1994,3 +1994,53 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn, #ffb020) 30%, transparent);
   }
 }
+.frost-cc-active .frost-cc-agent-description {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.frost-cc-active .frost-cc-agent-card .frost-cc-summary-value {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.frost-cc-active .frost-cc-agent-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.frost-cc-active .frost-cc-agent-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frost-cc-active .frost-cc-agent-board {
+  flex: 0 0 44px;
+  min-height: 44px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.frost-cc-active .frost-cc-agent-board:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.frost-cc-active .frost-cc-agent-card .frost-cc-widget-link {
+  min-height: 44px;
+  white-space: normal;
+  text-align: left;
+}
+
+.frost-cc-active .frost-cc-agent-card .frost-cc-widget-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

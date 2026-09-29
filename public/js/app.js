@@ -1412,6 +1412,27 @@
   }
   window.loadFrostCommand = loadFrostCommand;
 
+  window.openFrostAgentBoard = async function (key) {
+    if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
+    const current = frostState;
+    await loadFrostCommand(false);
+    if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key && !tab.static && tab.visible !== false)) {
+      return { ok: false, error: 'This agent board is unavailable.' };
+    }
+    const host = document.querySelector('.custom-body--command');
+    if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
+    frostSetTab(key, null);
+    const member = Array.from(host.querySelectorAll('[data-fcc-role-member]'))
+      .find(element => element.dataset.fccRoleMember === key);
+    const target = member || host.querySelector('.fcc-panel');
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    }
+    return { ok: true, key };
+  };
+
   // On logout the section may survive in the DOM, so wipe the rendered boards.
   function resetFrostCommand() {
     frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
