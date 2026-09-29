@@ -58,8 +58,9 @@ ok(url.searchParams.get('forecast_days') === '5', 'the upstream request asks for
 ok(url.searchParams.get('current').includes('relative_humidity_2m'),
   'the upstream request includes current humidity');
 
-const forecast = normalizeForecastPayload({
+const forecastPayload = {
   current: {
+    time: '2026-09-25T22:15',
     temperature_2m: 14.2,
     relative_humidity_2m: 83,
     apparent_temperature: 13.1,
@@ -74,12 +75,89 @@ const forecast = normalizeForecastPayload({
     temperature_2m_min: [9.1, 8.8, 7.5, 10.2, 8.1],
     precipitation_probability_max: [20, 30, 80, 5, 90],
   },
-}, defaults, Date.UTC(2026, 8, 25, 12));
+  hourly: {
+    time: ['2026-09-25T22:00', '2026-09-25T23:00', '2026-09-26T00:00', '2026-09-26T01:00', '2026-09-26T02:00', '2026-09-26T03:00'],
+    temperature_2m: [14, 13.4, 12.2, 11, 10.8, 10.1],
+    weather_code: [2, 0, 3, 61, 1, 2],
+    precipitation_probability: [20, 0, 30, 80, 5, 10],
+    is_day: [0, 0, 0, 0, 0, 0],
+  },
+};
+const forecast = normalizeForecastPayload(forecastPayload, defaults, Date.UTC(2026, 8, 25, 12));
 ok(forecast.current.temperatureC === 14 && forecast.current.humidityPercent === 83,
   'current temperature and humidity are normalized as numbers');
 ok(forecast.days.length === 5 && forecast.days[2].precipitationPercent === 80,
   'five daily forecasts survive normalization');
 ok(weatherCodeInfo(95, true).label === 'Thunderstorm', 'WMO weather codes get human labels');
+ok(url.searchParams.get('hourly') === 'temperature_2m,weather_code,precipitation_probability,is_day',
+  'hourly temperature, condition, rain probability and day/night come from the provider');
+ok(forecast.hours.length === 5 && forecast.hours[0].time === '2026-09-25T23:00'
+  && forecast.hours[1].time === '2026-09-26T00:00',
+  'next five hours use provider-local time across midnight, independent of server timezone');
+ok(forecast.hours[0].temperatureC === 13 && forecast.hours[0].precipitationPercent === 0
+  && forecast.hours[0].icon === '🌙' && forecast.hourlyError === null,
+  'hourly values retain zero rain and correct nighttime icon');
+for (const mutate of [
+  data => { delete data.hourly; },
+  data => { delete data.current.time; },
+  data => { data.hourly.temperature_2m[1] = null; },
+  data => { data.hourly.precipitation_probability[1] = 101; },
+  data => { data.hourly.time = data.hourly.time.slice(0, 3); },
+  data => { data.hourly.is_day[1] = 4; },
+]) {
+  const data = structuredClone(forecastPayload);
+  mutate(data);
+  const result = normalizeForecastPayload(data, defaults);
+  assert.deepStrictEqual(result.hours, []);
+  assert.equal(result.hourlyError, 'Hourly forecast unavailable');
+  assert.equal(result.days.length, 5);
+}
+ok(true, 'missing or malformed hourly readings remain explicitly unavailable without losing daily data');
+
+function weatherHarness() {
+  function node() {
+    return {
+      children: [], attributes: {}, listeners: {}, isConnected: true,
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = children; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, handler) { this.listeners[key] = handler; },
+      remove() { this.isConnected = false; },
+    };
+  }
+  const start = frost.indexOf("    const weatherPanel = document.createElement('section');");
+  const end = frost.indexOf('    // ---- Site telemetry panel', start);
+  assert.ok(start > 0 && end > start);
+  return new Function('document', `${frost.slice(start, end)}
+    return { renderWeather, renderWeatherError, weatherForecast, weatherViewButtons };`)({ createElement: node });
+}
+const ui = weatherHarness();
+ui.renderWeather(forecast);
+ok(ui.weatherForecast.children.length === 5 && ui.weatherViewButtons.get('daily').attributes['aria-pressed'] === 'true',
+  'actual widget defaults to daily with pressed-state accessibility');
+ui.weatherViewButtons.get('hourly').listeners.click();
+ok(ui.weatherForecast.children[0].children[0].textContent === '23:00'
+  && ui.weatherForecast.children[0].children[2].textContent === '13°'
+  && ui.weatherViewButtons.get('daily').attributes['aria-pressed'] === 'false'
+  && ui.weatherViewButtons.get('hourly').attributes['aria-pressed'] === 'true',
+  'actual toggle renders hourly time/temperature and updates both pressed states');
+ui.renderWeather({ ...forecast, hours: [{ ...forecast.hours[0], temperatureC: 9 }] });
+ok(ui.weatherForecast.children[0].children[2].textContent === '9°',
+  'refresh preserves the chosen view and updates its real readings');
+ui.renderWeatherError();
+ui.weatherViewButtons.get('daily').listeners.click();
+ok(ui.weatherForecast.children[0].textContent === 'Daily forecast unavailable',
+  'switching after a failed refresh cannot resurrect stale forecast tiles');
+ui.renderWeather({ ...forecast, hours: [] });
+ui.weatherViewButtons.get('hourly').listeners.click();
+ok(ui.weatherForecast.children[0].textContent === 'Hourly forecast unavailable',
+  'older or incomplete server payloads show an explicit hourly unavailable state');
+ui.weatherViewButtons.get('daily').listeners.click();
+ok(ui.weatherForecast.children.length === 5, 'daily forecast remains usable when hourly data is unavailable');
+ok(/\.frost-cc-weather-view button \{ min-height: 44px; \}/.test(css)
+  && /\.frost-cc-weather-view button:focus-visible/.test(css),
+  'compact forecast controls retain mobile touch targets and keyboard focus');
 
 ok(/app\.get\('\/api\/frost\/weather', requireAuth/.test(server),
   'the weather proxy is authenticated');

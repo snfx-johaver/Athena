@@ -616,12 +616,34 @@ async function setupVoice() {
 
     const weatherForecast = document.createElement('div');
     weatherForecast.className = 'frost-cc-weather-forecast';
+    weatherForecast.setAttribute('aria-live', 'polite');
+    const weatherView = document.createElement('div');
+    weatherView.className = 'frost-cc-weather-view';
+    weatherView.setAttribute('role', 'group');
+    weatherView.setAttribute('aria-label', 'Forecast view');
+    let weatherViewMode = 'daily';
+    let weatherForecastData = null;
+    const weatherViewButtons = new Map();
+    for (const [mode, label] of [['daily', 'Daily'], ['hourly', 'Hourly']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-pressed', String(mode === weatherViewMode));
+      button.addEventListener('click', () => {
+        weatherViewMode = mode;
+        for (const [value, control] of weatherViewButtons) control.setAttribute('aria-pressed', String(value === mode));
+        renderWeatherForecast();
+      });
+      weatherViewButtons.set(mode, button);
+      weatherView.appendChild(button);
+    }
 
     weatherPanel.append(
       weatherHead,
       weatherLocation,
       weatherCurrent,
       weatherMetrics,
+      weatherView,
       weatherForecast,
     );
 
@@ -656,18 +678,42 @@ async function setupVoice() {
       weatherFreshness.textContent = data.stale ? 'cached' : 'live';
       weatherFreshness.setAttribute('data-stale', data.stale ? 'true' : 'false');
 
+      weatherForecastData = data;
+      renderWeatherForecast();
+      attachWeather();
+      return true;
+    }
+
+    function renderWeatherForecast() {
       weatherForecast.replaceChildren();
-      for (const day of Array.isArray(data.days) ? data.days.slice(0, 5) : []) {
+      const hourly = weatherViewMode === 'hourly';
+      const data = weatherForecastData;
+      const entries = data && (hourly ? data.hours : data.days);
+      weatherForecast.setAttribute('aria-label', hourly
+        ? `Next five hours (${data?.timezone || 'location time'})` : 'Five-day forecast');
+      if (!Array.isArray(entries) || !entries.length) {
+        const unavailable = document.createElement('span');
+        unavailable.className = 'frost-cc-weather-unavailable';
+        unavailable.textContent = hourly ? 'Hourly forecast unavailable' : 'Daily forecast unavailable';
+        weatherForecast.appendChild(unavailable);
+        return;
+      }
+      for (const day of entries.slice(0, 5)) {
         const item = document.createElement('div');
         item.className = 'frost-cc-weather-day';
         item.title = String(day.condition || '');
 
         const name = document.createElement('span');
         name.className = 'frost-cc-weather-day-name';
-        const date = new Date(`${day.date}T12:00:00`);
-        name.textContent = Number.isNaN(date.getTime())
-          ? ''
-          : date.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2);
+        if (hourly) {
+          name.textContent = String(day.time).slice(11, 16);
+          item.title = `${day.time} (${data.timezone || 'location time'}): ${day.condition || ''}`;
+        } else {
+          const date = new Date(`${day.date}T12:00:00`);
+          name.textContent = Number.isNaN(date.getTime())
+            ? ''
+            : date.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2);
+        }
 
         const icon = document.createElement('span');
         icon.className = 'frost-cc-weather-day-icon';
@@ -675,7 +721,7 @@ async function setupVoice() {
 
         const temps = document.createElement('span');
         temps.className = 'frost-cc-weather-day-temps';
-        temps.textContent = `${day.maxC}° ${day.minC}°`;
+        temps.textContent = hourly ? `${day.temperatureC}°` : `${day.maxC}° ${day.minC}°`;
 
         const rain = document.createElement('span');
         rain.className = 'frost-cc-weather-day-rain';
@@ -684,8 +730,6 @@ async function setupVoice() {
         item.append(name, icon, temps, rain);
         weatherForecast.appendChild(item);
       }
-      attachWeather();
-      return true;
     }
 
     function renderWeatherError() {
@@ -699,7 +743,8 @@ async function setupVoice() {
       weatherWind.textContent = '↝ —';
       weatherFreshness.textContent = 'offline';
       weatherFreshness.setAttribute('data-stale', 'true');
-      weatherForecast.replaceChildren();
+      weatherForecastData = null;
+      renderWeatherForecast();
       attachWeather();
     }
 

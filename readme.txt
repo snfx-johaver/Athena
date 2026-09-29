@@ -284,6 +284,13 @@ Old Microsoft sessions need a fresh sign-in to establish a verified stable
 identity. Legacy password sessions with email-shaped usernames also require
 sign-in again; ambiguous identities are never guessed.
 
+Weather widget:
+The Daily / Hourly switch chooses five daily forecasts or the next five hourly
+forecasts. Hour labels use the configured weather location's time zone, not the
+browser's. Hourly tiles show temperature, condition and rain probability.
+The selected view stays active during refreshes; reopening the page defaults to
+Daily. Missing hourly data is explicitly unavailable and does not hide daily data.
+
 Home Assistant widget:
 The compact badges mirror the dashboard's exact entities, MDI icons, conditions
 and links where exposed by MCP. It does not guess group counts or substitute
