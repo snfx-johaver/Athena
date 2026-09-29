@@ -43,6 +43,7 @@ const CSS = fs.readFileSync(CSS_PATH, 'utf8');
 const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 const ADMIN_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
 const ADMIN_JS = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+const MCP_PREFERENCE = require('../public/js/mcp-preference.js');
 
 let checks = 0;
 let failed = 0;
@@ -96,8 +97,8 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
     + 'breaks loudly; it just quietly means the control is not the control.');
 
   // ...and the disarm must be reachable when the provider actually changes.
-  ok(/frostRenderMcpToggle\(\);/.test(APP_JS.slice(APP_JS.indexOf('frostWriteStoredProvider(currentProvider);'))),
-    'the provider picker re-runs the renderer',
+  ok(/frostSyncMcpToggle\(\);/.test(APP_JS.slice(APP_JS.indexOf('frostWriteStoredProvider(currentProvider);'))),
+    'the provider picker re-resolves preference/default state',
     'without this the disarm exists but is never invoked on the one event\n      '
     + 'that can invalidate the grant');
 }
@@ -192,8 +193,8 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   ok(/mcpDefaultEnabled !== false/.test(APP_JS)
     && /mcpProviderGrants\[currentProvider\] === true/.test(APP_JS),
   'the Admin default arms MCP only when the selected provider has a live grant');
-  ok(/mcpPreferenceTouched/.test(APP_JS),
-    'a user click wins over a late Admin-config response');
+  ok(/SNFXMcpPreference\.selected\(mcpPreferences, currentProvider\)/.test(APP_JS),
+    'a stored per-provider user preference wins over the Admin default');
   ok(/mcpDefaultEnabled:\s*true/.test(SERVER)
     && /mcpDefaultEnabled:\s*int\.mcpDefaultEnabled !== false/.test(SERVER),
   'the server defaults MCP sessions on and publishes the saved Admin choice');
@@ -201,6 +202,45 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
     && /mcpDefaultEnabled:\s*document\.getElementById\('int-mcp-default'\)\.checked/.test(ADMIN_JS)
     && /int-mcp-default'\)\.checked = data\.mcpDefaultEnabled !== false/.test(ADMIN_JS),
   'the Admin MCP default is visible and round-trips');
+  ok(/mcp-preference\.js\?v=1/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8')),
+    'the executable preference resolver is loaded before app.js');
+}
+
+// ---------------------------------------------------------------------------
+// 5. Executable preference/default precedence and account isolation
+// ---------------------------------------------------------------------------
+{
+  const scopeA = 'a'.repeat(64);
+  const scopeB = 'b'.repeat(64);
+  const values = new Map();
+  const storage = {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+
+  eq(MCP_PREFERENCE.resolve({
+    direct: true, available: true, defaultEnabled: true, preference: null,
+  }), true, 'Local defaults ON when Admin default and runtime availability are both on');
+  eq(MCP_PREFERENCE.resolve({
+    direct: true, available: true, defaultEnabled: true, preference: false,
+  }), false, 'an explicit user-off preference wins over the Admin default');
+  eq(MCP_PREFERENCE.resolve({
+    direct: true, available: false, defaultEnabled: true, preference: true,
+  }), false, 'an unavailable provider can never remain silently on');
+  eq(MCP_PREFERENCE.resolve({
+    direct: false, available: true, defaultEnabled: true, preference: true,
+  }), false, 'Agent mode cannot inherit the Direct MCP state');
+
+  ok(MCP_PREFERENCE.write(storage, scopeA, { local: false, openai: true }),
+    'a valid authenticated account can persist per-provider choices');
+  eq(MCP_PREFERENCE.selected(MCP_PREFERENCE.read(storage, scopeA), 'local'), false,
+    'Local explicit off survives reload');
+  eq(MCP_PREFERENCE.selected(MCP_PREFERENCE.read(storage, scopeA), 'openai'), true,
+    'OpenAI keeps an independent explicit preference');
+  eq(MCP_PREFERENCE.selected(MCP_PREFERENCE.read(storage, scopeA), 'hermes'), null,
+    'a provider without a preference falls back to the Admin default');
+  eq(MCP_PREFERENCE.selected(MCP_PREFERENCE.read(storage, scopeB), 'local'), null,
+    'another authenticated account cannot inherit the first account preference');
 }
 
 // ---------------------------------------------------------------------------

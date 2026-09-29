@@ -5360,6 +5360,8 @@
     }
 
     function showAuthState(authed, accountScope = null) {
+      window.SNFXAuthenticated = authed;
+      window.SNFXAccountScope = authed ? accountScope : null;
       isAuthenticated = authed;
       document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed, accountScope } }));
       if (authed) {
@@ -6735,11 +6737,13 @@
       var currentModel = 'dolphin-2.6-mistral-7b';
       var isSearchEnabled = false;
       var searchPreferenceTouched = false;
-      // Per-turn tool grant, session-local exactly like isSearchEnabled.
-      // Admin chooses the initial state for each new page load; the visible
-      // switch remains authoritative for the rest of that browser session.
+      // Per-turn tool grant. Admin chooses the default for providers without
+      // an explicit account-scoped choice; the visible switch persists the
+      // owner's on/off preference independently for each provider.
       var isMcpEnabled = false;
-      var mcpPreferenceTouched = false;
+      var mcpDefaultEnabled = true;
+      var mcpAccountScope = window.SNFXAccountScope || '';
+      var mcpPreferences = window.SNFXMcpPreference.read(localStorage, mcpAccountScope);
       // Which providers the ADMIN granted MCP to, from /api/ai/config. The
       // server decides this; the browser only asks per turn.
       var mcpProviderGrants = {};
@@ -6747,6 +6751,7 @@
       // started earlier and may resolve on either side of that, so both paths
       // render and neither assumes it ran second.
       var frostRenderMcpToggle = null;
+      var frostSyncMcpToggle = null;
       var frostRenderSearchToggle = null;
       var isStreaming = false;
 
@@ -6841,7 +6846,8 @@
         modeSelect.value = interactionMode;
         modelSelect.hidden = interactionMode === 'agent';
         if (frostRenderSearchToggle) frostRenderSearchToggle();
-        if (frostRenderMcpToggle) frostRenderMcpToggle();
+        if (frostSyncMcpToggle) frostSyncMcpToggle();
+        else if (frostRenderMcpToggle) frostRenderMcpToggle();
         publishFrostChatRoute();
       }
 
@@ -6898,12 +6904,9 @@
         if (!searchPreferenceTouched) {
           isSearchEnabled = !cfg || cfg.webSearchDefaultEnabled !== false;
         }
-        if (!mcpPreferenceTouched) {
-          isMcpEnabled = (!cfg || cfg.mcpDefaultEnabled !== false)
-            && mcpProviderGrants[currentProvider] === true;
-        }
+        mcpDefaultEnabled = !cfg || cfg.mcpDefaultEnabled !== false;
         if (frostRenderSearchToggle) frostRenderSearchToggle();
-        if (frostRenderMcpToggle) frostRenderMcpToggle();
+        if (frostSyncMcpToggle) frostSyncMcpToggle();
       }).catch(function() {});
       fetch('/api/frost/runtimes').then(function(r) {
         if (!r.ok) throw new Error('Runtime registry unavailable');
@@ -7773,7 +7776,7 @@
           updateConversationMetadata();
           // The grant is per provider, so the toggle has to be re-derived --
           // and switching away from a granted provider disarms it.
-          if (frostRenderMcpToggle) frostRenderMcpToggle();
+          if (frostSyncMcpToggle) frostSyncMcpToggle();
           publishFrostChatRoute();
         });
       }
@@ -7787,6 +7790,15 @@
           updateConversationMetadata();
         });
       }
+      document.addEventListener('snfx-auth', function(event) {
+        var detail = event.detail || {};
+        var nextScope = detail.authenticated ? (detail.accountScope || '') : '';
+        if (nextScope !== mcpAccountScope) {
+          mcpAccountScope = nextScope;
+          mcpPreferences = window.SNFXMcpPreference.read(localStorage, mcpAccountScope);
+        }
+        if (frostSyncMcpToggle) frostSyncMcpToggle();
+      });
       historyReady = refreshConversationList().then(function(conversations) {
         if (currentConversationId) return openConversation(currentConversationId);
         else renderEmptyConversation();
@@ -8028,15 +8040,27 @@
         var mcpStateEl = mcpToggle.querySelector('.frost-mcp-state');
         if (mcpStateEl) mcpStateEl.textContent = isMcpEnabled ? 'On' : 'Off';
       }
+      function syncMcpToggle() {
+        var granted = interactionMode === 'direct' && mcpProviderGrants[currentProvider] === true;
+        isMcpEnabled = window.SNFXMcpPreference.resolve({
+          direct: interactionMode === 'direct',
+          available: granted,
+          defaultEnabled: mcpDefaultEnabled,
+          preference: window.SNFXMcpPreference.selected(mcpPreferences, currentProvider),
+        });
+        renderMcpToggle();
+      }
       mcpToggle.addEventListener('click', function() {
-        mcpPreferenceTouched = true;
         isMcpEnabled = !isMcpEnabled;
+        mcpPreferences[currentProvider] = isMcpEnabled;
+        window.SNFXMcpPreference.write(localStorage, mcpAccountScope, mcpPreferences);
         renderMcpToggle();
       });
       frostRenderMcpToggle = renderMcpToggle;
+      frostSyncMcpToggle = syncMcpToggle;
       // The config fetch starts before this DOM exists and may already have
       // resolved, so render once from whatever grants are known by now.
-      renderMcpToggle();
+      syncMcpToggle();
 
       // Auto-resize textarea
       inputEl.addEventListener('input', function() {
