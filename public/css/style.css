@@ -6737,6 +6737,12 @@ body.blog-reader-open .blog-card {
     min-height: 44px;
     flex: 1 1 auto;
   }
+  .fcc-action-item { grid-template-columns: 1fr; }
+  .fcc-action-buttons {
+    justify-content: flex-start;
+    max-width: none;
+  }
+  .fcc-action-buttons button { min-height: 44px; }
   .fcc-exec-priorities .fcc-syn-items { grid-template-columns: 1fr; }
 }
 

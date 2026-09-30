@@ -50,7 +50,8 @@ check('agent API is authenticated, CSRF protected and rate limited on creation',
   const router = read('lib/agentRouter.js');
   assert.ok(server.includes("app.use('/api/frost', frostInteractiveAuth"));
   assert.ok(server.includes("return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next))"));
-  assert.ok(server.includes("req.method === 'POST' && req.path === '/boards'"));
+  assert.ok(server.includes("const machineRoute = req.method === 'POST'"));
+  assert.ok(server.includes("req.path === '/boards'"));
   assert.ok(server.includes("app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken"));
   assert.ok(router.includes("router.post('/tasks', writeLimiter"));
   assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));

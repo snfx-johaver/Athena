@@ -5,6 +5,7 @@ import {
   messageText,
   resolveAgentId,
 } from "./payload.mjs";
+import { createActionConsumer } from "./action-consumer.mjs";
 
 const DEFAULT_AGENTS = ["nexus-life", "sentinel-life", "forge-life", "keeper-life"];
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -25,6 +26,26 @@ export default definePluginEntry({
     const timeoutMs = Number.isInteger(config.timeoutMs)
       ? config.timeoutMs
       : DEFAULT_TIMEOUT_MS;
+    const actionEndpoint = String(
+      config.actionEndpoint
+      || process.env.SNFX_FROST_ACTION_URL
+      || endpoint.replace(/\/boards\/?$/, "/actions"),
+    ).trim();
+    const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
+
+    api.registerService(createActionConsumer({
+      endpoint: actionEndpoint,
+      token: actionToken,
+      workerId: config.workerId,
+      pollMs: config.actionPollMs,
+      timeoutMs,
+      spoolPath: config.actionSpoolPath,
+      capabilities: config.actionCapabilities,
+      agentIds: [...allowedAgents],
+      execute: async ({ agentId, message, timeoutMs: actionTimeoutMs }) =>
+        api.runtime.subagent.complete({ agentId, message, timeoutMs: actionTimeoutMs }),
+      logger: api.logger,
+    }));
 
     api.on("agent_end", async (event, context) => {
       const agentId = resolveAgentId(context);
@@ -78,4 +99,5 @@ export const testing = {
   latestMessage,
   messageText,
   resolveAgentId,
+  createActionConsumer,
 };

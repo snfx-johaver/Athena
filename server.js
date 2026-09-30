@@ -1090,9 +1090,15 @@ function verifyCsrf(req, res, next) {
 
 function frostInteractiveAuth(req, res, next) {
   // The board publisher is intentionally machine-to-machine and authenticates
-  // with FROST_INGEST_TOKEN in its own route. Do not force it through browser
-  // session/CSRF middleware before that route can inspect the bearer token.
-  if (req.method === 'POST' && req.path === '/boards') return next();
+  // with FROST_INGEST_TOKEN in its own route. Action runtimes likewise use
+  // distinct Scout/OpenClaw bearer tokens. Do not force those machine routes
+  // through browser session/CSRF middleware before their own guards run.
+  const machineRoute = req.method === 'POST' && (
+    req.path === '/boards'
+    || req.path === '/actions/claim'
+    || /^\/actions\/[^/]+\/ack$/.test(req.path)
+  );
+  if (machineRoute) return next();
   return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
 }
 

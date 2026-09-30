@@ -54,6 +54,8 @@ openclaw config set \
 | --- | --- |
 | plugin `endpoint` or `SNFX_BOARD_INGEST_URL` | Full HTTPS URL ending in `/api/frost/boards` |
 | `SNFX_FROST_INGEST_TOKEN` | Existing board-ingest bearer token, at least 32 characters |
+| plugin `actionEndpoint` or `SNFX_FROST_ACTION_URL` | Full HTTPS URL ending in `/api/frost/actions` |
+| `SNFX_FROST_ACTION_TOKEN` | OpenClaw-only action bearer token, at least 32 characters |
 
 The hook treats an HTTP error, malformed response, or an upsert count other
 than exactly one as a publish failure and writes an OpenClaw error log.
@@ -62,6 +64,20 @@ Successful runs with no user-facing text, or only the exact `NO_REPLY` /
 last substantive activity board. Failed runs still publish a failure. Activity
 synopses use blue for completed output (not a claim of system health) and red
 for failed runs.
+
+The same plugin registers a bounded startup service for OpenClaw-owned board
+actions. It claims one action at a time, accepts only configured agent IDs and
+capabilities, and calls the selected life agent with the exact frozen action.
+`Do it now` is executed only when the server supplied `authorization_mode:
+execute`; changed scope is blocked rather than inferred. Done, Dismiss, and
+Snooze are separate feedback events.
+
+Before acknowledging SNFX, every terminal result is appended to a private
+0600 JSONL spool (default
+`/home/node/.openclaw/state/snfx-board-action-receipts.jsonl`). If the network
+fails after execution and the lease is reclaimed, the plugin replays the saved
+receipt instead of executing the action twice. The action token is distinct
+from the board-ingest token and from Scout's action token.
 
 ## Browser OpenClaw Talk
 

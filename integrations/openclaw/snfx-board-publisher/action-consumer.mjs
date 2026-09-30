@@ -1,0 +1,246 @@
+import { appendFile, readFile } from "node:fs/promises";
+import os from "node:os";
+
+const FINAL_STATUSES = new Set(["completed", "failed", "blocked", "needs_approval"]);
+const DEFAULT_CAPABILITIES = [
+  "board.update_state",
+  "draft.create",
+  "investigation.run",
+  "message.send",
+  "task.update",
+];
+
+function safeWorkerId(value) {
+  const worker = String(value || "").trim();
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{2,159}$/.test(worker) ? worker : "";
+}
+
+function safeAction(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = String(value.id || "").trim();
+  const agentKey = String(value.agent_key || "").trim();
+  const actionType = String(value.action_type || "");
+  const capability = String(value.capability || "");
+  const authorizationMode = String(value.authorization_mode || "");
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+  if (!/^[a-z0-9_-]{1,40}$/.test(agentKey)) return null;
+  if (!["done", "dismiss", "snooze", "send", "do_now"].includes(actionType)) return null;
+  if (!/^[a-z][a-z0-9_.-]{1,79}$/.test(capability)) return null;
+  if (!["feedback", "prepare", "execute"].includes(authorizationMode)) return null;
+  if (!value.action_payload || typeof value.action_payload !== "object") return null;
+  return { ...value, id, agent_key: agentKey, action_type: actionType, capability, authorization_mode: authorizationMode };
+}
+
+async function requestJson(url, { token, timeoutMs, body }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "authorization": `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (response.status === 204) return { response, body: null };
+    const text = await response.text();
+    let parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch {}
+    return { response, body: parsed, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseAgentResult(text) {
+  const source = String(text || "").trim();
+  const match = source.match(/\{[\s\S]*\}/);
+  if (!match) return { status: "failed", summary: "Agent returned no structured action receipt." };
+  try {
+    const parsed = JSON.parse(match[0]);
+    const status = FINAL_STATUSES.has(parsed.status) ? parsed.status : "failed";
+    return {
+      status,
+      summary: String(parsed.summary || "").trim().slice(0, 1000)
+        || "Agent returned an action receipt without a summary.",
+      evidence: parsed.evidence && typeof parsed.evidence === "object" ? parsed.evidence : {},
+    };
+  } catch {
+    return { status: "failed", summary: "Agent returned malformed action receipt JSON." };
+  }
+}
+
+function actionPrompt(action) {
+  return [
+    "You are processing an exact SNFX board action authorized by the owner.",
+    "Do not broaden, reinterpret, or add targets. If any scope differs or a required tool is unavailable, return blocked.",
+    `Authorization mode: ${action.authorization_mode}`,
+    `Action type: ${action.action_type}`,
+    `Capability: ${action.capability}`,
+    `Board: ${action.board_slug}`,
+    `Item: ${action.item_label}`,
+    `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
+    "",
+    "Perform the exact action only when authorized. Return JSON only:",
+    '{"status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":{}}',
+  ].join("\n");
+}
+
+async function loadSpool(path) {
+  const records = new Map();
+  try {
+    const source = await readFile(path, "utf8");
+    for (const line of source.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const record = JSON.parse(line);
+        if (record && record.id && FINAL_STATUSES.has(record.status)) records.set(record.id, record);
+      } catch {}
+    }
+  } catch (error) {
+    if (error && error.code !== "ENOENT") throw error;
+  }
+  return records;
+}
+
+async function persistSpool(path, record) {
+  await appendFile(path, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
+}
+
+export function createActionConsumer({
+  endpoint,
+  token,
+  workerId = `openclaw:${os.hostname()}:snfx-board-publisher`,
+  pollMs = 15000,
+  timeoutMs = 10000,
+  spoolPath = "/home/node/.openclaw/state/snfx-board-action-receipts.jsonl",
+  capabilities = DEFAULT_CAPABILITIES,
+  agentIds,
+  execute,
+  logger = console,
+}) {
+  const normalizedEndpoint = String(endpoint || "").replace(/\/+$/, "");
+  const normalizedToken = String(token || "").trim();
+  const normalizedWorker = safeWorkerId(workerId);
+  const allowedCapabilities = new Set(Array.isArray(capabilities) ? capabilities : DEFAULT_CAPABILITIES);
+  const allowedAgents = new Set(Array.isArray(agentIds) ? agentIds : []);
+  const intervalMs = Math.min(Math.max(Number(pollMs) || 15000, 5000), 300000);
+  let timer = null;
+  let running = false;
+  let stopped = true;
+  let spool = new Map();
+
+  async function acknowledge(action, result) {
+    const receipt = {
+      producer: normalizedWorker,
+      at: new Date().toISOString(),
+      summary: result.summary,
+      evidence: result.evidence || {},
+    };
+    const response = await requestJson(`${normalizedEndpoint}/${action.id}/ack`, {
+      token: normalizedToken,
+      timeoutMs,
+      body: {
+        worker_id: normalizedWorker,
+        status: result.status,
+        receipt,
+        error: result.status === "failed" || result.status === "blocked" ? result.summary : "",
+      },
+    });
+    if (!response.response.ok) {
+      throw new Error(`SNFX action acknowledgement returned HTTP ${response.response.status}`);
+    }
+  }
+
+  async function processAction(action) {
+    const replay = spool.get(action.id);
+    if (replay) {
+      await acknowledge(action, replay);
+      return;
+    }
+
+    let result;
+    if (!allowedAgents.has(action.agent_key)) {
+      result = { status: "blocked", summary: `Agent ${action.agent_key} is not allowed by this plugin.` };
+    } else if (["done", "dismiss", "snooze"].includes(action.action_type)) {
+      result = {
+        status: "completed",
+        summary: `${action.action_type} feedback stored for ${action.item_id}.`,
+        evidence: {
+          action_type: action.action_type,
+          feedback: action.action_payload.feedback || {},
+        },
+      };
+    } else if (!allowedCapabilities.has(action.capability)) {
+      result = { status: "blocked", summary: `Capability ${action.capability} is not allowed by this plugin.` };
+    } else if (action.action_type === "do_now" && action.authorization_mode !== "execute") {
+      result = { status: "blocked", summary: "Immediate execution was not explicitly authorized." };
+    } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
+      result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
+    } else {
+      const execution = await execute({
+        agentId: action.agent_key,
+        message: actionPrompt(action),
+        timeoutMs: Math.max(timeoutMs, 120000),
+      });
+      result = parseAgentResult(execution && execution.text);
+    }
+
+    const record = { id: action.id, ...result };
+    await persistSpool(spoolPath, record);
+    spool.set(action.id, record);
+    await acknowledge(action, record);
+  }
+
+  async function tick() {
+    if (stopped || running) return;
+    running = true;
+    try {
+      const claim = await requestJson(`${normalizedEndpoint}/claim`, {
+        token: normalizedToken,
+        timeoutMs,
+        body: { worker_id: normalizedWorker, lease_seconds: 300 },
+      });
+      if (claim.response.status === 204) return;
+      if (!claim.response.ok) throw new Error(`SNFX action claim returned HTTP ${claim.response.status}`);
+      const action = safeAction(claim.body && claim.body.action);
+      if (!action) throw new Error("SNFX action claim returned an invalid action envelope");
+      await processAction(action);
+    } catch (error) {
+      logger.error?.(`snfx-board-publisher: action consumer failed: ${error.message}`);
+    } finally {
+      running = false;
+    }
+  }
+
+  return {
+    id: "snfx-board-action-consumer",
+    async start() {
+      if (!normalizedEndpoint || normalizedToken.length < 32 || !normalizedWorker) {
+        logger.error?.("snfx-board-publisher: action consumer is not configured");
+        return;
+      }
+      spool = await loadSpool(spoolPath);
+      stopped = false;
+      await tick();
+      timer = setInterval(tick, intervalMs);
+      timer.unref?.();
+    },
+    stop() {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+    tick,
+  };
+}
+
+export const testing = {
+  actionPrompt,
+  loadSpool,
+  parseAgentResult,
+  safeAction,
+  safeWorkerId,
+};

@@ -739,15 +739,8 @@
   // by this site and comes from /api/frost/boards. Only the board bodies are
   // pushed in from outside. The section is authOnly, so this only ever runs for
   // an authenticated visitor — the endpoint enforces that independently.
-  let frostState = {
-    loaded: false,
-    activeTab: 'overview',
-    activeBoard: null,
-    activeView: 'overview',
-    employeeViews: {},
-    data: null,
-    actions: [],
-  };
+  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'overview', employeeViews: {}, data: null, actions: [] };
+  let frostActionPollTimer = null;
 
   // A board whose agent_key the server could not resolve would otherwise render
   // nowhere at all, so it falls back to Overview rather than vanishing.
@@ -1294,12 +1287,23 @@
   function frostBoardActionRuntime(board) {
     const configured = String(board && board.metadata && board.metadata.action_runtime || '').toLowerCase();
     if (configured === 'scout' || configured === 'openclaw') return configured;
-    return String(board && board.agent_key || '').endsWith('-life') ? 'openclaw' : 'scout';
+    return 'scout';
   }
 
   function frostBoardActionStatus(boardSlug, itemId) {
     const actions = frostState.actions || [];
     return actions.find(action => action.board_slug === boardSlug && action.item_id === itemId) || null;
+  }
+
+  function frostBoardActionScope(item) {
+    const target = item && item.target && typeof item.target === 'object' ? item.target : {};
+    const payload = item && item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const targetText = String(target.label || target.name || target.recipient || target.id || '').trim();
+    const contentText = String(payload.message || payload.text || payload.content || '').trim();
+    return {
+      target: targetText.slice(0, 500),
+      content: contentText.slice(0, 2000),
+    };
   }
 
   function frostBoardActionControls(board) {
@@ -1313,6 +1317,7 @@
       '<div class="fcc-action-list">' + items.map(item => {
         const current = frostBoardActionStatus(board.slug, item.id);
         const preview = String(item.suggested_action || item.label);
+        const scope = frostBoardActionScope(item);
         const status = current
           ? '<span class="fcc-action-status is-' + escapeHtml(current.status) + '">' +
               escapeHtml(current.status.replace(/_/g, ' ')) + '</span>'
@@ -1321,6 +1326,12 @@
           '<div class="fcc-action-copy"><h5>' + escapeHtml(item.label) + '</h5>' +
             (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
             '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
+            (scope.target
+              ? '<div class="fcc-action-preview"><span>Target</span>' + escapeHtml(scope.target) + '</div>'
+              : '') +
+            (scope.content
+              ? '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
+              : '') +
             '<label class="fcc-action-comment"><span>Your comments</span>' +
               '<textarea rows="2" maxlength="2000" data-fcc-action-comment="' +
                 escapeHtml(item.id) + '" placeholder="Add tone, angle, constraints, or wording preferences"></textarea>' +
@@ -1832,9 +1843,16 @@
     if (actionType === 'do_now') {
       const runtime = frostBoardActionRuntime(board) === 'openclaw' ? 'OpenClaw' : 'Scout';
       const preview = String(item.suggested_action || item.label);
+      const scope = frostBoardActionScope(item);
+      const comment = itemNode.querySelector('[data-fcc-action-comment]');
+      const commentText = comment ? comment.value.trim() : '';
       const confirmed = window.confirm(
         'Authorize ' + runtime + ' to execute this exact action without another approval?\n\n' +
-        preview + '\n\nIf the action or scope changes, the agent must stop.'
+        preview +
+        (scope.target ? '\nTarget: ' + scope.target : '') +
+        (scope.content ? '\nContent: ' + scope.content : '') +
+        (commentText ? '\nYour comments: ' + commentText : '') +
+        '\n\nIf the action or scope changes, the agent must stop.'
       );
       if (!confirmed) return;
     }
@@ -1874,11 +1892,38 @@
         ),
       ];
       frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+      frostScheduleActionRefresh();
     } catch (error) {
       itemNode.classList.remove('is-submitting');
       button.disabled = false;
       window.alert(error.message || 'The action could not be queued.');
     }
+  }
+
+  function frostScheduleActionRefresh() {
+    if (frostActionPollTimer) return;
+    const pending = (frostState.actions || []).some(action =>
+      action.status === 'queued' || action.status === 'running');
+    if (!pending) return;
+    frostActionPollTimer = window.setTimeout(async () => {
+      frostActionPollTimer = null;
+      const requestState = frostState;
+      try {
+        const response = await fetch('/api/frost/actions', {
+          cache: 'no-store', credentials: 'same-origin',
+        });
+        if (!response.ok || requestState !== frostState) return;
+        const body = await response.json();
+        if (!Array.isArray(body.actions) || requestState !== frostState) return;
+        frostState.actions = body.actions;
+        if (frostState.activeBoard) {
+          frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+        }
+      } catch (error) {
+        console.warn('[Frost] Failed to refresh board actions:', error);
+      }
+      frostScheduleActionRefresh();
+    }, 5000);
   }
 
   async function loadFrostCommand(force) {
@@ -1903,6 +1948,7 @@
       frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
+      frostScheduleActionRefresh();
     } catch (e) {
       console.warn('[Frost] Failed to load Frost boards:', e);
     }
@@ -1932,6 +1978,8 @@
 
   // On logout the section may survive in the DOM, so wipe the rendered boards.
   function resetFrostCommand() {
+    if (frostActionPollTimer) window.clearTimeout(frostActionPollTimer);
+    frostActionPollTimer = null;
     frostState = {
       loaded: false,
       activeTab: 'overview',

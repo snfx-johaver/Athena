@@ -1057,6 +1057,7 @@ snfx-online/
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       snfx-board-publisher/
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
+        action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
         payload.mjs           Stable bounded *-life Command Centre payload builder
         openclaw.plugin.json  Plugin identity, activation and configuration schema
         package.json          OpenClaw extension package entry
@@ -1101,6 +1102,8 @@ snfx-online/
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
+    frostActions.js           Action-item validation, routing and exact authorization envelopes
+    frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     aiProvider.js             Resolves the configured AI provider display name
@@ -1845,6 +1848,9 @@ snfx-online/
     frost-board-contract.js   What Scout may publish to POST /api/frost/boards and
                              what we promise to do with it; runs the real
                              normaliser and ingest loop lifted from server.js
+    frost-board-actions.js    Owner-scoped Scout/OpenClaw queue, exact Do it now
+                             authorization, stale-board refusal, receipt attribution,
+                             LinkedIn scheduler drafts and separate UI decisions
     public-surface-guard.js   Every anonymous /api response is scrubbed of private
                              addresses, over real HTTP; asserts no unauthenticated
                              route exits by a path the guard cannot see

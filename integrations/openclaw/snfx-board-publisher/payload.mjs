@@ -72,6 +72,7 @@ export function boardPayload({ agentId, event, context }) {
     },
     metadata: {
       producer: "openclaw",
+      action_runtime: "openclaw",
       agentId,
       runId: event?.runId ? String(event.runId).slice(0, 200) : null,
       sessionKey: context?.sessionKey ? String(context.sessionKey).slice(0, 200) : null,

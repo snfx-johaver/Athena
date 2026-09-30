@@ -110,6 +110,8 @@ function stripComments(src) {
 const ESCAPE_HTML = extractFn(appJs, 'function escapeHtml(str) {');
 const STATE_LINE = (appJs.match(/let frostState = \{[^\n]*\n/) || [''])[0];
 assert.ok(STATE_LINE, 'frostState declaration not found');
+const ACTION_POLL_LINE = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
+assert.ok(ACTION_POLL_LINE, 'frostActionPollTimer declaration not found');
 
 // A DOM stub just real enough for escapeHtml. textContent in, escaped markup
 // out -- the same substitution a browser performs, so the assertions about
@@ -150,7 +152,7 @@ const EXPORTS = [
 // broken source, which is the only way to show a check can go red.
 function buildSandbox(mutate, document = fakeDocument()) {
   const region = mutate ? mutate(REGION) : REGION;
-  const src = `${ESCAPE_HTML}\n${STATE_LINE}\n${region}\n${extractFn(appJs, 'function resetFrostCommand() {')}\n` +
+  const src = `${ESCAPE_HTML}\n${STATE_LINE}\n${ACTION_POLL_LINE}\n${region}\n${extractFn(appJs, 'function resetFrostCommand() {')}\n` +
     `return { ${EXPORTS.join(', ')}, resetFrostCommand, getState: () => frostState };`;
   // eslint-disable-next-line no-new-func
   return new Function('document', 'window', src)(document, {});
@@ -1229,7 +1231,7 @@ async function checkAccountRequests() {
     const pendingValue = new Promise(resolve => { finish = resolve; });
     const response = { ok: true, json: () => stage === 'json' ? pendingValue : Promise.resolve({ boards: [] }) };
     const fetch = () => stage === 'response' ? pendingValue : Promise.resolve(response);
-    const code = STATE_LINE + '\n' +
+    const code = STATE_LINE + '\n' + ACTION_POLL_LINE + '\n' +
       extractFn(appJs, 'async function loadFrostCommand(force) {') + '\n' +
       extractFn(appJs, 'function resetFrostCommand() {') +
       '\nreturn { loadFrostCommand, resetFrostCommand, state: () => frostState };';

@@ -72,9 +72,9 @@ check('rejects an oversized item payload instead of silently discarding it', () 
   assert.match(result.error, /payload exceeds/);
 });
 
-check('routes work boards to Scout and life boards to OpenClaw', () => {
+check('routes boards by explicit producer-owned runtime metadata', () => {
   assert.strictEqual(actions.runtimeForBoard(board()), 'scout');
-  assert.strictEqual(actions.runtimeForBoard(board({ agent_key: 'keeper-life' })), 'openclaw');
+  assert.strictEqual(actions.runtimeForBoard(board({ agent_key: 'keeper-life' })), 'scout');
   assert.strictEqual(actions.runtimeForBoard(board({
     agent_key: 'atlas', metadata: { action_runtime: 'openclaw' },
   })), 'openclaw');
@@ -162,6 +162,13 @@ check('Scout and OpenClaw use separate runtime credentials', () => {
     /function frostActionRuntimeToken[\s\S]*?FROST_INGEST_TOKEN[\s\S]*?\n\}/);
 });
 
+check('machine claim and ack routes reach their bearer guards before browser auth', () => {
+  assert.match(serverSource, /req\.path === '\/actions\/claim'/);
+  assert.match(serverSource, /\^\\\/actions\\\/\[\^\/\]\+\\\/ack\$/);
+  assert.match(serverSource,
+    /app\.post\('\/api\/frost\/actions\/claim', frostIngestLimiter, requireFrostActionRuntime,/);
+});
+
 check('runtime acknowledgement requires an attributed receipt', () => {
   assert.match(serverSource, /producer !== workerId/);
   assert.match(serverSource, /An attributed receipt with producer and at is required/);
@@ -180,6 +187,13 @@ check('acknowledgement blocks when the published board checksum changed', () => 
   assert.match(storeSource, /Board changed after authorization; request a new action/);
 });
 
+check('lost acknowledgement responses replay the terminal receipt without a live lease', () => {
+  const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
+  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked'\)/);
+  assert.match(storeSource,
+    /if \(\['completed', 'failed', 'blocked'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
+});
+
 check('UI exposes five separate decisions and a per-item comment', () => {
   for (const type of ['done', 'dismiss', 'snooze', 'send', 'do_now']) {
     assert.match(clientSource, new RegExp(`data-fcc-action="${type}"`));
@@ -191,6 +205,8 @@ check('UI exposes five separate decisions and a per-item comment', () => {
 check('UI does not claim completion before a runtime receipt', () => {
   assert.match(clientSource, /body\.action/);
   assert.match(clientSource, /fcc-action-status/);
+  assert.match(clientSource, /action\.status === 'queued' \|\| action\.status === 'running'/);
+  assert.match(clientSource, /frostScheduleActionRefresh/);
   assert.doesNotMatch(clientSource, /status:\s*['"]completed['"]/);
 });
 
