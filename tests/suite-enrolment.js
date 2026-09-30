@@ -20,10 +20,11 @@
 //
 // That is the same failure shape as the outage the asset-versioning guard
 // defends: a mechanism that reports success while doing nothing. And it is
-// not hypothetical here -- three lines below that comment sat a second live
-// instance, claiming test:security and test:site were "covered by the Verify
-// server starts step". That step is a single `curl -f localhost:3000`. It has
-// never invoked either suite. The claim was false when written.
+// not hypothetical here -- three lines below that comment once sat a second
+// live instance, claiming test:security and test:site were "covered by the
+// Verify server starts step". That step was a single `curl -f localhost:3000`.
+// It never invoked either suite. CI now has a real integration step for both,
+// and this file verifies that workflow contract below.
 //
 // So: every .js directly in tests/ must appear in the test:unit chain, or be
 // listed in EXCLUDED below with an accurate reason. Adding a test file and
@@ -41,19 +42,16 @@
 // happens to contain, so a run against a broken enumeration still proves the
 // engine works rather than proving nothing.
 //
-// Deliberately NOT done: this guard does not parse workflow YAML to verify
-// coverage claims. That would couple it to CI file structure and rot. It reads
-// package.json and the filesystem only; the claims in ci.yml are kept honest
-// by review, not by this file.
-//
 // Run: node tests/suite-enrolment.js
 
 const fs = require('fs');
 const path = require('path');
+const YAML = require('yaml');
 
 const ROOT = path.join(__dirname, '..');
 const TESTS_DIR = __dirname;
 const PKG_PATH = path.join(ROOT, 'package.json');
+const CI_PATH = path.join(ROOT, '.github', 'workflows', 'ci.yml');
 
 let pass = 0, fail = 0;
 function ok(cond, name, detail) {
@@ -89,14 +87,15 @@ const EXCLUDED = {
     'ignore CI. Run it by hand: ' +
     'XTTS_REGRESSION_URL=http://192.168.1.5:10022 node tests/xtts-concurrency-regression.js',
   'security-check.js':
-    'Not run by any workflow. Needs a running server (local, or remote via ' +
-    'SNFX_BASE); its authenticated and ingest checks skip silently unless ' +
-    'ADMIN_USER/ADMIN_PASS/FROST_INGEST_TOKEN are set, so a green run covers ' +
-    'less than the full list. Run manually per SECURITY.md.',
+    'Runs in CI through the separate Integration suites step, against the server ' +
+    'that workflow boots with ADMIN_USER/ADMIN_PASS/FROST_INGEST_TOKEN set. It ' +
+    'stays outside test:unit because it needs a running server; a standalone run ' +
+    'without those credentials still skips its authenticated and ingest checks.',
   'site-test.js':
-    'Not run by any workflow. Needs a server on localhost:3000 -- BASE is ' +
-    'hardcoded with no env override, so unlike security-check.js it cannot be ' +
-    'pointed at production. Run manually per SECURITY.md.',
+    'Runs in CI through the separate Integration suites step, against the server ' +
+    'that workflow boots. It stays outside test:unit because it needs a server ' +
+    'on localhost:3000 -- BASE is hardcoded with no env override, so unlike ' +
+    'security-check.js it cannot be pointed at production.',
   'deploy-script.mutations.js':
     'A mutation harness, not a suite, excluded for the same reason as the ' +
     'others: it writes defects into scripts/deploy-snfx-5.0.sh and reverts ' +
@@ -152,13 +151,13 @@ function evaluate({ present, chained, excluded }) {
   const chainedSet = new Set(chained);
   const excludedSet = new Set(excluded);
   return {
-    // In tests/ but neither run by CI nor knowingly excluded. The cold-start case.
+    // In tests/ but neither in test:unit nor knowingly excluded. The cold-start case.
     unwired: present.filter(f => !chainedSet.has(f) && !excludedSet.has(f)),
     // Named in the chain but absent from disk. Fails npm test today with an
     // opaque "Cannot find module"; this names it.
     missing: chained.filter(f => !presentSet.has(f)),
-    // Both excluded and chained: the allowlist claims it cannot run in CI
-    // while CI runs it anyway. One of the two is wrong.
+    // Both excluded and chained: the allowlist claims it belongs outside
+    // test:unit while that chain runs it anyway. One of the two is wrong.
     contradictory: chained.filter(f => excludedSet.has(f)),
     // Excluded but no longer on disk: the file went away and the allowlist
     // now describes nothing.
@@ -226,6 +225,55 @@ function evaluate({ present, chained, excluded }) {
 // ---------------------------------------------------------------------------
 ok(fs.existsSync(PKG_PATH), 'package.json exists to be read', `expected a file at ${PKG_PATH}`);
 ok(fs.existsSync(TESTS_DIR), 'tests/ exists to be enumerated', `expected a directory at ${TESTS_DIR}`);
+ok(fs.existsSync(CI_PATH), 'ci.yml exists to be checked', `expected a file at ${CI_PATH}`);
+
+// The two server-dependent suites deliberately remain outside test:unit, so
+// package enrolment alone cannot prove CI runs them. Parse the live workflow
+// and pin the executable contract: credentials are supplied, site runs first
+// so security can trip the login limiter last, and both exit codes decide the
+// step. A prose claim without these checks is exactly the drift this guard
+// exists to prevent.
+let ci;
+try {
+  ci = YAML.parse(fs.readFileSync(CI_PATH, 'utf8'));
+  ok(ci && typeof ci === 'object', 'ci.yml parses as a workflow object');
+} catch (err) {
+  ok(false, 'ci.yml parses as a workflow object', err.message);
+  ci = {};
+}
+
+const ciSteps = ci?.jobs?.['lint-and-test']?.steps;
+ok(Array.isArray(ciSteps) && ciSteps.length > 0,
+  'the lint-and-test job has executable steps',
+  'jobs.lint-and-test.steps is missing or empty');
+
+const integrationStep = Array.isArray(ciSteps)
+  ? ciSteps.find(step => step?.name === 'Integration suites (site + security)')
+  : null;
+ok(Boolean(integrationStep),
+  'CI has the named site + security integration step',
+  'expected a step named "Integration suites (site + security)"');
+
+const integrationEnv = integrationStep?.env || {};
+for (const name of ['ADMIN_USER', 'ADMIN_PASS', 'FROST_INGEST_TOKEN']) {
+  ok(typeof integrationEnv[name] === 'string' && integrationEnv[name].length > 0,
+    `the integration step supplies ${name}`,
+    `${name} is missing or empty, so security-check.js would silently skip coverage`);
+}
+
+const integrationRun = typeof integrationStep?.run === 'string' ? integrationStep.run : '';
+const siteAt = integrationRun.indexOf('npm run test:site');
+const securityAt = integrationRun.indexOf('npm run test:security');
+ok(siteAt !== -1 && securityAt !== -1 && siteAt < securityAt,
+  'CI invokes test:site before test:security',
+  'both commands must be present, with security last because it trips the login limiter');
+ok(/npm run test:site;\s+SITE=\$\?/.test(integrationRun)
+  && /npm run test:security;\s+SEC=\$\?/.test(integrationRun),
+  'CI records both integration-suite exit codes',
+  'a failing first command must not prevent the second suite from running');
+ok(/\[\s*"\$SITE"\s+-eq\s+0\s*\]\s*&&\s*\[\s*"\$SEC"\s+-eq\s+0\s*\]/.test(integrationRun),
+  'CI requires both integration suites to pass',
+  'the step must fail unless both captured exit codes are zero');
 
 // Enumerate .js DIRECTLY in tests/ -- no recursion, so tests/fixtures/ is
 // excluded structurally rather than by a pattern that could drift.
@@ -320,7 +368,7 @@ ok(result.stale.length === 0,
   'every EXCLUDED entry still exists on disk',
   result.stale.length ? `allowlisted but no longer present: ${result.stale.join(', ')}` : undefined);
 
-// ---- rule 5: excluded means "deliberately not in CI", not "abandoned" ----
+// ---- rule 5: excluded means "deliberately outside test:unit", not "abandoned" ----
 // The strong form. Asserting merely that SOME script exists would still pass
 // after someone repointed it at a different file, which is exactly the quiet
 // abandonment this is meant to catch -- so the script must reference the file.
@@ -331,7 +379,7 @@ for (const [file, reason] of Object.entries(EXCLUDED)) {
 
   ok(runners.length > 0,
     `excluded ${file} still has an npm script that runs it`,
-    `no script in package.json references tests/${file} -- it is excluded from CI ` +
+    `no script in package.json references tests/${file} -- it is outside test:unit ` +
     'AND unrunnable by name, which is abandonment rather than a deliberate exclusion');
 
   ok(typeof reason === 'string' && reason.trim().length > 0,

@@ -48,12 +48,11 @@ AI / MACHINE LEARNING
 
 DATA / STORAGE
 --------------
-- Primary:          PostgreSQL (users, blog posts, social scheduler)
-- Fallback:         JSON files (data/*.json) — kept in sync via DAL
-- Configuration:    JSON files (content.json, settings.json)
+- Primary:          PostgreSQL (users, blog posts, social state and scheduler)
+- Configuration:    JSON files (content.json, settings.json, social-settings.json)
 - Job Queue:        BullMQ 5.77.6 (social publish pipeline)
 - Message Broker:   Redis 7-alpine (BullMQ backing store)
-- Data Access:      migrate/dal.js (dual-write JSON↔PostgreSQL)
+- Data Access:      migrate/dal.js (PostgreSQL repositories; no JSON fallback)
 
 DEPLOYMENT
 ----------
@@ -69,11 +68,11 @@ ARCHITECTURE
 SERVER STARTUP SEQUENCE (server.js)
 -----------------------------------
 1. Load .env via dotenv
-2. Initialize JSON data (users, posts, content, settings)
+2. Load file-backed site configuration (content and settings)
 3. Mount Express middleware (helmet, compression, sessions, CSRF)
 4. Set up rate limiters (global, auth, upload, AI)
 5. Mount all API routes
-6. Initialize DAL (PostgreSQL dual-write layer)
+6. Initialize DAL (required PostgreSQL connection)
 7. Initialize social module (PostgreSQL pool, migrations, WS handler, Redis)
 8. Set up WebSocket rate limiting (per-IP message throttle, connection caps)
 9. Serve static files from /public
@@ -86,7 +85,7 @@ MIDDLEWARE STACK
 - express.json()      JSON body parsing (5MB limit)
 - express.urlencoded  Form data parsing (1MB limit)
 - cookieParser()      Cookie parsing
-- session()           Sessions: httpOnly, SameSite=strict, 8h maxAge
+- session()           Sessions: httpOnly, SameSite=lax, 8h maxAge
 - CSRF tokens         Crypto-random tokens per session
 - Request IDs         UUID per request (X-Request-Id header)
 - Content-Type guard  Enforces application/json for /api/* mutations
@@ -107,7 +106,7 @@ AUTHENTICATION
 
 LOCAL (username + password)
 ---------------------------
-- Password stored as bcrypt hash in data/users.json + PostgreSQL (dual-write)
+- Password stored as a bcrypt hash in PostgreSQL admin_users
 - Timing-attack mitigation: hash dummy password on username miss
 - Session regenerated on login (prevent fixation)
 - 8-hour session lifetime, 24-hour absolute timeout
@@ -153,17 +152,18 @@ JSON FILES (data/) — configuration
 DATA ACCESS LAYER (migrate/dal.js)
 ----------------------------------
   - PostgreSQL is the source of truth for users and blog posts
-  - Server.js hooks into DAL for posts.create/update/delete and users.update
+  - Runtime user and post reads/writes use PostgreSQL only; there is no JSON
+    fallback or dual-write mode
 
 MIGRATION TOOLING (migrate/)
 -----------------------------
   migrate/schema.sql   Idempotent DDL (ALTER TABLE for existing, CREATE for new)
   migrate/run.js       CLI: --dry-run, --verify, --phase 1|2|3
-  migrate/dal.js       Data Access Layer for runtime dual-write
+  migrate/dal.js       PostgreSQL runtime repositories
   migrate/_inspect.js  Schema inspection utility
 
   Commands:
-    npm run migrate:dry-run    Preview changes without writing
+    node migrate/run.js --dry-run  Preview changes without writing
     npm run migrate:run        Execute full migration
     npm run migrate:verify     Verify data consistency
     npm run migrate:phase1     Users + blog posts only
@@ -570,10 +570,11 @@ SECURITY MEASURES
 ================================================================================
 
 How to verify these claims: see SECURITY.md, or run `npm run test:security`.
-That suite is NOT run by CI -- no workflow invokes it -- and its authenticated
-and ingest checks skip silently unless ADMIN_USER, ADMIN_PASS and
-FROST_INGEST_TOKEN are set, so a green run can cover less than the list below.
-If a control changes, change the code, this list and that test together.
+CI runs that suite after `npm run test:site` against its booted test server with
+ADMIN_USER, ADMIN_PASS and FROST_INGEST_TOKEN set. A standalone run without
+those values still skips authenticated and ingest checks, so a green manual run
+can cover less than the list below. If a control changes, change the code, this
+list and that test together.
 
 NETWORK & TRANSPORT
 -------------------
@@ -1012,7 +1013,7 @@ snfx-online/
   AGENTS.md                   Measurement traps a session must read before working
 
   .github/
-    workflows/                CI: commitlint, lint & full unit suite, release
+    workflows/                CI: commitlint, unit + integration suites, release
 
   apps/
     kometa-runner/
@@ -1155,7 +1156,7 @@ snfx-online/
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
     run.js                    Migration CLI (dry-run, verify, phased)
-    dal.js                    Data Access Layer (dual-write)
+    dal.js                    PostgreSQL runtime repositories
     agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
     chatHistoryRepository.js  Owner-scoped Frost conversations and messages
     _inspect.js               Schema inspection utility
