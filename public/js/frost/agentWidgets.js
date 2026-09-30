@@ -320,8 +320,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const image = document.createElement('img');
     image.className = 'frost-cc-agent-portrait';
     image.alt = '';
-    image.width = 44;
-    image.height = 44;
+    image.width = 32;
+    image.height = 32;
     image.draggable = false;
     image.loading = 'lazy';
     const name = document.createElement('span');
@@ -364,7 +364,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       status.textContent = result.ok ? '' : result.error;
     });
     element.append(title, body, problems, foot);
-    if (template !== 'command') element.append(link);
+    if (template !== 'command') foot.append(link);
     element.append(status);
     const card = { key: item.agentKey, element, body, footer, status, problems, indicator,
       image, defaultImage: agentImage(item.imageUrl), metrics: new Map() };

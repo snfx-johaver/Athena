@@ -271,7 +271,8 @@ const snapshot = {
     assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
     assert.match(registered.get('agent-grid').text, /Map nodes 8/);
     assert.equal(requests.length, 4);
-    const button = registered.get('agent-grid').children.at(-2);
+    const button = registered.get('agent-grid').children[3].children[3];
+    assert.equal(button.textContent, 'Open Grid');
     assert.equal(button.tagName, 'button');
     const boardIcon = registered.get('agent-grid').children[3].children[2];
     assert.equal(boardIcon.attributes['aria-label'], 'Open Grid agent board');
@@ -319,6 +320,13 @@ const snapshot = {
       assert.equal(agentImage(url), null);
     }
     assert.equal(agentImage('/uploads/custom-agent.png'), '/uploads/custom-agent.png');
+  });
+  await check('compact agent chrome shares one grid row without shrinking touch targets', () => {
+    const css = read('public/ui/styles/frost-command-center.css');
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \{[^}]*display: grid;[^}]*padding: 8px;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card > \.frost-cc-widget-controls \{[^}]*position: static;[^}]*grid-column: 2;[^}]*grid-row: 1;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-title \{[^}]*grid-column: 1;[^}]*grid-row: 1;[^}]*margin: 0;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-widget-link \{[^}]*min-height: 44px;[^}]*font-size: 0.7rem;/);
   });
   await check('compact icons retain complete accessible meanings, valid zeros and partial states', () => {
     assert.equal(metricPresentation('System map', '70 components').value, '70');

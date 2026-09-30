@@ -293,7 +293,9 @@ Each card's small arrow icon opens that exact agent's board, resolving Work/Life
 members through the existing role view. It has a labelled, keyboard-accessible target.
 Cards reuse the Command menu's role portraits, cropped to the character; uploaded
 agent portraits from the authenticated board catalogue take precedence. Compact
-icon tiles retain full accessible readings and partial/unavailable explanations.
+headers keep portraits, names and reorder/minimize controls on one row. Cards use
+8px outer padding and small footer links with full 44px touch targets.
+Icon tiles retain full accessible readings and partial/unavailable explanations.
 Reading changes animate once for 450ms (disabled for reduced motion); no decorative
 heartbeat implies agent health. Life cards also show exact-agent Gateway session
 counts when the existing authenticated status projection supplies them.

@@ -1994,18 +1994,50 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn, #ffb020) 30%, transparent);
   }
 }
+.frost-cc-active .frost-cc-agent-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 4px;
+  padding: 8px;
+}
+
+.frost-cc-active .frost-cc-agent-card > * {
+  grid-column: 1 / -1;
+}
+
+.frost-cc-active .frost-cc-agent-card > .frost-cc-widget-controls {
+  position: static;
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+}
+
 .frost-cc-active .frost-cc-agent-card .frost-cc-title {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  grid-column: 1;
+  grid-row: 1;
+  gap: 6px;
   min-height: 44px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.frost-cc-active .frost-cc-agent-card.is-minimized {
+  padding: 8px;
+}
+
+.frost-cc-active .frost-cc-agent-card .frost-cc-title span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .frost-cc-active .frost-cc-agent-portrait {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
   object-fit: cover;
   object-position: 100% 40%;
   border-radius: 50%;
@@ -2019,16 +2051,16 @@
 .frost-cc-active .frost-cc-agent-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 10px;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .frost-cc-active .frost-cc-agent-metric {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
   align-content: start;
-  gap: 4px 7px;
-  padding: 8px;
+  gap: 3px 6px;
+  padding: 6px;
   border: 1px solid var(--border);
   border-radius: 9px;
   min-width: 0;
@@ -2110,18 +2142,30 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
 }
 
 .frost-cc-active .frost-cc-agent-footer .frost-cc-data-checked {
+  margin: 0;
   margin-left: auto;
+  font-size: 0.65rem;
+}
+
+.frost-cc-active .frost-cc-agent-card .frost-cc-empty-state {
+  margin: 0;
+  font-size: 0.65rem;
+}
+
+.frost-cc-active .frost-cc-agent-card .frost-cc-empty-state:empty {
+  display: none;
 }
 
 .frost-cc-active .frost-cc-agent-board {
   flex: 0 0 44px;
   min-height: 44px;
-  border: 1px solid currentColor;
+  border: 0;
   border-radius: 8px;
   background: transparent;
   color: inherit;
@@ -2136,8 +2180,21 @@
 
 .frost-cc-active .frost-cc-agent-card .frost-cc-widget-link {
   min-height: 44px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font-size: 0.7rem;
   white-space: normal;
   text-align: left;
+}
+
+.frost-cc-active .frost-cc-agent-footer .frost-cc-widget-link {
+  order: 1;
+}
+
+.frost-cc-active .frost-cc-agent-footer .frost-cc-agent-board {
+  order: 2;
 }
 
 .frost-cc-active .frost-cc-agent-card .frost-cc-widget-link:focus-visible {
