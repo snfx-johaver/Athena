@@ -57,6 +57,11 @@ openclaw config set \
 
 The hook treats an HTTP error, malformed response, or an upsert count other
 than exactly one as a publish failure and writes an OpenClaw error log.
+Successful runs with no user-facing text, or only the exact `NO_REPLY` /
+`HEARTBEAT_OK` control marker, are logged as skipped and do not overwrite the
+last substantive activity board. Failed runs still publish a failure. Activity
+synopses use blue for completed output (not a claim of system health) and red
+for failed runs.
 
 ## Browser OpenClaw Talk
 

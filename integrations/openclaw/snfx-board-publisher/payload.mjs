@@ -31,7 +31,9 @@ export function latestMessage(messages, role) {
 export function boardPayload({ agentId, event, context }) {
   const succeeded = event?.success === true;
   const userText = String(event?.prompt || latestMessage(event?.messages, "user")).trim();
-  const assistantText = latestMessage(event?.messages, "assistant");
+  const latest = latestMessage(event?.messages, "assistant");
+  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : latest;
+  if (succeeded && !assistantText) return null;
   const occurredAt = new Date().toISOString();
   const status = succeeded ? "completed" : "failed";
   const summary = succeeded
@@ -64,7 +66,7 @@ export function boardPayload({ agentId, event, context }) {
     pinned: true,
     sort_order: 0,
     synopsis: {
-      status,
+      status: succeeded ? "blue" : "red",
       headline: summary.slice(0, 240),
       items: userText ? [userText.slice(0, 240)] : [],
     },

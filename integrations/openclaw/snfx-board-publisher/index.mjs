@@ -29,6 +29,11 @@ export default definePluginEntry({
     api.on("agent_end", async (event, context) => {
       const agentId = resolveAgentId(context);
       if (!allowedAgents.has(agentId)) return;
+      const board = boardPayload({ agentId, event, context });
+      if (!board) {
+        api.logger.info?.(`snfx-board-publisher: skipped ${agentId}; no user-facing result`);
+        return;
+      }
       if (!endpoint) {
         api.logger.error?.("snfx-board-publisher: endpoint is not configured");
         return;
@@ -47,7 +52,7 @@ export default definePluginEntry({
             "authorization": `Bearer ${token}`,
             "content-type": "application/json",
           },
-          body: JSON.stringify({ boards: [boardPayload({ agentId, event, context })] }),
+          body: JSON.stringify({ boards: [board] }),
           signal: controller.signal,
         });
         if (!response.ok) {
