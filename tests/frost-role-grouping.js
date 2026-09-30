@@ -108,7 +108,7 @@ function stripComments(src) {
     .join('\n');
 }
 const ESCAPE_HTML = extractFn(appJs, 'function escapeHtml(str) {');
-const STATE_LINE = (appJs.match(/let frostState = \{[\s\S]*?^\s*\};/m) || [''])[0];
+const STATE_LINE = (appJs.match(/let frostState = \{(?:[^\n]*\};|[\s\S]*?^\s*\};)/m) || [''])[0];
 assert.ok(STATE_LINE, 'complete frostState declaration not found');
 const ACTION_POLL_LINE = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 assert.ok(ACTION_POLL_LINE, 'frostActionPollTimer declaration not found');
