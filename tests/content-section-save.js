@@ -272,6 +272,7 @@ function fakeRes() {
     readJSON: () => JSON.parse(JSON.stringify(DISK)),
     writeJSON: (file, data) => { written = { file, data }; },
     dal: { audit: { log: (...a) => audits.push(a) } },
+    syncSiteContentEmbeddings: () => Promise.resolve(),
     contentSanitiseError: errors => ({ error: 'Invalid content', details: errors }),
     console: { log() {}, warn() {}, error() {} },
   };

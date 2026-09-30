@@ -126,9 +126,19 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
   // eslint-disable-next-line no-new-func
   const fn = new Function(
     'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
+    'syncFrostBoardEmbedding',
     `return (async () => {\n${src}\n})();`,
   );
-  return fn(incoming, knownTabKeys, opts.normalise || normaliseFrostBoard, dal, logger, res, req)
+  return fn(
+    incoming,
+    knownTabKeys,
+    opts.normalise || normaliseFrostBoard,
+    dal,
+    logger,
+    res,
+    req,
+    async () => {}
+  )
     .then(() => ({ body, securityCalls, auditCalls }));
 }
 

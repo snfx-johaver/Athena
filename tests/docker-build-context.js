@@ -181,6 +181,10 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   // message points straight at the cause.
   eq(isExcluded('THIRD_PARTY_NOTICES.md', rules), false,
     'THIRD_PARTY_NOTICES.md survives the *.md exclusion');
+  eq(isExcluded('CHANGELOG.md', rules), false,
+    'CHANGELOG.md survives for the site knowledge index');
+  eq(isExcluded('docs/site-rag.md', rules), false,
+    'approved docs survive for the site knowledge index');
 
   // -------------------------------------------------------------------------
   // yt-dlp must stay pinned.

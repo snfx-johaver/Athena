@@ -1,18 +1,21 @@
 # Permission-aware site RAG
 
-Frost can optionally retrieve blog content before the existing typed or voice
-chat provider is invoked. The feature is disabled by default. When disabled,
-chat makes no embedding or retrieval request and post writes remove any stale
-vectors instead of maintaining an index that cannot be used.
+Frost can optionally retrieve site knowledge before the existing typed or voice
+chat provider is invoked. The feature is disabled by default. The index covers
+blog posts, editable site and Curator sections, Frost Command Centre boards,
+Grid tabs, and an explicit Markdown allowlist (`docs/`, `CHANGELOG.md`, and
+`readme.txt`). Runtime settings, credentials,
+uploads, arbitrary filesystem files, and security/operator instruction files
+are not discovered or indexed.
 
 ## Authorization and prompt safety
 
 Each indexed chunk stores its source type, source id, public/private visibility,
 owner username, title, slug, source update time, embedding model, and vector
 dimensions. Retrieval filters those fields in PostgreSQL before similarity
-ranking. Public contexts can match only published posts. The current
-authenticated SNFX accounts all have the administrator surface, so authenticated
-chat can also match drafts; owner metadata is retained so a future
+ranking. Public contexts can match only published posts and explicitly public sources.
+Site sections, boards, Grid data, and documentation are private knowledge for
+authenticated administrators. Owner metadata is retained so a future
 lower-privilege role can be restricted without rebuilding the index.
 
 Retrieved text is inserted as a bounded system reference block immediately
@@ -33,19 +36,18 @@ that exact dimension count and contain only finite numbers. Search selects only
 rows with the configured model and dimensions. Legacy rows are marked
 `visibility = legacy` and are not searchable.
 
-Both canonical admin post writes and social blog writes synchronize the index.
+Canonical blog writes synchronize their source immediately. Frost board ingest
+and content/section saves also synchronize their affected source set. Static
+Grid and Markdown sources are refreshed by the managed rebuild after deployment
+or on demand.
 Updates replace all chunks in a transaction after generating the new vectors;
 if generation fails, old chunks are deleted so stale or newly-private text
 cannot remain retrievable. Deletes remove their chunks. The Admin Database &
 Services panel reports disabled, indexing, ready, rebuild-required, or error,
-including indexed/total post and chunk counts. Enabling embeddings or changing
+including indexed/total source and chunk counts. Enabling embeddings or changing
 an enabled model/dimension pair first runs a bounded real compatibility probe;
 incompatible settings are rejected before persistence. A successful change
-starts the capped 100-post rebuild asynchronously, with concurrent rebuilds
-refused and failures retained in runtime status. The panel also exposes a
-manual rebuild using the same managed job.
-`npm run migrate:phase3` provides an id-ordered rebuild capped at 500 posts.
-
-Only `blog_posts` are supported. Social scheduler posts, site sections,
-infrastructure links, uploads, and other private application data are not
-indexed and must not be described as RAG sources.
+starts the capped 500-source rebuild asynchronously, with concurrent rebuilds
+refused and failures retained in runtime status. The panel also exposes a manual rebuild using the same managed job.
+`npm run migrate:phase3` remains the legacy id-ordered blog backfill capped at
+500 posts.

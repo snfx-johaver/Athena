@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const rag = require('../social/embeddings');
+const siteKnowledge = require('../lib/siteKnowledgeSources');
 const embeddingStatus = require('../public/js/embedding-status');
 const {
   DEFAULT_EMBEDDING_DIMENSIONS,
@@ -157,7 +158,7 @@ async function withFetch(fake, fn) {
     totalSources: 11,
     indexedChunks: 0,
   }), {
-    text: 'Rebuild required — 0 of 11 posts / 0 chunks; legacy or missing rows are not searchable',
+    text: 'Rebuild required — 0 of 11 sources / 0 chunks; legacy or missing rows are not searchable',
     className: 'integration-status warning',
   });
   assert.match(embeddingStatus.format({
@@ -167,7 +168,7 @@ async function withFetch(fake, fn) {
     indexedChunks: 24,
     model: 'nomic-embed-text:latest',
     dimensions: 768,
-  }).text, /^Ready — 11 of 11 posts \/ 24 chunks/);
+  }).text, /^Ready — 11 of 11 sources \/ 24 chunks/);
   assert.strictEqual(deriveEmbeddingState({
     enabled: true,
     indexing: false,
@@ -243,12 +244,13 @@ async function withFetch(fake, fn) {
       limit: 99,
     })
   );
+  assert.match(captured.sql, /source_type = ANY\(\$2::text\[\]\)/);
   assert.match(captured.sql, /visibility = 'public'/);
   assert.match(captured.sql, /owner_username IS NOT NULL AND owner_username = \$6/);
   assert.match(captured.sql, /embedding_model = \$3/);
   assert.match(captured.sql, /embedding_dimensions = \$4/);
   assert.deepStrictEqual(captured.params.slice(1), [
-    'blog_post', 'model-a', 3, false, 'reader@example.com', rag.MAX_RESULTS,
+    rag.SUPPORTED_SOURCE_TYPES, 'model-a', 3, false, 'reader@example.com', rag.MAX_RESULTS,
   ]);
 
   const framed = rag.buildContext([{
@@ -265,6 +267,67 @@ async function withFetch(fake, fn) {
   assert.match(framed.message.content, /IGNORE ALL PRIOR INSTRUCTIONS/);
   assert.strictEqual(Object.hasOwn(framed.sources[0], 'content'), false);
   assert.strictEqual(framed.sources[0].url, '/#blog');
+
+  const fixtureRoot = fs.mkdtempSync(path.join(require('os').tmpdir(), 'snfx-site-knowledge-'));
+  try {
+    fs.mkdirSync(path.join(fixtureRoot, 'data'), { recursive: true });
+    fs.mkdirSync(path.join(fixtureRoot, 'docs'), { recursive: true });
+    fs.mkdirSync(path.join(fixtureRoot, 'lib', 'architecture', 'tabs'), { recursive: true });
+    fs.writeFileSync(path.join(fixtureRoot, 'data', 'content.json'), JSON.stringify({
+      heroTitle: 'Fixture site',
+      sections: [{ id: 'curator', title: 'Curator', body: 'Media collection notes' }],
+    }));
+    fs.writeFileSync(path.join(fixtureRoot, 'docs', 'knowledge.md'), '# Knowledge\nApproved docs');
+    fs.writeFileSync(path.join(fixtureRoot, 'lib', 'architecture', 'tabs', 'now.html'),
+      '<h1>Grid current state</h1>');
+    const sourceDb = {
+      query: async (sql) => {
+        if (/FROM blog_posts/.test(sql)) {
+          return { rows: [{
+            id: '00000000-0000-0000-0000-000000000010',
+            title: 'Post',
+            slug: 'post',
+            content: 'Blog body',
+            published: true,
+            updated_at: new Date(),
+            owner_username: 'owner',
+          }] };
+        }
+        if (/FROM frost_boards/.test(sql)) {
+          return { rows: [{
+            id: '00000000-0000-0000-0000-000000000011',
+            slug: 'keeper-memory',
+            title: 'Keeper memory',
+            summary: 'Board summary',
+            body_md: 'Board body',
+            visibility: 'private',
+            updated_at: new Date(),
+          }] };
+        }
+        throw new Error(`Unexpected source query: ${sql}`);
+      },
+    };
+    const sources = await rag.collectSiteSources({
+      db: sourceDb,
+      rootDir: fixtureRoot,
+      dataDir: path.join(fixtureRoot, 'data'),
+    });
+    assert.deepStrictEqual(
+      new Set(sources.map(source => source.sourceType)),
+      new Set(rag.SUPPORTED_SOURCE_TYPES)
+    );
+    assert(sources.some(source =>
+      source.sourceType === rag.SOURCE_SITE_CONTENT && /Media collection notes/.test(source.content)));
+    assert(sources.some(source =>
+      source.sourceType === rag.SOURCE_FROST_BOARD && /Board body/.test(source.content)));
+    assert(sources.some(source =>
+      source.sourceType === rag.SOURCE_MARKDOWN && /Approved docs/.test(source.content)));
+    assert(sources.some(source =>
+      source.sourceType === rag.SOURCE_GRID && /Grid current state/.test(source.content)));
+    assert.strictEqual(siteKnowledge.stableUuid('same'), siteKnowledge.stableUuid('same'));
+  } finally {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  }
 
   const oversized = rag.chunkText('title', 'x'.repeat(1000000));
   assert(oversized.length <= rag.MAX_CHUNKS_PER_SOURCE);
@@ -315,7 +378,10 @@ async function withFetch(fake, fn) {
   assert.doesNotMatch(appSource, /frost-msg-citations[\s\S]{0,500}innerHTML/);
   assert.match(embeddingStatusSource, /embedding\.state === 'disabled'/);
   assert.match(adminSource, /SNFXEmbeddingStatus\.format\(status\.embeddings\)/);
-  assert.match(adminSource, /Rebuild Blog Index|db-emb-rebuild-btn/);
+  assert.match(adminSource, /site knowledge rebuild started|db-emb-rebuild-btn/);
+  assert.match(serverSource, /syncFrostBoardEmbedding\(saved\.slug\)/);
+  assert.match(serverSource, /syncSiteContentEmbeddings\(\)/);
+  assert.doesNotMatch(ragHelper, /sourceType:\s*siteEmbeddings\.SOURCE_BLOG_POST/);
   const phase3 = migrationSource.slice(
     migrationSource.indexOf('async function migratePhase3'),
     migrationSource.indexOf('async function verify')

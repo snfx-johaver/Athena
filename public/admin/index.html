@@ -1199,7 +1199,7 @@
           <!-- pgvector -->
           <div class="content-block">
             <h3>🧠 pgvector (AI Memory)</h3>
-            <p class="block-desc">Opt-in retrieval for Frost over blog posts. Enabling or changing the model validates LocalAI first, then rebuilds the bounded blog index automatically. Drafts remain restricted to authenticated administrators.</p>
+            <p class="block-desc">Opt-in retrieval for Frost across blog posts, site sections, Curator content, Frost boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates LocalAI first, then rebuilds the permission-aware site index automatically.</p>
             <div class="integration-status" id="db-emb-status"></div>
             <div class="form-group">
               <label class="toggle-row">
@@ -1216,7 +1216,7 @@
               <input type="number" id="db-emb-dimensions" class="input" value="768" min="1" max="65535" />
             </div>
             <div class="form-group form-group--row">
-              <button class="btn btn-secondary" id="db-emb-rebuild-btn">Rebuild Blog Index</button>
+              <button class="btn btn-secondary" id="db-emb-rebuild-btn">Rebuild Site Knowledge</button>
             </div>
           </div>
 
@@ -1722,8 +1722,8 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/embedding-status.js?v=1"></script>
-  <script src="/js/admin.js?v=79"></script>
+  <script src="/js/embedding-status.js?v=2"></script>
+  <script src="/js/admin.js?v=80"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

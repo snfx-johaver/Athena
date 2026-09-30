@@ -5,8 +5,16 @@ const {
   DEFAULT_EMBEDDING_DIMENSIONS,
   DEFAULT_EMBEDDING_MODEL,
 } = require('../lib/embeddingAdmin');
+const siteKnowledge = require('../lib/siteKnowledgeSources');
 
-const SOURCE_BLOG_POST = 'blog_post';
+const {
+  SOURCE_BLOG_POST,
+  SOURCE_SITE_CONTENT,
+  SOURCE_FROST_BOARD,
+  SOURCE_MARKDOWN,
+  SOURCE_GRID,
+  SUPPORTED_SOURCE_TYPES,
+} = siteKnowledge;
 const DEFAULT_MODEL = DEFAULT_EMBEDDING_MODEL;
 const DEFAULT_DIMENSIONS = DEFAULT_EMBEDDING_DIMENSIONS;
 const MAX_QUERY_CHARS = 500;
@@ -152,7 +160,10 @@ async function replaceSourceEmbeddings(source, config) {
           String(source.title || '').slice(0, 500),
           String(source.slug || '').slice(0, 500),
           source.updatedAt || new Date(),
-          JSON.stringify({ published: source.visibility === 'public' }),
+          JSON.stringify({
+            ...(source.metadata || {}),
+            published: source.visibility === 'public',
+          }),
         ]
       );
     }
@@ -185,17 +196,22 @@ async function search(queryText, config, opts = {}) {
   if (!query) return [];
   const embedding = await generateEmbedding(query, resolved);
   const limit = Math.min(positiveInteger(opts.limit, 4), MAX_RESULTS);
-  const sourceType = String(opts.sourceType || SOURCE_BLOG_POST).slice(0, 50);
+  const sourceTypes = (Array.isArray(opts.sourceTypes) && opts.sourceTypes.length
+    ? opts.sourceTypes
+    : opts.sourceType ? [opts.sourceType] : SUPPORTED_SOURCE_TYPES)
+    .map(value => String(value).slice(0, 50))
+    .filter(value => SUPPORTED_SOURCE_TYPES.includes(value));
+  if (!sourceTypes.length) return [];
   const username = String(opts.username || '').slice(0, 255);
   const isAdmin = opts.isAdmin === true;
 
   const result = await resolved.db.query(
     `WITH authorized AS (
        SELECT source_type, source_id, chunk_index, content, content_preview,
-              title, slug, visibility, owner_username, source_updated_at,
+              title, slug, visibility, owner_username, source_updated_at, metadata,
               embedding <=> $1::vector AS distance
          FROM embeddings
-        WHERE source_type = $2
+        WHERE source_type = ANY($2::text[])
           AND embedding_model = $3
           AND embedding_dimensions = $4
           AND (
@@ -204,15 +220,15 @@ async function search(queryText, config, opts = {}) {
             OR (owner_username IS NOT NULL AND owner_username = $6)
           )
      ), best_source_chunk AS (
-       SELECT DISTINCT ON (source_id) *
+       SELECT DISTINCT ON (source_type, source_id) *
          FROM authorized
-        ORDER BY source_id, distance
+        ORDER BY source_type, source_id, distance
      )
      SELECT *, 1 - distance AS similarity
        FROM best_source_chunk
       ORDER BY distance
       LIMIT $7`,
-    [vectorLiteral(embedding), sourceType, resolved.model, resolved.dimensions, isAdmin, username, limit]
+    [vectorLiteral(embedding), sourceTypes, resolved.model, resolved.dimensions, isAdmin, username, limit]
   );
   return result.rows;
 }
@@ -223,7 +239,9 @@ function buildContext(results) {
   for (const row of results.slice(0, MAX_RESULTS)) {
     const number = sources.length + 1;
     const title = String(row.title || 'Untitled').slice(0, 200);
-    const url = '/#blog';
+    const url = String(row.metadata?.url || row.slug || '').startsWith('/')
+      ? String(row.metadata?.url || row.slug)
+      : row.source_type === SOURCE_BLOG_POST ? '/#blog' : '';
     const content = String(row.content || row.content_preview || '').slice(0, 1600);
     const block = `[${number}] ${title}\n${content}\n`;
     if (body.length + block.length > MAX_CONTEXT_CHARS) break;
@@ -254,74 +272,83 @@ function buildContext(results) {
 
 async function getStatus(config) {
   const resolved = resolveConfig(config);
+  const sources = await siteKnowledge.collectSiteSources(resolved);
   const { rows } = await resolved.db.query(
     `SELECT
        COUNT(*) FILTER (
-         WHERE source_type = $3
+         WHERE source_type = ANY($3::text[])
            AND embedding_model = $1 AND embedding_dimensions = $2
            AND visibility IN ('public', 'private')
        )::int AS indexed_chunks,
-       COUNT(DISTINCT source_id) FILTER (
-         WHERE source_type = $3
+       COUNT(DISTINCT (source_type, source_id)) FILTER (
+         WHERE source_type = ANY($3::text[])
            AND embedding_model = $1 AND embedding_dimensions = $2
            AND visibility IN ('public', 'private')
        )::int AS indexed_sources,
        COUNT(*) FILTER (
-         WHERE source_type = $3
+         WHERE source_type = ANY($3::text[])
            AND (embedding_model IS NULL OR embedding_dimensions IS NULL
              OR visibility NOT IN ('public', 'private'))
-       )::int AS legacy_rows,
-       (SELECT COUNT(*)::int FROM blog_posts
-         WHERE content IS NOT NULL AND content <> '') AS total_sources
+       )::int AS legacy_rows
      FROM embeddings`,
-    [resolved.model, resolved.dimensions, SOURCE_BLOG_POST]
+    [resolved.model, resolved.dimensions, SUPPORTED_SOURCE_TYPES]
   );
+  const sourceCounts = Object.fromEntries(SUPPORTED_SOURCE_TYPES.map(type => [type, 0]));
+  for (const source of sources) sourceCounts[source.sourceType]++;
   return {
     model: resolved.model,
     dimensions: resolved.dimensions,
     indexedChunks: rows[0]?.indexed_chunks || 0,
     indexedSources: rows[0]?.indexed_sources || 0,
     legacyRows: rows[0]?.legacy_rows || 0,
-    totalSources: rows[0]?.total_sources || 0,
+    totalSources: sources.length,
+    sourceCounts,
   };
 }
 
-async function rebuildBlogPosts(config, opts = {}) {
+async function rebuildSiteIndex(config, opts = {}) {
   const resolved = resolveConfig(config);
   const limit = Math.min(positiveInteger(opts.limit, 100), 500);
-  const { rows } = await resolved.db.query(
-    `SELECT bp.id, bp.title, bp.slug, bp.content, bp.published, bp.updated_at,
-            su.session_username AS owner_username
-       FROM blog_posts bp
-       LEFT JOIN social_users su ON su.id = bp.user_id
-      WHERE bp.content IS NOT NULL AND bp.content <> ''
-      ORDER BY bp.id
-      LIMIT $1`,
-    [limit]
-  );
-  const stats = { processed: rows.length, indexed: 0, failed: 0, deletedStale: 0 };
-  for (const post of rows) {
+  const sourceTypes = opts.sourceTypes || SUPPORTED_SOURCE_TYPES;
+  const collected = await siteKnowledge.collectSiteSources(resolved, { sourceTypes });
+  const sources = collected.slice(0, limit);
+  const stats = {
+    processed: sources.length,
+    indexed: 0,
+    failed: 0,
+    deletedStale: 0,
+    sourceCounts: Object.fromEntries(sourceTypes.map(type => [type, 0])),
+  };
+  for (const source of sources) {
     try {
-      await embedBlogPost(post.id, post.title, post.content, resolved, {
-        slug: post.slug,
-        published: post.published,
-        ownerUsername: post.owner_username,
-        updatedAt: post.updated_at,
-      });
+      await replaceSourceEmbeddings(source, resolved);
       stats.indexed++;
+      stats.sourceCounts[source.sourceType] = (stats.sourceCounts[source.sourceType] || 0) + 1;
     } catch (err) {
       stats.failed++;
-      if (opts.onError) opts.onError(post, err);
+      if (opts.onError) opts.onError(source, err);
     }
   }
-  const stale = await resolved.db.query(
-    `DELETE FROM embeddings e
-      WHERE e.source_type = $1
-        AND NOT EXISTS (SELECT 1 FROM blog_posts bp WHERE bp.id = e.source_id)`,
-    [SOURCE_BLOG_POST]
+  const currentKeys = new Set(collected.map(source => `${source.sourceType}:${source.sourceId}`));
+  const existing = await resolved.db.query(
+    `SELECT DISTINCT source_type, source_id
+       FROM embeddings
+      WHERE source_type = ANY($1::text[])`,
+    [sourceTypes]
   );
-  stats.deletedStale = stale.rowCount;
+  for (const row of existing.rows) {
+    if (currentKeys.has(`${row.source_type}:${row.source_id}`)) continue;
+    const deleted = await resolved.db.query(
+      'DELETE FROM embeddings WHERE source_type = $1 AND source_id = $2',
+      [row.source_type, row.source_id]
+    );
+    stats.deletedStale += deleted.rowCount;
+  }
   return stats;
+}
+
+async function rebuildBlogPosts(config, opts = {}) {
+  return rebuildSiteIndex(config, { ...opts, sourceTypes: [SOURCE_BLOG_POST] });
 }
 
 module.exports = {
@@ -331,6 +358,11 @@ module.exports = {
   MAX_QUERY_CHARS,
   MAX_RESULTS,
   SOURCE_BLOG_POST,
+  SOURCE_SITE_CONTENT,
+  SOURCE_FROST_BOARD,
+  SOURCE_MARKDOWN,
+  SOURCE_GRID,
+  SUPPORTED_SOURCE_TYPES,
   assertEmbedding,
   buildContext,
   chunkText,
@@ -339,7 +371,10 @@ module.exports = {
   generateEmbedding,
   getStatus,
   rebuildBlogPosts,
+  rebuildSiteIndex,
   replaceSourceEmbeddings,
   resolveConfig,
   search,
+  collectSiteSources: siteKnowledge.collectSiteSources,
+  frostBoardSource: siteKnowledge.frostBoardSource,
 };

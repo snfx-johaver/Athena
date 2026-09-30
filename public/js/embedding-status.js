@@ -10,7 +10,7 @@
 
   function format(status) {
     const embedding = status || { state: 'error' };
-    const count = `${embedding.indexedSources || 0} of ${embedding.totalSources || 0} posts / ${embedding.indexedChunks || 0} chunks`;
+    const count = `${embedding.indexedSources || 0} of ${embedding.totalSources || 0} sources / ${embedding.indexedChunks || 0} chunks`;
     if (embedding.state === 'disabled') {
       return {
         text: 'Disabled — no embedding or retrieval calls are made',

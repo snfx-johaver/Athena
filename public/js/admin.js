@@ -4297,7 +4297,7 @@
         if (res.ok) {
           const result = await res.json();
           statusEl.textContent = result.embeddingsRebuildStarted
-            ? '✓ Settings saved — blog index rebuild started'
+            ? '✓ Settings saved — site knowledge rebuild started'
             : '✓ Settings saved';
           statusEl.className = 'status-msg success';
           saveBtn.textContent = '✓ Saved!';
@@ -4329,13 +4329,13 @@
       const button = document.getElementById('db-emb-rebuild-btn');
       const statusEl = document.getElementById('db-emb-status');
       button.disabled = true;
-      statusEl.textContent = 'Indexing — rebuilding up to 100 blog posts...';
+      statusEl.textContent = 'Indexing — rebuilding up to 500 site knowledge sources...';
       statusEl.className = 'integration-status warning';
       try {
         const res = await fetch('/social/api/admin/embeddings/rebuild', {
           method: 'POST',
           headers: headers(),
-          body: JSON.stringify({ limit: 100 }),
+          body: JSON.stringify({ limit: 500 }),
         });
         const result = await res.json();
         if (!res.ok) throw new Error(result.error || 'Rebuild failed');

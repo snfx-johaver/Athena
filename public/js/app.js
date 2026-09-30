@@ -9350,7 +9350,7 @@
           var link = document.createElement('a');
           var url = String(source && source.url || '');
           link.href = /^\/(?!\/)/.test(url) ? url : '#';
-          link.textContent = '[' + (index + 1) + '] ' + String(source && source.title || 'Blog post').slice(0, 200);
+          link.textContent = '[' + (index + 1) + '] ' + String(source && source.title || 'Site source').slice(0, 200);
           wrap.appendChild(link);
         });
         messageEl.appendChild(wrap);

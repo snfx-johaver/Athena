@@ -500,8 +500,14 @@ async function verify() {
 
   // Embeddings
   try {
-    const { rows: embPg } = await pool.query('SELECT COUNT(*) as count FROM embeddings WHERE source_type = $1', ['blog_post']);
-    info(`  Embeddings: ${embPg[0].count} blog post embeddings`);
+    const { rows: embPg } = await pool.query(
+      `SELECT COUNT(*) AS count,
+              COUNT(DISTINCT (source_type, source_id)) AS sources
+         FROM embeddings
+        WHERE source_type = ANY($1::text[])`,
+      [['blog_post', 'site_content', 'frost_board', 'markdown', 'grid']]
+    );
+    info(`  Embeddings: ${embPg[0].sources} site knowledge sources / ${embPg[0].count} chunks`);
   } catch {
     info('  Embeddings: table not available');
   }

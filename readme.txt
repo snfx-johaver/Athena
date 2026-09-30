@@ -170,10 +170,11 @@ MIGRATION TOOLING (migrate/)
     npm run migrate:phase2     Social publish logs + scheduled jobs
     npm run migrate:phase3     Embeddings backfill (requires pgvector)
 
-  The embeddings backfill is bounded to 500 posts per run and ordered by post
-  id. The Admin "Rebuild Blog Index" action processes up to 100 posts per click.
-  Legacy embedding rows without model, dimensions, and visibility metadata are
-  deliberately excluded from retrieval until rebuilt.
+  The legacy migration embeddings backfill remains bounded to 500 blog posts.
+  Admin "Rebuild Site Knowledge" indexes up to 500 permission-aware sources:
+  blog posts, site/Curator sections, Frost boards, Grid tabs, and approved
+  Markdown documentation. Legacy rows without model, dimensions, and visibility
+  metadata are deliberately excluded from retrieval until rebuilt.
 
 CONTENT.JSON SCHEMA
 -------------------
@@ -1104,6 +1105,7 @@ snfx-online/
     frostSynopsis.js          Conversation synopsis generation
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
+    siteKnowledgeSources.js   Permission-aware blog, site, board, Grid and approved Markdown source adapters
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     aiProvider.js             Resolves the configured AI provider display name

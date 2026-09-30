@@ -1357,6 +1357,11 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
       const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
       if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
       const saved = await dal.frost.upsertBoard(board);
+      try {
+        await syncFrostBoardEmbedding(saved.slug);
+      } catch (embeddingErr) {
+        console.error(`[RAG] Board indexing failed for ${saved.slug}:`, embeddingErr.message);
+      }
       results.push({
         slug: saved.slug,
         agent_key: saved.agent_key,
@@ -2106,6 +2111,7 @@ app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, 
   try {
     const updated = await dal.frost.setVisibility(frostSlug(req.params.slug), visibility);
     if (!updated) return res.status(404).json({ error: 'Board not found' });
+    await syncFrostBoardEmbedding(updated.slug);
     dal.audit.log(req.session.username, 'frost.board.visibility', { slug: updated.slug, visibility }, req.ip);
     res.json({ success: true, ...updated });
   } catch (err) {
@@ -2116,8 +2122,16 @@ app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, 
 app.delete('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
   try {
     const slug = frostSlug(req.params.slug);
+    const board = await dal.frost.getBoard(slug);
     const removed = await dal.frost.deleteBoard(slug);
     if (!removed) return res.status(404).json({ error: 'Board not found' });
+    if (board) {
+      await siteEmbeddings.deleteEmbeddings(
+        siteEmbeddings.SOURCE_FROST_BOARD,
+        board.id,
+        getSiteRagConfig()
+      );
+    }
     dal.audit.log(req.session.username, 'frost.board.delete', { slug }, req.ip);
     res.json({ success: true, slug });
   } catch (err) {
@@ -3907,6 +3921,9 @@ app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
   dal.audit.log(req.session.username, 'content_updated', null, req.ip);
   console.log(`[ADMIN] Content updated by ${req.session.username}`);
   writeJSON('content.json', content);
+  syncSiteContentEmbeddings().catch((embeddingErr) => {
+    console.error('[RAG] Site content indexing failed:', embeddingErr.message);
+  });
   // The save succeeded and the author's copy is stored intact. This says what
   // the PUBLIC copy will be missing, which is the one thing the author can
   // never see for himself: the guard skips authenticated requests, so his own
@@ -3983,6 +4000,9 @@ app.put('/api/admin/content/section/:id', requireAuth, verifyCsrf, (req, res) =>
   const updatedSections = sections.slice();
   updatedSections[index] = section;
   writeJSON('content.json', { ...content, sections: updatedSections });
+  syncSiteContentEmbeddings().catch((embeddingErr) => {
+    console.error(`[RAG] Section indexing failed for ${section.id}:`, embeddingErr.message);
+  });
 
   dal.audit.log(req.session.username, 'content_section_updated', { sectionId: section.id }, req.ip);
   console.log(`[ADMIN] Content section "${section.id}" updated by ${req.session.username}`);
@@ -4991,6 +5011,34 @@ async function syncBlogPostEmbedding(postId, ownerUsername) {
   });
 }
 
+async function syncFrostBoardEmbedding(slug) {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  const board = await dal.frost.getBoard(slug);
+  if (!board) return;
+  if (!settings.embeddings?.enabled) {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_FROST_BOARD, board.id, config);
+    return;
+  }
+  await siteEmbeddings.replaceSourceEmbeddings(siteEmbeddings.frostBoardSource(board), config);
+}
+
+async function syncSiteContentEmbeddings() {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  if (!settings.embeddings?.enabled) {
+    await config.db.query(
+      'DELETE FROM embeddings WHERE source_type = $1',
+      [siteEmbeddings.SOURCE_SITE_CONTENT]
+    );
+    return;
+  }
+  await siteEmbeddings.rebuildSiteIndex(config, {
+    limit: 500,
+    sourceTypes: [siteEmbeddings.SOURCE_SITE_CONTENT],
+  });
+}
+
 function setSiteRagHeaders(res, state, sources = []) {
   res.setHeader('X-SNFX-RAG-State', state);
   if (sources.length) {
@@ -5011,7 +5059,6 @@ async function withSiteRag(messages, req, res) {
   }
   try {
     const results = await siteEmbeddings.search(query, getSiteRagConfig(settings), {
-      sourceType: siteEmbeddings.SOURCE_BLOG_POST,
       limit: 4,
       username: req.session?.username,
       // Every authenticated account currently has access to the same admin

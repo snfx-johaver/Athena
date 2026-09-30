@@ -50,10 +50,13 @@ const embeddingRuntime = {
 const embeddingRebuildController = createRebuildController({
   runtime: embeddingRuntime,
   rebuild(config, limit) {
-    return embeddings.rebuildBlogPosts(config, {
+    return embeddings.rebuildSiteIndex(config, {
       limit,
-      onError(post, err) {
-        console.warn(`[Embeddings] Rebuild failed for ${post.id}:`, err.message);
+      onError(source, err) {
+        console.warn(
+          `[Embeddings] Rebuild failed for ${source.sourceType}:${source.sourceId}:`,
+          err.message
+        );
       },
     });
   },
@@ -1260,6 +1263,7 @@ router.get('/api/status', async (req, res) => {
       totalSources: 0,
       indexedChunks: 0,
       legacyRows: 0,
+      sourceCounts: {},
       model: '',
       dimensions: 0,
       lastError: embeddingRuntime.lastError,
@@ -1455,7 +1459,7 @@ router.post('/api/admin/embeddings/rebuild', (req, res) => {
   if (!settings.embeddings?.enabled) {
     return res.status(409).json({ error: 'Enable embeddings before rebuilding' });
   }
-  const limit = Math.min(Number.parseInt(req.body?.limit, 10) || 100, 500);
+  const limit = Math.min(Number.parseInt(req.body?.limit, 10) || 500, 500);
   if (!embeddingRebuildController.start(embeddingConfig(settings), limit)) {
     return res.status(409).json({ error: 'Embedding rebuild already in progress' });
   }

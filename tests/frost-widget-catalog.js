@@ -179,8 +179,8 @@ check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=30/);
   assert.match(index, /Frost\.js\?v=92/);
   assert.match(index, /style\.css\?v=57/);
-  assert.match(index, /app\.js\?v=101/);
-  assert.match(adminHtml, /admin\.js\?v=79/);
+  assert.match(index, /app\.js\?v=102/);
+  assert.match(adminHtml, /admin\.js\?v=80/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {
