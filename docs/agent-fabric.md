@@ -2,7 +2,7 @@
 
 The Frost interface has two explicit interaction modes:
 
-- **Direct** sends a synchronous streaming turn to Local/Ollama, OpenAI,
+- **Chat** (internally `direct`) sends a synchronous streaming turn to Local/Ollama, OpenAI,
   Anthropic, or Hermes. Frost owns the request, response stream, and any MCP
   tool loop.
 - **Agent** creates a durable task for an agent runtime. OpenClaw owns its own
@@ -14,6 +14,11 @@ The browser stores the mode in `frost:interactionMode` and the selected runtime
 in the existing `frost:chatProvider` key. A previous explicit OpenClaw
 selection initializes Agent mode, preserving that choice across the migration.
 Changing mode is always visible and never silently changes during a turn.
+The Chat / Agent segmented control sits at the top of the chat panel. Its
+buttons drive the existing mode selector, so routing, conversation restore,
+provider settings and permissions have the same source of truth. Arrow keys,
+Home and End switch modes. The active indicator slides and a brief particle
+burst marks a change; reduced-motion preferences disable those effects.
 
 ## Runtime registry and capability policy
 
