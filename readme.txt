@@ -1227,6 +1227,7 @@ snfx-online/
       style.css               Main site styles
       admin.css               Admin panel styles
     ui/styles/
+      chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       navigation.css          Shared public/Admin navigation layout and controls
     images/                   Static images
     js/
@@ -1407,7 +1408,6 @@ snfx-online/
     blog-post-order.js        Blog ordering lives in metadata, not a migration
     blog-reader-typography.js Reader title/body sizes, desktop and mobile
     theme-token-shadowing.js  No stylesheet loading after ui/styles/tokens.css may
-      chat-mode-bar.css     Frost-styled segmented mode bar and reduced-motion behaviortokens.css may
                              declare a THEMED token from a selector that still
                              applies with the light theme active, at a specificity
                              that ties or beats the light block in tokens.css. That
@@ -1512,6 +1512,7 @@ snfx-online/
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     frost-weather.js          Weather settings, forecast route, and command-centre widget
     frost-clock.js            Timezone-aware live clock context and deterministic current-time answers
+    frost-chat-mode-bar.js    Chat / Agent routing bridge, keyboard behavior and responsive styling
     mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
     login-modal-accessibility.js Dialog semantics, focus trap, inert background and restoration
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
