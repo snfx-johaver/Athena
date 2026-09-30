@@ -464,7 +464,7 @@ D. SOCIAL SCHEDULER (social/)
 - Schedule posts to LinkedIn, Instagram, Facebook
 - OAuth credential management per provider (encrypted at rest)
 - BullMQ queue: concurrency 3, exponential backoff, 5 retries
-- Real-time status via WebSocket (/social/ws) — rate-limited
+- Account-scoped real-time status via WebSocket (/social/ws) — rate-limited
 - PostgreSQL persistence for posts, accounts, publish history
 
 Module files:
@@ -472,7 +472,7 @@ Module files:
   social/router.js         API endpoints (auth-gated)
   social/db.js             PostgreSQL pool & migrations
   social/queue.js          BullMQ job worker (concurrency: 3)
-  social/ws.js             WebSocket handler (rate-limited)
+  social/ws.js             WebSocket handler (canonical user targeting, rate-limited)
   social/crypto.js         OAuth token encryption at rest
   social/providers/        Platform-specific API integrations
 
@@ -1268,6 +1268,7 @@ snfx-online/
       socialIcons.js          Contact icon SVGs, choices & derivation (shared with lib/)
       linkUrl.js              Link-scheme allow-list for stored & rendered hrefs
       postGallery.js          Post image allow-list & inline gallery normalisation
+      modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
@@ -1336,6 +1337,7 @@ snfx-online/
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
     websocket-session-store.js  HTTP and WebSocket auth share one session store
+    social-ws-isolation.js    Canonical user targeting; no cross-account events
     social-auth-boundary.js   /social mount-level auth
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards
@@ -1511,6 +1513,7 @@ snfx-online/
     frost-weather.js          Weather settings, forecast route, and command-centre widget
     frost-clock.js            Timezone-aware live clock context and deterministic current-time answers
     mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
+    login-modal-accessibility.js Dialog semantics, focus trap, inert background and restoration
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
     architecture-status-honesty.js  Grid dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position

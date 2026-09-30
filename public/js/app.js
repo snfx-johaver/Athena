@@ -5898,8 +5898,21 @@
     const passToggle = document.getElementById('loginPassToggle');
     const passInput = document.getElementById('loginPass');
     const msLoginBtn = document.getElementById('loginMsBtn');
+    const modalPanel = modal && modal.querySelector('.login-modal-panel');
+    const loginUser = document.getElementById('loginUser');
 
     if (!modal || !logoBtn) return;
+    if (!window.snfxModalFocus || !modalPanel) {
+      console.error('Login modal focus manager unavailable');
+      return;
+    }
+
+    const modalFocus = window.snfxModalFocus.create({
+      modal,
+      dialog: modalPanel,
+      initialFocus: loginUser,
+      background: Array.from(document.body.children),
+    });
 
     // Password show/hide toggle
     if (passToggle && passInput) {
@@ -5941,15 +5954,17 @@
       }
     }
 
-    function openModal() {
+    function openModal(opener) {
       modal.classList.add('active');
       document.body.style.overflow = 'hidden';
+      modalFocus.open(opener || document.activeElement);
     }
 
-    function closeModal() {
+    function closeModal(restoreFocus = true) {
       modal.classList.remove('active');
       document.body.style.overflow = '';
       stopCountdown();
+      modalFocus.close(restoreFocus);
     }
 
     function toggleDropdown() {
@@ -5965,7 +5980,7 @@
       if (isAuthenticated) {
         toggleDropdown();
       } else {
-        openModal();
+        openModal(logoBtn);
       }
     });
 
@@ -5981,8 +5996,19 @@
     closeBtn.addEventListener('click', closeModal);
     if (dismissBtn) dismissBtn.addEventListener('click', closeModal);
     document.addEventListener('keydown', (e) => {
+      if (modal.classList.contains('active')) {
+        const action = modalFocus.handleKeydown({
+          key: e.key,
+          shiftKey: e.shiftKey,
+          activeElement: document.activeElement,
+          preventDefault: () => e.preventDefault(),
+        });
+        if (action === 'close') {
+          e.preventDefault();
+          closeModal();
+        }
+      }
       if (e.key === 'Escape') {
-        if (modal.classList.contains('active')) closeModal();
         closeDropdown();
       }
     });

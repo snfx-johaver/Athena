@@ -258,6 +258,36 @@ async function testConnection(opts) {
   }
 }
 
+async function getOrCreateSocialUser(sessionUsername) {
+  const username = String(sessionUsername || '').trim();
+  if (!username) throw new Error('Authenticated session username is required');
+
+  const db = getPool();
+  let result = await db.query(
+    `SELECT * FROM social_users WHERE session_username = $1`,
+    [username]
+  );
+  if (result.rows.length > 0) return result.rows[0];
+
+  result = await db.query(
+    `INSERT INTO social_users (session_username, display_name)
+     VALUES ($1, $2)
+     ON CONFLICT (session_username) DO NOTHING
+     RETURNING *`,
+    [username, username]
+  );
+  if (result.rows.length > 0) return result.rows[0];
+
+  result = await db.query(
+    `SELECT * FROM social_users WHERE session_username = $1`,
+    [username]
+  );
+  if (result.rows.length === 0) {
+    throw new Error('Social user could not be resolved');
+  }
+  return result.rows[0];
+}
+
 /**
  * Close the pool gracefully.
  */
@@ -268,4 +298,4 @@ async function close() {
   }
 }
 
-module.exports = { getPool, migrate, testConnection, close };
+module.exports = { getPool, migrate, testConnection, getOrCreateSocialUser, close };

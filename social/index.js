@@ -8,7 +8,7 @@
  */
 
 const { router, getProviders, loadSocialSettings } = require('./router');
-const { getPool, migrate } = require('./db');
+const { getPool, migrate, getOrCreateSocialUser } = require('./db');
 const { startWorker, setWsEmitter, getRedisConfig } = require('./queue');
 const { runStartupReconcile } = require('./reconcile');
 const socialWs = require('./ws');
@@ -37,7 +37,10 @@ async function init(server, sessionParser) {
   }
 
   // Initialize WebSocket handler
-  socialWs.init(server, sessionParser);
+  socialWs.init(server, sessionParser, async (username) => {
+    const user = await getOrCreateSocialUser(username);
+    return user.id;
+  });
 
   // Wire WS emitter to queue
   setWsEmitter(socialWs.getEmitter());

@@ -587,13 +587,13 @@
   </div>
 
   <!-- Login Modal -->
-  <div id="loginModal" class="login-modal">
+  <div id="loginModal" class="login-modal" aria-hidden="true">
     <div class="login-modal-backdrop" id="loginModalBackdrop"></div>
-    <div class="login-modal-panel">
-      <button class="login-modal-close" id="loginModalClose">✕</button>
+    <div class="login-modal-panel" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle" aria-describedby="loginModalDescription">
+      <button type="button" class="login-modal-close" id="loginModalClose" aria-label="Close sign in dialog">✕</button>
       <div class="login-modal-logo"><span class="login-modal-logo-fox">🦊</span> SNFX</div>
-      <h2 class="login-modal-title">Sign In</h2>
-      <p class="login-modal-sub">Access admin area</p>
+      <h2 class="login-modal-title" id="loginModalTitle">Sign In</h2>
+      <p class="login-modal-sub" id="loginModalDescription">Access admin area</p>
       <form id="mainLoginForm">
         <div class="login-modal-field">
           <label for="loginUser">Username</label>
@@ -701,13 +701,14 @@
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=1"></script>
+  <script src="/utils/modalFocus.js?v=1"></script>
   <!-- Must precede app.js: app.js reads window.SNFXChatFailure at IIFE time -->
   <script src="/js/chat-failure.js?v=1"></script>
   <script src="/js/chat-history-state.js?v=3"></script>
   <script src="/js/agent-task-recovery.js?v=1"></script>
   <script src="/js/mcp-preference.js?v=1"></script>
   <script src="/js/frost/persona.js?v=1"></script>
-  <script src="/js/app.js?v=107"></script>
+  <script src="/js/app.js?v=108"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=1"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
   <script src="/apps/architecture/universe.js?v=4"></script>
