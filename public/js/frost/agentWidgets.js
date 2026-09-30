@@ -4,6 +4,7 @@ const SOURCES = {
   media: '/api/curator/overview',
   architecture: '/api/architecture/status',
   home: '/api/frost/widgets/home-assistant',
+  gateway: '/api/frost/gateway/status',
 };
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const count = (value, label) => number(value) === null ? 'Unavailable' : `${value} ${label}`;
@@ -91,7 +92,79 @@ export function agentRows(key, data) {
     : boards ? 'None published' : 'Unavailable']);
   if (latest) rows.push(['Report dated', latest.published_at || latest.updated_at || 'Unknown']);
   rows.push(['Recent task', tasks ? tasks.length ? tasks[0].status || 'Unavailable' : 'None in latest 100 tasks' : 'Unavailable']);
+  if (key.endsWith('-life')) {
+    const gateway = data.gateway?.openclaw;
+    const agent = gateway?.reachable === true && Array.isArray(gateway.agents)
+      ? gateway.agents.find(item => item?.id === key) : null;
+    rows.push(['Sessions', number(agent?.sessionCount) ?? 'Unavailable']);
+  }
   return rows;
+}
+
+const ICONS = {
+  media: 'M4 4h16v16H4z M9 4v16 M15 4v16 M4 9h5 M4 15h5 M15 9h5 M15 15h5',
+  screen: 'M3 4h18v13H3z M8 21h8 M12 17v4',
+  download: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',
+  request: 'M4 4h16v13H9l-5 4z M8 8h8 M8 12h5',
+  grid: 'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M15 15h6v6h-6z',
+  check: 'M4 12l5 5L20 6',
+  activity: 'M2 12h5l3-8 4 16 3-8h5',
+  warning: 'M12 3L2 21h20z M12 9v5 M12 17v1',
+  offline: 'M6 6l12 12 M18 6L6 18',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
+  shield: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z',
+  people: 'M8 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6 M2 21v-5a6 6 0 0 1 12 0v5 M16 4a3 3 0 0 1 0 6 M17 13a5 5 0 0 1 5 5v3',
+  climate: 'M10 4a2 2 0 0 1 4 0v10a4 4 0 1 1-4 0z M12 9v8',
+  branch: 'M6 3v14 M18 3v5c0 4-12 0-12 6 M3 3h6 M15 3h6 M3 21h6',
+  document: 'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h6',
+};
+const METRICS = {
+  Plex: ['media', 'Plex'], Radarr: ['media', 'Radarr'], Sonarr: ['screen', 'Sonarr'],
+  SABnzbd: ['download', 'SABnzbd'], Seerr: ['request', 'Seerr'],
+  'System map': ['grid', 'Map nodes'], 'Healthy (probed)': ['check', 'Probed healthy'],
+  'Live evidence only': ['activity', 'Live evidence'], Degraded: ['warning', 'Degraded'],
+  Offline: ['offline', 'Offline'], 'Unknown / unmeasured': ['request', 'Unknown'],
+  'Stale / unmeasured': ['clock', 'Stale'], 'Home security': ['shield', 'Security'],
+  'Windows open': ['grid', 'Windows'], 'People home': ['people', 'People home'],
+  Climate: ['climate', 'Climate'], 'Pull requests': ['branch', 'Pull requests'],
+  Workflow: ['activity', 'Workflow'], Briefings: ['document', 'Briefings'],
+  'Latest report': ['document', 'Latest briefing'], 'Recent task': ['activity', 'Task'],
+  Sessions: ['people', 'Sessions'],
+};
+
+export function metricPresentation(label, value) {
+  const text = String(value);
+  const unavailable = /^(unavailable|not configured|unknown)$/i.test(text);
+  const partial = label !== 'Latest report' && (/ \(partial\)$/.test(text) || !unavailable && text.includes('Unavailable'));
+  const compact = label === 'Latest report' && !unavailable ? text : text.replace(/Unavailable/g, '\u2014').replace(/Not configured/g, '\u2014')
+    .replace(/None in latest 100 tasks/, 'No recent task').replace(/ \(partial\)/g, ' *')
+    .replace(/ components$/, '').replace(/ recent requests$/, ' recent');
+  const definition = METRICS[label] || ['document', label];
+  return {
+    icon: definition[0], label: definition[1], value: compact,
+    detail: `${label}: ${text}${label === 'Recent task' ? ' (latest 100 tasks)' : ''}`,
+    state: partial ? 'partial' : unavailable ? 'unavailable' : label === 'Recent task' && text === 'running' ? 'running' : 'measured',
+  };
+}
+
+function metricIcon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.7');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name] || ICONS.document);
+  svg.append(path);
+  return svg;
+}
+
+export function agentImage(value) {
+  return typeof value === 'string' && /^\/(?:images\/frost|uploads)\/[^?#\\]+(?:\?[^#\\]*)?$/.test(value)
+    && !value.split('/').includes('..') ? value : null;
 }
 
 export function sectionDestination(template, doc = document) {
@@ -141,30 +214,64 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
   const data = {};
   const errors = {};
   const pending = new Map();
+  const received = {};
   let generation = 0;
   let active = false;
   let timer = null;
 
   function render(card) {
-    const { key, body, footer, status, problems } = card;
-    body.replaceChildren();
-    for (const [label, value] of agentRows(key, data)) {
-      const row = document.createElement('div');
-      row.className = 'frost-cc-summary-row';
-      const name = document.createElement('span');
-      name.className = 'frost-cc-summary-label';
-      name.textContent = label;
-      const reading = document.createElement('span');
-      reading.className = 'frost-cc-summary-value';
-      reading.textContent = String(value);
-      row.append(name, reading);
-      body.append(row);
+    const { key, body, footer, status, problems, image, metrics, indicator } = card;
+    const current = Object.fromEntries(Object.entries(data).filter(([source]) =>
+      typeof received[source] === 'number' && Date.now() - received[source] < 90000));
+    const configuredImage = (Array.isArray(current.boards?.tabs) ? current.boards.tabs : [])
+      .find(tab => tab?.key === key)?.image_url;
+    const imageUrl = agentImage(configuredImage) || card.defaultImage;
+    if (imageUrl && image.getAttribute('src') !== imageUrl) {
+      image.hidden = false;
+      image.src = imageUrl;
+    }
+    const rows = agentRows(key, current);
+    const reportDate = rows.find(([label]) => label === 'Report dated')?.[1];
+    const entries = rows.filter(([label]) => label !== 'Report dated');
+    const labels = new Set(entries.map(([label]) => label));
+    for (const [label, metric] of metrics) {
+      if (!labels.has(label)) { metric.row.remove(); metrics.delete(label); }
+    }
+    for (const [label, value] of entries) {
+      const presentation = metricPresentation(label, value);
+      if (label === 'Latest report' && reportDate) presentation.detail += `; Report dated: ${reportDate}`;
+      let metric = metrics.get(label);
+      if (!metric) {
+        const row = document.createElement('div');
+        row.className = 'frost-cc-agent-metric';
+        row.setAttribute('role', 'group');
+        if (label === 'Latest report') row.className += ' frost-cc-agent-briefing';
+        const name = document.createElement('span');
+        name.className = 'frost-cc-agent-metric-label';
+        name.textContent = presentation.label;
+        const reading = document.createElement('strong');
+        reading.className = 'frost-cc-agent-metric-value';
+        row.append(metricIcon(presentation.icon), name, reading);
+        body.append(row);
+        metric = { row, reading };
+        metrics.set(label, metric);
+      }
+      const previous = metric.reading.textContent;
+      metric.row.title = presentation.detail;
+      metric.row.setAttribute('aria-label', presentation.detail);
+      metric.row.dataset.state = presentation.state;
+      metric.reading.textContent = presentation.value;
+      if (previous && previous !== presentation.value && presentation.state !== 'unavailable'
+          && metric.reading.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        metric.reading.animate([{ opacity: 0.4, transform: 'translateY(2px)' },
+          { opacity: 1, transform: 'translateY(0)' }], { duration: 450 });
+      }
     }
     const focusedComponent = problems.contains(document.activeElement)
       ? document.activeElement?.dataset.componentId : null;
     problems.replaceChildren();
     if (key === 'grid') {
-      for (const problem of systemMapSummary(data.architecture)?.problems.slice(0, 4) || []) {
+      for (const problem of systemMapSummary(current.architecture)?.problems.slice(0, 4) || []) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'frost-cc-widget-link';
@@ -178,17 +285,30 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         if (focusedComponent === problem.id) button.focus({ preventScroll: true });
       }
     }
-    const failed = sourcesFor(key).filter(source => errors[source]);
-    status.textContent = failed.length ? `Unavailable: ${failed.join(', ')}. Retrying automatically.` : '';
-    const checked = key === 'curator' ? data.media?.checkedAt : key === 'grid' ? data.architecture?.checkedAt : data.boards?.checkedAt;
-    footer.textContent = checked && Number.isFinite(new Date(checked).getTime())
-      ? `Snapshot ${new Date(checked).toLocaleTimeString()}` : 'No current snapshot';
+    const sources = sourcesFor(key).filter(source => source !== 'boards' || !['curator', 'grid'].includes(key));
+    const failed = sources.filter(source => errors[source]);
+    const states = [...metrics.values()].map(metric => metric.row.dataset.state);
+    const partial = states.includes('partial');
+    const hasReading = states.some(state => state !== 'unavailable');
+    status.textContent = failed.length ? `${failed.join(', ')} unavailable` : partial ? '* Partial reading' : '';
+    const updating = sources.some(source => pending.has(source));
+    const hasData = sources.some(source => current[source]);
+    const incomplete = failed.length || partial || states.includes('unavailable');
+    indicator.dataset.state = updating ? 'updating' : !hasData || !hasReading ? 'unavailable' : incomplete ? 'partial' : 'ready';
+    indicator.textContent = { updating: 'Updating', partial: 'Partial', ready: 'Updated', unavailable: 'No data' }[indicator.dataset.state];
+    indicator.title = 'Snapshot refresh status, not agent or service health';
+    const checked = key === 'curator' ? current.media?.checkedAt : key === 'grid' ? current.architecture?.checkedAt : current.boards?.checkedAt;
+    const validTime = checked && Number.isFinite(new Date(checked).getTime());
+    footer.textContent = validTime
+      ? new Date(checked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '\u2014';
+    footer.title = validTime ? `Snapshot: ${new Date(checked).toISOString()}` : 'No current snapshot';
   }
 
   function sourcesFor(key) {
-    if (key === 'curator') return ['media', 'home'];
-    if (key === 'grid') return ['architecture'];
-    return ['boards', 'tasks', ...(['sentinel-life', 'hearth'].includes(key) ? ['home'] : [])];
+    if (key === 'curator') return ['media', 'home', 'boards'];
+    if (key === 'grid') return ['architecture', 'boards'];
+    return ['boards', 'tasks', ...(key.endsWith('-life') ? ['gateway'] : []),
+      ...(['sentinel-life', 'hearth'].includes(key) ? ['home'] : [])];
   }
 
   function add(item) {
@@ -197,12 +317,22 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     element.className = 'frost-cc-panel frost-cc-agent-card';
     const title = document.createElement('h2');
     title.className = 'frost-cc-title';
-    title.textContent = item.title;
-    const description = document.createElement('p');
-    description.className = 'frost-cc-agent-description';
-    description.textContent = item.description;
+    const image = document.createElement('img');
+    image.className = 'frost-cc-agent-portrait';
+    image.alt = '';
+    image.width = 44;
+    image.height = 44;
+    image.draggable = false;
+    image.loading = 'lazy';
+    const name = document.createElement('span');
+    name.textContent = item.title;
+    title.append(image, name);
+    title.title = item.description;
+    image.addEventListener('error', () => { image.hidden = true; });
+    const indicator = document.createElement('span');
+    indicator.className = 'frost-cc-agent-refresh';
     const body = document.createElement('div');
-    body.className = 'frost-cc-summary';
+    body.className = 'frost-cc-agent-metrics';
     const problems = document.createElement('div');
     problems.className = 'frost-cc-agent-links';
     const footer = document.createElement('p');
@@ -220,7 +350,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const result = await openAgentDestination('command', item.agentKey, { leave });
       status.textContent = result.ok ? '' : result.error;
     });
-    foot.append(footer, boardLink);
+    foot.append(indicator, footer, boardLink);
     const status = document.createElement('p');
     status.className = 'frost-cc-empty-state';
     status.setAttribute('role', 'status');
@@ -233,10 +363,11 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const result = await openAgentDestination(template, null, { leave });
       status.textContent = result.ok ? '' : result.error;
     });
-    element.append(title, description, body, problems, foot);
+    element.append(title, body, problems, foot);
     if (template !== 'command') element.append(link);
     element.append(status);
-    const card = { key: item.agentKey, element, body, footer, status, problems };
+    const card = { key: item.agentKey, element, body, footer, status, problems, indicator,
+      image, defaultImage: agentImage(item.imageUrl), metrics: new Map() };
     cards.set(item.id, card);
     register(element, item.id, item.defaultRail);
     render(card);
@@ -247,6 +378,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const token = generation;
     const controller = new AbortController();
     pending.set(source, controller);
+    for (const card of cards.values()) render(card);
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
       const response = await fetchImpl(SOURCES[source], { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
@@ -255,11 +387,13 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const valid = source === 'boards' ? records(value?.boards, 'agent_key')
         : source === 'tasks' ? records(value?.tasks, 'agent_id')
           : source === 'architecture' ? systemMapSummary(value) !== null
-            : source === 'home' ? typeof value?.connected === 'boolean' && (!value.connected || Array.isArray(value.badges))
+            : source === 'gateway' ? value && typeof value.openclaw?.reachable === 'boolean'
+              : source === 'home' ? typeof value?.connected === 'boolean' && (!value.connected || Array.isArray(value.badges))
               : value && typeof value.plex === 'object' && value.plex !== null;
       if (!valid) throw new Error('Invalid snapshot');
       if (token !== generation) return;
       data[source] = source === 'boards' ? { ...value, checkedAt: new Date().toISOString() } : value;
+      received[source] = Date.now();
       delete errors[source];
     } catch (error) {
       if (token !== generation) return;
@@ -284,6 +418,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       return Promise.resolve();
     }
     if (document.hidden) return Promise.resolve();
+    for (const card of cards.values()) render(card);
     const sources = new Set();
     for (const card of cards.values()) {
       if (visible(card.element)) sourcesFor(card.key).forEach(source => sources.add(source));
@@ -299,12 +434,13 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     for (const controller of pending.values()) controller.abort();
     pending.clear();
     for (const key of Object.keys(data)) delete data[key];
+    for (const key of Object.keys(received)) delete received[key];
     for (const key of Object.keys(errors)) delete errors[key];
     for (const card of cards.values()) render(card);
   }
   return {
     add, refresh, stop,
     start() { if (active) return; active = true; refresh(); timer = setInterval(refresh, 45000); },
-    setGithub(value) { if (active) { data.github = value; for (const card of cards.values()) render(card); } },
+    setGithub(value) { if (active) { data.github = value; received.github = Date.now(); for (const card of cards.values()) render(card); } },
   };
 }

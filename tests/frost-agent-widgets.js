@@ -17,26 +17,29 @@ async function check(name, fn) {
 
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.events = {}; this.dataset = {}; }
-  append(...nodes) { this.children.push(...nodes); }
+  append(...nodes) { nodes.forEach(node => { node.parentElement = this; }); this.children.push(...nodes); }
   prepend(node) { this.children.unshift(node); }
   focus() { this.focused = true; }
   contains(node) { return this.children.includes(node); }
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(key, value) { this.attributes[key] = value; }
+  getAttribute(key) { return key === 'src' ? this.src || null : this.attributes[key] || null; }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); }
   addEventListener(key, value) { this.events[key] = value; }
   get text() { return [this.textContent || '', ...this.children.map(child => child.text)].join(' '); }
 }
-const document = { createElement: tag => new Element(tag), hidden: false, querySelector: () => null };
+const document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+  hidden: false, querySelector: () => null };
 const intervals = new Map();
 let intervalId = 0;
 const context = vm.createContext({
-  document, navigator: { onLine: true }, window: {},
+  document, navigator: { onLine: true }, window: { matchMedia: () => ({ matches: false }) },
   Date, Number, Set, Map, Promise, AbortController, setTimeout, clearTimeout,
   setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
   clearInterval(id) { intervals.delete(id); },
 });
 vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''), context);
-const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination } = context;
+const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
 const snapshot = {
@@ -257,42 +260,43 @@ const snapshot = {
         requests.push(url);
         if (url.includes('curator')) throw new Error('media down');
         return { ok: true, json: async () => url.includes('architecture') ? snapshot
-          : { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '2 MB/s' }] }] } };
+          : url.includes('boards') ? { boards: [], tabs: [] }
+            : { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '2 MB/s' }] }] } };
       },
     });
     CATALOG.filter(item => ['curator', 'grid'].includes(item.agentKey)).forEach(widgets.add);
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(registered.get('agent-curator').text, /Plex Unavailable/);
+    assert.match(registered.get('agent-curator').text, /Plex \u2014/);
     assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
-    assert.match(registered.get('agent-grid').text, /8 components/);
-    assert.equal(requests.length, 3);
+    assert.match(registered.get('agent-grid').text, /Map nodes 8/);
+    assert.equal(requests.length, 4);
     const button = registered.get('agent-grid').children.at(-2);
     assert.equal(button.tagName, 'button');
-    const boardIcon = registered.get('agent-grid').children[4].children[1];
+    const boardIcon = registered.get('agent-grid').children[3].children[2];
     assert.equal(boardIcon.attributes['aria-label'], 'Open Grid agent board');
     assert.equal(boardIcon.type, 'button');
     let stopped = false;
     await boardIcon.events.click({ stopPropagation() { stopped = true; } });
     assert.equal(stopped, true);
     widgets.stop();
-    assert.doesNotMatch(registered.get('agent-grid').text, /8 components/);
+    assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
     assert.equal(intervals.size, 0);
   });
   await check('account reset aborts requests and late results cannot restore old account content', async () => {
-    let resolve, signal;
+    const requests = [];
     const registered = new Map();
     const widgets = createAgentWidgets({
       register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
-      fetchImpl(_url, options) { signal = options.signal; return new Promise(done => { resolve = done; }); },
+      fetchImpl(url, options) { return new Promise(resolve => { requests.push({ url, signal: options.signal, resolve }); }); },
     });
     widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
     widgets.start();
     widgets.stop();
-    assert.equal(signal.aborted, true);
-    resolve({ ok: true, json: async () => snapshot });
+    assert.ok(requests.every(request => request.signal.aborted));
+    requests.forEach(request => request.resolve({ ok: true, json: async () => request.url.includes('architecture') ? snapshot : { boards: [] } }));
     await new Promise(done => setImmediate(done));
-    assert.doesNotMatch(registered.get('agent-grid').text, /8 components/);
+    assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
   });
   await check('removed/minimized cards do not request data', async () => {
     let requests = 0;
@@ -303,6 +307,116 @@ const snapshot = {
     await widgets.refresh();
     assert.equal(requests, 0);
     widgets.stop();
+  });
+  await check('all portraits use the same role assets as the Command menu and reject unsafe URLs', () => {
+    const schema = read('migrate/schema.sql');
+    for (const item of CATALOG.filter(item => item.agentKey)) {
+      assert.equal(agentImage(item.imageUrl), item.imageUrl);
+      assert.ok(fs.existsSync(path.join(root, 'public', item.imageUrl)));
+      assert.ok(schema.includes(item.imageUrl), 'portrait must come from the seeded Command menu');
+    }
+    for (const url of ['javascript:alert(1)', '//example.test/x.png', '/images/frost/../x.png', 'https://external.test/x.png']) {
+      assert.equal(agentImage(url), null);
+    }
+    assert.equal(agentImage('/uploads/custom-agent.png'), '/uploads/custom-agent.png');
+  });
+  await check('compact icons retain complete accessible meanings, valid zeros and partial states', () => {
+    assert.equal(metricPresentation('System map', '70 components').value, '70');
+    assert.equal(metricPresentation('Briefings', 0).value, '0');
+    assert.equal(metricPresentation('Plex', 'Unavailable').state, 'unavailable');
+    assert.match(metricPresentation('Plex', 'Unavailable').detail, /Unavailable/);
+    assert.equal(metricPresentation('Sonarr', '42 series (partial)').state, 'partial');
+    assert.match(metricPresentation('Recent task', 'running').detail, /latest 100 tasks/);
+    assert.equal(metricPresentation('Recent task', 'running').state, 'running');
+    assert.equal(metricPresentation('Plex', '100 movies / Unavailable').state, 'partial');
+    assert.equal(metricPresentation('Latest report', 'Investigate unknown and partially failed services').state, 'measured');
+  });
+  await check('Gateway session counts require reachable status and exact agent identity, never another role', () => {
+    const data = { gateway: { openclaw: { reachable: true, agents: [
+      { id: 'keeper-life', sessionCount: 0 }, { id: 'main', sessionCount: 99 },
+    ] } } };
+    assert.equal(rows('keeper-life', data).Sessions, 0);
+    assert.equal(rows('forge-life', data).Sessions, 'Unavailable');
+    data.gateway.openclaw.reachable = false;
+    assert.equal(rows('keeper-life', data).Sessions, 'Unavailable');
+  });
+  await check('metric nodes stay stable; only real changed readings animate and reduced motion disables it', async () => {
+    let current = 1, animations = 0;
+    const registered = new Map();
+    const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {}, async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('boards')
+          ? { boards: Array.from({ length: current }, () => ({ agent_key: 'atlas', title: 'Report' })), tabs: [] }
+          : { tasks: [] } };
+      } });
+    widgets.add(CATALOG.find(item => item.agentKey === 'atlas'));
+    widgets.start();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = registered.get('agent-atlas'), body = panel.children[1];
+    const metric = body.children[0], reading = metric.children[2];
+    reading.animate = () => { animations++; };
+    await widgets.refresh();
+    assert.equal(animations, 0);
+    current = 2;
+    await widgets.refresh();
+    assert.equal(body.children[0], metric);
+    assert.equal(reading.textContent, '2');
+    assert.equal(animations, 1);
+    context.window.matchMedia = () => ({ matches: true });
+    current = 3;
+    await widgets.refresh();
+    assert.equal(reading.textContent, '3');
+    assert.equal(animations, 1);
+    context.window.matchMedia = () => ({ matches: false });
+    const portrait = panel.children[0].children[0];
+    assert.equal(portrait.src, '/images/frost/atlas-tab.png');
+    portrait.events.error();
+    assert.equal(portrait.hidden, true);
+    widgets.stop();
+  });
+  await check('portrait overrides, malformed tabs and invalid snapshot dates cannot break cards', async () => {
+    let tabs = [{ key: 'curator', image_url: '/uploads/curator-custom.png' }];
+    const registered = new Map();
+    const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {}, async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('boards') ? { boards: [], tabs }
+          : url.includes('overview') ? { plex: { state: 'unavailable' }, checkedAt: 'invalid-date' }
+            : { connected: false } };
+      } });
+    widgets.add(CATALOG.find(item => item.agentKey === 'curator'));
+    widgets.start();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = registered.get('agent-curator');
+    assert.equal(panel.children[0].children[0].src, '/uploads/curator-custom.png');
+    assert.equal(panel.children[3].children[1].title, 'No current snapshot');
+    assert.equal(panel.children[3].children[0].textContent, 'No data');
+    tabs = { malformed: true };
+    await widgets.refresh();
+    assert.equal(panel.children[0].children[0].src, '/images/frost/curator-tab.png');
+    widgets.stop();
+  });
+  await check('old hidden-card samples expire on refresh without falsely retaining live counts', async () => {
+    let shown = true;
+    const originalDate = context.Date;
+    const registered = new Map();
+    const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
+      visible: () => shown, leave() {}, async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('boards') ? { boards: [] } : snapshot };
+      } });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.match(registered.get('agent-grid').text, /Map nodes 8/);
+      shown = false;
+      context.Date = class extends Date { static now() { return Date.now() + 90001; } };
+      await widgets.refresh();
+      assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+      assert.equal(registered.get('agent-grid').children[3].children[0].textContent, 'No data');
+    } finally {
+      context.Date = originalDate;
+      widgets.stop();
+    }
   });
   console.log(`\n${checks} agent widget checks passed`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

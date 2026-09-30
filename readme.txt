@@ -291,6 +291,12 @@ enable new cards in Admin > Widgets, then add or arrange them in Frost > Widgets
 Placement, removal and minimization use the same account-backed layout as other cards.
 Each card's small arrow icon opens that exact agent's board, resolving Work/Life
 members through the existing role view. It has a labelled, keyboard-accessible target.
+Cards reuse the Command menu's role portraits, cropped to the character; uploaded
+agent portraits from the authenticated board catalogue take precedence. Compact
+icon tiles retain full accessible readings and partial/unavailable explanations.
+Reading changes animate once for 450ms (disabled for reduced motion); no decorative
+heartbeat implies agent health. Life cards also show exact-agent Gateway session
+counts when the existing authenticated status projection supplies them.
 Curator reads authenticated Plex/Radarr/Sonarr/Seerr projections; SABnzbd speed comes
 from the existing Home Assistant badge, not a new download-service credential.
 Grid counts actual architecture components, separating probed health from live-only
