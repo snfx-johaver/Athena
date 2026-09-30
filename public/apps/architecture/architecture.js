@@ -369,10 +369,10 @@
     panel.querySelectorAll('details').forEach(details => { details.open = true; });
   }
 
-  function currentGraph() {
-    return state.routing.scope === 'system'
-      ? state.status?.system || state.topology?.system || state.topology?.routing
-      : state.topology?.routing;
+  function currentGraph(model = state) {
+    return model.routing.scope === 'system'
+      ? model.status?.system || model.topology?.system || model.topology?.routing
+      : model.topology?.routing;
   }
 
   function routingPoint(node) {
@@ -396,9 +396,9 @@
     };
   }
 
-  function routingEvidence(node) {
-    const snapshot = state.status;
-    const config = state.topology.configuration;
+  function routingEvidence(node, model = state) {
+    const snapshot = model.status;
+    const config = model.topology.configuration;
     const provider = config?.providers?.[({ 'openai-api': 'openai', 'anthropic-api': 'anthropic' })[node.id] || node.id];
     let evidence = snapshot?.nodes?.[node.binding]
       || { state: 'unknown', source: 'none', reason: 'not measured' };
@@ -411,11 +411,11 @@
       }
     };
     add('Purpose', node.detail);
-    add('Layer', currentGraph()?.layers?.find(layer => layer.id === node.layer)?.label);
+    add('Layer', currentGraph(model)?.layers?.find(layer => layer.id === node.layer)?.label);
     add('Container', node.container);
     if (node.container) add('Runtime (catalogue)', 'Docker; running state is not polled');
-    const host = state.topology.system?.edges.find(e => e.kind === 'hosting' && e.to === node.id);
-    if (host) add('Host (catalogue)', state.topology.system.nodes.find(n => n.id === host.from)?.label);
+    const host = model.topology.system?.edges.find(e => e.kind === 'hosting' && e.to === node.id);
+    if (host) add('Host (catalogue)', model.topology.system.nodes.find(n => n.id === host.from)?.label);
     if (node.container || node.logNames) add('Recent log evidence', node.logObserved === true
       ? 'Seen in the ' + windowLabel(snapshot?.loki?.windowMs) + ' Loki window'
       : node.logObserved === false ? 'Quiet or not collected; this is not a failure verdict' : 'Not measured');
@@ -482,7 +482,7 @@
     if (node.id === 'ollama') add('Available models', snapshot?.live?.models?.map(model => model.name).join(', '));
     if (node.id === 'ollama') add('SNFX default model', config?.providers?.local?.model);
     if (node.id === 'xtts') add('Speakers', snapshot?.live?.speakers?.join(', '));
-    const gateway = state.readings.gateway;
+    const gateway = model.readings.gateway;
     if (['gateway', 'hermes-api'].includes(node.id)) {
       const reading = gateway?.data?.[node.id === 'gateway' ? 'openclaw' : 'hermes'];
       checkedAt = gateway?.checkedAt;
@@ -509,7 +509,7 @@
       add('Models', reading?.models?.join(', '));
       add('Cache', reading?.cached ? 'upstream cached response; received at timestamp below' : 'uncached response');
     }
-    const process = state.readings.process;
+    const process = model.readings.process;
     if (node.id === 'postgres' && process?.data) {
       checkedAt = process.checkedAt;
       ttl = 90000;
@@ -522,14 +522,14 @@
       add('Heap (MiB)', process?.data?.memHeapUsedMb);
       add('Process readings received', process?.checkedAt && new Date(process.checkedAt).toISOString());
     }
-    const pulse = state.readings.pulse;
+    const pulse = model.readings.pulse;
     if (node.id === 'xtts') {
       add('Queue depth', pulse?.data?.queue?.xtts?.depth);
       add('Peak queue since process start', pulse?.data?.queue?.xtts?.maxDepth);
       add('Queue received', pulse?.checkedAt && new Date(pulse.checkedAt).toISOString());
     }
     if (['unraid', 'synology'].includes(node.id)) {
-      const widgets = state.readings.widgets;
+      const widgets = model.readings.widgets;
       const metrics = widgets?.data?.infrastructure?.[node.id];
       checkedAt = widgets?.checkedAt;
       ttl = 90000;
@@ -542,7 +542,7 @@
       if (node.id === 'unraid') add('Host load (1 / 5 / 15m)',
         pulse?.data?.load && [pulse.data.load.avg1, pulse.data.load.avg5, pulse.data.load.avg15].join(' / '));
     }
-    const media = state.readings.media;
+    const media = model.readings.media;
     if (MEDIA_COMPONENTS.includes(node.id)) {
       const reading = media?.data?.[node.id];
       add('Media metrics', media?.pending ? 'Loading read-only Curator measurements'
@@ -586,6 +586,33 @@
         : evidence.state;
     return { ...evidence, badge, rows };
   }
+
+  window.mountFrostRoutingWidget = async function (host, signal, refresh) {
+    const read = async url => {
+      const response = await fetch(url, { signal, cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`Routing map HTTP ${response.status}`);
+      return response.json();
+    };
+    const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
+    signal.throwIfAborted();
+    const model = { topology, status, readings: {}, routing: { scope: 'routing' } };
+    const graph = currentGraph(model);
+    if (!graph?.nodes?.length || !Array.isArray(graph.edges) || !Array.isArray(graph.layers)) {
+      throw new Error('Routing map has no usable graph.');
+    }
+    if (!window.ArchitectureUniverse) throw new Error('Routing renderer is unavailable.');
+    const view = window.ArchitectureUniverse.mount(host, {
+      graph, evidence: node => routingEvidence(node, model), factLabels: FACT_LABELS,
+      select() {},
+      flat() { window.openArchitectureComponent?.(null); },
+      scope() { refresh(); },
+      scopeLabel: 'Reset map',
+      refresh,
+    });
+    host.querySelector('[data-au-action="scope"]').hidden = true;
+    host.querySelector('[data-au-action="flat"]').hidden = true;
+    return { destroy: () => view.destroy() };
+  };
 
   function routingSubtitle(node, evidence) {
     const row = label => evidence.rows.find(item => item[0] === label)?.[1];

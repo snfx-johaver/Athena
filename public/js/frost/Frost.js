@@ -1,5 +1,7 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=2';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=3';
+import { createVisualWidgets } from './visualWidgets.js?v=1';
+import { contextualWidgetIds } from './widgetContext.js?v=1';
 import { createAgentWidgets, statusDot } from './agentWidgets.js?v=5';
 import { VoiceController } from './VoiceController.js?v=57';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
@@ -1220,6 +1222,10 @@ async function setupVoice() {
       visible: panel => widgetConnected(panel) && !panel.classList.contains('is-minimized'),
       leave: () => closeBtn?.click(),
     });
+    const visualWidgets = createVisualWidgets({
+      register: registerWidget,
+      visible: panel => widgetConnected(panel) && !panel.classList.contains('is-minimized'),
+    });
 
     function valueOrUnavailable(value, suffix) {
       return typeof value === 'number' && Number.isFinite(value)
@@ -1416,6 +1422,7 @@ async function setupVoice() {
             ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
             ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 6 ? { column: entry.column } : {}),
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
+            ...(['routing-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span) ? { span: entry.span } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
           };
         }
@@ -1521,11 +1528,36 @@ async function setupVoice() {
 
     function refreshWidgetColumns() {
       for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
+        let wide = rail.querySelector('.frost-cc-wide-widgets');
+        if (!wide) {
+          wide = document.createElement('div');
+          wide.className = 'frost-cc-wide-widgets';
+          wide.setAttribute('role', 'group');
+          wide.setAttribute('aria-label', `${side} two-column widgets`);
+          rail.prepend(wide);
+        }
+        const count = visibleWidgetColumnCount(side);
+        wide.style.setProperty('--frost-wide-columns', String(count));
+        for (const panel of Array.from(rail.querySelectorAll('.frost-cc-widget'))) {
+          const span = panel.dataset.widgetResizable === 'true' && savedWidgetLayout[panel.dataset.widgetId]?.span === 2 ? 2 : 1;
+          const button = panel.querySelector('[data-widget-action="resize"]');
+          if (button) {
+            button.setAttribute('aria-pressed', String(span === 2));
+            button.setAttribute('aria-label', span === 2 ? 'Use one widget column' : 'Use two widget columns when space permits');
+          }
+          if (span === 2 && count >= 2 && !panel.classList.contains('is-minimized')) {
+            if (panel.parentNode !== wide) wide.appendChild(panel);
+          } else if (panel.parentNode === wide) {
+            widgetColumnTarget(side, widgetColumn(panel, side)).appendChild(panel);
+          }
+        }
+        wide.hidden = !wide.children.length;
         const hasWidgets = rail.querySelectorAll('.frost-cc-widget').length > 0;
         surface.classList.toggle(`frost-cc-with-${side}`, hasWidgets);
         rail.classList.toggle('is-empty', !hasWidgets);
       }
       syncHomeAssistant();
+      visualWidgets.sync();
     }
 
     function persistWidgetLayout() {
@@ -1539,6 +1571,7 @@ async function setupVoice() {
           order: savedWidgetLayout[id]?.order ?? defaultOrder[id],
           minimized: panel.classList.contains('is-minimized'),
           removed: !connected && savedWidgetLayout[id]?.removed === true,
+          ...(panel.dataset.widgetResizable === 'true' ? { span: savedWidgetLayout[id]?.span === 2 ? 2 : 1 } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
@@ -1580,7 +1613,7 @@ async function setupVoice() {
     }
 
     function moveWidget(panel, target, before = null, column = Number(target.dataset.columnIndex)) {
-      panel.dataset.widgetColumn = String(column);
+      if (Number.isInteger(column)) panel.dataset.widgetColumn = String(column);
       target.insertBefore(panel, before);
       persistWidgetLayout();
       refreshWidgetColumns();
@@ -1594,7 +1627,7 @@ async function setupVoice() {
       button.setAttribute('aria-label', minimized ? 'Expand widget' : 'Minimize widget');
       button.title = minimized ? 'Expand widget' : 'Minimize widget';
       button.setAttribute('aria-expanded', minimized ? 'false' : 'true');
-      syncHomeAssistant();
+      refreshWidgetColumns();
     }
 
     function registerWidget(panel, id, rail) {
@@ -1621,6 +1654,7 @@ async function setupVoice() {
         ['move-up', '↑', 'Move widget up'],
         ['move-down', '↓', 'Move widget down'],
         ['toggle', '−', 'Minimize widget'],
+        ...(panel.dataset.widgetResizable === 'true' ? [['resize', '\u2194', 'Use two widget columns when space permits']] : []),
       ]) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1673,6 +1707,32 @@ async function setupVoice() {
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
+
+    const contextNotice = document.createElement('span');
+    contextNotice.className = 'frost-cc-context-notice';
+    contextNotice.setAttribute('role', 'status');
+    surface.appendChild(contextNotice);
+    const contextTimers = new Map();
+    window.addEventListener('frost:widget-context', event => {
+      if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      const revealed = [];
+      for (const id of contextualWidgetIds(event.detail?.text)) {
+        const panel = widgetRegistry.get(id);
+        if (!panel || !enabledWidgetIds.has(id) || panel.dataset.widgetReady === 'false') continue;
+        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+        setWidgetMinimized(panel, false);
+        placeWidget(panel);
+        clearTimeout(contextTimers.get(id));
+        panel.classList.add('is-context-widget');
+        contextTimers.set(id, setTimeout(() => panel.classList.remove('is-context-widget'), 4000));
+        revealed.push(panel);
+      }
+      if (!revealed.length) return;
+      persistWidgetLayout();
+      contextNotice.textContent = 'Showing ' + revealed.map(panel => panel.getAttribute('aria-label')).join(', ') + ' alongside the chat.';
+      revealed[0].scrollIntoView({ block: 'nearest', inline: 'nearest',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    });
 
     const catalogBackdrop = document.createElement('div');
     catalogBackdrop.className = 'frost-cc-catalog-backdrop';
@@ -1945,6 +2005,7 @@ async function setupVoice() {
         catalogError = '';
         for (const item of catalog) {
           agentWidgets.add(item);
+          visualWidgets.add(item);
           const panel = widgetRegistry.get(item.id);
           if (!panel) continue;
           if (item.defaultRail === 'left' || item.defaultRail === 'right') {
@@ -1984,6 +2045,14 @@ async function setupVoice() {
       if (!button) return;
       const panel = button.closest('.frost-cc-widget');
       if (!panel) return;
+      if (button.dataset.widgetAction === 'resize') {
+        const id = panel.dataset.widgetId;
+        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), span: savedWidgetLayout[id]?.span === 2 ? 1 : 2 };
+        refreshWidgetColumns();
+        persistWidgetLayout();
+        button.focus({ preventScroll: true });
+        return;
+      }
       if (button.dataset.widgetAction === 'move-up') {
         const previous = panel.previousElementSibling;
         if (previous) moveWidget(panel, panel.parentNode, previous);
@@ -2158,6 +2227,7 @@ async function setupVoice() {
 
     function clearAccountWidgets() {
       agentWidgets.stop();
+      visualWidgets.stop();
       setWidgetEditing(false);
       applyWidgetPreferences({ columns: { left: 1, right: 1 }, widgets: {} });
     }
@@ -2241,6 +2311,7 @@ async function setupVoice() {
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
       refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
       agentWidgets,
+      visualWidgets,
       homeAssistantWidget: {
         start() { homeAssistantRequested = true; syncHomeAssistant(); },
         stop() { homeAssistantRequested = false; homeAssistantWidget.stop(); },
@@ -2748,10 +2819,12 @@ async function setupVoice() {
       surfaceEls.refreshWidgetCatalog();
       surfaceEls.refreshWidgetData();
       surfaceEls.agentWidgets.start();
+      surfaceEls.visualWidgets.start();
       widgetDataTimer = setInterval(surfaceEls.refreshWidgetData, 45000);
     };
     const stopWidgetData = () => {
       surfaceEls.agentWidgets.stop();
+      surfaceEls.visualWidgets.stop();
       if (widgetDataTimer === null) return;
       clearInterval(widgetDataTimer);
       widgetDataTimer = null;
@@ -2777,6 +2850,7 @@ async function setupVoice() {
       }
     });
     document.addEventListener('visibilitychange', () => {
+      surfaceEls.visualWidgets.sync();
       if (homeAssistantActive && !document.hidden) surfaceEls.homeAssistantWidget.start();
       else surfaceEls.homeAssistantWidget.stop();
     });
@@ -3013,6 +3087,7 @@ async function setupVoice() {
       }
       // Display user transcript in chat (for both realtime and HTTP fallback)
       appendMessageToChat(panel, 'user', text);
+      window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('user', text, {
           surface: 'talk',

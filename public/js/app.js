@@ -3420,6 +3420,76 @@
     }];
   }
 
+  window.mountFrostGalaxyWidget = async function (host, signal) {
+    const response = await fetch('/api/kometa/plex/library', {
+      signal, cache: 'no-store', credentials: 'same-origin',
+    });
+    if (!response.ok) throw new Error('Plex library HTTP ' + response.status);
+    const data = await response.json();
+    if (data.configured === false) throw new Error('Plex is not configured.');
+    if (!Array.isArray(data.libraries)) throw new Error('Plex library response is incomplete.');
+    const collections = kometaGalaxyMergeLibraries(data.libraries);
+    if (!collections.length) throw new Error('Plex returned no movie titles for this galaxy.');
+    const { Galaxy3D } = await import('/js/galaxy3d.js?v=6');
+    signal.throwIfAborted();
+    const canvas = document.createElement('canvas');
+    canvas.className = 'frost-cc-galaxy-canvas';
+    canvas.setAttribute('aria-label', 'Plex movie galaxy. Use search and camera buttons to explore.');
+    const controls = document.createElement('div');
+    controls.className = 'frost-cc-visual-camera';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Find a movie';
+    search.setAttribute('aria-label', 'Find a movie in this galaxy');
+    const detail = document.createElement('p');
+    detail.className = 'frost-cc-visual-detail';
+    detail.setAttribute('role', 'status');
+    const note = document.createElement('p');
+    note.className = 'frost-cc-visual-note';
+    const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
+    note.textContent = collections[0].items.length + ' returned movies' +
+      (incomplete ? '. Partial library; some titles are unavailable.' : '. Positions are decorative, not similarity.');
+    host.replaceChildren(canvas, controls, search, detail, note);
+    const scene = new Galaxy3D(canvas, {
+      onSelect(item) { detail.textContent = item ? item.title + (item.year ? ' (' + item.year + ')' : '') : ''; },
+    });
+    let observer;
+    try {
+      const built = scene.build(collections);
+      scene.truncatedSky = incomplete;
+      const posterNote = kometaGalaxyPosterNote({ ...built, configured: true });
+      if (posterNote) note.textContent += ' ' + posterNote;
+      for (const [label, icon, action] of [
+        ['Rotate left', '\u2190', () => scene.rotateBy(-Math.PI / 12)],
+        ['Rotate right', '\u2192', () => scene.rotateBy(Math.PI / 12)],
+        ['Zoom in', '+', () => scene.zoomBy(.78)],
+        ['Zoom out', '\u2212', () => scene.zoomBy(1.28)],
+        ['Reset galaxy', 'Reset', () => scene.resetView()],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = icon;
+        button.setAttribute('aria-label', label);
+        button.addEventListener('click', action, { signal });
+        controls.appendChild(button);
+      }
+      search.addEventListener('change', () => {
+        const result = scene.search(search.value);
+        detail.textContent = result.matches?.length
+          ? result.matches.map(item => item.title || item.name).join(', ')
+          : incomplete ? 'No match in the returned library; source is incomplete.' : 'No matching movie in the returned library.';
+      }, { signal });
+      observer = new ResizeObserver(() => scene.resize());
+      observer.observe(host);
+      scene.start();
+    } catch (error) {
+      observer?.disconnect();
+      scene.dispose();
+      throw error;
+    }
+    return { destroy() { observer.disconnect(); scene.dispose(); host.replaceChildren(); } };
+  };
+
   function kometaPlexWatchUrl(value) {
     if (typeof value !== 'string' || !value) return '';
     try {
@@ -9094,6 +9164,7 @@
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage('user', text);
+        window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
         chatHistory.push({ role: 'user', content: text });
         persistDurableMessage('user', text, {
           mode: interactionMode,

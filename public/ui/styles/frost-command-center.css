@@ -284,6 +284,41 @@
 }
 
 .frost-cc-widget-column[hidden] { display: none; }
+.frost-cc-wide-widgets {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(var(--frost-wide-columns, 1), minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.frost-cc-wide-widgets[hidden] { display: none; }
+.frost-cc-wide-widgets > .frost-cc-widget { grid-column: span 2; min-width: 0; }
+.frost-cc-visual-widget { min-width: 0; }
+.frost-cc-visual-body { min-width: 0; overflow-wrap: anywhere; }
+.frost-cc-visual-widget .au-header { flex-direction: column; align-items: stretch; padding: 10px; }
+.frost-cc-visual-widget .au-header h3 { font-size: 14px; }
+.frost-cc-visual-widget .au-toolbar { padding: 0 8px 8px; }
+.frost-cc-visual-widget .au-stage { height: 420px; min-height: 420px; }
+.frost-cc-visual-widget .au-domains { position: static; padding: 6px; max-width: 100%; }
+.frost-cc-visual-widget .au-hud { position: relative; inset: auto; width: 100%; max-height: none; overflow: visible; }
+.frost-cc-visual-widget .au-stage:has(.au-hud:not([hidden])) { height: auto; }
+.frost-cc-visual-widget .arch-universe button,
+.frost-cc-visual-camera button,
+.frost-cc-visual-refresh { min-width: 44px; min-height: 44px; }
+.frost-cc-galaxy-canvas { display: block; width: 100%; height: 360px; touch-action: none; }
+.frost-cc-visual-camera { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.frost-cc-visual-body input { width: 100%; min-width: 0; min-height: 44px; }
+.frost-cc-visual-detail, .frost-cc-visual-note { font-size: .75rem; line-height: 1.5; }
+.frost-cc-visual-widget button:focus-visible, .frost-cc-visual-body input:focus-visible {
+  outline: 2px solid var(--frost-status-ok); outline-offset: 2px;
+}
+.frost-cc-widget.is-context-widget {
+  outline: 2px solid var(--frost-status-ok); outline-offset: 3px;
+  box-shadow: 0 0 20px color-mix(in srgb, var(--frost-status-ok) 25%, transparent);
+}
+.frost-cc-context-notice {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
 .frost-cc-widget-column > .frost-cc-panel { flex-shrink: 0; min-width: 0; }
 .frost-cc-widget-column.is-drop-target {
   outline: 2px dashed var(--accent);
