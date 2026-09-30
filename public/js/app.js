@@ -9165,7 +9165,10 @@
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage('user', text);
-        window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
+        if (globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
+            && typeof globalThis.CustomEvent === 'function') {
+          globalThis.window.dispatchEvent(new globalThis.CustomEvent('frost:widget-context', { detail: { text } }));
+        }
         chatHistory.push({ role: 'user', content: text });
         persistDurableMessage('user', text, {
           mode: interactionMode,

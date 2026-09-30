@@ -89,7 +89,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'curator-galaxy']) {
     assert.match(widgetContext, new RegExp(`\\['${id}',`));
   }
-  assert.match(app, /appendMessage\('user', text\);\s*window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(app, /appendMessage\('user', text\);[^]*?globalThis\.window\.dispatchEvent\(new globalThis\.CustomEvent\('frost:widget-context'/);
   assert.match(frost, /appendMessageToChat\(panel, 'user', text\);\s*window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
   assert.match(frost, /modes\.mode !== 'command-center'/);
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
