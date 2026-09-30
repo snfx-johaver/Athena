@@ -1247,6 +1247,7 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
@@ -1404,6 +1405,7 @@ snfx-online/
     blog-post-order.js        Blog ordering lives in metadata, not a migration
     blog-reader-typography.js Reader title/body sizes, desktop and mobile
     theme-token-shadowing.js  No stylesheet loading after ui/styles/tokens.css may
+      chat-mode-bar.css     Frost-styled segmented mode bar and reduced-motion behaviortokens.css may
                              declare a THEMED token from a selector that still
                              applies with the light theme active, at a specificity
                              that ties or beats the light block in tokens.css. That
