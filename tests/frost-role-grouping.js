@@ -108,8 +108,8 @@ function stripComments(src) {
     .join('\n');
 }
 const ESCAPE_HTML = extractFn(appJs, 'function escapeHtml(str) {');
-const STATE_LINE = (appJs.match(/let frostState = \{[^\n]*\n/) || [''])[0];
-assert.ok(STATE_LINE, 'frostState declaration not found');
+const STATE_LINE = (appJs.match(/let frostState = \{[\s\S]*?^\s*\};/m) || [''])[0];
+assert.ok(STATE_LINE, 'complete frostState declaration not found');
 const ACTION_POLL_LINE = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 assert.ok(ACTION_POLL_LINE, 'frostActionPollTimer declaration not found');
 
@@ -931,7 +931,9 @@ check('THE RULE: grouping never performs surgery on the "-life" suffix', () => {
   // the '-life' spelling at length -- explaining why it is not stripped is the
   // point -- and scanning raw text turns that explanation into five phantom
   // hits. A guard that fires on its own rationale is a guard that gets deleted.
-  const surgery = stripComments(REGION)
+  const actionBoundary = REGION.indexOf('function frostBoardActionRuntime');
+  assert.ok(actionBoundary > -1, 'board action boundary not found after the grouping code');
+  const surgery = stripComments(REGION.slice(0, actionBoundary))
     .match(/['"`/][^'"`\n]*-life[^'"`\n]*['"`/]/g) || [];
   assert.deepStrictEqual(surgery, [],
     `the grouping region derives from the '-life' spelling: ${surgery.join(' | ')}`);

@@ -1111,6 +1111,8 @@ snfx-online/
     aiProvider.js             Resolves the configured AI provider display name
     writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
+    frostActions.js           Validates and authorizes actionable board items
+    frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
