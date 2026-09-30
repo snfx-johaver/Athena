@@ -146,7 +146,7 @@
         <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks">Short Links</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
-        <a href="#command" class="sidebar-link" data-panel="command">Command</a>
+        <a href="#command" class="sidebar-link" data-panel="command">Frost</a>
         <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
         <a href="#models3d" class="sidebar-link" data-panel="models3d">3D Models</a>
       </div>
@@ -575,11 +575,11 @@
            Content Editor: they are edited in the Systems section's own block
            and stored in content.json rather than settings.json. -->
 
-      <!-- Command Center Panel -->
+      <!-- Frost boards panel -->
       <div class="panel" id="panel-command">
         <div class="panel-header-sticky">
           <div>
-            <h2>Frost Command Center</h2>
+            <h2>Frost Boards</h2>
             <p class="panel-desc">Boards pushed in by Frost. Private by default — flip a board to public only if it belongs on the open site.</p>
           </div>
           <div class="panel-header-actions">
@@ -1288,7 +1288,7 @@
         <div class="settings-sections">
           <div class="content-block">
             <h3>Frost widget catalogue</h3>
-            <p class="block-desc">Disabled widgets are removed from the user catalogue. Widget data is loaded only while the command center is visible.</p>
+            <p class="block-desc">Disabled widgets are removed from the user catalogue. Widget data is loaded only while Frost is visible.</p>
             <div id="widgets-list" class="settings-sections" aria-live="polite">
               <p class="block-desc">Loading widget catalogue…</p>
             </div>
@@ -1318,7 +1318,7 @@
                     <input type="number" id="widget-weather-refresh" class="input" min="5" max="180" step="5" />
                   </div>
                 </div>
-                <small class="form-hint">Naarden defaults: 52.29583, 5.1625, Europe/Amsterdam. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while the command center is open.</small>
+                <small class="form-hint">Naarden defaults: 52.29583, 5.1625, Europe/Amsterdam. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while Frost is open.</small>
               </div>
             </template>
             <template id="widget-github-settings-template">
@@ -1723,7 +1723,7 @@
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/js/embedding-status.js?v=1"></script>
-  <script src="/js/admin.js?v=77"></script>
+  <script src="/js/admin.js?v=78"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1849,8 +1849,8 @@
             <div class="tp-card"></div>
             <div class="tp-card"></div>
           </div>
-          <span class="template-name">Command</span>
-          <span class="template-desc">Frost Command Center cockpit</span>
+          <span class="template-name">Frost</span>
+          <span class="template-desc">Executive agent boards &amp; actions</span>
         </div>
         <div class="template-card" data-template="kometa">
           <div class="template-preview template-preview--split">

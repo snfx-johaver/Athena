@@ -140,7 +140,9 @@ const EXPORTS = [
   'frostRoleMembers', 'frostRoleTabs', 'frostBoardsForRole', 'frostResolveTab',
   'frostRoleLabel', 'frostCountLabel', 'frostRoleSection', 'frostCardGroups',
   'frostRenderIndex', 'frostRenderRoleIndex', 'frostRenderDetail',
-  'frostRenderOverview', 'frostWorstStatus',
+  'frostRenderOverview', 'frostWorstStatus', 'frostReportParts',
+  'frostExecutiveMetrics', 'frostExecutiveAction', 'frostExecutiveView',
+  'frostBoardViewTabs', 'frostBoardCard',
 ];
 
 // `mutate` lets the must-fail controls rebuild the SAME sandbox from deliberately
@@ -154,6 +156,9 @@ function buildSandbox(mutate) {
 }
 
 const F = buildSandbox();
+const sectionDisplayLabel = new Function(
+  `${extractFn(appJs, 'function sectionDisplayLabel(section) {')}; return sectionDisplayLabel;`
+)();
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -225,6 +230,12 @@ const tileKeys = html =>
 const OVERVIEW = F.frostRenderOverview(DATA);
 
 console.log('\nfrost role grouping (WORK / PRIVATE)\n');
+
+check('Command remains the stored template key while readers see Frost', () => {
+  assert.strictEqual(sectionDisplayLabel({ template: 'command', label: 'Command' }), 'Frost');
+  assert.strictEqual(sectionDisplayLabel({ template: 'architecture', label: 'Grid' }), 'Grid');
+  assert.match(appJs, /SELF_RENDERING_TEMPLATES = new Set\(\['command', 'kometa', 'architecture'\]\)/);
+});
 
 // ---------------------------------------------------------------------------
 // The defect: one tile per role
@@ -439,7 +450,7 @@ check('frostSetTab resolves the key before it looks the tab up', () => {
   // Behavioural checks above prove the resolver. This pins that the resolver is
   // actually WIRED, and wired BEFORE the membership test -- calling it after
   // would be dead code, and the deep link would still blank.
-  const src = extractFn(appJs, 'function frostSetTab(key, boardSlug) {');
+  const src = extractFn(appJs, 'function frostSetTab(key, boardSlug, boardView) {');
   const resolve = src.indexOf('frostResolveTab(');
   const guard = src.indexOf('tabs.some(t => t.key === key)');
   assert.ok(resolve > -1, 'frostSetTab does not resolve the key at all');
@@ -467,6 +478,94 @@ check('the detail pager spans the whole role, not one half', () => {
   const html = F.frostRenderDetail('keeper', DATA, 'keeper-0');
   assert.ok(/data-fcc-board="keeper-life-0"/.test(html),
     'the pager cannot reach the private half from the work half');
+});
+
+// ---------------------------------------------------------------------------
+// Executive board views -- current signal first, history still reachable
+// ---------------------------------------------------------------------------
+
+const EXECUTIVE_BOARD = {
+  slug: 'hub-pulse',
+  agent_key: 'hub',
+  title: 'Team Pulse',
+  summary: 'A deliberately long generated source summary that must not lead.',
+  visibility: 'private',
+  published_at: new Date().toISOString(),
+  synopsis: {
+    status: 'amber',
+    headline: '5 leadership loops need attention',
+    items: ['Sovereignty capacity', 'MST scope', 'UNICEF handover'],
+  },
+  body_html: [
+    '<h1>Team Pulse Board</h1>',
+    '<h2>Current status</h2>',
+    '<table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>',
+    '<tr><td>People with signals</td><td>7 active</td></tr>',
+    '<tr><td>Open leadership loops</td><td>5</td></tr></tbody></table>',
+    '<h2>Weekly Pulse - 2026-09-28</h2><p>Current weekly evidence.</p>',
+    '<h3>Suggested next move</h3><p>Close the two architect handoffs first.</p>',
+    '<h2>Weekly Pulse - 2026-09-21</h2><p>Older weekly evidence.</p>',
+    '<h2>Weekly Pulse - 2026-09-14</h2><p>Oldest weekly evidence.</p>',
+  ].join(''),
+};
+
+check('dated board history is separated from the current report', () => {
+  const parts = F.frostReportParts(EXECUTIVE_BOARD.body_html);
+  assert.ok(parts.current.includes('2026-09-28'), 'the newest run is not current');
+  assert.ok(!parts.current.includes('2026-09-21'), 'previous evidence leaked into current');
+  assert.ok(parts.history.includes('2026-09-21') && parts.history.includes('2026-09-14'),
+    'previous runs are not preserved in history');
+  assert.strictEqual(parts.historyCount, 2, 'history count does not match previous runs');
+  assert.ok(!parts.current.includes('<h1>Team Pulse Board</h1>'),
+    'the source title is repeated inside its own board');
+});
+
+check('the executive view projects measured status fields as compact metrics', () => {
+  const metrics = F.frostExecutiveMetrics(F.frostReportParts(EXECUTIVE_BOARD.body_html).current);
+  assert.deepStrictEqual(metrics, [
+    { label: 'People with signals', value: '7 active' },
+    { label: 'Open leadership loops', value: '5' },
+  ]);
+});
+
+check('the executive view extracts a concrete recommended next move', () => {
+  const parts = F.frostReportParts(EXECUTIVE_BOARD.body_html);
+  assert.strictEqual(F.frostExecutiveAction(parts.sections),
+    'Close the two architect handoffs first.');
+});
+
+check('board detail defaults to executive signal, not the accumulated document', () => {
+  const html = F.frostBoardCard(EXECUTIVE_BOARD, 'overview');
+  assert.ok(html.includes('Executive View') && html.includes('Priority Signals'),
+    'the default executive surface is missing');
+  assert.ok(html.includes('5 leadership loops need attention'),
+    'the producer synopsis is not the lead');
+  assert.ok(html.includes('Recommended Next Move'),
+    'the actionable recommendation is missing');
+  assert.ok(html.includes('See Previous (2)'),
+    'history has no explicit navigation');
+  assert.ok(!html.includes('Older weekly evidence.'),
+    'historical prose is still rendered in the default view');
+  assert.ok(!html.includes(EXECUTIVE_BOARD.summary),
+    'the generated wall-of-text summary still leads despite a synopsis');
+});
+
+check('current and previous are distinct navigable board subviews', () => {
+  const current = F.frostBoardCard(EXECUTIVE_BOARD, 'current');
+  const history = F.frostBoardCard(EXECUTIVE_BOARD, 'history');
+  assert.ok(current.includes('Current weekly evidence.') && !current.includes('Older weekly evidence.'),
+    'Current Report contains previous runs');
+  assert.ok(history.includes('Older weekly evidence.') && !history.includes('Current weekly evidence.'),
+    'See Previous does not isolate historic runs');
+  assert.ok(/data-fcc-view="history"/.test(history) && /aria-selected="true"/.test(history),
+    'the history subview is not represented as an accessible selected tab');
+});
+
+check('executive board controls remain keyboard-visible and mobile-sized', () => {
+  assert.match(styleCss, /\.fcc-board-view:focus-visible\s*\{[^}]*outline:\s*2px solid/);
+  assert.match(styleCss, /@media \(max-width: 768px\)[^]*?\.fcc-board-view\s*\{[^}]*min-height:\s*44px/);
+  assert.match(styleCss, /\.fcc-board-history\s*\{[^}]*border-left:/);
+  assert.doesNotMatch(styleCss, /\.fcc-board-view\s*\{[^}]*transition:\s*all/);
 });
 
 // ---------------------------------------------------------------------------

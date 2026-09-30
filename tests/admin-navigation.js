@@ -92,9 +92,16 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 
 test('admin navigation assets are cache-busted together', () => {
   assert(html.includes('/css/admin.css?v=31'));
-  assert(html.includes('/js/admin.js?v=77'));
+  assert(html.includes('/js/admin.js?v=78'));
   assert(html.includes('/ui/styles/navigation.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
+});
+
+test('Frost is the visible board name while command remains the internal key', () => {
+  assert.match(html, /data-panel="command">Frost<\/a>/);
+  assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Frost<\/span>/);
+  assert.match(js, /command:\s*'Frost'/);
+  assert.match(js, /command:\s*\{[\s\S]*?title:\s*'<p>Frost<\/p>'/);
 });
 
 test('Frost microphone default is exposed and persisted by Site Defaults', () => {

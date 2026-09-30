@@ -382,6 +382,12 @@
   // over the rendered UI. See the "Fill custom page content" pass below.
   const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
 
+  // `command` is a stable stored template key used by existing sections,
+  // routes and saved navigation. Frost is the product name readers should see.
+  function sectionDisplayLabel(section) {
+    return section && section.template === 'command' ? 'Frost' : section.label;
+  }
+
   // Does a stored WYSIWYG value carry anything a reader would see?
   //
   // Quill writes an empty field as `<p><br></p>`, and blog, social and tubeqr
@@ -463,7 +469,7 @@
       sectionEl.dataset.section = section.id;
       sectionEl.innerHTML = `
         <div class="section-content">
-          <div class="section-label">${escapeHtml(section.label)}</div>
+          <div class="section-label">${escapeHtml(sectionDisplayLabel(section))}</div>
           <div class="custom-page-title" id="${section.id}-title"></div>
           <div class="custom-page-body custom-body--${template}" id="${section.id}-body"></div>
         </div>
@@ -528,8 +534,9 @@
       // `.section-label` draws its trailing rule with ::after, which is CSS
       // generated content and so survives replacing the text.
       const labelEl = el.querySelector('.section-label');
-      if (labelEl && typeof section.label === 'string' && section.label.trim()) {
-        labelEl.textContent = section.label;
+      const displayLabel = section.template === 'command' ? 'Frost' : section.label;
+      if (labelEl && typeof displayLabel === 'string' && displayLabel.trim()) {
+        labelEl.textContent = displayLabel;
       }
 
       // innerHTML, because stored titles are rich text (`<p>Who I Am</p>`, and
@@ -559,7 +566,7 @@
       sections.filter(s => s.visible).forEach(section => {
         const a = document.createElement('a');
         a.href = '#' + section.id;
-        a.textContent = section.label;
+        a.textContent = sectionDisplayLabel(section);
         a.dataset.sectionId = section.id;
         if (section.authOnly) {
           a.classList.add('nav-admin', 'hidden');
@@ -572,7 +579,7 @@
       sections.filter(s => s.visible).forEach(section => {
         const a = document.createElement('a');
         a.href = '#' + section.id;
-        a.textContent = section.label;
+        a.textContent = sectionDisplayLabel(section);
         a.dataset.sectionId = section.id;
         if (section.authOnly) {
           a.classList.add('mobile-admin', 'hidden');
@@ -732,7 +739,7 @@
   // by this site and comes from /api/frost/boards. Only the board bodies are
   // pushed in from outside. The section is authOnly, so this only ever runs for
   // an authenticated visitor — the endpoint enforces that independently.
-  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'overview', data: null };
 
   // A board whose agent_key the server could not resolve would otherwise render
   // nowhere at all, so it falls back to Overview rather than vanishing.
@@ -978,9 +985,145 @@
     '</button>';
   }
 
-  // Full board, used by the detail view.
-  function frostBoardCard(board) {
+  function frostPlainText(html, max) {
+    const text = String(html || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+    return max && text.length > max ? text.slice(0, max - 1).trimEnd() + '\u2026' : text;
+  }
+
+  // Boards are durable documents, so several producers append dated runs to
+  // one Markdown file. That history is valuable evidence, but rendering every
+  // run at once turns the cockpit into a document dump. Split the sanitised
+  // heading stream without changing or discarding the source.
+  function frostReportParts(bodyHtml) {
+    const html = String(bodyHtml || '');
+    const heading = /<h([2-4])>([\s\S]*?)<\/h\1>/gi;
+    const sections = [];
+    let match;
+    let previousEnd = 0;
+    while ((match = heading.exec(html)) !== null) {
+      if (sections.length) sections[sections.length - 1].html += html.slice(previousEnd, match.index);
+      else if (match.index) {
+        sections.push({
+          title: '',
+          heading: '',
+          html: html.slice(0, match.index).replace(/<h1>[\s\S]*?<\/h1>/gi, ''),
+        });
+      }
+      sections.push({
+        title: frostPlainText(match[2], 160),
+        heading: match[0],
+        html: '',
+      });
+      previousEnd = heading.lastIndex;
+    }
+    if (sections.length) sections[sections.length - 1].html += html.slice(previousEnd);
+    if (!sections.length) {
+      return { current: html.replace(/<h1>[\s\S]*?<\/h1>/gi, ''), history: '', historyCount: 0, sections: [] };
+    }
+
+    const dated = sections
+      .map((section, index) => ({ index, dated: /\b20\d{2}-\d{2}-\d{2}\b/.test(section.title) }))
+      .filter(entry => entry.dated);
+    const explicitHistory = sections.findIndex(section => /^(previous|history|archive)/i.test(section.title));
+    const historyStart = explicitHistory > -1
+      ? explicitHistory
+      : dated.length > 1 ? dated[1].index : -1;
+    const currentSections = historyStart > -1 ? sections.slice(0, historyStart) : sections;
+    const historySections = historyStart > -1 ? sections.slice(historyStart) : [];
+    const render = list => list.map(section => section.heading + section.html).join('');
+
+    return {
+      current: render(currentSections),
+      history: render(historySections),
+      historyCount: explicitHistory > -1
+        ? Math.max(1, dated.filter(entry => entry.index >= explicitHistory).length)
+        : Math.max(0, dated.length - 1),
+      sections: currentSections,
+    };
+  }
+
+  function frostExecutiveMetrics(currentHtml) {
+    const table = String(currentHtml || '').match(/<table>[\s\S]*?<\/table>/i);
+    if (!table) return [];
+    const metrics = [];
+    const rows = table[0].match(/<tr>[\s\S]*?<\/tr>/gi) || [];
+    rows.forEach(row => {
+      const cells = [...row.matchAll(/<t[dh]>([\s\S]*?)<\/t[dh]>/gi)]
+        .map(cell => frostPlainText(cell[1], 120));
+      if (cells.length < 2 || /^field$/i.test(cells[0])) return;
+      if (metrics.length < 4 && cells[0] && cells[1]) metrics.push({ label: cells[0], value: cells[1] });
+    });
+    return metrics;
+  }
+
+  function frostExecutiveAction(sections) {
+    const match = (sections || []).find(section =>
+      /^(suggested (next )?(move|actions?)|next action|recommended action)/i.test(section.title));
+    return match ? frostPlainText(match.html, 420) : '';
+  }
+
+  function frostExecutiveView(board, report) {
+    const syn = frostSynopsis(board, false);
+    const metrics = frostExecutiveMetrics(report.current);
+    const action = frostExecutiveAction(report.sections);
+    const status = board.synopsis && FROST_STATUS_WORD[board.synopsis.status]
+      ? board.synopsis.status : '';
+    const metricHtml = metrics.length
+      ? '<div class="fcc-exec-metrics">' + metrics.map(metric =>
+          '<div class="fcc-exec-metric"><span>' + escapeHtml(metric.label) + '</span><strong>' +
+            escapeHtml(metric.value) + '</strong></div>').join('') + '</div>'
+      : '';
+    const actionHtml = action
+      ? '<section class="fcc-exec-action"><span aria-hidden="true">\u2192</span><div>' +
+          '<h4>Recommended Next Move</h4><p>' + escapeHtml(action) + '</p></div></section>'
+      : '';
+    return '<div class="fcc-exec-view">' +
+      (status
+        ? '<div class="fcc-exec-status is-' + status + '"><span aria-hidden="true"></span>' +
+            escapeHtml(FROST_STATUS_WORD[status]) + '</div>' : '') +
+      (syn ? '<section class="fcc-exec-priorities"><h4>Priority Signals</h4>' + syn + '</section>' : '') +
+      metricHtml + actionHtml +
+      (!syn && !metrics.length && !action
+        ? '<p class="fcc-exec-empty">No executive snapshot was published. Open the current report for source detail.</p>'
+        : '') +
+    '</div>';
+  }
+
+  function frostBoardViewTabs(report, activeView) {
+    const tabs = [
+      ['overview', 'Executive View'],
+      ['current', 'Current Report'],
+    ];
+    if (report.history) tabs.push(['history', 'See Previous (' + report.historyCount + ')']);
+    return '<div class="fcc-board-views" role="tablist" aria-label="Board views">' +
+      tabs.map(tab => '<button type="button" role="tab" class="fcc-board-view' +
+        (activeView === tab[0] ? ' is-active' : '') + '" aria-selected="' +
+        (activeView === tab[0] ? 'true' : 'false') + '" data-fcc-view="' + tab[0] + '">' +
+        escapeHtml(tab[1]) + '</button>').join('') +
+    '</div>';
+  }
+
+  // Full board, used by the detail view. The durable source remains intact,
+  // but history is a separate subview and the default is an executive surface.
+  function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
+    const report = frostReportParts(board.body_html || '');
+    const view = activeView === 'history' && report.history
+      ? 'history' : activeView === 'current' ? 'current' : 'overview';
+    const content = view === 'history'
+      ? '<div class="fcc-board-body fcc-board-history">' + report.history + '</div>'
+      : view === 'current'
+        ? '<div class="fcc-board-body">' + report.current + '</div>'
+        : frostExecutiveView(board, report);
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
@@ -989,9 +1132,10 @@
           (when ? '<span class="fcc-board-time">' + escapeHtml(when) + '</span>' : '') +
         '</div>' +
       '</header>' +
-      (board.summary ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
-      frostSynopsis(board, false) +
-      '<div class="fcc-board-body">' + (board.body_html || '') + '</div>' +
+      (!board.synopsis && board.summary
+        ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
+      frostBoardViewTabs(report, view) +
+      '<div class="fcc-board-view-panel" role="tabpanel">' + content + '</div>' +
     '</article>';
   }
 
@@ -1142,7 +1286,7 @@
     '</div>';
   }
 
-  function frostRenderDetail(key, data, slug) {
+  function frostRenderDetail(key, data, slug, activeView) {
     // Role-wide, so the pager walks the whole role rather than stopping dead at
     // the seam between its work and private halves. For a static tab or a role
     // of one this is the same list frostBoardsFor would have returned.
@@ -1160,7 +1304,7 @@
       '<button class="fcc-back" data-fcc-back="1">\u2190 All ' +
         escapeHtml(frostRoleLabel(tab, data)) + ' boards</button>' +
       (board.category ? '<p class="fcc-detail-cat">' + escapeHtml(board.category) + '</p>' : '') +
-      frostBoardCard(board) +
+      frostBoardCard(board, activeView) +
       '<nav class="fcc-pager">' +
         (prev ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(prev.slug) + '">\u2190 ' +
           escapeHtml(prev.title || prev.slug) + '</button>' : '<span></span>') +
@@ -1280,7 +1424,9 @@
 
   function frostRenderPanel(key, data) {
     if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
-    if (frostState.activeBoard) return frostRenderDetail(key, data, frostState.activeBoard);
+    if (frostState.activeBoard) {
+      return frostRenderDetail(key, data, frostState.activeBoard, frostState.activeView);
+    }
     return frostRenderIndex(key, data);
   }
 
@@ -1313,7 +1459,7 @@
     });
   }
 
-  function frostSetTab(key, boardSlug) {
+  function frostSetTab(key, boardSlug, boardView) {
     const root = document.querySelector('.fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
@@ -1323,8 +1469,12 @@
     // below and silently land on Overview -- the blank-pane failure.
     key = frostResolveTab(key, frostState.data) || key;
     if (!tabs.some(t => t.key === key)) key = 'overview';
+    const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
+    frostState.activeView = frostState.activeBoard
+      ? (boardView || (boardChanged ? 'overview' : frostState.activeView) || 'overview')
+      : 'overview';
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = btn.dataset.fccTab === key;
@@ -1381,6 +1531,11 @@
       // Open a board from its index card or from the detail pager.
       const card = e.target.closest('[data-fcc-board]');
       if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
+      const view = e.target.closest('[data-fcc-view]');
+      if (view && frostState.activeBoard) {
+        frostSetTab(frostState.activeTab, frostState.activeBoard, view.dataset.fccView);
+        return;
+      }
       // Back to the current tab's index.
       if (e.target.closest('[data-fcc-back]')) { frostSetTab(frostState.activeTab, null); return; }
       // Tiles and recent-activity rows jump to their tab, optionally straight
@@ -1400,14 +1555,14 @@
       const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
       if (!res.ok) {
         // 401 simply means the session is gone; leave the shell in place.
-        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Command Center unavailable.</p></div>'; });
+        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Frost is unavailable.</p></div>'; });
         return;
       }
       const data = await res.json();
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
     } catch (e) {
-      console.warn('[Frost] Failed to load command center:', e);
+      console.warn('[Frost] Failed to load Frost boards:', e);
     }
   }
   window.loadFrostCommand = loadFrostCommand;

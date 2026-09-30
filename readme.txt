@@ -377,7 +377,7 @@ FROST VOICE TTS — health-first provider selection
   Config: FROST_ENABLED (default ON — set false to take XTTS out of the path
   entirely, probe included), KOKORO_TTS_URL, TTS_FALLBACK_VOICE. See
   .env.example. FROST_ENABLED is unrelated to FROST_INGEST_TOKEN, which guards
-  the Command Center board ingest API and has nothing to do with speech.
+  the Frost board ingest API and has nothing to do with speech.
 
 C. TUBEQR — YouTube Downloader (apps/tubeqr/)
 ----------------------------------------------
@@ -1365,7 +1365,7 @@ snfx-online/
     theme-surface-contrast.js Shared light surfaces, saved/auto theme authority,
                              and must-fail contrast controls for public and Admin
     canonical-host.js         Apex redirects to the canonical www host
-    command-table-fit.js      Command Center tables fit; CSS reader is sound
+    command-table-fit.js      Frost board tables fit; CSS reader is sound
     compose-icon-label.js     Compose carries the icon and label metadata
     compose-stop-grace.js     Both services declare an explicit stop_grace_period
                              that outlasts the shutdown watchdog

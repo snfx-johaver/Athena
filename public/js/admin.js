@@ -259,7 +259,7 @@
     dashboard: 'Dashboard',
     content: 'Site Content',
     blog: 'Blog Posts',
-    command: 'Command',
+    command: 'Frost',
     shortlinks: 'Short Links',
     integrations: 'Integrations',
     widgets: 'Widgets',
@@ -1238,7 +1238,7 @@
       body: '',
     },
     command: {
-      title: '<p>Command</p>',
+      title: '<p>Frost</p>',
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
     kometa: {
