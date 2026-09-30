@@ -1,0 +1,101 @@
+.writing-assistant {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 6px;
+  font: 500 13px/1.4 Inter, system-ui, sans-serif;
+}
+
+.writing-assistant-trigger,
+.writing-assistant-apply,
+.writing-assistant-insert,
+.writing-assistant-undo,
+.writing-assistant-cancel {
+  border: 1px solid color-mix(in srgb, var(--accent, #6c63ff) 55%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface, #151825) 92%, transparent);
+  color: var(--text-primary, #fff);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.writing-assistant-trigger:hover,
+.writing-assistant-trigger:focus-visible,
+.writing-assistant-apply:hover,
+.writing-assistant-apply:focus-visible,
+.writing-assistant-insert:focus-visible,
+.writing-assistant-undo:focus-visible,
+.writing-assistant-cancel:focus-visible {
+  outline: 2px solid var(--accent, #6c63ff);
+  outline-offset: 2px;
+}
+
+.writing-assistant-panel {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent, #6c63ff) 40%, transparent);
+  border-radius: 12px;
+  background: var(--surface, #151825);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .35);
+}
+
+.writing-assistant-panel.hidden {
+  display: none;
+}
+
+.writing-assistant-scope,
+.writing-assistant-status {
+  color: var(--text-muted, #a6a9b8);
+  font-size: 12px;
+}
+
+.writing-assistant-preset,
+.writing-assistant-instruction {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  border: 1px solid color-mix(in srgb, var(--text-muted, #a6a9b8) 35%, transparent);
+  border-radius: 8px;
+  background: var(--surface-raised, #202434);
+  color: var(--text-primary, #fff);
+  padding: 8px;
+  font: inherit;
+}
+
+.writing-assistant-instruction {
+  resize: vertical;
+}
+
+.writing-assistant-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.writing-assistant-apply {
+  background: var(--accent, #6c63ff);
+  color: #fff;
+}
+
+.writing-assistant-undo:disabled,
+.writing-assistant-apply:disabled,
+.writing-assistant-insert:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.writing-assistant-status {
+  min-height: 1.4em;
+  margin-top: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .writing-assistant * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

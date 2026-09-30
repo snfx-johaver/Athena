@@ -1109,6 +1109,7 @@ snfx-online/
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     aiProvider.js             Resolves the configured AI provider display name
+    writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
@@ -1305,6 +1306,7 @@ snfx-online/
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
+    writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks

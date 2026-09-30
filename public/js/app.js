@@ -6613,10 +6613,28 @@
             if (hidden) hidden.value = text;
           },
         });
+        if (window.snfxWritingAssistant) {
+          window.snfxWritingAssistant.attachContentEditable(socialEditor.root, {
+            label: 'social post content',
+            mount: socialEditor.root.parentElement,
+            prepend: true,
+          });
+        }
       } else if (!window.linkedinFormatter) {
         editorEl.contentEditable = 'true';
         editorEl.setAttribute('role', 'textbox');
         editorEl.setAttribute('aria-label', 'Social post content');
+        if (window.snfxWritingAssistant) {
+          window.snfxWritingAssistant.attachContentEditable(editorEl, {
+            label: 'social post content',
+            mount: editorEl.parentElement,
+            prepend: true,
+          });
+        }
+      }
+      var title = document.getElementById('socialPostTitle');
+      if (title && window.snfxWritingAssistant) {
+        window.snfxWritingAssistant.attachTextControl(title, { label: 'social post title' });
       }
     }
 

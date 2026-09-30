@@ -24,8 +24,10 @@
       const res = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
       const data = await res.json();
       csrfToken = data.token || '';
+      window.snfxAdminCsrfToken = csrfToken;
     } catch {
       csrfToken = '';
+      window.snfxAdminCsrfToken = '';
     }
   }
 
@@ -937,6 +939,13 @@
       }
     }
     editor.root.innerHTML = content || '';
+    if (window.snfxWritingAssistant) {
+      window.snfxWritingAssistant.attachQuill(editor, {
+        label: editor.root.getAttribute('aria-label') || selector.replace(/^#/, '').replace(/[-_]/g, ' '),
+        mount: editor.root.parentElement,
+        prepend: true,
+      });
+    }
     return editor;
   }
 
@@ -2478,13 +2487,21 @@
     if (!window.linkedinFormatter) {
       throw new Error('LinkedIn formatter failed to load');
     }
-    return window.linkedinFormatter.createEditor(selector, {
+    const editor = window.linkedinFormatter.createEditor(selector, {
       placeholder: 'Write your LinkedIn-ready blog post...',
       ariaLabel: 'Blog post content',
       preview: '#pe-linkedin-preview',
       counter: '#pe-linkedin-count',
       copyButton: '#pe-copy-linkedin',
     });
+    if (window.snfxWritingAssistant) {
+      window.snfxWritingAssistant.attachContentEditable(editor.root, {
+        label: 'blog post content',
+        mount: editor.root.parentElement,
+        prepend: true,
+      });
+    }
+    return editor;
   }
 
   function setPostEditorText(text) {
@@ -5486,6 +5503,38 @@
   document.querySelectorAll('.sidebar-link[data-panel="shortlinks"]').forEach(link => {
     link.addEventListener('click', loadShortLinks);
   });
+
+  // Genuine editorial prose fields that are plain inputs or textareas. Rich
+  // editors are attached at construction time above. Dynamic rows are observed
+  // because timeline items and image captions can be added after page load.
+  const writingFieldSelectors = {
+    '#pe-title': 'blog post title',
+    '.timeline-desc': 'timeline description',
+    '.gallery-caption': 'gallery image caption and alt text',
+    '.pe-gallery-caption': 'blog image caption',
+  };
+
+  function wireWritingFields(root = document) {
+    if (!window.snfxWritingAssistant) return;
+    Object.entries(writingFieldSelectors).forEach(([selector, label]) => {
+      if (root.matches && root.matches(selector)) {
+        window.snfxWritingAssistant.attachTextControl(root, { label });
+      }
+      if (root.querySelectorAll) {
+        root.querySelectorAll(selector).forEach(element => {
+          window.snfxWritingAssistant.attachTextControl(element, { label });
+        });
+      }
+    });
+  }
+
+  wireWritingFields();
+  const writingFieldObserver = new MutationObserver(records => {
+    records.forEach(record => record.addedNodes.forEach(node => {
+      if (node.nodeType === Node.ELEMENT_NODE) wireWritingFields(node);
+    }));
+  });
+  writingFieldObserver.observe(document.body, { childList: true, subtree: true });
 
   // ---- INIT ----
   bootAuth();

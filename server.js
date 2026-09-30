@@ -62,6 +62,10 @@ const {
   buildLocalChatBody,
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
+const {
+  WRITING_MODEL,
+  createWritingTransformer,
+} = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
@@ -4976,6 +4980,10 @@ function getLocalAIBase() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
 }
+function getConfiguredLocalAIBase() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || '';
+}
 function getLocalAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.localaiKey) || process.env.LOCALAI_API_KEY || '';
@@ -5266,6 +5274,42 @@ const aiLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many AI requests, please slow down' },
 });
+const writingLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many writing requests, please slow down' },
+});
+const writingTransformer = createWritingTransformer({
+  getBaseUrl: getConfiguredLocalAIBase,
+  getApiKey: getLocalAIKey,
+  maxConcurrent: 2,
+  timeoutMs: 45000,
+});
+
+function writingErrorResponse(error) {
+  switch (error && error.code) {
+    case 'invalid_input':
+    case 'input_too_long':
+      return { status: 400, error: error.message };
+    case 'not_configured':
+      return { status: 424, error: 'Configure the local Ollama/LocalAI endpoint before using the writing assistant' };
+    case 'model_unavailable':
+      return { status: 424, error: `${WRITING_MODEL} is not available on the configured local AI service` };
+    case 'local_auth_failed':
+      return { status: 502, error: 'The configured local AI service rejected its credentials' };
+    case 'busy':
+      return { status: 429, error: 'The writing assistant is busy; try again shortly' };
+    case 'timeout':
+      return { status: 504, error: 'The local writing model timed out' };
+    case 'empty_output':
+    case 'output_too_long':
+      return { status: 502, error: error.message };
+    default:
+      return { status: 502, error: 'The local writing model is unavailable' };
+  }
+}
 
 /**
  * A SEPARATE pool for speculative pre-listener transcriptions.
@@ -5405,6 +5449,24 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     webSearchDefaultEnabled: int.webSearchDefaultEnabled !== false,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
   });
+});
+
+// Selection-aware editorial transformations. This route is intentionally
+// separate from /api/ai/chat: it cannot inherit the provider picker, MCP tools,
+// RAG, web search, OpenClaw, or any cloud credential. The transformer verifies
+// the fixed local model before every generation and never returns upstream
+// bodies, endpoints, or credentials to the browser.
+app.post('/api/admin/writing/transform', writingLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const result = await writingTransformer.transform(req.body || {});
+    res.json(result);
+  } catch (error) {
+    const response = writingErrorResponse(error);
+    if (response.status >= 500) {
+      console.error('[Writing] Local transformation failed:', error && error.code ? error.code : 'unknown');
+    }
+    res.status(response.status).json({ error: response.error, model: WRITING_MODEL });
+  }
 });
 
 // List available models
