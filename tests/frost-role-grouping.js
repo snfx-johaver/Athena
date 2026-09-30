@@ -665,12 +665,67 @@ check('quoted dated headings cannot split reports or invent people', () => {
   assert.deepStrictEqual(F.frostEmployeeParts(context).names, []);
 });
 
-check('Current and Previous discover their own person labels, with no roster or shared identities', () => {
-  assert.deepStrictEqual(F.frostEmployeeParts(PEOPLE_REPORT.current, PEOPLE_SOURCE).names, ['Avery Example', 'Blair Sample']);
-  assert.deepStrictEqual(F.frostEmployeeParts(PEOPLE_REPORT.history, PEOPLE_SOURCE).names, ['Avery Example', 'Casey Fixture']);
+check('Current and Previous retain every source person in the same order, without shared identities', () => {
+  const names = ['Avery Example', 'Blair Sample', 'Casey Fixture'];
+  assert.deepStrictEqual(F.frostEmployeeParts(PEOPLE_REPORT.current, PEOPLE_SOURCE).names, names);
+  assert.deepStrictEqual(F.frostEmployeeParts(PEOPLE_REPORT.history, PEOPLE_SOURCE).names, names);
   const renamed = PEOPLE_SOURCE.replaceAll('Avery Example', 'Dana Newlabel');
   assert.ok(F.frostEmployeeParts(renamed).names.includes('Dana Newlabel'));
   assert.ok(!F.frostEmployeeParts(renamed).names.includes('Avery Example'));
+});
+
+check('people absent from the current refresh stay selectable without making old notes current', () => {
+  const html = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, 'person:Casey Fixture', false);
+  assert.match(html, /aria-selected="true" tabindex="0" data-fcc-person="person:Casey Fixture"/);
+  assert.match(html, /Casey Fixture has no notes in the current report/);
+  assert.match(html, /Select See Previous for earlier notes/);
+  assert.match(html, /Current shared introduction/);
+  assert.doesNotMatch(html, /Casey previous appointment|Avery current appointment|Blair current appointment/);
+  const previous = F.frostEmployeeReport(PEOPLE_REPORT.history, PEOPLE_SOURCE, 'person:Casey Fixture', true);
+  assert.match(previous, /Casey previous appointment/);
+  assert.doesNotMatch(previous, /has no notes/);
+});
+
+check('people without historical notes stay visible in Previous with a truthful empty state', () => {
+  const html = F.frostEmployeeReport(PEOPLE_REPORT.history, PEOPLE_SOURCE, 'person:Blair Sample', true);
+  assert.match(html, /aria-selected="true" tabindex="0" data-fcc-person="person:Blair Sample"/);
+  assert.match(html, /Blair Sample has no notes in previous reports/);
+  assert.doesNotMatch(html, /Blair current appointment|Casey previous appointment/);
+  const sharedOnly = '<h3>2026-10-01 - Refresh</h3><p>No individual updates.</p>';
+  const current = F.frostEmployeeReport(sharedOnly, PEOPLE_SOURCE, 'person:Casey Fixture', false);
+  assert.match(current, /data-fcc-person="person:Casey Fixture"/);
+  assert.match(current, /has no notes in the current report/);
+  assert.match(current, /No individual updates/);
+});
+
+check('producer roster keeps all active members including vendors with no report and separates former members', () => {
+  const roster = [
+    { name: 'Avery Example', role: 'employee' },
+    { name: 'New Member', role: 'employee' },
+    { name: 'Vendor Example', role: 'vendor' },
+  ];
+  const current = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, 'person:Vendor Example', false, roster);
+  assert.match(current, /Vendor Example \(vendor\)/);
+  assert.match(current, /data-fcc-person="person:New Member"/);
+  assert.match(current, /Vendor Example has no notes in the current report/);
+  assert.doesNotMatch(current, /data-fcc-person="person:Casey Fixture"|data-fcc-person="person:Blair Sample"/);
+  const history = F.frostEmployeeReport(PEOPLE_REPORT.history, PEOPLE_SOURCE, 'person:Casey Fixture', true, roster);
+  assert.match(history, /Casey Fixture \(historical\)/);
+  assert.match(history, /Casey previous appointment/);
+  const empty = F.frostEmployeeReport('<p>Waiting for refresh.</p>', '', 'person:New Member', false, roster);
+  assert.match(empty, /New Member has no notes in the current report/);
+  assert.match(empty, /Waiting for refresh/);
+});
+
+check('roster names are normalized for joins and escaped in tabs and missing-note messages', () => {
+  const roster = [{ name: 'Avéry Example', role: 'employee' }, { name: '<img src=x onerror=evil()>', role: 'vendor' }];
+  const current = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, 'person:Avéry Example', false, roster);
+  assert.match(current, /Avery current appointment/);
+  assert.doesNotMatch(current, /has no notes|<img/);
+  const missing = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE,
+    'person:<img src=x onerror=evil()>', false, roster);
+  assert.doesNotMatch(missing, /<img/);
+  assert.match(missing, /&lt;img/);
 });
 
 check('one person spans every dated history block including repeat appointments and carry-forward', () => {
@@ -825,11 +880,11 @@ check('employee selection is per view; arrows/Home/End restore focus to the repl
   assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Avery Example');
   let prevented = 0;
   api.frostReportTabKeydown({ target: avery(), key: 'End', preventDefault() { prevented++; } });
-  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Blair Sample');
+  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Casey Fixture');
   api.frostReportTabKeydown({ target: harness.focus, key: 'ArrowRight', preventDefault() { prevented++; } });
   assert.strictEqual(harness.focus.dataset.fccPerson, '');
   api.frostReportTabKeydown({ target: harness.focus, key: 'ArrowLeft', preventDefault() { prevented++; } });
-  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Blair Sample');
+  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Casey Fixture');
   api.frostReportTabKeydown({ target: harness.focus, key: 'Home', preventDefault() { prevented++; } });
   assert.strictEqual(harness.focus.dataset.fccPerson, '');
   assert.strictEqual(prevented, 4);

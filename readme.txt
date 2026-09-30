@@ -293,10 +293,18 @@ separate for each agent identity.
 Board details separate Executive View, Current Report and See Previous. Dated
 report headings delimit runs; dated employee subheadings stay inside their run.
 Appointment-shaped H4 labels provide person tabs in Current and Previous, with
-All people & shared and Shared context fallbacks. Shared pre-person context stays
+the full board's people retained in both views even when a refresh omits someone.
+An absent person's tab explains that no notes exist in the selected report; older
+notes remain in Previous, never relabelled as current. All people & shared and
+Shared context remain available. Shared pre-person context stays
 visible when choosing a person; unknown headings remain available through All or
 Shared. Selection is independent per view and resets on board/account changes.
-Names come from source labels, not an employee directory. Unstructured boards
+When supplied, metadata.report_people is the producer-owned roster (name plus
+employee/vendor role). Current keeps every roster member visible, including those
+never mentioned in a report; vendors are labelled separately. Previous also keeps
+historical non-roster people labelled historical. Without a roster, source labels
+across the full board provide stable tabs. No private team names are hardcoded.
+Unstructured boards
 remain complete documents. Arrow keys, Home and End switch these nested tabs.
 Explicit color status tokens retain their text alongside compact colored shape
 icons; prose, headings, links and code do not acquire inferred health labels.

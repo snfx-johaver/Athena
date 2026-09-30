@@ -179,7 +179,7 @@ check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=30/);
   assert.match(index, /Frost\.js\?v=92/);
   assert.match(index, /style\.css\?v=56/);
-  assert.match(index, /app\.js\?v=99/);
+  assert.match(index, /app\.js\?v=100/);
   assert.match(adminHtml, /admin\.js\?v=79/);
 });
 

@@ -1103,7 +1103,7 @@
   // Names are source labels, not a roster or an identity lookup. Only H4
   // appointment-shaped labels establish a person; a matching carry-forward
   // heading can then join them. Unknown/context headings stay shared.
-  function frostEmployeeParts(html, sourceHtml) {
+  function frostEmployeeParts(html, sourceHtml, roster) {
     const sections = frostReportSections(html);
     const source = frostReportSections(sourceHtml || html);
     const labelOf = title => {
@@ -1115,27 +1115,48 @@
       .map(section => labelOf(section.title))
       .filter(label => label && /^20\d{2}-\d{2}-\d{2}\b/.test(label.detail))
       .map(label => label.name));
+    const members = Array.isArray(roster) ? roster.filter(member => member &&
+      typeof member.name === 'string' && member.name.trim() && member.name.length <= 100 &&
+      (member.role === 'employee' || member.role === 'vendor')).slice(0, 50) : [];
+    const normalized = name => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    const canonical = new Map(members.map(member => [normalized(member.name), member.name.trim()]));
+    members.forEach(member => names.add(member.name.trim()));
     let owner = '';
     const blocks = sections.map(section => {
       if (section.level && section.level <= 4) {
         const label = section.level === 4 ? labelOf(section.title) : null;
-        owner = label && names.has(label.name) ? label.name : '';
+        owner = label ? canonical.get(normalized(label.name)) || (names.has(label.name) ? label.name : '') : '';
       }
       return { ...section, owner };
     });
-    return { blocks, names: [...new Set(blocks.map(block => block.owner).filter(Boolean))] };
+    return { blocks, names: [...new Set([...names].map(name => canonical.get(normalized(name)) || name))], members };
   }
 
-  function frostEmployeeReport(html, sourceHtml, selected, history) {
-    const parts = frostEmployeeParts(html, sourceHtml);
+  function frostEmployeeReport(html, sourceHtml, selected, history, roster) {
+    const parts = frostEmployeeParts(html, sourceHtml, roster);
     const bodyClass = 'fcc-board-body' + (history ? ' fcc-board-history' : '');
     if (!parts.names.length) return '<div class="' + bodyClass + '">' + frostReportStatuses(html) + '</div>';
+    const memberNames = [...new Set(parts.members.map(member => member.name.trim()))];
+    const names = memberNames.length
+      ? [...memberNames, ...(history ? parts.names.filter(name => !memberNames.includes(name)) : [])]
+      : parts.names;
     const options = [
       { key: '', label: 'All people & shared' },
       { key: 'shared', label: 'Shared context' },
-      ...parts.names.map(name => ({ key: 'person:' + name, label: name })),
+      ...names.map(name => ({
+        key: 'person:' + name,
+        label: name + (parts.members.some(member => member.name.trim() === name && member.role === 'vendor')
+          ? ' (vendor)' : memberNames.length && !memberNames.includes(name) ? ' (historical)' : ''),
+      })),
     ];
     const active = options.some(option => option.key === selected) ? selected : '';
+    const missingPerson = active.startsWith('person:') &&
+      !parts.blocks.some(block => block.owner === active.slice(7));
+    const empty = missingPerson
+      ? '<p class="fcc-empty">' + escapeHtml(active.slice(7)) +
+        (history ? ' has no notes in previous reports.' :
+          ' has no notes in the current report. Select See Previous for earlier notes.') + '</p>'
+      : '';
     // Keep each dated heading and its pre-person context while filtering its
     // children. Non-person H4s are available in All / Shared, never discarded.
     const blocks = parts.blocks.filter(block => !active ||
@@ -1149,7 +1170,7 @@
         escapeHtml(option.key) + '">' + escapeHtml(option.label) + '</button>').join('') + '</div>';
     return tabs + '<div id="fcc-person-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-person-' +
       options.findIndex(option => option.key === active) + '" class="' + bodyClass + '">' +
-      frostReportStatuses(frostRenderSections(blocks)) + '</div>';
+      empty + frostReportStatuses(frostRenderSections(blocks)) + '</div>';
   }
 
   // Transform only text tokens in the server-sanitised Markdown subset.
@@ -1331,7 +1352,8 @@
       ? 'history' : activeView === 'current' ? 'current' : 'overview';
     const content = view === 'overview' ? frostExecutiveView(board, report)
       : frostEmployeeReport(view === 'history' ? report.history : report.current,
-        board.body_html || '', frostState.employeeViews[view] || '', view === 'history');
+        board.body_html || '', frostState.employeeViews[view] || '', view === 'history',
+        board.metadata && board.metadata.report_people);
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
