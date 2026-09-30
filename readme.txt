@@ -1248,6 +1248,8 @@ snfx-online/
         Frost.js              Frost UI controller
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
+        visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
+        widgetContext.js      Chat-intent mapping for contextual widget reveal
         widgetLayoutStore.js  Account layout restore, serialized saves and local recovery
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference

@@ -3447,7 +3447,8 @@
     const note = document.createElement('p');
     note.className = 'frost-cc-visual-note';
     const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
-    note.textContent = collections[0].items.length + ' returned movies' +
+    const returnedMovies = collections.reduce((total, collection) => total + collection.items.length, 0);
+    note.textContent = returnedMovies + ' returned movies' +
       (incomplete ? '. Partial library; some titles are unavailable.' : '. Positions are decorative, not similarity.');
     host.replaceChildren(canvas, controls, search, detail, note);
     const scene = new Galaxy3D(canvas, {

@@ -8,6 +8,13 @@ const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const frost = read('public/js/frost/Frost.js');
 const homeWidget = read('public/js/frost/homeAssistantWidget.js');
+const visualWidgets = read('public/js/frost/visualWidgets.js');
+const widgetContext = read('public/js/frost/widgetContext.js');
+const widgetCatalog = read('lib/widgetCatalog.js');
+const widgetLayout = read('lib/widgetLayout.js');
+const widgetLayoutStore = read('public/js/frost/widgetLayoutStore.js');
+const architecture = read('public/apps/architecture/architecture.js');
+const app = read('public/js/app.js');
 const css = read('public/ui/styles/frost-command-center.css');
 const adminHtml = read('public/admin/index.html');
 const adminJs = read('public/js/admin.js');
@@ -58,6 +65,36 @@ check('all existing and new widgets use the shared registry', () => {
     assert.match(frost, new RegExp(`registerWidget\\([^,]+, '${id}',`), id);
   }
   assert.doesNotMatch(frost, /data-widget-action="remove"/);
+});
+
+check('routing and Curator visualizations are bounded independent widgets', () => {
+  for (const id of ['routing-flow', 'curator-galaxy']) {
+    assert.match(widgetCatalog, new RegExp(`id: '${id}'[^]*?defaultEnabled: true`));
+    assert.match(visualWidgets, new RegExp(`'${id}'`));
+  }
+  assert.match(visualWidgets, /new AbortController\(\)/);
+  assert.match(visualWidgets, /setTimeout\(\(\) => controller\.abort/);
+  assert.match(visualWidgets, /card\.view\?\.destroy\(\)/);
+  assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
+  assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
+  assert.match(frost, /span: savedWidgetLayout\[id\]\?\.span === 2 \? 2 : 1/);
+  assert.match(widgetLayout, /\['routing-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(widgetLayoutStore, /\['routing-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
+  assert.match(app, /window\.mountFrostGalaxyWidget = async function/);
+  assert.match(app, /fetch\('\/api\/kometa\/plex\/library'/);
+});
+
+check('chat context reveals relevant widgets without replacing normal chat', () => {
+  for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'curator-galaxy']) {
+    assert.match(widgetContext, new RegExp(`\\['${id}',`));
+  }
+  assert.match(app, /appendMessage\('user', text\);\s*window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);\s*window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(frost, /modes\.mode !== 'command-center'/);
+  assert.match(frost, /setWidgetMinimized\(panel, false\)/);
+  assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
 });
 
 check('widgets have pointer, keyboard, and mobile-friendly ordering controls', () => {
@@ -176,10 +213,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=31/);
-  assert.match(index, /Frost\.js\?v=93/);
+  assert.match(index, /frost-command-center\.css\?v=32/);
+  assert.match(index, /Frost\.js\?v=94/);
   assert.match(index, /style\.css\?v=58/);
-  assert.match(index, /app\.js\?v=104/);
+  assert.match(index, /app\.js\?v=105/);
+  assert.match(index, /architecture\.js\?v=15/);
   assert.match(adminHtml, /admin\.js\?v=80/);
 });
 
@@ -192,7 +230,8 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
   const makeRail = () => {
     const classes = new Set();
     return {
-    children: [], dataset: {}, parentNode: null,
+    children: [], dataset: {}, parentNode: null, hidden: false,
+    style: { setProperty() {} },
     get className() { return [...classes].join(' '); },
     set className(value) { classes.clear(); value.split(' ').filter(Boolean).forEach(name => classes.add(name)); },
     classList: {
@@ -208,6 +247,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
         ...(child.classList.contains(selector.slice(1)) ? [child] : []), ...child.querySelectorAll(selector),
       ]);
     },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
     closest(selector) {
       return this.classList.contains(selector.slice(1)) ? this : this.parentNode?.closest(selector) || null;
     },
@@ -223,6 +263,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
       panel.parentNode = this;
     },
     appendChild(panel) { this.insertBefore(panel, null); },
+    prepend(panel) { this.insertBefore(panel, this.firstElementChild); },
     remove() {
       if (!this.parentNode) return;
       this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
@@ -257,6 +298,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
      const defaultOrder = { clock: 0, weather: 1, github: 0, infrastructure: 1 };
      function renderCatalog() {}
      function syncHomeAssistant() {}
+     const visualWidgets = { sync() {} };
      let draggedWidget = null;
      ${frost.slice(layoutStart, layoutEnd)}
      ${frost.slice(actionStart, actionEnd)}

@@ -489,7 +489,7 @@ async function main() {
         },
       });
       const ui = new Function('createWidgetLayoutStore', 'deps', `
-        const { document, window, localStorage, panel, heading, controls, node, agentWidgets } = deps;
+        const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets } = deps;
         const modes = { mode: 'command-center' };
         const columnStatus = node(), catalogButton = node(), catalogStatus = node();
         const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
@@ -514,6 +514,7 @@ async function main() {
         };
       `)(factory, {
         agentWidgets: { start() {}, stop() { agentResets++; } },
+        visualWidgets: { start() {}, stop() {} },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
         document: { createElement: node, addEventListener: (name, listener) => { events[name] = listener; } },
         window: { snfxCsrfToken: () => 'fixture-token', addEventListener() {} },
