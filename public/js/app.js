@@ -1281,7 +1281,7 @@
         '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
       filter +
-      sections +
+      '<div class="fcc-role-columns">' + sections + '</div>' +
       '<p class="fcc-no-match" hidden>Nothing matches that filter.</p>' +
     '</div>';
   }

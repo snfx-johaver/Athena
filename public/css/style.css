@@ -6152,13 +6152,22 @@ body.blog-reader-open .blog-card {
    domain, so it must not be a colour-only distinction -- the left rule and the
    uppercase label are the non-colour signals, for the same reason
    .fcc-card-time.is-stale carries a text-decoration rather than a hue. */
+.fcc-role-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
 .fcc-role-section {
-  margin: 0 0 18px;
+  min-width: 0;
+  margin: 0;
   padding-left: 11px;
   border-left: 2px solid rgba(255, 255, 255, 0.14);
 }
 .fcc-role-section[hidden] { display: none; }
-.fcc-role-section:last-of-type { margin-bottom: 6px; }
+.fcc-role-section .fcc-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+}
 .fcc-role-head {
   display: flex;
   align-items: baseline;

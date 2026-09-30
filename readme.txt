@@ -286,6 +286,10 @@ identity. Legacy password sessions with email-shaped usernames also require
 sign-in again; ambiguous identities are never guessed.
 
 Agent widgets:
+Frost's split-agent board view places Work and Private in equal-width adjacent
+panes when the panel has at least 616px available. Narrower panels stack them in
+Work-then-Private order. Filtering, explicit empty states and board routing stay
+separate for each agent identity.
 The catalogue includes separate cards for all 13 seeded agent identities, including
 Work/Life variants. Existing administrator availability lists remain authoritative:
 enable new cards in Admin > Widgets, then add or arrange them in Frost > Widgets.

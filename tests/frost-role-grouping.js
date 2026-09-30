@@ -351,6 +351,20 @@ check('each half names its own agent, so the split is legible', () => {
     'neither member name appears -- the halves are unlabelled');
 });
 
+check('split roles share a responsive two-domain grid, with each member rendered once', () => {
+  for (const role of ['nexus', 'sentinel', 'forge', 'keeper']) {
+    const html = F.frostRenderIndex(role, DATA);
+    const columns = html.match(/<div class="fcc-role-columns">([\s\S]+)<\/div><p class="fcc-no-match"/);
+    assert.ok(columns, `${role}: domain grid wrapper missing`);
+    assert.deepStrictEqual([...columns[1].matchAll(/data-fcc-role-member="([^"]+)"/g)].map(m => m[1]),
+      [role, role + '-life']);
+  }
+  assert.match(styleCss, /\.fcc-role-columns\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*300px\),\s*1fr\)\)/);
+  assert.match(styleCss, /\.fcc-role-section\s*\{[^}]*min-width:\s*0/);
+  assert.match(styleCss, /\.fcc-role-section \.fcc-cards\s*\{[^}]*minmax\(min\(100%,\s*260px\),\s*1fr\)/);
+  assert.ok(!F.frostRenderIndex('hub', DATA).includes('fcc-role-columns'));
+});
+
 check('"NOTHING HERE YET": a zero-board twin renders an explicit empty state', () => {
   // sentinel-life exists and has published nothing. Three of the four private
   // agents are in this state, so it is the common case.
