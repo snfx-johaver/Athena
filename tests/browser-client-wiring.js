@@ -76,8 +76,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   }
 });
 
-check('browser dispatch is a separate branch before existing search and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{\s*continueBrowserTask\(text\);\s*\} else if \(interactionMode === 'agent'\) \{\s*doAgentTask\(text\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);/);
+check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{\s*continueBrowserTask\(text\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text\);\s*\} else if \(interactionMode === 'agent'\) \{\s*doAgentTask\(text\);/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*isMcpEnabled/);
 });
 

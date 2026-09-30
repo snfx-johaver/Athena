@@ -153,7 +153,7 @@ if (RETRY_SRC) {
 // ---------------------------------------------------------------------------
 
 function report() {
-  const chatCall = /CHAT_ENDPOINT[^]{0,600}?\}\s*,\s*\{([^}]*)\}\s*\)/.exec(VOICE_SRC);
+  const chatCall = /CHAT_ENDPOINT[^]{0,1000}?\}\s*,\s*\{([^}]*)\}\s*\)/.exec(VOICE_SRC);
   check('the voice chat call still passes retry options', Boolean(chatCall));
   if (chatCall) {
     check('the voice chat call opts OUT of retrying a timeout',

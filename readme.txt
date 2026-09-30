@@ -1134,6 +1134,7 @@ snfx-online/
     kometaLog.js              Kometa log classification & one-pass statistics
     kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
+    frostClock.js             Authoritative per-request time context and exact clock answers
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
     linkedinFormatter.js      LinkedIn post formatting
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
@@ -1246,6 +1247,7 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        persona.js            Shared public-safe Frost writing and voice persona
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
@@ -1505,6 +1507,7 @@ snfx-online/
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     frost-weather.js          Weather settings, forecast route, and command-centre widget
+    frost-clock.js            Timezone-aware live clock context and deterministic current-time answers
     mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one

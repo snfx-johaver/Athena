@@ -57,7 +57,7 @@ ok(source.length > 10000, 'server.js was actually read', `${source.length} bytes
 
 const chatRouteStart = source.indexOf("app.post('/api/ai/chat'");
 ok(chatRouteStart > 0, 'the chat route is still findable');
-const chatRoute = source.slice(chatRouteStart, chatRouteStart + 6000);
+const chatRoute = source.slice(chatRouteStart, chatRouteStart + 12000);
 
 ok(/req\.body\.mcp === true/.test(chatRoute),
   'the chat route requires an explicit per-turn mcp:true from the client',

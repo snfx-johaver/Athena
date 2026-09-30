@@ -95,10 +95,12 @@ const {
 const {
   applyWeatherUpdate,
   buildForecastUrl,
+  currentWeatherAnswer,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCacheKey,
 } = require('./lib/weather');
+const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
 const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
@@ -3479,18 +3481,17 @@ app.get('/api/settings/public', (req, res) => {
 
 const weatherForecastCache = new Map();
 
-app.get('/api/frost/weather', requireAuth, async (req, res) => {
+async function loadWeatherForecast(ip) {
   const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
   const integrations = { ...defaultIntegrations(normalized), ...(normalized.integrations || {}) };
   const config = resolveWeatherConfig(integrations);
-  res.set('Cache-Control', 'private, no-store');
-  if (!config.enabled) return res.json({ enabled: false });
+  if (!config.enabled) return { enabled: false };
 
   const key = weatherCacheKey(config);
   const now = Date.now();
   const cached = weatherForecastCache.get(key);
   if (cached && cached.expiresAt > now) {
-    return res.json({ ...cached.data, stale: false });
+    return { ...cached.data, stale: false };
   }
 
   try {
@@ -3505,12 +3506,21 @@ app.get('/api/frost/weather', requireAuth, async (req, res) => {
       data,
       expiresAt: now + config.refreshMinutes * 60 * 1000,
     });
-    return res.json({ ...data, stale: false });
+    return { ...data, stale: false };
   } catch (err) {
-    logger.warn('weather', 'Forecast refresh failed', { message: err.message }, req.ip);
+    logger.warn('weather', 'Forecast refresh failed', { message: err.message }, ip);
     if (cached && cached.data) {
-      return res.json({ ...cached.data, stale: true });
+      return { ...cached.data, stale: true };
     }
+    throw err;
+  }
+}
+
+app.get('/api/frost/weather', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    return res.json(await loadWeatherForecast(req.ip));
+  } catch {
     return res.status(502).json({ error: 'Weather forecast is temporarily unavailable' });
   }
 });
@@ -5625,6 +5635,74 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
+  let clock;
+  try {
+    clock = buildClockContext(
+      Object.prototype.hasOwnProperty.call(req.body, 'timeZone') ? req.body.timeZone : undefined);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  const exactClockAnswer = currentTimeAnswer(clean, clock);
+  if (exactClockAnswer) {
+    res.setHeader('X-SNFX-AI-Label', 'Frost / Live clock');
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.write(mcpContentChunk(exactClockAnswer));
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  }
+  const latestUserIndex = clean.findLastIndex(message => message.role === 'user');
+  clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex, 0, clock.message);
+
+  const latestUserText = latestUserIndex < 0 ? '' : clean[latestUserIndex + 1].content;
+  if (/\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i.test(latestUserText)) {
+    try {
+      const weather = await loadWeatherForecast(req.ip);
+      if (weather.enabled !== false && weather.current) {
+        const exactWeatherAnswer = currentWeatherAnswer(latestUserText, weather);
+        if (exactWeatherAnswer) {
+          res.setHeader('X-SNFX-AI-Label', 'Frost / Live weather');
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+          res.write(mcpContentChunk(exactWeatherAnswer));
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+        const days = Array.isArray(weather.days) ? weather.days.slice(0, 3) : [];
+        const weatherContext = {
+          role: 'system',
+          content: `Live weather for this request at ${weather.location}: `
+            + `${weather.current.temperatureC} C, ${weather.current.condition}, `
+            + `feels like ${weather.current.apparentC} C, humidity ${weather.current.humidityPercent}%, `
+            + `wind ${weather.current.windKmh} km/h. `
+            + `Forecast: ${days.map(day => `${day.date}: ${day.condition}, ${day.minC}-${day.maxC} C, `
+              + `${day.precipitationPercent}% precipitation`).join('; ')}. `
+            + `This reading is ${weather.stale ? 'cached because refresh failed' : 'live'}; use it instead of claiming real-time weather is unavailable.`,
+        };
+        clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, weatherContext);
+      }
+    } catch {
+      res.setHeader('X-SNFX-Weather', 'unavailable');
+    }
+  }
+
+  if (req.body.webSearch === true && latestUserText) {
+    const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
+    if (outcome.ok && outcome.results.length) {
+      const results = outcome.results.slice(0, 8);
+      clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
+        role: 'system',
+        content: `Fresh web search results for "${latestUserText}":\n`
+          + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
+          + '\nUse these results to answer the current question and cite sources when relevant.',
+      });
+      res.setHeader('X-SNFX-Search', 'ok');
+    } else {
+      res.setHeader('X-SNFX-Search', outcome.reason || 'empty');
+    }
+  }
 
   // Runtime provider switching: an optional, request-scoped override of the
   // admin default. `req.body.provider` may originate from the chat picker's

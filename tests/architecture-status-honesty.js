@@ -830,7 +830,7 @@ async function main() {
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=14'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=15'));
     assert.match(index, /architecture\.css\?v=13/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);

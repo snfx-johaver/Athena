@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=10';
+import { VOICE_CONFIG } from './config.js?v=11';
 import { WakeWordDetector } from './WakeWordDetector.js?v=12';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=5';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=6';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
 import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
 
@@ -2491,6 +2491,8 @@ export class VoiceController {
           surface: 'voice',
           ...(selectedProvider ? { provider: selectedProvider } : {}),
           mcp: this.isMcpEnabled() === true,
+          webSearch: typeof window !== 'undefined' && window.SNFXFrostSearchEnabled === true,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;

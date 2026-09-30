@@ -7407,15 +7407,11 @@
       if (authChecked) return;
       authChecked = true;
 
-      // System prompt — site-aware personal assistant
-      var systemPrompt = 'You are Frost, Joris Haverkort\'s personal AI assistant on his SNFX website. ' +
-        'Address Joris as "Sir". Behave like a discreet English butler: calm, capable, understated, and direct. ' +
-        'Keep every reply as short as possible: normally one sentence, and only a few words for simple confirmations. ' +
-        'Do not repeat the request, add generic offers of further help, or use filler such as "feel free". ' +
-        'Joris is the CTO at Microsoft Netherlands. ' +
-        'His site SNFX showcases his work, blog, and home infrastructure (NAS, OpenwebUI, Unraid, Plex, Radarr, Sonarr). ' +
-        'When web search results are provided, use them to give informed answers and cite sources. ' +
-        'Use markdown only when it materially improves an answer or Sir asks for it.';
+      // Public-safe projection of the canonical Frost voice constitution.
+      // Identity and operating boundaries stay in the private vault; the
+      // conversational contract is shared with voice through one browser asset.
+      var systemPrompt = window.FrostPersona && window.FrostPersona.written();
+      if (!systemPrompt) throw new Error('Frost persona failed to load');
 
       var chatHistory = [{ role: 'system', content: systemPrompt }];
       var currentModel = 'dolphin-2.6-mistral-7b';
@@ -8694,6 +8690,7 @@
         searchToggle.title = isSearchEnabled ? 'Web search is on' : 'Web search is off';
         var stateEl = searchToggle.querySelector('.frost-search-state');
         if (stateEl) stateEl.textContent = isSearchEnabled ? 'On' : 'Off';
+        window.SNFXFrostSearchEnabled = isSearchEnabled;
       }
       searchToggle.addEventListener('click', function() {
         searchPreferenceTouched = true;
@@ -9180,10 +9177,10 @@
 
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
           continueBrowserTask(text);
-        } else if (interactionMode === 'agent') {
-          doAgentTask(text);
         } else if (isExplicitBrowserTask(text)) {
           startBrowserTask(text);
+        } else if (interactionMode === 'agent') {
+          doAgentTask(text);
         } else if (isSearchEnabled) {
           doSearchThenChat(text);
         } else {
@@ -9886,6 +9883,7 @@
             messages: chatHistory,
             provider: currentProvider,
             mcp: isMcpEnabled,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
             capabilityProfiles: isMcpEnabled && directCapabilityDefaults.length
               ? (selectedCapabilityProfile === '__all'
                 ? directCapabilityDefaults

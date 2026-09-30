@@ -54,6 +54,8 @@ const FROST_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'), 'utf8');
 const FROST_CONFIG_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'config.js'), 'utf8');
+const FROST_PERSONA_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'persona.js'), 'utf8');
 const VC_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
 const VOICE_TRANSCRIPT_JS = fs.readFileSync(
@@ -468,17 +470,21 @@ ok(/isMcpEnabled: \(\) => \{[^]*?frost-mcp-toggle[^]*?aria-checked[^]*?=== 'true
   'the voice controller reads the same visible MCP switch as typed chat',
   'a second hidden flag would let the two input paths drift apart again');
 
-for (const [surface, source] of [['typed', APP_JS], ['spoken', FROST_CONFIG_JS]]) {
-  ok(/Address (?:Joris|him) as "Sir"/.test(source),
-    `${surface} Frost addresses the owner as Sir`);
-  ok(/discreet English butler/.test(source),
-    `${surface} Frost uses the same English-butler persona`);
-  ok(/every reply as short as possible/.test(source)
-      && /only a few words for simple confirmations/.test(source),
-    `${surface} Frost is explicitly bounded to terse replies`);
-  ok(/Do not repeat the request/.test(source) && /"feel free"/.test(source),
-    `${surface} Frost rejects repetitive stock pleasantries`);
-}
+ok(/FrostPersona && window\.FrostPersona\.written\(\)/.test(APP_JS),
+  'typed Frost uses the shared written persona');
+ok(/globalThis\.FrostPersona\?\.voice\?\.\(\)/.test(FROST_CONFIG_JS),
+  'spoken Frost uses the shared voice persona');
+ok(/Use "Joris" by default/.test(FROST_PERSONA_JS)
+    && /Use "sir" only sparingly/.test(FROST_PERSONA_JS),
+  'the shared persona follows the canonical address rule');
+ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
+    && /Avoid sycophantic openers/.test(FROST_PERSONA_JS),
+  'the shared persona carries the canonical Frost response style');
+ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
+  'the shared persona preserves truth and capability boundaries');
+ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=107')
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=96'),
+  'the shared persona loads before typed and spoken Frost consumers');
 
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
   'Direct / Local routes spoken chat to Local immediately');

@@ -1,7 +1,13 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
+const root = path.join(__dirname, '..');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
 let checks = 0;
 function check(label, fn) {
   fn();
@@ -64,5 +70,22 @@ check('unrelated, combined and named-location questions stay on the normal route
     assert.equal(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), null, text);
   }
   assert.equal(currentTimeAnswer([], amsterdam), null);
+});
+check('typed and spoken turns send the browser zone to the authoritative server clock', () => {
+  assert.match(app, /timeZone:\s*Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
+  assert.match(voice, /timeZone:\s*Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
+  assert.match(server, /buildClockContext\(/);
+  assert.match(server, /currentTimeAnswer\(clean, clock\)/);
+});
+check('voice search and live weather use the same server-side evidence path', () => {
+  assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
+  assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);
+  assert.match(server, /req\.body\.webSearch === true[^]*searchSearxng/);
+  assert.match(server, /loadWeatherForecast\(req\.ip\)[^]*use it instead of claiming real-time weather is unavailable/);
+});
+check('explicit browser work wins over Agent routing instead of becoming an ordinary prompt', () => {
+  const browser = app.indexOf('} else if (isExplicitBrowserTask(text)) {', app.indexOf('function sendMessage()'));
+  const agent = app.indexOf("} else if (interactionMode === 'agent') {", app.indexOf('function sendMessage()'));
+  assert.ok(browser >= 0 && agent > browser);
 });
 console.log(`\n${checks} clock checks passed`);

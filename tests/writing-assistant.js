@@ -241,7 +241,7 @@ test('assets, model copy, supported surfaces, and exclusions are documented', ()
     assert(html.includes('/utils/writingAssistant.js?v=1'));
   }
   assert(adminHtml.includes('/js/admin.js?v=80'));
-  assert(publicHtml.includes('/js/app.js?v=105'));
+  assert(publicHtml.includes('/js/app.js?v=107'));
   assert.match(adminHtml, /qwen3\.6:27b/);
   for (const term of ['hero headings', 'Timeline descriptions', 'gallery image captions', 'blog title', 'social composer title']) {
     assert(docs.includes(term), `documentation missing ${term}`);

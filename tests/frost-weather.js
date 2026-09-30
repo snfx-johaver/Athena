@@ -7,6 +7,7 @@ const {
   DEFAULT_WEATHER,
   applyWeatherUpdate,
   buildForecastUrl,
+  currentWeatherAnswer,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
@@ -86,6 +87,12 @@ const forecastPayload = {
 const forecast = normalizeForecastPayload(forecastPayload, defaults, Date.UTC(2026, 8, 25, 12));
 ok(forecast.current.temperatureC === 14 && forecast.current.humidityPercent === 83,
   'current temperature and humidity are normalized as numbers');
+ok(currentWeatherAnswer('Tell me about the weather today', forecast)
+  === 'In Naarden, Netherlands, it is 14 °C and partly cloudy, feels like 13 °C, with 83% humidity and 12 km/h wind.',
+  'narrow current-weather questions receive the measured widget reading directly');
+ok(currentWeatherAnswer('What is the weather and time?', forecast) === null
+  && currentWeatherAnswer('What is the weather in Tokyo?', forecast) === null,
+  'combined and other-location weather questions remain on the normal chat route');
 ok(forecast.days.length === 5 && forecast.days[2].precipitationPercent === 80,
   'five daily forecasts survive normalization');
 ok(weatherCodeInfo(95, true).label === 'Thunderstorm', 'WMO weather codes get human labels');
