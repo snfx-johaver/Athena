@@ -1,5 +1,5 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=1';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=2';
 import { createAgentWidgets } from './agentWidgets.js?v=4';
 import { VoiceController } from './VoiceController.js?v=57';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
@@ -1395,7 +1395,7 @@ async function setupVoice() {
           if (!entry || typeof entry !== 'object') continue;
           savedWidgetLayout[id] = {
             ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
-            ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 3 ? { column: entry.column } : {}),
+            ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 6 ? { column: entry.column } : {}),
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
           };
@@ -1443,7 +1443,10 @@ async function setupVoice() {
     }
 
     function visibleWidgetColumnCount(side) {
-      const cap = window.matchMedia('(min-width: 3000px)').matches ? 3
+      const cap = window.matchMedia('(min-width: 4800px)').matches ? 6
+        : window.matchMedia('(min-width: 4200px)').matches ? 5
+        : window.matchMedia('(min-width: 3600px)').matches ? 4
+        : window.matchMedia('(min-width: 3000px)').matches ? 3
         : window.matchMedia('(min-width: 2000px)').matches ? 2 : 1;
       return Math.min(columnPreferences[side], cap);
     }
@@ -1451,7 +1454,7 @@ async function setupVoice() {
     function widgetColumns(rail) {
       let columns = Array.from(rail.children).filter(child => child.classList.contains('frost-cc-widget-column'));
       if (!columns.length) {
-        columns = [0, 1, 2].map(index => {
+        columns = [0, 1, 2, 3, 4, 5].map(index => {
           const column = document.createElement('div');
           column.className = 'frost-cc-widget-column';
           column.dataset.columnIndex = String(index);
@@ -1469,7 +1472,7 @@ async function setupVoice() {
     function widgetColumn(panel, side) {
       const saved = savedWidgetLayout[panel.dataset.widgetId] || {};
       const column = panel.dataset.widgetColumn === undefined ? saved.column : Number(panel.dataset.widgetColumn);
-      if (Number.isInteger(column) && column >= 0 && column < 3) return column;
+      if (Number.isInteger(column) && column >= 0 && column < 6) return column;
       const order = Number.isInteger(saved.order) ? saved.order : defaultOrder[panel.dataset.widgetId];
       return Math.max(0, order ?? 0) % columnPreferences[side];
     }
@@ -1677,7 +1680,7 @@ async function setupVoice() {
     catalogStatus.setAttribute('role', 'status');
     const catalogHelp = document.createElement('p');
     catalogHelp.className = 'frost-cc-empty-state';
-    catalogHelp.textContent = 'Each column is an independent stack. Drag a heading above or below a widget, or into empty column space. Other columns stay put. Arrows move within a column, then across columns at an edge; the placement menu below also works by keyboard or touch. Wide screens (2000px+) allow two columns per side; ultrawide screens (3000px+) allow three. Smaller layouts combine columns without forgetting their positions, with chat first on mobile. Removed widgets keep their position.';
+    catalogHelp.textContent = 'Each column is an independent stack. Drag a heading above or below a widget, or into empty column space. Other columns stay put. Arrows move within a column, then across columns at an edge; the placement menu below also works by keyboard or touch. Choose up to six columns per side. Screens allow two at 2000px, three at 3000px, four at 3600px, five at 4200px and six at 4800px. Smaller layouts combine columns without forgetting their positions, with chat first on mobile. Removed widgets keep their position.';
     const columnSettings = document.createElement('fieldset');
     columnSettings.className = 'frost-cc-column-settings';
     const columnLegend = document.createElement('legend');
@@ -1689,7 +1692,7 @@ async function setupVoice() {
     const WIDGET_COLUMNS_KEY = 'frost-command-center-columns-v1';
     const columnPreferences = { left: 1, right: 1 };
     function validColumnCount(value) {
-      return Number.isInteger(value) && value >= 1 && value <= 3;
+      return Number.isInteger(value) && value >= 1 && value <= 6;
     }
     try {
       const storedColumns = JSON.parse(localStorage.getItem(WIDGET_COLUMNS_KEY) || '{}');
@@ -1714,7 +1717,7 @@ async function setupVoice() {
       label.textContent = side === 'left' ? 'Left side maximum' : 'Right side maximum';
       const select = document.createElement('select');
       select.dataset.widgetColumns = side;
-      for (const count of [1, 2, 3]) {
+      for (const count of [1, 2, 3, 4, 5, 6]) {
         const option = document.createElement('option');
         option.value = String(count);
         option.textContent = `${count} ${count === 1 ? 'column' : 'columns'}`;
@@ -1726,7 +1729,7 @@ async function setupVoice() {
         const count = Number(select.value);
         if (!validColumnCount(count)) {
           select.value = String(columnPreferences[side]);
-          columnStatus.textContent = 'Choose between one and three columns.';
+          columnStatus.textContent = 'Choose between one and six columns.';
           return;
         }
         columnPreferences[side] = count;
@@ -1800,7 +1803,7 @@ async function setupVoice() {
           placement.dataset.widgetPlacement = item.id;
           placement.disabled = !widgetPreferencesReady || !attached;
           for (const side of ['left', 'right']) {
-            for (let column = 0; column < 3; column += 1) {
+            for (let column = 0; column < 6; column += 1) {
               const option = document.createElement('option');
               option.value = `${side}:${column}`;
               option.textContent = `${side === 'left' ? 'Left' : 'Right'} column ${column + 1}`;
@@ -1898,7 +1901,7 @@ async function setupVoice() {
       if (!select) return;
       const panel = widgetRegistry.get(select.dataset.widgetPlacement);
       if (!panel || !widgetConnected(panel)) return;
-      const match = /^(left|right):([0-2])$/.exec(select.value);
+      const match = /^(left|right):([0-5])$/.exec(select.value);
       if (!match) {
         catalogStatus.textContent = 'Choose a valid widget column.';
         return;
@@ -2066,7 +2069,7 @@ async function setupVoice() {
     surface.appendChild(main);
     surface.appendChild(railRight);
     reflowWidgetColumns();
-    for (const query of ['(min-width: 2000px)', '(min-width: 3000px)']) {
+    for (const query of ['(min-width: 2000px)', '(min-width: 3000px)', '(min-width: 3600px)', '(min-width: 4200px)', '(min-width: 4800px)']) {
       window.matchMedia(query).addEventListener('change', reflowWidgetColumns);
     }
 

@@ -370,6 +370,18 @@
   .frost-cc-surface { --frost-cc-column-cap: 3; }
 }
 
+@media (min-width: 3600px) {
+  .frost-cc-surface { --frost-cc-column-cap: 4; }
+}
+
+@media (min-width: 4200px) {
+  .frost-cc-surface { --frost-cc-column-cap: 5; }
+}
+
+@media (min-width: 4800px) {
+  .frost-cc-surface { --frost-cc-column-cap: 6; }
+}
+
 .frost-cc-column-settings {
   display: flex;
   flex-wrap: wrap;

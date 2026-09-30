@@ -260,11 +260,12 @@ Files:
   wake-word-processor.js AudioWorklet for real-time audio chunking
 
 Widget layout:
-Open Widgets to select a maximum of one, two or three columns independently
+Open Widgets to select a maximum of one to six columns independently
 for the left and right sides. Columns, positions, minimized and removed states
 are saved together to your signed-in account in PostgreSQL. Clearing the browser
 cache or signing in on another device restores the account layout.
-At 2000 CSS pixels wide each side can use two columns; at 3000 it can use three.
+At 2000 CSS pixels wide each side can use two columns; at 3000 it can use three,
+at 3600 four, at 4200 five, and at 4800 six.
 Below 2000 each side uses one; at 900 and below chat comes first and rails stack,
 and phones use the full-width scrolling layout with touch-sized controls.
 Each column is an independent stack: drop a widget above/below another widget

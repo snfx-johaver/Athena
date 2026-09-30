@@ -58,7 +58,7 @@ async function main() {
   const warn = console.warn;
   console.warn = (...args) => warn(...args.map(arg => arg instanceof Error ? arg.message : arg));
   const source = read('public/js/frost/widgetLayoutStore.js');
-  const { createWidgetLayoutStore } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const { createWidgetLayoutStore, validWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
   const csrfEnd = serverSource.indexOf('\n}', serverSource.indexOf('function verifyCsrf(', csrfStart)) + 2;
@@ -111,11 +111,48 @@ async function main() {
   try {
     await check('strict canonical validation rejects corrupt columns, widgets and placement', () => {
       assert.deepEqual(validateWidgetLayout(layout()), layout());
-      for (const value of [null, [], {}, { ...layout(), columns: { left: 4, right: 1 } },
+      for (const value of [null, [], {}, { ...layout(), columns: { left: 7, right: 1 } },
         { ...layout(), widgets: { unknown: layout().widgets.clock } },
         ...['column', 'order', 'minimized', 'removed', 'rail'].map(key => ({
           ...layout(), widgets: { clock: { ...layout().widgets.clock, [key]: 'invalid' } },
         }))]) assert.throws(() => validateWidgetLayout(value));
+    });
+    await check('six-column layouts validate and round-trip while seventh columns are rejected', async () => {
+        const value = { columns: { left: 6, right: 6 },
+          widgets: { clock: { rail: 'right', column: 5, order: 0, minimized: false, removed: false } } };
+        assert.deepEqual(validateWidgetLayout(value), value);
+        assert.equal(validWidgetLayout(value), true);
+        assert.equal(validWidgetLayout({ ...value, columns: { left: 7, right: 6 } }), false);
+        assert.equal(validWidgetLayout({ ...value,
+          widgets: { clock: { ...value.widgets.clock, column: 6 } } }), false);
+        const repository = createWidgetLayoutRepository(new MemoryPool());
+        assert.deepEqual(await repository.save('six-column-owner', 0, value), { revision: 1 });
+        assert.deepEqual((await repository.get('six-column-owner')).layout, value);
+        const local = storage();
+        let persisted = null;
+        let revision = 0;
+        const makeClient = () => createWidgetLayoutStore({
+          storage: local, csrfToken: () => 'fixture-token',
+          fetchImpl: async (url, options) => {
+            if (url === '/api/auth/check') {
+              return { ok: true, json: async () => ({ authenticated: true }) };
+            }
+            if (options?.method === 'PUT') {
+              persisted = validateWidgetLayout(JSON.parse(options.body).layout);
+              revision++;
+            }
+            return { ok: true, json: async () => ({
+              accountScope: widgetAccountScope('six-column-owner'), revision, layout: persisted,
+            }) };
+          },
+        });
+        const first = makeClient();
+        await first.load();
+        assert.equal(await first.save(value), true);
+        local.values.clear();
+        assert.deepEqual((await makeClient().load()).layout, value);
+        assert.throws(() => validateWidgetLayout({ ...value,
+          widgets: { clock: { ...value.widgets.clock, column: 6 } } }));
     });
     await check('immutable identities are namespaced and opaque; Microsoft requires verified issuer and subject', () => {
       assert.match(widgetAccountScope('admin:11'), /^[a-f0-9]{64}$/);

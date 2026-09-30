@@ -13,10 +13,10 @@ const scopeValid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(v
 export function validWidgetLayout(layout) {
   if (!layout || !layout.columns || !layout.widgets || Array.isArray(layout.widgets)) return false;
   if (!['left', 'right'].every(side => Number.isInteger(layout.columns[side])
-      && layout.columns[side] >= 1 && layout.columns[side] <= 3)) return false;
+      && layout.columns[side] >= 1 && layout.columns[side] <= 6)) return false;
   return typeof layout.widgets === 'object' && Object.values(layout.widgets).every(entry =>
     entry && ['left', 'right'].includes(entry.rail)
-    && Number.isInteger(entry.column) && entry.column >= 0 && entry.column <= 2
+    && Number.isInteger(entry.column) && entry.column >= 0 && entry.column <= 5
     && Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000
     && typeof entry.minimized === 'boolean' && typeof entry.removed === 'boolean');
 }

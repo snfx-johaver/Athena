@@ -176,8 +176,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=29/);
-  assert.match(index, /Frost\.js\?v=91/);
+  assert.match(index, /frost-command-center\.css\?v=30/);
+  assert.match(index, /Frost\.js\?v=92/);
   assert.match(index, /style\.css\?v=54/);
   assert.match(index, /app\.js\?v=97/);
   assert.match(adminHtml, /admin\.js\?v=79/);
@@ -394,12 +394,12 @@ check('independent column preferences default to one, persist, and reload withou
   assert.equal(labels.length, 2);
   for (const label of labels) {
     assert.equal(label.children[0].tag, 'select');
-    assert.deepStrictEqual(label.children[0].children.map(option => option.value), ['1', '2', '3']);
+    assert.deepStrictEqual(label.children[0].children.map(option => option.value), ['1', '2', '3', '4', '5', '6']);
   }
 });
 
 check('malformed preferences and failed storage are observable, never success-shaped saves', () => {
-  for (const stored of ['{', 'null', '[]', '{"left":0}', '{"left":4}', '{"right":"3"}', '{"left":2.5}', '{"left":3,"right":0}']) {
+  for (const stored of ['{', 'null', '[]', '{"left":0}', '{"left":7}', '{"right":"3"}', '{"left":2.5}', '{"left":3,"right":0}']) {
     const h = columnHarness(stored);
     assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
     assert.match(h.columnStatus.textContent, /could not be loaded/);
@@ -416,7 +416,35 @@ check('malformed preferences and failed storage are observable, never success-sh
   assert.equal(h.saved(), undefined);
   h.change('right', 99);
   assert.equal(h.columnPreferences.right, 3);
-  assert.match(h.columnStatus.textContent, /between one and three/);
+  assert.match(h.columnStatus.textContent, /between one and six/);
+});
+
+check('six-column maxima save independently and columns four through six survive responsive merging', () => {
+  const preferences = columnHarness();
+  preferences.change('left', 6);
+  preferences.change('right', 5);
+  assert.deepStrictEqual(columnHarness(preferences.saved()).columnPreferences, { left: 6, right: 5 });
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 3 },
+    weather: { rail: 'left', order: 1, column: 4 },
+    github: { rail: 'right', order: 2, column: 5 },
+  }, { left: 6, right: 6 });
+  h.resize(4800);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  h.persistWidgetLayout();
+  const saved = JSON.stringify(h.saved());
+  for (const [width, expected] of [[1999, 1], [2000, 2], [2999, 2], [3000, 3],
+    [3599, 3], [3600, 4], [4199, 4], [4200, 5], [4799, 5], [4800, 6]]) {
+    h.resize(width);
+    assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, expected);
+    assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, expected - 1));
+  }
+  assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 3));
+  assert.equal(h.widgetRegistry.get('weather').parentNode, h.column(h.railLeft, 4));
+  assert.equal(JSON.stringify(h.saved()), saved);
+  h.action('github', 'remove');
+  h.action('github', 'add');
+  assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 5));
 });
 
 check('responsive rails cap each preference without stretching cards or changing DOM order', () => {
@@ -424,6 +452,10 @@ check('responsive rails cap each preference without stretching cards or changing
   assert.match(css, /--frost-cc-right-columns:\s*min\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-column-cap\)\)/);
   assert.match(css, /@media \(min-width: 2000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 2;/);
   assert.match(css, /@media \(min-width: 3000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 3;/);
+  for (const [width, cap] of [[3600, 4], [4200, 5], [4800, 6]]) {
+    assert.ok(css.includes(`@media (min-width: ${width}px) {\n  .frost-cc-surface { --frost-cc-column-cap: ${cap}; }`));
+    assert.ok(frost.includes(`'(min-width: ${width}px)'`));
+  }
   assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
   assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
   assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
