@@ -60,12 +60,12 @@
   }
 
   function mount(host, options) {
-    host.innerHTML = '<section class="arch-universe" aria-label="Interactive architecture universe">'
+    host.innerHTML = '<section class="arch-universe" aria-label="Interactive Grid universe">'
       + '<div class="au-stage">'
       + '<header class="au-header"><div><span class="au-eyebrow">SNFX / SYSTEM NAVIGATION</span>'
-      + '<h3>Architecture universe</h3></div><div class="au-search"><label>'
-      + '<span class="au-sr">Search architecture components</span><input type="search" placeholder="Find a component…" '
-      + 'aria-label="Search architecture components" autocomplete="off"></label>'
+      + '<h3>Grid universe</h3></div><div class="au-search"><label>'
+      + '<span class="au-sr">Search Grid components</span><input type="search" placeholder="Find a component…" '
+      + 'aria-label="Search Grid components" autocomplete="off"></label>'
       + '<div class="au-results" aria-label="Search results" hidden></div></div></header>'
       + '<div class="au-toolbar" role="group" aria-label="Universe navigation">'
       + '<button data-au-action="back" disabled>Back</button><button data-au-action="home">Home</button>'
@@ -77,11 +77,11 @@
       + '<button data-au-action="forward">Fly forward</button><button data-au-action="backward">Fly backward</button>'
       + '<button data-au-action="motion" aria-pressed="false">Pause motion</button>'
       + '<button data-au-action="scope"></button></div></details>'
-      + '<details class="au-menu"><summary>Domains</summary><nav class="au-domains" aria-label="Architecture domains"></nav></details>'
+      + '<details class="au-menu"><summary>Domains</summary><nav class="au-domains" aria-label="Grid domains"></nav></details>'
       + '<details class="au-menu"><summary>Help</summary><footer><button data-au-action="refresh">Refresh readings</button><span class="au-help">Drag: orbit · Shift / right-drag: pan · Scroll / pinch: fly · Arrows: orbit · Esc: back</span>'
       + '<span>Probe snapshots, not a traffic feed. Connection motion traces structure; no packet counters are available. Logs do not prove Docker health. Select a component for timestamped sources.</span></footer></details></div>'
       + '<svg class="au-space" role="group" tabindex="0" '
-      + 'aria-label="Architecture star map. Drag to orbit, Shift-drag to pan, scroll to fly. Arrow keys orbit; plus and minus zoom." '
+      + 'aria-label="Grid star map. Drag to orbit, Shift-drag to pan, scroll to fly. Arrow keys orbit; plus and minus zoom." '
       + 'xmlns="http://www.w3.org/2000/svg"></svg>'
       + '<div class="au-metrics arch-routing-metrics"></div>'
       + '<div class="au-location" aria-live="polite"></div>'
@@ -187,7 +187,7 @@
       const related = new Set(focus ? [focus, ...links.flatMap(e => [e.from, e.to])] : []);
       points = new Map(model.nodes.map(n => [n.id, screen(n)]));
       const focusedNode = svg.contains(document.activeElement) ? document.activeElement.dataset.auNode : null;
-      let html = '<title>SNFX architecture constellations</title><desc>Real components, configuration and timestamped probe states. Decorative stars are not telemetry.</desc>';
+      let html = '<title>SNFX Grid constellations</title><desc>Real components, configuration and timestamped probe states. Decorative stars are not telemetry.</desc>';
       for (let i = 0; i < 90; i++) {
         const star = screen({ x: Math.sin(i * 127.1) * 2600, y: Math.cos(i * 91.7) * 1900,
           z: 650 + Math.sin(i * 17) * 400 });

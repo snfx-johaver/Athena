@@ -120,7 +120,7 @@ export async function openAgentDestination(template, component, { doc = document
   win.location.hash = destination.href.slice(2);
   const error = template === 'command'
     ? 'Agent boards opened; direct agent selection is unavailable.'
-    : 'Architecture opened; component focus is unavailable.';
+    : 'Grid opened; component focus is unavailable.';
   if (component) {
     let notice = destination.section.querySelector('[data-agent-navigation-notice]');
     if (!notice) {
@@ -228,7 +228,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     link.type = 'button';
     link.className = 'frost-cc-widget-link';
     const template = item.agentKey === 'grid' ? 'architecture' : item.agentKey === 'curator' ? 'kometa' : 'command';
-    link.textContent = `Open ${template === 'architecture' ? 'architecture' : template === 'kometa' ? 'Curator' : 'agent boards'}`;
+    link.textContent = `Open ${template === 'architecture' ? 'Grid' : template === 'kometa' ? 'Curator' : 'agent boards'}`;
     link.addEventListener('click', async () => {
       const result = await openAgentDestination(template, null, { leave });
       status.textContent = result.ok ? '' : result.error;

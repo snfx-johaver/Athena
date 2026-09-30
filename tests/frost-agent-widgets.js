@@ -149,6 +149,20 @@ const snapshot = {
     assert.equal(notice.focused, true);
     assert.equal((await openAgentDestination('architecture', null, { ...options, doc: { querySelector: () => null } })).ok, false);
   });
+  await check('Grid is the user-facing name while architecture IDs and APIs remain stable', async () => {
+    const agentSource = read('public/js/frost/agentWidgets.js');
+    const renderer = read('public/apps/architecture/architecture.js');
+    const universe = read('public/apps/architecture/universe.js');
+    const admin = read('public/js/admin.js');
+    assert.match(agentSource, /Grid opened; component focus is unavailable\./);
+    assert.match(agentSource, /template === 'architecture' \? 'Grid'/);
+    assert.match(renderer, /aria-label="Grid views"/);
+    assert.match(renderer, /Grid content could not be loaded/);
+    assert.match(universe, /<h3>Grid universe<\/h3>/);
+    assert.match(universe, /aria-label="Grid star map\./);
+    assert.match(admin, /title: '<p>Grid<\/p>'/);
+    assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
+  });
   await check('each icon opens its exact agent board through existing Work/Life role selection', async () => {
     const source = read('public/js/app.js');
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));

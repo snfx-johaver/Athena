@@ -67,7 +67,7 @@
     'outside-measured-network': 'Outside the network this container can measure.',
     'probe-would-cost-money': 'A metered API. Not probed on page load.',
     'configuration-fact': 'Describes configuration, which has no uptime.',
-    'implemented-path': 'Implemented and covered as an architecture fact, not a health probe.',
+    'implemented-path': 'Implemented and covered as a Grid fact, not a health probe.',
     'transport-not-verified': 'The runtime is represented, but no supported transport has been verified.',
     'stale-reading': 'The last positive reading is older than the status TTL.',
     'not-a-service': 'Not a running service.',
@@ -616,7 +616,7 @@
         + ' data-routing-zoom aria-label="Zoom routing map"></label>'
       + '<label>Component <select data-routing-picker aria-label="Inspect a system component"></select></label>'
       + '</div></details><details class="arch-viewer-menu"><summary>Layers</summary>'
-      + '<nav class="arch-routing-layers" aria-label="Jump to architecture layer"></nav></details>'
+      + '<nav class="arch-routing-layers" aria-label="Jump to Grid layer"></nav></details>'
       + '<details class="arch-viewer-menu arch-viewer-help"><summary>Help &amp; sources</summary><div>'
       + '<p class="arch-routing-help">Top-down hierarchy groups components by functional layer, not by arbitrary card counts. '
         + 'Arrows show the existing connections between layers; this is a dependency graph, not an ownership tree. '
@@ -753,7 +753,7 @@
     const focused = svg.contains(document.activeElement)
       ? document.activeElement.getAttribute('data-routing-node') : null;
     let markup = '<title>Routing and tool flow</title>'
-      + '<desc>Layered architecture with measured status badges. Animated connections illustrate routes, not live traffic.</desc>'
+      + '<desc>Layered Grid with measured status badges. Animated connections illustrate routes, not live traffic.</desc>'
       + '<defs><pattern id="arch-blueprint-grid" width="80" height="80" patternUnits="userSpaceOnUse">'
         + '<path d="M80 0 H0 V80" fill="none" stroke="currentColor" stroke-width=".6"/></pattern></defs>';
     (graph.layers || []).forEach(layer => {
@@ -984,7 +984,7 @@
         + '<button type="button" class="arch-refresh">Refresh now</button>'
       + '</div>'
       + '<div class="arch-figures"></div>'
-      + '<nav class="arch-view-menu" aria-label="Architecture views">'
+      + '<nav class="arch-view-menu" aria-label="Grid views">'
         + '<div class="arch-view-menu-head">'
           + '<div class="arch-view-menu-label"><span aria-hidden="true">⌘</span> Explore views</div>'
           + '<button type="button" class="arch-expand-all" aria-label="Expand all sections"'
@@ -1240,7 +1240,7 @@
       list.forEach(host => {
         clearUniverses(host);
         host.innerHTML = '<div class="arch-root"><p class="arch-error">'
-          + 'Architecture content could not be loaded. It is available to signed-in users only.'
+          + 'Grid content could not be loaded. It is available to signed-in users only.'
           + '</p></div>';
       });
       state.loaded = false;
@@ -1301,14 +1301,14 @@
     if (typeof id !== 'string' || !id) return { ok: false, error: 'A component ID is required.' };
     const current = state;
     if (!state.topology) await loadArchitecture(false);
-    if (state !== current) return { ok: false, error: 'The architecture session changed. Try again.' };
+    if (state !== current) return { ok: false, error: 'The Grid session changed. Try again.' };
     const graph = state.status?.system || state.topology?.system;
     if (!graph?.nodes?.some(node => node.id === id)) {
       return { ok: false, error: 'Component is not present in the current system map.' };
     }
     const host = Array.from(hosts())[0];
     if (!host || !state.topology?.tabs?.some(tab => tab.id === 'flow')) {
-      return { ok: false, error: 'Architecture view is unavailable.' };
+      return { ok: false, error: 'Grid view is unavailable.' };
     }
     state.tab = 'flow';
     state.routing.scope = 'system';

@@ -827,10 +827,10 @@ async function main() {
     assert.ok(universe.indexOf('<div class="au-stage">') < universe.indexOf('<header class="au-header">'));
     assert.match(universe, /<details class="au-menu"><summary>Domains/);
   });
-  check('universe assets are loaded before integration and remain part of the authenticated Architecture surface', () => {
+  check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=3') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=3') < index.indexOf('/apps/architecture/architecture.js?v=13'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=14'));
     assert.match(index, /architecture\.css\?v=13/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
@@ -1145,7 +1145,7 @@ async function main() {
       path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
     const topology = fs.readFileSync(
       path.join(ROOT, 'lib/architecture/topology.js'), 'utf8');
-    assert.ok(/<nav class="arch-view-menu" aria-label="Architecture views">/.test(renderer),
+    assert.ok(/<nav class="arch-view-menu" aria-label="Grid views">/.test(renderer),
       'the tab row is not exposed as a named navigation menu');
     assert.ok(/class="arch-tab-icon"/.test(renderer),
       'the menu items do not render their icons');

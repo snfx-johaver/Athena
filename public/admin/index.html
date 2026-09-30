@@ -1068,10 +1068,10 @@
             </div>
           </div>
 
-          <!-- Architecture page probes -->
+          <!-- Grid page probes -->
           <div class="content-block" data-integration-section="tools">
-            <h3>🏗️ Architecture page probes</h3>
-            <p class="block-desc">Endpoints the <strong>Architecture</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
+            <h3>🏗️ Grid page probes</h3>
+            <p class="block-desc">Endpoints the <strong>Grid</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
             <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
             <div class="integration-status" id="int-arch-status"></div>
@@ -1723,7 +1723,7 @@
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/js/embedding-status.js?v=1"></script>
-  <script src="/js/admin.js?v=76"></script>
+  <script src="/js/admin.js?v=77"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1866,7 +1866,7 @@
             <div class="tp-card"></div>
             <div class="tp-card"></div>
           </div>
-          <span class="template-name">Architecture</span>
+          <span class="template-name">Grid</span>
           <span class="template-desc">Live Frost topology — admin only</span>
         </div>
       </div>

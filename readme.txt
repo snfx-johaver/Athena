@@ -1050,7 +1050,7 @@ snfx-online/
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
     architectureService.js    Architecture page minute-scale demand-driven cache, endpoint-sensitive snapshots and cross-sweep MCP hub pin (stored -> env -> measured default)
-    architecture/topology.js  Auth-gated Architecture content, semantic routing layers and status bindings; effective configuration, existing provider telemetry, draggable 3D/flat views and reduced-motion support
+    architecture/topology.js  Auth-gated Grid content, semantic routing layers and status bindings; effective configuration, existing provider telemetry, draggable 3D/flat views and reduced-motion support
     architecture/system.js    Whole-system component catalogue and role-based blueprint layout; additional log-observed services remain explicitly unclassified
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
@@ -1157,8 +1157,8 @@ snfx-online/
     admin/
       index.html              Admin panel SPA
     apps/architecture/
-      architecture.js         Authenticated architecture views, source-labelled telemetry and component inspection
-      architecture.css        Blueprint universe, flat diagrams and responsive component HUD
+      architecture.js         Authenticated Grid views, source-labelled telemetry and component inspection
+      architecture.css        Grid universe, flat diagrams and responsive component HUD
       universe.js             Constellation layout from the existing graph; orbit, pan, flight, search, history and reduced-motion navigation
     apps/tubeqr/
       index.html              TubeQR interface
@@ -1448,7 +1448,7 @@ snfx-online/
     mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
-    architecture-status-honesty.js  Architecture dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position
+    architecture-status-honesty.js  Grid dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     speech-evidence.mutations.js  Breaks the decoder-loop rule six ways and names the
                              checks that catch each one

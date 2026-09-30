@@ -350,7 +350,7 @@
   const integrationGroupCopy = {
     assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
-    tools: 'Search, MCP tool hubs, and server-side architecture health probes.',
+    tools: 'Search, MCP tool hubs, and server-side Grid health probes.',
     identity: 'Authentication, analytics, and shared queue state.',
   };
 
@@ -1246,8 +1246,8 @@
       body: '<p>This section renders the Curator workspace — this body is not displayed.</p>',
     },
     architecture: {
-      title: '<p>Architecture</p>',
-      body: '<p>This section renders itself from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
+      title: '<p>Grid</p>',
+      body: '<p>This section renders the Grid from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
     },
   };
 

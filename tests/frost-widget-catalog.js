@@ -177,9 +177,9 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=27/);
-  assert.match(index, /Frost\.js\?v=88/);
+  assert.match(index, /Frost\.js\?v=89/);
   assert.match(index, /app\.js\?v=95/);
-  assert.match(adminHtml, /admin\.js\?v=76/);
+  assert.match(adminHtml, /admin\.js\?v=77/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {
