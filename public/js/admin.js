@@ -1261,6 +1261,11 @@
   let storedSections = {};
 
   function renderPageManager(pages) {
+    pages.forEach(page => {
+      if (page.template === 'command' && /^command$/i.test(String(page.label || '').trim())) {
+        page.label = 'Frost';
+      }
+    });
     const container = document.getElementById('page-manager');
     container.innerHTML = `
       <div class="page-row page-row--header">
