@@ -25,10 +25,16 @@ class Element {
   setAttribute(key, value) { this.attributes[key] = value; }
   getAttribute(key) { return key === 'src' ? this.src || null : this.attributes[key] || null; }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); }
+  replaceWith(node) {
+    const index = this.parentElement.children.indexOf(this);
+    this.parentElement.children[index] = node;
+    node.parentElement = this.parentElement;
+  }
   addEventListener(key, value) { this.events[key] = value; }
   get text() { return [this.textContent || '', ...this.children.map(child => child.text)].join(' '); }
 }
 const document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+  createTextNode: text => Object.assign(new Element('#text'), { textContent: text }),
   hidden: false, querySelector: () => null };
 const intervals = new Map();
 let intervalId = 0;
@@ -158,7 +164,7 @@ const snapshot = {
     const universe = read('public/apps/architecture/universe.js');
     const admin = read('public/js/admin.js');
     assert.match(agentSource, /Grid opened; component focus is unavailable\./);
-    assert.match(agentSource, /template === 'architecture' \? 'Grid'/);
+    assert.doesNotMatch(agentSource, /link\.textContent = `Open /);
     assert.match(renderer, /aria-label="Grid views"/);
     assert.match(renderer, /Grid content could not be loaded/);
     assert.match(universe, /<h3>Grid universe<\/h3>/);
@@ -271,9 +277,9 @@ const snapshot = {
     assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
     assert.match(registered.get('agent-grid').text, /Map nodes 8/);
     assert.equal(requests.length, 4);
-    const button = registered.get('agent-grid').children[3].children[3];
-    assert.equal(button.textContent, 'Open Grid');
-    assert.equal(button.tagName, 'button');
+    assert.equal(registered.get('agent-grid').children[3].children.length, 3);
+    assert.doesNotMatch(registered.get('agent-grid').text, /Open Grid/);
+    assert.doesNotMatch(registered.get('agent-curator').text, /Open Curator/);
     const boardIcon = registered.get('agent-grid').children[3].children[2];
     assert.equal(boardIcon.attributes['aria-label'], 'Open Grid agent board');
     assert.equal(boardIcon.type, 'button');
@@ -338,6 +344,16 @@ const snapshot = {
     assert.equal(metricPresentation('Recent task', 'running').state, 'running');
     assert.equal(metricPresentation('Plex', '100 movies / Unavailable').state, 'partial');
     assert.equal(metricPresentation('Latest report', 'Investigate unknown and partially failed services').state, 'measured');
+    assert.equal(metricPresentation('Latest report', 'Investigate unknown and partially failed services').tone, null);
+    assert.equal(metricPresentation('System map', '70 components').inline, true);
+    assert.equal(metricPresentation('Plex', '945 movies / 345 series').inline, false);
+    assert.equal(metricPresentation('Workflow', 'success').tone, 'ok');
+    assert.equal(metricPresentation('Workflow', 'failure').tone, 'critical');
+    assert.equal(metricPresentation('Recent task', 'queued').tone, 'neutral');
+    assert.equal(metricPresentation('Degraded', 3).tone, 'issue');
+    assert.equal(metricPresentation('Degraded', 0).tone, 'ok');
+    assert.equal(metricPresentation('Offline', 1).tone, 'critical');
+    assert.equal(metricPresentation('Unknown / unmeasured', 4).tone, 'unknown');
   });
   await check('Gateway session counts require reachable status and exact agent identity, never another role', () => {
     const data = { gateway: { openclaw: { reachable: true, agents: [
@@ -397,7 +413,7 @@ const snapshot = {
     const panel = registered.get('agent-curator');
     assert.equal(panel.children[0].children[0].src, '/uploads/curator-custom.png');
     assert.equal(panel.children[3].children[1].title, 'No current snapshot');
-    assert.equal(panel.children[3].children[0].textContent, 'No data');
+    assert.equal(panel.children[3].children[0].text.trim(), 'No data');
     tabs = { malformed: true };
     await widgets.refresh();
     assert.equal(panel.children[0].children[0].src, '/images/frost/curator-tab.png');
@@ -420,7 +436,7 @@ const snapshot = {
       context.Date = class extends Date { static now() { return Date.now() + 90001; } };
       await widgets.refresh();
       assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
-      assert.equal(registered.get('agent-grid').children[3].children[0].textContent, 'No data');
+      assert.equal(registered.get('agent-grid').children[3].children[0].text.trim(), 'No data');
     } finally {
       context.Date = originalDate;
       widgets.stop();

@@ -140,11 +140,33 @@ export function metricPresentation(label, value) {
     .replace(/None in latest 100 tasks/, 'No recent task').replace(/ \(partial\)/g, ' *')
     .replace(/ components$/, '').replace(/ recent requests$/, ' recent');
   const definition = METRICS[label] || ['document', label];
+  let tone = unavailable ? 'unknown' : partial ? 'issue' : null;
+  if (!unavailable && !partial && ['Recent task', 'Workflow'].includes(label)) {
+    tone = /^(completed|success)$/.test(text) ? 'ok'
+      : /^(failed|failure|error)$/.test(text) ? 'critical'
+        : text === 'blocked' ? 'issue' : 'neutral';
+  } else if (typeof value === 'number' && ['Degraded', 'Offline', 'Healthy (probed)', 'Unknown / unmeasured', 'Stale / unmeasured'].includes(label)) {
+    tone = label === 'Degraded' ? value > 0 ? 'issue' : 'ok'
+      : label === 'Offline' ? value > 0 ? 'critical' : 'ok'
+        : label === 'Healthy (probed)' ? value > 0 ? 'ok' : 'neutral' : 'unknown';
+  }
   return {
     icon: definition[0], label: definition[1], value: compact,
+    tone,
+    inline: label !== 'Latest report' && compact.length <= 12,
     detail: `${label}: ${text}${label === 'Recent task' ? ' (latest 100 tasks)' : ''}`,
     state: partial ? 'partial' : unavailable ? 'unavailable' : label === 'Recent task' && text === 'running' ? 'running' : 'measured',
   };
+}
+
+export function statusDot(tone, label) {
+  const dot = document.createElement('span');
+  dot.className = 'frost-status-dot';
+  dot.dataset.tone = ['ok', 'issue', 'critical', 'unknown', 'neutral'].includes(tone) ? tone : 'unknown';
+  dot.setAttribute('role', 'img');
+  dot.setAttribute('aria-label', label);
+  dot.title = label;
+  return dot;
 }
 
 function metricIcon(name) {
@@ -251,15 +273,26 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         name.textContent = presentation.label;
         const reading = document.createElement('strong');
         reading.className = 'frost-cc-agent-metric-value';
-        row.append(metricIcon(presentation.icon), name, reading);
+        const icon = presentation.tone ? statusDot(presentation.tone, presentation.detail) : metricIcon(presentation.icon);
+        row.append(icon, name, reading);
         body.append(row);
-        metric = { row, reading };
+        metric = { row, reading, icon, tone: presentation.tone };
         metrics.set(label, metric);
       }
       const previous = metric.reading.textContent;
+      if (metric.tone !== presentation.tone) {
+        const icon = presentation.tone ? statusDot(presentation.tone, presentation.detail) : metricIcon(presentation.icon);
+        metric.icon.replaceWith(icon);
+        metric.icon = icon;
+        metric.tone = presentation.tone;
+      } else if (presentation.tone) {
+        metric.icon.setAttribute('aria-label', presentation.detail);
+        metric.icon.title = presentation.detail;
+      }
       metric.row.title = presentation.detail;
       metric.row.setAttribute('aria-label', presentation.detail);
       metric.row.dataset.state = presentation.state;
+      metric.row.dataset.inline = String(presentation.inline);
       metric.reading.textContent = presentation.value;
       if (previous && previous !== presentation.value && presentation.state !== 'unavailable'
           && metric.reading.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -295,7 +328,9 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const hasData = sources.some(source => current[source]);
     const incomplete = failed.length || partial || states.includes('unavailable');
     indicator.dataset.state = updating ? 'updating' : !hasData || !hasReading ? 'unavailable' : incomplete ? 'partial' : 'ready';
-    indicator.textContent = { updating: 'Updating', partial: 'Partial', ready: 'Updated', unavailable: 'No data' }[indicator.dataset.state];
+    const refreshLabel = { updating: 'Updating', partial: 'Partial', ready: 'Updated', unavailable: 'No data' }[indicator.dataset.state];
+    indicator.replaceChildren(statusDot(indicator.dataset.state === 'unavailable' ? 'unknown' : incomplete ? 'issue' : 'neutral', refreshLabel + ' snapshot; not service health'),
+      document.createTextNode(refreshLabel));
     indicator.title = 'Snapshot refresh status, not agent or service health';
     const checked = key === 'curator' ? current.media?.checkedAt : key === 'grid' ? current.architecture?.checkedAt : current.boards?.checkedAt;
     const validTime = checked && Number.isFinite(new Date(checked).getTime());
@@ -354,17 +389,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const status = document.createElement('p');
     status.className = 'frost-cc-empty-state';
     status.setAttribute('role', 'status');
-    const link = document.createElement('button');
-    link.type = 'button';
-    link.className = 'frost-cc-widget-link';
-    const template = item.agentKey === 'grid' ? 'architecture' : item.agentKey === 'curator' ? 'kometa' : 'command';
-    link.textContent = `Open ${template === 'architecture' ? 'Grid' : template === 'kometa' ? 'Curator' : 'agent boards'}`;
-    link.addEventListener('click', async () => {
-      const result = await openAgentDestination(template, null, { leave });
-      status.textContent = result.ok ? '' : result.error;
-    });
     element.append(title, body, problems, foot);
-    if (template !== 'command') foot.append(link);
     element.append(status);
     const card = { key: item.agentKey, element, body, footer, status, problems, indicator,
       image, defaultImage: agentImage(item.imageUrl), metrics: new Map() };

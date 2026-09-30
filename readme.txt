@@ -307,8 +307,14 @@ historical non-roster people labelled historical. Without a roster, source label
 across the full board provide stable tabs. No private team names are hardcoded.
 Unstructured boards
 remain complete documents. Arrow keys, Home and End switch these nested tabs.
-Explicit color status tokens retain their text alongside compact colored shape
-icons; prose, headings, links and code do not acquire inferred health labels.
+Frost status indicators share one accessible vocabulary across overview tiles,
+boards, report status tokens, action receipts and widgets: blue/check = OK,
+yellow/exclamation = issue, red/cross = critical. Unknown uses a grey question mark;
+pending/running and snapshot freshness stay neutral rather than implying health.
+Explicit legacy green/amber tokens and leading status emoji use the same dots,
+with meaningful labels rather than color names; prose, headings, links and code
+do not acquire inferred health labels. Soft pulses stop after 4.4 seconds and are
+disabled with reduced motion.
 Executive priorities require a producer synopsis, not an automatic bullet-count
 summary. Numeric label/value observations and explicitly headed metric tables can
 appear as metrics; source, dashboard and date metadata remain in Current Report
@@ -322,6 +328,10 @@ enable new cards in Admin > Widgets, then add or arrange them in Frost > Widgets
 Placement, removal and minimization use the same account-backed layout as other cards.
 Each card's small arrow icon opens that exact agent's board, resolving Work/Life
 members through the existing role view. It has a labelled, keyboard-accessible target.
+Curator and Grid use that same arrow without duplicate text buttons. Short metric
+labels and values share one row; longer readings and briefings retain wrapping.
+The browser-task launcher is a labelled 44px icon button with a brief soft animation,
+not a full-width text action. Reduced motion disables its animation.
 Cards reuse the Command menu's role portraits, cropped to the character; uploaded
 agent portraits from the authenticated board catalogue take precedence. Compact
 headers keep portraits, names and reorder/minimize controls on one row. Cards use

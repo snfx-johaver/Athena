@@ -906,8 +906,17 @@
   // to know" without being opened. Server-validated into {status, headline,
   // items}, but still escaped here — this is the last gate before the DOM.
   const FROST_STATUS_WORD = {
-    green: 'OK', amber: 'Attention', red: 'Critical', blue: 'Active', grey: 'Idle',
+    green: 'OK', amber: 'Issue', yellow: 'Issue', red: 'Critical', blue: 'OK', grey: 'Unknown', gray: 'Unknown',
   };
+
+  function frostStatusDot(status, extraClass, decorative) {
+    const tone = { green: 'ok', blue: 'ok', amber: 'issue', yellow: 'issue', red: 'critical',
+      grey: 'unknown', gray: 'unknown', neutral: 'neutral' }[status] || 'unknown';
+    const label = FROST_STATUS_WORD[status] || 'Pending';
+    return '<span class="frost-status-dot' + (extraClass ? ' ' + extraClass : '') +
+      '" data-tone="' + tone + '"' + (decorative ? ' aria-hidden="true"' :
+        ' role="img" aria-label="' + label + '" title="' + label + '"') + '></span>';
+  }
 
   function frostSynopsis(board, compact) {
     const syn = board.synopsis;
@@ -924,8 +933,7 @@
     const head = (status || headline)
       ? '<span class="fcc-syn-head">' +
           (status
-            ? '<span class="fcc-syn-dot is-' + status + '" title="' +
-              escapeHtml(FROST_STATUS_WORD[status]) + '"></span>'
+            ? frostStatusDot(status, 'fcc-syn-dot is-' + status)
             : '') +
           '<span class="fcc-syn-headline">' +
             escapeHtml(headline || FROST_STATUS_WORD[status]) +
@@ -1171,12 +1179,16 @@
   function frostReportStatuses(html) {
     const source = String(html || '');
     if (source.length > 2 * 1024 * 1024) return source;
-    const icons = { green: '✓', yellow: '!', amber: '▲', red: '×', blue: '◆', grey: '–', gray: '–' };
+    const states = { green: 'green', ok: 'green', healthy: 'green', yellow: 'yellow', amber: 'amber',
+      warning: 'amber', degraded: 'amber', issue: 'amber', red: 'red', critical: 'red',
+      blue: 'blue', grey: 'grey', gray: 'grey', unknown: 'grey' };
     const stack = [];
     let preceding = '';
-    const mark = (label) => '<span class="fcc-report-status is-' + label.toLowerCase() +
-      '"><span class="fcc-report-status-icon" aria-hidden="true">' +
-      icons[label.toLowerCase()] + '</span>' + label + '</span>';
+    const mark = (label) => {
+      const state = states[label.toLowerCase()];
+      return '<span class="fcc-report-status is-' + state + '" title="Source status: ' + escapeHtml(label) +
+        '">' + frostStatusDot(state, 'fcc-report-status-icon', true) + FROST_STATUS_WORD[state] + '</span>';
+    };
     return source.replace(/<[^>]*>|[^<]+/g, token => {
       if (token[0] === '<') {
         const tag = token.match(/^<(\/?)([a-z][a-z0-9]*)\b/i);
@@ -1192,12 +1204,20 @@
         !stack.some(tag => /^(a|code|pre|h[1-6]|span)$/.test(tag));
       let out = token;
       if (eligible) {
-        if (/^\s*(green|yellow|amber|red|blue|gr[ae]y)\s*$/i.test(token) ||
+        const symbol = token.match(/^(\s*)(🟢|🔵|🟡|🔴|⚪|✅|⚠️?|❌)(?=\s|$)/u);
+        if (symbol) {
+          const sourceStatus = { '🟢': 'green', '🔵': 'blue', '🟡': 'yellow', '🔴': 'red', '⚪': 'grey',
+            '✅': 'green', '⚠': 'amber', '⚠️': 'amber', '❌': 'red' }[symbol[2]];
+          const remainder = token.slice(symbol[0].length);
+          out = symbol[1] + frostStatusDot(sourceStatus, 'fcc-report-status-icon') +
+            (/^\s*(green|blue|yellow|amber|red|gr[ae]y)\s*$/i.test(remainder)
+              ? ' ' + FROST_STATUS_WORD[sourceStatus] : remainder);
+        } else if (/^\s*(green|yellow|amber|red|blue|gr[ae]y|ok|healthy|warning|degraded|issue|critical|unknown)\s*$/i.test(token) ||
             /\b(?:status|rag|health)\s*:\s*$/i.test(preceding)) {
-          out = token.replace(/^(\s*)(green|yellow|amber|red|blue|gr[ae]y)\b/i,
+          out = token.replace(/^(\s*)(green|yellow|amber|red|blue|gr[ae]y|ok|healthy|warning|degraded|issue|critical|unknown)\b/i,
             (_, space, label) => space + mark(label));
         } else {
-          out = token.replace(/(\b(?:status|rag|health)\s*:\s*)(green|yellow|amber|red|blue|gr[ae]y)\b/gi,
+          out = token.replace(/(\b(?:status|rag|health)\s*:\s*)(green|yellow|amber|red|blue|gr[ae]y|ok|healthy|warning|degraded|issue|critical|unknown)\b/gi,
             (_, prefix, label) => prefix + mark(label));
         }
       }
@@ -1251,7 +1271,7 @@
       : '';
     return '<div class="fcc-exec-view">' +
       (status
-        ? '<div class="fcc-exec-status is-' + status + '"><span aria-hidden="true"></span>' +
+        ? '<div class="fcc-exec-status is-' + status + '">' + frostStatusDot(status, '', true) +
             escapeHtml(FROST_STATUS_WORD[status]) + '</div>' : '') +
       (syn ? '<section class="fcc-exec-priorities"><h4>Priority Signals</h4>' + syn + '</section>' : '') +
       metricHtml + actionHtml +
@@ -1320,6 +1340,8 @@
         const scope = frostBoardActionScope(item);
         const status = current
           ? '<span class="fcc-action-status is-' + escapeHtml(current.status) + '">' +
+              frostStatusDot(current.status === 'completed' ? 'green' : current.status === 'failed' ? 'red'
+                : ['blocked', 'needs_approval'].includes(current.status) ? 'amber' : 'neutral', '', true) +
               escapeHtml(current.status.replace(/_/g, ' ')) + '</span>'
           : '';
         return '<article class="fcc-action-item" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
@@ -1609,8 +1631,7 @@
         ' data-fcc-tab="' + escapeHtml(role) + '"' +
         ' title="' + escapeHtml(tip) + '"' +
         ' style="--fcc-accent:' + escapeHtml(a.accent_color || '#6c63ff') + '">' +
-        (worst ? '<span class="fcc-agent-dot is-' + worst + '" title="' +
-          escapeHtml(FROST_STATUS_WORD[worst]) + '"></span>' : '') +
+        (worst ? frostStatusDot(worst, 'fcc-agent-dot is-' + worst) : '') +
         (a.image_url
           ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(label) + '" loading="lazy" />'
           : '<span class="fcc-agent-name">' + escapeHtml(label) + '</span>') +

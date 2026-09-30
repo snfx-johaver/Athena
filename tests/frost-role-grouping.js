@@ -798,17 +798,30 @@ check('metadata cannot mask later measured tables, including zeroes and quantiti
   assert.deepStrictEqual(F.frostExecutiveMetrics(renderMarkdown('| Person | Meeting | Notes |\n| --- | --- | --- |\n| Avery Example | 10:00 | Prep |')), []);
 });
 
-check('explicit color status tokens keep readable labels and add non-color shape cues', () => {
-  for (const [label, icon] of Object.entries({ Green: '✓', Yellow: '!', Amber: '▲', Red: '×', Blue: '◆', Grey: '–', Gray: '–' })) {
+check('explicit color status tokens use the same semantic dots and labels everywhere', () => {
+  for (const [label, [tone, word]] of Object.entries({ Green: ['ok', 'OK'], Yellow: ['issue', 'Issue'],
+    Amber: ['issue', 'Issue'], Red: ['critical', 'Critical'], Blue: ['ok', 'OK'],
+    Grey: ['unknown', 'Unknown'], Gray: ['unknown', 'Unknown'] })) {
     const html = F.frostReportStatuses('<table><tr><td>' + label + '</td></tr></table>');
-    assert.match(html, new RegExp('class="fcc-report-status is-' + label.toLowerCase() + '"'));
-    assert.ok(html.includes('aria-hidden="true">' + icon + '</span>' + label));
+    assert.match(html, new RegExp('class="fcc-report-status is-' + label.toLowerCase().replace('gray', 'grey') + '"'));
+    assert.ok(html.includes('data-tone="' + tone + '" aria-hidden="true"></span>' + word));
     assert.strictEqual(F.frostReportStatuses(html), html, 'decoration must be idempotent');
   }
   for (const text of ['<p>Status: Amber — review needed.</p>', '<li>RAG: Red</li>',
     '<p><strong>Health:</strong> <em>Green</em></p>']) {
     assert.match(F.frostReportStatuses(text), /fcc-report-status-icon/);
   }
+  for (const [symbol, tone] of Object.entries({ '🟢': 'ok', '🔵': 'ok', '🟡': 'issue', '🔴': 'critical',
+    '✅': 'ok', '⚠️': 'issue', '❌': 'critical' })) {
+    const html = F.frostReportStatuses('<p>' + symbol + ' Signal</p>');
+    assert.ok(html.includes('data-tone="' + tone + '"'));
+    assert.ok(html.includes('role="img" aria-label='));
+    assert.strictEqual(F.frostReportStatuses(html), html);
+  }
+  assert.match(styleCss, /\.frost-status-dot\[data-tone="ok"\]::before \{ content: '\\2713';/);
+  assert.match(styleCss, /\.frost-status-dot\[data-tone="issue"\]::before \{ content: '!';/);
+  assert.match(styleCss, /\.frost-status-dot\[data-tone="critical"\]::before \{ content: '\\00d7';/);
+  assert.match(styleCss, /prefers-reduced-motion: reduce[^}]*\.frost-status-dot::after \{ animation: none;/);
 });
 
 check('status decoration does not infer health from prose, neutral headings, links, code or unknown tokens', () => {

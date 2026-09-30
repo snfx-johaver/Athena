@@ -2100,6 +2100,21 @@
   min-width: 0;
 }
 
+.frost-cc-active .frost-cc-agent-metric[data-inline="true"] {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.frost-cc-active .frost-cc-agent-metric[data-inline="true"] svg {
+  width: 16px;
+  height: 16px;
+}
+
+.frost-cc-active .frost-cc-agent-metric[data-inline="true"] .frost-cc-agent-metric-value {
+  grid-column: auto;
+  text-align: right;
+}
+
 .frost-cc-active .frost-cc-agent-briefing {
   grid-column: 1 / -1;
 }
@@ -2128,20 +2143,49 @@
   color: var(--muted);
 }
 
-.frost-cc-active .frost-cc-agent-refresh::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
 .frost-cc-active .frost-cc-agent-refresh[data-state="updating"] {
   color: var(--accent);
 }
 
 .frost-cc-active .frost-cc-agent-refresh[data-state="partial"] {
-  color: var(--warn, #ffb020);
+  color: var(--frost-status-issue);
+}
+
+.frost-cc-browser-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frost-cc-browser-launch {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  min-height: 44px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--frost-status-ok);
+  background: var(--surface);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.frost-cc-browser-launch svg { width: 24px; height: 24px; }
+.frost-cc-browser-launch:hover { border-color: currentColor; }
+.frost-cc-browser-launch:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.frost-cc-browser-launch-play { animation: frost-launch-breathe 2s ease-in-out 2; }
+.frost-cc-browser-launch:hover .frost-cc-browser-launch-play,
+.frost-cc-browser-launch:focus-visible .frost-cc-browser-launch-play {
+  animation: frost-launch-breathe 1.6s ease-in-out 2;
+}
+@keyframes frost-launch-breathe {
+  50% { opacity: .5; transform: translateX(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frost-cc-browser-launch .frost-cc-browser-launch-play { animation: none; }
 }
 
 .frost-cc-active .frost-cc-agent-links {

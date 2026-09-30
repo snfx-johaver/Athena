@@ -1,6 +1,6 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=2';
-import { createAgentWidgets } from './agentWidgets.js?v=4';
+import { createAgentWidgets, statusDot } from './agentWidgets.js?v=5';
 import { VoiceController } from './VoiceController.js?v=57';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=10';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
@@ -469,6 +469,10 @@ async function setupVoice() {
         },
         set(text, bad) {
           dd.textContent = text === null || text === undefined ? '' : String(text);
+          if (['Status', 'Network'].includes(label) && text) {
+            const tone = bad ? 'issue' : /^(ok|online)$/i.test(text) ? 'ok' : 'unknown';
+            dd.prepend(statusDot(tone, `${label}: ${text}`));
+          }
           if (bad) dd.setAttribute('data-bad', 'true');
           else dd.removeAttribute('data-bad');
         },
@@ -1177,14 +1181,21 @@ async function setupVoice() {
     browserTasksBody.setAttribute('aria-live', 'polite');
     const browserTaskLaunch = document.createElement('button');
     browserTaskLaunch.type = 'button';
-    browserTaskLaunch.className = 'frost-cc-widget-link';
-    browserTaskLaunch.textContent = 'Launch browser task';
+    browserTaskLaunch.className = 'frost-cc-browser-launch';
+    browserTaskLaunch.title = 'Launch browser task';
+    browserTaskLaunch.setAttribute('aria-label', 'Launch browser task');
+    browserTaskLaunch.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">' +
+      '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' +
+      '<path class="frost-cc-browser-launch-play" d="m10 12 5 3-5 3z" fill="currentColor" stroke="none"/></svg>';
     browserTaskLaunch.addEventListener('click', function() {
       browserTasksBody.textContent = 'Launch requested';
       browserTasksBody.dataset.state = 'requested';
       window.dispatchEvent(new CustomEvent('frost:browser-task-launch'));
     });
-    browserTasksPanel.append(browserTasksTitle, browserTasksBody, browserTaskLaunch);
+    const browserTasksHeading = document.createElement('div');
+    browserTasksHeading.className = 'frost-cc-browser-heading';
+    browserTasksHeading.append(browserTasksTitle, browserTaskLaunch);
+    browserTasksPanel.append(browserTasksHeading, browserTasksBody);
 
     const securityPanel = document.createElement('section');
     securityPanel.className = 'frost-cc-panel';
@@ -1265,6 +1276,14 @@ async function setupVoice() {
           valueEl.textContent = JSON.stringify(value);
         } else {
           valueEl.textContent = String(value);
+        }
+        if (['Status', 'Workflow', 'Connection'].includes(label)) {
+          const reading = String(value || '').toLowerCase();
+          const tone = /^(ok|healthy|available|connected|success|completed)$/.test(reading) ? 'ok'
+            : /^(critical|failed|failure|down|error)$/.test(reading) ? 'critical'
+              : /^(degraded|partial|warning|issue)$/.test(reading) ? 'issue'
+                : /^(running|queued|pending|in_progress)$/.test(reading) ? 'neutral' : 'unknown';
+          valueEl.prepend(statusDot(tone, `${label}: ${valueEl.textContent}`));
         }
         rowEl.append(labelEl, valueEl);
         container.appendChild(rowEl);

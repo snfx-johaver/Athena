@@ -5892,10 +5892,11 @@ body.blog-reader-open .blog-card {
   border: 1px solid currentColor;
   border-radius: 999px;
 }
-.fcc-action-status.is-failed,
-.fcc-action-status.is-blocked { color: #ff6b78; }
-.fcc-action-status.is-completed { color: #26de81; }
-.fcc-action-status.is-needs_approval { color: #ffb04a; }
+.fcc-action-status { gap: 5px; }
+.fcc-action-status.is-failed { color: var(--frost-status-critical); }
+.fcc-action-status.is-completed { color: var(--frost-status-ok); }
+.fcc-action-status.is-blocked,
+.fcc-action-status.is-needs_approval { color: var(--frost-status-issue); }
 .fcc-action-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -5970,29 +5971,61 @@ body.blog-reader-open .blog-card {
 }
 .fcc-report-status {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.3em;
   color: inherit;
 }
-.fcc-report-status-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 1.1em;
-  height: 1.1em;
-  font: 800 0.85em/1 var(--font);
-  color: var(--fcc-status, var(--muted));
-  border: 1px solid currentColor;
-  border-radius: 3px;
+:root {
+  --frost-status-ok: #69b7ff;
+  --frost-status-issue: #ffd45b;
+  --frost-status-critical: #ff7c8b;
+  --frost-status-unknown: #a3abba;
 }
-.fcc-report-status.is-green { --fcc-status: #26de81; }
-.fcc-report-status.is-yellow { --fcc-status: #f5d547; }
-.fcc-report-status.is-amber { --fcc-status: #ff9f43; }
-.fcc-report-status.is-red { --fcc-status: #ff4757; }
-.fcc-report-status.is-blue { --fcc-status: #4a9eff; }
-.fcc-report-status.is-grey,
-.fcc-report-status.is-gray { --fcc-status: #9a9aaa; }
+[data-theme="light"] {
+  --frost-status-ok: #125fa8;
+  --frost-status-issue: #765600;
+  --frost-status-critical: #b51f36;
+  --frost-status-unknown: #596475;
+}
+.frost-status-dot {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  vertical-align: middle;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--frost-status-unknown);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 10px/1 system-ui, sans-serif;
+}
+.frost-status-dot::before { content: '?'; }
+.frost-status-dot[data-tone="ok"] { color: var(--frost-status-ok); }
+.frost-status-dot[data-tone="ok"]::before { content: '\2713'; }
+.frost-status-dot[data-tone="issue"] { color: var(--frost-status-issue); }
+.frost-status-dot[data-tone="issue"]::before { content: '!'; }
+.frost-status-dot[data-tone="critical"] { color: var(--frost-status-critical); }
+.frost-status-dot[data-tone="critical"]::before { content: '\00d7'; }
+.frost-status-dot[data-tone="neutral"]::before { content: '\2013'; }
+.frost-status-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1px solid currentColor;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: frost-status-breathe 2.2s ease-out 2;
+}
+@keyframes frost-status-breathe {
+  0%, 100% { opacity: 0; transform: scale(.8); }
+  45% { opacity: .45; transform: scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frost-status-dot::after { animation: none; }
+}
 
 .fcc-exec-view {
   display: grid;
@@ -6013,19 +6046,12 @@ body.blog-reader-open .blog-card {
   border: 1px solid color-mix(in srgb, var(--fcc-status) 48%, transparent);
   border-radius: 999px;
 }
-.fcc-exec-status > span {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
-  background: currentColor;
-  border-radius: 50%;
-  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
-}
-.fcc-exec-status.is-green { --fcc-status: #26de81; }
-.fcc-exec-status.is-amber { --fcc-status: #ff9f43; }
-.fcc-exec-status.is-red { --fcc-status: #ff4757; }
-.fcc-exec-status.is-blue { --fcc-status: #4a9eff; }
-.fcc-exec-status.is-grey { --fcc-status: #9a9aaa; }
+.fcc-exec-status.is-green,
+.fcc-exec-status.is-blue { --fcc-status: var(--frost-status-ok); }
+.fcc-exec-status.is-amber,
+.fcc-exec-status.is-yellow { --fcc-status: var(--frost-status-issue); }
+.fcc-exec-status.is-red { --fcc-status: var(--frost-status-critical); }
+.fcc-exec-status.is-grey { --fcc-status: var(--frost-status-unknown); }
 
 .fcc-exec-priorities,
 .fcc-exec-action {
@@ -6550,29 +6576,6 @@ body.blog-reader-open .blog-card {
   gap: 6px;
   min-width: 0;
 }
-.fcc-syn-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-  background: var(--fcc-status, var(--muted));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fcc-status, var(--muted)) 22%, transparent);
-}
-.fcc-syn-dot.is-green  { --fcc-status: #26de81; }
-.fcc-syn-dot.is-amber  { --fcc-status: #ff9f43; }
-.fcc-syn-dot.is-red    { --fcc-status: #ff4757; }
-.fcc-syn-dot.is-blue   { --fcc-status: #4a9eff; }
-.fcc-syn-dot.is-grey   { --fcc-status: #7a7a8c; }
-/* A red board must read as urgent at a glance, so it pulses rather than
-   relying on colour alone — colour is also unreliable for some readers. */
-.fcc-syn-dot.is-red { animation: fcc-pulse 2s ease-in-out infinite; }
-@keyframes fcc-pulse {
-  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, #ff4757 22%, transparent); }
-  50%      { box-shadow: 0 0 0 6px color-mix(in srgb, #ff4757 8%, transparent); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fcc-syn-dot.is-red { animation: none; }
-}
 .fcc-syn-headline {
   font-family: var(--font);
   font-size: 0.72rem;
@@ -6638,17 +6641,8 @@ body.blog-reader-open .blog-card {
   top: 6px;
   right: 6px;
   z-index: 1;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--fcc-status, var(--muted));
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55);
 }
-.fcc-agent-dot.is-green { --fcc-status: #26de81; }
-.fcc-agent-dot.is-amber { --fcc-status: #ff9f43; }
-.fcc-agent-dot.is-red   { --fcc-status: #ff4757; }
-.fcc-agent-dot.is-blue  { --fcc-status: #4a9eff; }
-.fcc-agent-dot.is-grey  { --fcc-status: #7a7a8c; }
 
 .fcc-stat.is-alert {
   border-color: color-mix(in srgb, #ff9f43 45%, transparent);
