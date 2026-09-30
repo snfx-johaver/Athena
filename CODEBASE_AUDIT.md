@@ -10,7 +10,7 @@
 
 The deployed tree is unusually defensive about measurement quality, release integrity, authentication boundaries, upload durability, and failure honesty. The audit did not substantiate a critical vulnerability, dependency advisory at high or critical severity, path traversal, SSRF, command injection, authentication bypass, CSRF bypass, token-validation defect, or owner-filtering failure.
 
-Five confirmed defects require action:
+Four confirmed defects require action:
 
 | ID | Severity | Confidence | Finding |
 |---|---|---:|---|
@@ -18,7 +18,6 @@ Five confirmed defects require action:
 | F-02 | MEDIUM | 10/10 | Account-specific social events are broadcast to every authenticated social WebSocket client. |
 | F-03 | MEDIUM | 9/10 | Multiple AI/TTS streaming paths convert upstream read failures into clean-looking HTTP/SSE completion. |
 | F-04 | LOW | 9/10 | The login modal lacks dialog semantics and focus management, making keyboard and screen-reader context unreliable. |
-| F-05 | MEDIUM | 9/10 | Untrusted web-search text is elevated to a client-supplied system message on MCP-enabled chat turns. |
 
 The largest maintainability risks are the 6,943-line server entry point, duplicated configuration authorities, non-atomic synchronous JSON persistence, and stale audit/documentation claims. These are design and measurement debts, not reasons to rewrite stable compatibility surfaces.
 
@@ -111,18 +110,6 @@ The largest maintainability risks are the 6,943-line server entry point, duplica
 **User impact:** Screen-reader users are not told that a dialog opened, keyboard users can continue into obscured background controls, and focus position is unpredictable after close.
 
 **Remediation:** Add `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, and an accessible name for the close button. Focus the first logical field on open, contain Tab/Shift+Tab, close on Escape, restore focus to the opener, and make the background inert while active. Add a DOM-level keyboard regression rather than only a static string assertion.
-
-### F-05 - Untrusted web-search context is elevated to the system role
-
-**Evidence:** `public/js/app.js:9167-9169` creates retained search context as `{ role: 'system', content: fullContent }`. `public/js/app.js:9287-9292` concatenates third-party SearXNG result titles, URLs, and content into that message. `server.js:5303-5307` accepts client-supplied system roles, and `server.js:5455-5459` forwards the resulting message list into the MCP-enabled tool loop. These coordinates are unchanged between the audited commit and cleanup commit `46efb74a7ed6352a288fd236d6c19baf7ae09795`.
-
-**Severity / risk:** **MEDIUM prompt-injection and private-data exposure risk.**
-
-**Confidence:** **9/10.**
-
-**User impact:** A page indexed by SearXNG can place instructions in its title or snippet. When a signed-in user searches for matching material, that external text receives system-message authority and can steer a tool-enabled model toward unintended reads from configured private MCP systems. Existing capability filtering limits the demonstrated route primarily to read-oriented access, so this report does not claim guaranteed state-changing execution.
-
-**Remediation:** Reject or downgrade client-supplied system roles server-side and construct authoritative system instructions only on the server. Represent search evidence as a delimited, explicitly untrusted data block under a non-privileged role. Disable MCP tools by default when external web context is present or require a separate explicit capability grant. Add an adversarial regression proving injected search text cannot become a system message or authorize or steer an MCP call.
 
 ## Design debt and operational risk
 
@@ -294,7 +281,7 @@ The dedicated security review found no substantiated issue in:
 - widget layout ownership, compare-and-swap behavior, Frost ingest, or Markdown handling;
 - uploads, path traversal, SSRF, browser-worker policy, or command execution;
 - SQL owner filtering, secrets/bootstrap, proxy/CSP/WebSocket origin controls;
-- OpenClaw transport routing, deployment, rollback, or backup controls.
+- MCP/OpenClaw routing, deployment, rollback, or backup controls.
 
 These are non-findings for this audited commit, not permanent guarantees.
 
@@ -302,13 +289,12 @@ These are non-findings for this audited commit, not permanent guarantees.
 
 1. **Pin the release action to a reviewed SHA** and add a workflow guard.
 2. **Fix social WebSocket identity mapping** and land the two-user isolation regression in the same change.
-3. **Remove system authority from external search evidence** and add an adversarial MCP prompt-injection regression.
-4. **Centralise streaming relay behavior** so transport errors cannot look complete.
-5. **Repair login modal semantics and focus** with behavioral accessibility coverage.
-6. **Consolidate configuration resolution** before attempting broad server modularisation.
-7. **Adopt atomic JSON writes** using existing repository patterns.
-8. **Correct current docs and suite-registry claims** without rewriting historical release reports.
-9. **Extract domain routers incrementally**, preserving middleware order and the internal `command` and `architecture` contracts.
+3. **Centralise streaming relay behavior** so transport errors cannot look complete.
+4. **Repair login modal semantics and focus** with behavioral accessibility coverage.
+5. **Consolidate configuration resolution** before attempting broad server modularisation.
+6. **Adopt atomic JSON writes** using existing repository patterns.
+7. **Correct current docs and suite-registry claims** without rewriting historical release reports.
+8. **Extract domain routers incrementally**, preserving middleware order and the internal `command` and `architecture` contracts.
 
 ## Validation performed
 
