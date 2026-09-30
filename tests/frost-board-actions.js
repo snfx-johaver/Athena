@@ -1,0 +1,221 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const actions = require('../lib/frostActions');
+const { createFrostActionStore } = require('../lib/frostActionStore');
+const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const clientSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+const schemaSource = fs.readFileSync(path.join(root, 'migrate', 'schema.sql'), 'utf8');
+
+let passed = 0;
+let failed = 0;
+const checks = [];
+function check(name, fn) {
+  checks.push(async () => {
+    try {
+      await fn();
+      passed++;
+      console.log(`  ok  ${name}`);
+    } catch (error) {
+      failed++;
+      console.log(`  FAIL  ${name}\n        ${error.message}`);
+    }
+  });
+}
+
+function board(overrides = {}) {
+  return {
+    slug: 'atlas-linkedin-draft-queue',
+    checksum: 'a'.repeat(64),
+    agent_key: 'atlas',
+    metadata: {},
+    ...overrides,
+  };
+}
+
+function item(overrides = {}) {
+  return {
+    id: 'candidate-2026-09-29-copilot',
+    label: 'Copilot is being rebuilt around work',
+    action_label: 'Develop into final preview',
+    detail: 'Public-safe candidate',
+    suggested_action: 'Develop this candidate and save it as a scheduler draft.',
+    capability: 'linkedin.scheduler.draft',
+    target: { type: 'snfx-linkedin-scheduler', mode: 'draft' },
+    payload: { source_path: 'queue.md', section_key: 'candidate-1' },
+    immediate: false,
+    ...overrides,
+  };
+}
+
+console.log('\nfrost board actions\n');
+
+check('normalises bounded producer action items without dropping the scheduler contract', () => {
+  const result = actions.normaliseActionItems([item()]);
+  assert.ifError(result.error);
+  assert.strictEqual(result.items.length, 1);
+  assert.strictEqual(result.items[0].action_label, 'Develop into final preview');
+  assert.strictEqual(result.items[0].target.mode, 'draft');
+});
+
+check('rejects duplicate stable item IDs', () => {
+  const result = actions.normaliseActionItems([item(), item()]);
+  assert.match(result.error, /Duplicate action item id/);
+});
+
+check('rejects an oversized item payload instead of silently discarding it', () => {
+  const result = actions.normaliseActionItems([item({ payload: { content: 'x'.repeat(9000) } })]);
+  assert.match(result.error, /payload exceeds/);
+});
+
+check('routes work boards to Scout and life boards to OpenClaw', () => {
+  assert.strictEqual(actions.runtimeForBoard(board()), 'scout');
+  assert.strictEqual(actions.runtimeForBoard(board({ agent_key: 'keeper-life' })), 'openclaw');
+  assert.strictEqual(actions.runtimeForBoard(board({
+    agent_key: 'atlas', metadata: { action_runtime: 'openclaw' },
+  })), 'openclaw');
+});
+
+check('Do it now freezes exact scope and preserves the user comment', () => {
+  const prepared = actions.prepareActionRequest({
+    board: board(),
+    item: item({ capability: 'message.send', immediate: true }),
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+    userComment: 'Keep it direct.',
+    env: {},
+  });
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.authorizationMode, 'execute');
+  assert.strictEqual(prepared.action.actionPayload.user_comment, 'Keep it direct.');
+  assert.strictEqual(prepared.action.actionPayload.fingerprint.length, 64);
+});
+
+check('immediate execution is refused when producer or capability did not allow it', () => {
+  const base = {
+    board: board(),
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+    env: {},
+  };
+  assert.match(actions.prepareActionRequest({ ...base, item: item() }).error, /not authorized/);
+  assert.match(actions.prepareActionRequest({
+    ...base, item: item({ immediate: true, capability: 'system.delete' }),
+  }).error, /not allowed/);
+});
+
+check('Send to Scout remains preparation, not execution authorization', () => {
+  const prepared = actions.prepareActionRequest({
+    board: board(),
+    item: item(),
+    actionType: 'send',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+  });
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.authorizationMode, 'prepare');
+});
+
+check('Snooze is claimed now but carries the exact future date as feedback', () => {
+  const until = new Date(Date.now() + 7 * 86400000).toISOString();
+  const prepared = actions.prepareActionRequest({
+    board: board(),
+    item: item(),
+    actionType: 'snooze',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+    snoozeUntil: until,
+  });
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.actionPayload.feedback.snooze_until, until);
+  assert.ok(prepared.action.notBefore.getTime() < Date.now() + 5000);
+});
+
+check('board checksum changes invalidate the frozen action fingerprint', () => {
+  const first = actions.actionFingerprint(board(), item());
+  const second = actions.actionFingerprint(board({ checksum: 'b'.repeat(64) }), item());
+  assert.notStrictEqual(first, second);
+});
+
+check('schema keeps owner idempotency and separate runtime claim indexes', () => {
+  assert.match(schemaSource, /UNIQUE \(requested_by, idempotency_key\)/);
+  assert.match(schemaSource, /idx_frost_board_actions_claim/);
+  assert.match(schemaSource, /CHECK \(runtime IN \('scout', 'openclaw'\)\)/);
+});
+
+check('browser create is session authenticated and CSRF protected', () => {
+  assert.match(serverSource,
+    /app\.post\('\/api\/frost\/actions', requireAuth, verifyCsrf,/);
+  assert.match(serverSource, /Board item is stale or no longer exists/);
+});
+
+check('Scout and OpenClaw use separate runtime credentials', () => {
+  assert.match(serverSource, /FROST_SCOUT_ACTION_TOKEN/);
+  assert.match(serverSource, /FROST_OPENCLAW_ACTION_TOKEN/);
+  assert.doesNotMatch(serverSource,
+    /function frostActionRuntimeToken[\s\S]*?FROST_INGEST_TOKEN[\s\S]*?\n\}/);
+});
+
+check('runtime acknowledgement requires an attributed receipt', () => {
+  assert.match(serverSource, /producer !== workerId/);
+  assert.match(serverSource, /An attributed receipt with producer and at is required/);
+});
+
+check('LinkedIn completion atomically creates only a scheduler draft', () => {
+  const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
+  assert.match(storeSource, /action\.capability === 'linkedin\.scheduler\.draft'/);
+  assert.match(storeSource, /ARRAY\['linkedin'\]::text\[\],'draft',NULL/);
+  assert.doesNotMatch(storeSource, /schedulePost|publish-now|ARRAY\['linkedin'\]::text\[\],'scheduled'/);
+});
+
+check('acknowledgement blocks when the published board checksum changed', () => {
+  const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
+  assert.match(storeSource, /current_board_checksum !== action\.board_checksum/);
+  assert.match(storeSource, /Board changed after authorization; request a new action/);
+});
+
+check('UI exposes five separate decisions and a per-item comment', () => {
+  for (const type of ['done', 'dismiss', 'snooze', 'send', 'do_now']) {
+    assert.match(clientSource, new RegExp(`data-fcc-action="${type}"`));
+  }
+  assert.match(clientSource, /data-fcc-action-comment/);
+  assert.match(clientSource, /Develop into final preview|item\.action_label/);
+});
+
+check('UI does not claim completion before a runtime receipt', () => {
+  assert.match(clientSource, /body\.action/);
+  assert.match(clientSource, /fcc-action-status/);
+  assert.doesNotMatch(clientSource, /status:\s*['"]completed['"]/);
+});
+
+check('MUST-FAIL CONTROL: removing CSRF protection is detected', () => {
+  const mutant = serverSource.replace(
+    "app.post('/api/frost/actions', requireAuth, verifyCsrf,",
+    "app.post('/api/frost/actions', requireAuth,"
+  );
+  assert.notStrictEqual(mutant, serverSource);
+  assert.doesNotMatch(mutant,
+    /app\.post\('\/api\/frost\/actions', requireAuth, verifyCsrf,/);
+});
+
+check('MUST-FAIL CONTROL: scheduling instead of drafting is detected', () => {
+  const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
+  const mutant = storeSource.replace(
+    "ARRAY['linkedin']::text[],'draft',NULL",
+    "ARRAY['linkedin']::text[],'scheduled',NOW()"
+  );
+  assert.notStrictEqual(mutant, storeSource);
+  assert.doesNotMatch(mutant, /ARRAY\['linkedin'\]::text\[\],'draft',NULL/);
+});
+
+(async () => {
+  for (const run of checks) await run();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+})();

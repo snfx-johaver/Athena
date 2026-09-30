@@ -89,9 +89,10 @@ function buildNormalise(mutate) {
     src = next;
   }
   // eslint-disable-next-line no-new-func
-  return new Function('frostSynopsis', 'frostMarkdown', src)(
+  return new Function('frostSynopsis', 'frostMarkdown', 'frostActions', src)(
     require('../lib/frostSynopsis'),
     require('../lib/frostMarkdown'),
+    require('../lib/frostActions'),
   );
 }
 
@@ -298,17 +299,21 @@ check('unknown metadata does NOT fail the board', () => {
   assert.ok(board, 'no board returned');
 });
 
-check('oversize metadata is SILENTLY DROPPED -- documented, not accidental', () => {
-  // Pinning the behaviour rather than endorsing it. The cap stops a producer
-  // using metadata as unbounded storage; the silence is the cost. If this ever
-  // becomes a rejection instead, this test should be the thing that says so.
+check('metadata large enough for action indexes is stored within the bounded cap', () => {
   const b = norm({
     slug: 'mcp-status', agent_key: 'mcp',
     metadata: { blob: 'x'.repeat(9000), keeper: 'kept?' },
   });
-  assert.deepStrictEqual(b.metadata, {},
-    'oversize metadata is no longer emptied -- if it is now rejected or ' +
-    'truncated instead, that is a contract change Scout has to be told about');
+  assert.strictEqual(b.metadata.keeper, 'kept?');
+  assert.strictEqual(b.metadata.blob.length, 9000);
+});
+
+check('metadata beyond the 65536-character cap is explicitly rejected', () => {
+  const { board, error } = normaliseFrostBoard({
+    slug: 'mcp-status', agent_key: 'mcp', metadata: { blob: 'x'.repeat(66000) },
+  }, knownTabKeys);
+  assert.ok(!board);
+  assert.match(error, /metadata exceeds 65536/);
 });
 
 check('an unknown agent_key is SILENTLY DROPPED to null, not rejected', () => {

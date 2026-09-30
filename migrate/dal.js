@@ -24,6 +24,7 @@ const bcrypt = require('bcrypt');
 const formatter = require('../lib/linkedinFormatter');
 const postOrder = require('../lib/postOrder');
 const postGallery = require('../lib/postGallery');
+const { createFrostActionStore } = require('../lib/frostActionStore');
 
 let pool = null;
 let pgAvailable = false;
@@ -532,6 +533,8 @@ const frost = {
   },
 };
 
+const frostActions = createFrostActionStore(getPool);
+
 // ---- SHORT LINKS ----
 // Admin-managed URL shortener backing GET /:slug. Slug and target-URL validation
 // live in lib/shortLinks.js; this module only talks to the database.
@@ -642,6 +645,7 @@ module.exports = {
   posts,
   audit,
   frost,
+  frostActions,
   shortLinks,
   // Exported for tests only: lets a test call the real row->API-object mapper
   // with a synthetic Postgres row, so a test can catch a field silently

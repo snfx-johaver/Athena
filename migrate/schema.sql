@@ -258,6 +258,44 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_visibility ON frost_boards(visibilit
 CREATE INDEX IF NOT EXISTS idx_frost_boards_order
   ON frost_boards(agent_key, pinned DESC, sort_order ASC, published_at DESC);
 
+CREATE TABLE IF NOT EXISTS frost_board_actions (
+  id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  board_slug         VARCHAR(120) NOT NULL REFERENCES frost_boards(slug) ON DELETE CASCADE,
+  board_checksum     VARCHAR(64) NOT NULL DEFAULT '',
+  item_id            VARCHAR(120) NOT NULL,
+  item_label         VARCHAR(300) NOT NULL,
+  runtime            VARCHAR(20) NOT NULL CHECK (runtime IN ('scout', 'openclaw')),
+  agent_key          VARCHAR(40) NOT NULL DEFAULT '',
+  action_type        VARCHAR(20) NOT NULL
+                     CHECK (action_type IN ('done', 'dismiss', 'snooze', 'send', 'do_now')),
+  capability         VARCHAR(80) NOT NULL,
+  action_payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
+  authorization_mode VARCHAR(20) NOT NULL
+                     CHECK (authorization_mode IN ('feedback', 'prepare', 'execute')),
+  requested_by       VARCHAR(320) NOT NULL,
+  idempotency_key    VARCHAR(120) NOT NULL,
+  status             VARCHAR(30) NOT NULL DEFAULT 'queued'
+                     CHECK (status IN ('queued', 'running', 'completed', 'failed',
+                                       'blocked', 'needs_approval')),
+  requested_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  not_before         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at         TIMESTAMPTZ NOT NULL,
+  claimed_by         VARCHAR(160),
+  claimed_at         TIMESTAMPTZ,
+  lease_expires_at   TIMESTAMPTZ,
+  claim_count        INTEGER NOT NULL DEFAULT 0,
+  completed_at       TIMESTAMPTZ,
+  receipt            JSONB NOT NULL DEFAULT '{}'::jsonb,
+  error              TEXT NOT NULL DEFAULT '',
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (requested_by, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_board_actions_owner
+  ON frost_board_actions(requested_by, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
+  ON frost_board_actions(runtime, status, not_before, requested_at);
+
 -- ROLE GROUPING. A split role is TWO agent rows that must present as ONE role
 -- in the cockpit overview. role_key names that role explicitly.
 --

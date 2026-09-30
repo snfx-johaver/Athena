@@ -1177,6 +1177,7 @@ app.get('/api/content', (req, res) => {
 // Structure lives here; only board CONTENT is pushed in from outside.
 const frostMarkdown = require('./lib/frostMarkdown');
 const frostSynopsis = require('./lib/frostSynopsis');
+const frostActions = require('./lib/frostActions');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -1211,6 +1212,33 @@ function requireFrostToken(req, res, next) {
     logger.security('warn', 'Frost ingest rejected: bad token', { ip: req.ip }, req.ip);
     return res.status(401).json({ error: 'Unauthorized' });
   }
+  next();
+}
+
+function frostActionRuntimeToken(runtime) {
+  const variable = runtime === 'scout'
+    ? 'FROST_SCOUT_ACTION_TOKEN'
+    : runtime === 'openclaw' ? 'FROST_OPENCLAW_ACTION_TOKEN' : '';
+  const token = variable ? String(process.env[variable] || '').trim() : '';
+  return token.length >= 32 ? token : '';
+}
+
+function requireFrostActionRuntime(req, res, next) {
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) return res.status(401).json({ error: 'Unauthorized' });
+  const provided = Buffer.from(match[1].trim());
+  const runtime = ['scout', 'openclaw'].find(candidate => {
+    const token = frostActionRuntimeToken(candidate);
+    if (!token) return false;
+    const expected = Buffer.from(token);
+    return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+  });
+  if (!runtime) {
+    logger.security('warn', 'Frost action runtime rejected: bad token', { ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  req.frostActionRuntime = runtime;
   next();
 }
 
@@ -1255,7 +1283,13 @@ function normaliseFrostBoard(raw, knownTabKeys) {
   if (raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)) {
     // Cap metadata so a producer cannot use it as unbounded storage.
     const json = JSON.stringify(raw.metadata);
-    if (json.length <= 8192) metadata = raw.metadata;
+    if (json.length > 65536) return { error: 'Board metadata exceeds 65536 characters' };
+    metadata = raw.metadata;
+    const actionItems = frostActions.normaliseActionItems(metadata.action_items);
+    if (actionItems.error) return { error: actionItems.error };
+    if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
+      metadata = { ...metadata, action_items: actionItems.items };
+    }
   }
 
   // Organisation hints. The producer groups and orders its own boards within a
@@ -1388,6 +1422,177 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
   } catch (err) {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to load boards' });
+  }
+});
+
+function frostActionOwner(req) {
+  return String(req.session && req.session.username || '');
+}
+
+function frostActionWorker(value) {
+  const worker = String(value || '').trim();
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{2,159}$/.test(worker) ? worker : '';
+}
+
+function frostActionReceipt(value, workerId) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const json = JSON.stringify(value);
+  if (json.length > 16384) return null;
+  const producer = frostActionWorker(value.producer);
+  const at = new Date(value.at);
+  if (!producer || producer !== workerId || Number.isNaN(at.getTime())) return null;
+  return { ...value, producer, at: at.toISOString() };
+}
+
+app.get('/api/frost/actions', requireAuth, async (req, res) => {
+  try {
+    const rows = await dal.frostActions.listForOwner(frostActionOwner(req), {
+      boardSlug: req.query.board ? frostSlug(req.query.board) : undefined,
+      limit: req.query.limit,
+    });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    res.json({ actions: rows.map(frostActions.publicAction) });
+  } catch (err) {
+    logger.error('app', 'Frost actions read failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load board actions' });
+  }
+});
+
+app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const boardSlug = frostSlug(req.body && req.body.board_slug);
+    const itemId = String(req.body && req.body.item_id || '').trim();
+    const board = await dal.frost.getBoard(boardSlug);
+    if (!board || board.visibility !== 'private') {
+      return res.status(404).json({ error: 'Private board not found' });
+    }
+    const normalized = frostActions.normaliseActionItems(
+      board.metadata && board.metadata.action_items
+    );
+    if (normalized.error) {
+      logger.security('warn', 'Frost action rejected: stored item metadata invalid', {
+        board: boardSlug, error: normalized.error,
+      }, req.ip);
+      return res.status(409).json({ error: 'Board action metadata is invalid' });
+    }
+    const item = normalized.items.find(candidate => candidate.id === itemId);
+    if (!item) return res.status(409).json({ error: 'Board item is stale or no longer exists' });
+
+    const prepared = frostActions.prepareActionRequest({
+      board,
+      item,
+      actionType: String(req.body.action_type || ''),
+      owner: frostActionOwner(req),
+      idempotencyKey: req.body.idempotency_key,
+      snoozeUntil: req.body.snooze_until,
+      userComment: req.body.user_comment,
+      env: process.env,
+    });
+    if (prepared.error) return res.status(400).json({ error: prepared.error });
+    const saved = await dal.frostActions.create(prepared.action);
+    const sameRequest = saved.board_slug === prepared.action.boardSlug
+      && saved.item_id === prepared.action.itemId
+      && saved.action_type === prepared.action.actionType
+      && saved.action_payload.fingerprint === prepared.action.actionPayload.fingerprint;
+    if (!sameRequest) {
+      return res.status(409).json({ error: 'Idempotency key was already used for another action' });
+    }
+    dal.audit.log(req.session.username, 'frost.action.queued', {
+      actionId: saved.id,
+      board: saved.board_slug,
+      item: saved.item_id,
+      action: saved.action_type,
+      runtime: saved.runtime,
+      authorization: saved.authorization_mode,
+      deduplicated: !saved.inserted,
+    }, req.ip);
+    res.status(saved.inserted ? 201 : 200).json({
+      action: frostActions.publicAction(saved),
+      deduplicated: !saved.inserted,
+    });
+  } catch (err) {
+    logger.error('app', 'Frost action queue failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to queue board action' });
+  }
+});
+
+app.post('/api/frost/actions/claim', frostIngestLimiter, requireFrostActionRuntime, async (req, res) => {
+  try {
+    const workerId = frostActionWorker(req.body && req.body.worker_id);
+    if (!workerId) return res.status(400).json({ error: 'A stable worker_id is required' });
+    const action = await dal.frostActions.claim(
+      req.frostActionRuntime, workerId, req.body && req.body.lease_seconds
+    );
+    res.set('Cache-Control', 'no-store');
+    if (!action) return res.status(204).end();
+    res.json({
+      action: {
+        id: action.id,
+        board_slug: action.board_slug,
+        board_checksum: action.board_checksum,
+        item_id: action.item_id,
+        item_label: action.item_label,
+        agent_key: action.agent_key,
+        action_type: action.action_type,
+        capability: action.capability,
+        action_payload: action.action_payload,
+        authorization_mode: action.authorization_mode,
+        requested_at: action.requested_at,
+        expires_at: action.expires_at,
+        lease_expires_at: action.lease_expires_at,
+      },
+    });
+  } catch (err) {
+    logger.error('app', 'Frost action claim failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to claim board action' });
+  }
+});
+
+app.post('/api/frost/actions/:id/ack', frostIngestLimiter, requireFrostActionRuntime, async (req, res) => {
+  try {
+    const workerId = frostActionWorker(req.body && req.body.worker_id);
+    const status = String(req.body && req.body.status || '');
+    if (!workerId || !frostActions.FINAL_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'A valid worker_id and final status are required' });
+    }
+    const receipt = frostActionReceipt(req.body && req.body.receipt, workerId);
+    if (!receipt) {
+      return res.status(400).json({ error: 'An attributed receipt with producer and at is required' });
+    }
+    const action = await dal.frostActions.acknowledge({
+      id: req.params.id,
+      runtime: req.frostActionRuntime,
+      workerId,
+      status,
+      receipt,
+      error: req.body.error,
+      schedulerDraft: {
+        content: receipt.final_preview,
+        title: receipt.title,
+      },
+    });
+    if (!action) {
+      return res.status(409).json({ error: 'Action is not claimed by this worker or its lease expired' });
+    }
+    if (action.stale_board) {
+      return res.status(409).json({
+        error: 'Board changed after authorization; request a new action',
+        action: frostActions.publicAction(action),
+      });
+    }
+    dal.audit.log(`runtime:${workerId}`, 'frost.action.acknowledged', {
+      actionId: action.id,
+      status: action.status,
+      runtime: action.runtime,
+    }, req.ip);
+    res.json({ action: frostActions.publicAction(action) });
+  } catch (err) {
+    if (err.code === 'SCHEDULER_DRAFT_REQUIRED') {
+      return res.status(400).json({ error: err.message });
+    }
+    logger.error('app', 'Frost action acknowledgement failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to acknowledge board action' });
   }
 });
 

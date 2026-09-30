@@ -739,7 +739,14 @@
   // by this site and comes from /api/frost/boards. Only the board bodies are
   // pushed in from outside. The section is authOnly, so this only ever runs for
   // an authenticated visitor — the endpoint enforces that independently.
-  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'overview', data: null };
+  let frostState = {
+    loaded: false,
+    activeTab: 'overview',
+    activeBoard: null,
+    activeView: 'overview',
+    data: null,
+    actions: [],
+  };
 
   // A board whose agent_key the server could not resolve would otherwise render
   // nowhere at all, so it falls back to Overview rather than vanishing.
@@ -1112,6 +1119,65 @@
     '</div>';
   }
 
+  function frostBoardActionItems(board) {
+    const items = board && board.metadata && board.metadata.action_items;
+    return Array.isArray(items) ? items.filter(item =>
+      item && typeof item === 'object' && item.id && item.label && item.capability
+    ) : [];
+  }
+
+  function frostBoardActionRuntime(board) {
+    const configured = String(board && board.metadata && board.metadata.action_runtime || '').toLowerCase();
+    if (configured === 'scout' || configured === 'openclaw') return configured;
+    return String(board && board.agent_key || '').endsWith('-life') ? 'openclaw' : 'scout';
+  }
+
+  function frostBoardActionStatus(boardSlug, itemId) {
+    const actions = frostState.actions || [];
+    return actions.find(action => action.board_slug === boardSlug && action.item_id === itemId) || null;
+  }
+
+  function frostBoardActionControls(board) {
+    const items = frostBoardActionItems(board);
+    if (!items.length) return '';
+    const runtime = frostBoardActionRuntime(board);
+    return '<section class="fcc-actions" aria-label="Action items">' +
+      '<div class="fcc-actions-head"><div><h4>Action items</h4><p>Send exact decisions to ' +
+        escapeHtml(runtime === 'openclaw' ? 'OpenClaw' : 'Scout') + '.</p></div>' +
+        '<span>' + items.length + '</span></div>' +
+      '<div class="fcc-action-list">' + items.map(item => {
+        const current = frostBoardActionStatus(board.slug, item.id);
+        const preview = String(item.suggested_action || item.label);
+        const status = current
+          ? '<span class="fcc-action-status is-' + escapeHtml(current.status) + '">' +
+              escapeHtml(current.status.replace(/_/g, ' ')) + '</span>'
+          : '';
+        return '<article class="fcc-action-item" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
+          '<div class="fcc-action-copy"><h5>' + escapeHtml(item.label) + '</h5>' +
+            (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
+            '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
+            '<label class="fcc-action-comment"><span>Your comments</span>' +
+              '<textarea rows="2" maxlength="2000" data-fcc-action-comment="' +
+                escapeHtml(item.id) + '" placeholder="Add tone, angle, constraints, or wording preferences"></textarea>' +
+            '</label>' +
+            status +
+          '</div>' +
+          '<div class="fcc-action-buttons" role="group" aria-label="Actions for ' +
+            escapeHtml(item.label) + '">' +
+            '<button type="button" data-fcc-action="done">Done</button>' +
+            '<button type="button" data-fcc-action="dismiss">Dismiss</button>' +
+            '<button type="button" data-fcc-action="snooze">Snooze 7d</button>' +
+            '<button type="button" data-fcc-action="send">' +
+              escapeHtml(item.action_label || ('Send to ' +
+                (runtime === 'openclaw' ? 'OpenClaw' : 'Scout'))) + '</button>' +
+            (item.immediate
+              ? '<button type="button" class="is-primary" data-fcc-action="do_now">Do it now</button>'
+              : '') +
+          '</div>' +
+        '</article>';
+      }).join('') + '</div></section>';
+  }
+
   // Full board, used by the detail view. The durable source remains intact,
   // but history is a separate subview and the default is an executive surface.
   function frostBoardCard(board, activeView) {
@@ -1134,6 +1200,7 @@
       '</header>' +
       (!board.synopsis && board.summary
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
+      frostBoardActionControls(board) +
       frostBoardViewTabs(report, view) +
       '<div class="fcc-board-view-panel" role="tabpanel">' + content + '</div>' +
     '</article>';
@@ -1528,6 +1595,11 @@
     });
 
     container.addEventListener('click', e => {
+      const actionButton = e.target.closest('[data-fcc-action]');
+      if (actionButton && frostState.activeBoard) {
+        frostQueueBoardAction(actionButton);
+        return;
+      }
       // Open a board from its index card or from the detail pager.
       const card = e.target.closest('[data-fcc-board]');
       if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
@@ -1547,6 +1619,76 @@
     frostSetTab(frostState.activeTab, frostState.activeBoard);
   }
 
+  async function frostCsrfToken() {
+    const current = typeof window.snfxCsrfToken === 'function' ? window.snfxCsrfToken() : '';
+    if (current) return current;
+    const response = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) return '';
+    const body = await response.json();
+    return body.token || '';
+  }
+
+  async function frostQueueBoardAction(button) {
+    const board = (frostState.data && frostState.data.boards || [])
+      .find(candidate => candidate.slug === frostState.activeBoard);
+    const itemNode = button.closest('[data-fcc-action-item]');
+    const item = frostBoardActionItems(board)
+      .find(candidate => candidate.id === (itemNode && itemNode.dataset.fccActionItem));
+    const actionType = button.dataset.fccAction;
+    if (!board || !item || !actionType || button.disabled) return;
+
+    if (actionType === 'do_now') {
+      const runtime = frostBoardActionRuntime(board) === 'openclaw' ? 'OpenClaw' : 'Scout';
+      const preview = String(item.suggested_action || item.label);
+      const confirmed = window.confirm(
+        'Authorize ' + runtime + ' to execute this exact action without another approval?\n\n' +
+        preview + '\n\nIf the action or scope changes, the agent must stop.'
+      );
+      if (!confirmed) return;
+    }
+
+    button.disabled = true;
+    itemNode.classList.add('is-submitting');
+    try {
+      const csrf = await frostCsrfToken();
+      if (!csrf) throw new Error('Your session could not authorize this action.');
+      const payload = {
+        board_slug: board.slug,
+        item_id: item.id,
+        action_type: actionType,
+        idempotency_key: (window.crypto && window.crypto.randomUUID)
+          ? window.crypto.randomUUID()
+          : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-action',
+      };
+      const comment = itemNode.querySelector('[data-fcc-action-comment]');
+      payload.user_comment = comment ? comment.value.trim() : '';
+      if (actionType === 'snooze') {
+        payload.snooze_until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      }
+      const response = await fetch('/api/frost/actions', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.action) {
+        throw new Error(body.error || 'The action could not be queued.');
+      }
+      frostState.actions = [
+        body.action,
+        ...(frostState.actions || []).filter(action =>
+          action.board_slug !== body.action.board_slug || action.item_id !== body.action.item_id
+        ),
+      ];
+      frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+    } catch (error) {
+      itemNode.classList.remove('is-submitting');
+      button.disabled = false;
+      window.alert(error.message || 'The action could not be queued.');
+    }
+  }
+
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     if (!hosts.length) return;
@@ -1559,6 +1701,11 @@
         return;
       }
       const data = await res.json();
+      const actionsRes = await fetch('/api/frost/actions', {
+        cache: 'no-store', credentials: 'same-origin',
+      });
+      const actionsBody = actionsRes.ok ? await actionsRes.json() : { actions: [] };
+      frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
     } catch (e) {
@@ -1590,7 +1737,14 @@
 
   // On logout the section may survive in the DOM, so wipe the rendered boards.
   function resetFrostCommand() {
-    frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+    frostState = {
+      loaded: false,
+      activeTab: 'overview',
+      activeBoard: null,
+      activeView: 'overview',
+      data: null,
+      actions: [],
+    };
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
