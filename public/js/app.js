@@ -7806,7 +7806,7 @@
             appendMessage(message.role, message.content);
           });
           if (!resumed.messages.length) {
-            renderEmptyConversation('No messages yet. Past Agent tasks remain available in Command Centre.');
+            renderEmptyConversation('No messages yet. Past Agent tasks remain available in Frost.');
           }
           Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
             item.setAttribute('aria-selected', item.dataset.conversationId === conversation.id ? 'true' : 'false');
