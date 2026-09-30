@@ -734,6 +734,27 @@ ok(/keydown/.test(appSrc.slice(appSrc.indexOf('function kometaWire('))),
   'Enter and Space are wired, because an SVG group does not synthesise a click');
 
 // ---- the stylesheet ----
+const overviewScope = '.section-custom--kometa:has(.kmt-tab[data-kmt-tab="overview"][aria-selected="true"]) .section-content';
+const overviewPanelScope = '.kmt-console:has(.kmt-tab[data-kmt-tab="overview"][aria-selected="true"]) .kmt-panel';
+function layoutRule(selector) {
+  const start = cssSrc.indexOf(selector + ' {');
+  return start < 0 ? '' : cssSrc.slice(start, cssSrc.indexOf('}', start) + 1);
+}
+ok(/height:\s*auto;/.test(layoutRule(overviewScope)) && /max-height:\s*none;/.test(layoutRule(overviewScope)),
+  'Curator Overview releases the outer viewport height for complete service cards');
+ok(/overflow:\s*visible;/.test(layoutRule(overviewPanelScope)) &&
+  /flex:\s*0 0 auto;/.test(layoutRule(overviewPanelScope)),
+  'only the selected Overview uses document flow instead of an inner vertical scroller');
+ok(/height:\s*calc\(100vh - 240px\)/.test(layoutRule('.section-custom--kometa .section-content')) &&
+  /overflow-y:\s*auto;/.test(layoutRule('.kmt-panel')),
+  'non-overview Curator working panels retain their viewport and scrolling');
+ok(/overflow:\s*auto;/.test(layoutRule('.kmt-log')) &&
+  /overflow-y:\s*auto;/.test(layoutRule('.kmt-galaxy-detail')) &&
+  /overflow:\s*auto;/.test(layoutRule('.kmt-yaml-diff')),
+  'activity logs, galaxy detail and YAML diffs retain intentional inner scrolling');
+ok(/@media \(max-width: 768px\)[\s\S]*?\.kmt-tabstrip\s*\{[^}]*overflow-x:\s*auto;/.test(cssSrc),
+  'mobile Curator tabs retain horizontal scrolling');
+
 const cssRegion = (() => {
   const from = cssSrc.indexOf('/* ---- Galaxy (.kmt-galaxy-*) ----');
   return from >= 0 ? cssSrc.slice(from) : '';

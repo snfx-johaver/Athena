@@ -142,17 +142,18 @@ const EXPORTS = [
   'frostRenderIndex', 'frostRenderRoleIndex', 'frostRenderDetail',
   'frostRenderOverview', 'frostWorstStatus', 'frostReportParts',
   'frostExecutiveMetrics', 'frostExecutiveAction', 'frostExecutiveView',
-  'frostBoardViewTabs', 'frostBoardCard',
+  'frostBoardViewTabs', 'frostBoardCard', 'frostEmployeeParts', 'frostEmployeeReport',
+  'frostReportStatuses', 'frostSetTab', 'frostActivateReportTab', 'frostReportTabKeydown',
 ];
 
 // `mutate` lets the must-fail controls rebuild the SAME sandbox from deliberately
 // broken source, which is the only way to show a check can go red.
-function buildSandbox(mutate) {
+function buildSandbox(mutate, document = fakeDocument()) {
   const region = mutate ? mutate(REGION) : REGION;
-  const src = `${ESCAPE_HTML}\n${STATE_LINE}\n${region}\n` +
-    `return { ${EXPORTS.join(', ')} };`;
+  const src = `${ESCAPE_HTML}\n${STATE_LINE}\n${region}\n${extractFn(appJs, 'function resetFrostCommand() {')}\n` +
+    `return { ${EXPORTS.join(', ')}, resetFrostCommand, getState: () => frostState };`;
   // eslint-disable-next-line no-new-func
-  return new Function('document', 'window', src)(fakeDocument(), {});
+  return new Function('document', 'window', src)(document, {});
 }
 
 const F = buildSandbox();
@@ -582,6 +583,284 @@ check('executive board controls remain keyboard-visible and mobile-sized', () =>
   assert.doesNotMatch(styleCss, /\.fcc-board-view\s*\{[^}]*transition:\s*all/);
 });
 
+const { render: renderMarkdown } = require('../lib/frostMarkdown');
+const PEOPLE_SOURCE = renderMarkdown([
+  '# Synthetic prep board', '## Current status', '| Field | Value |', '| --- | --- |',
+  '| Dashboard | People overview |', '| Source path | leadership/prep.md |',
+  '| Date | 2026-09-30 |', '## Active prep boards',
+  '### 2026-09-30 - Scheduled prep refresh', 'Current shared introduction.',
+  '#### Avery Example - 2026-10-02 Connect Plan', 'Avery current appointment.', 'Status: Yellow',
+  '##### Notes', 'Avery nested notes.',
+  '#### Blair Sample - 2026-10-05 10:00', 'Blair current appointment.',
+  '#### Shared team and vendor context - through 2026-10-10', 'Current vendor context.',
+  '#### Unknown context', 'Current unknown context.',
+  '### 2026-09-29 - Scheduled prep refresh', 'Previous shared introduction.',
+  '#### Avery Example - 2026-10-02 Connect Plan', 'Avery previous appointment.',
+  '#### Avery Example - 2026-10-06 10:00', 'Avery second previous appointment.',
+  '#### Casey Fixture - 2026-10-05 11:00', 'Casey previous appointment.',
+  '#### Shared team context - 2026-10-01', 'Previous vendor context.',
+  '### 2026-09-28 - Weekly prep refresh', 'Oldest shared introduction.',
+  '#### Avery Example - Project carry-forward', 'Avery carry-forward.',
+  '#### Team Strategic meeting - 2026-10-01 09:00', 'Team meeting context.',
+  '### 2026-09-27 - Training readiness', 'Training shared evidence.',
+  '## Prep format', 'Permanent reference format.',
+  '## Enrichment', 'Permanent reference evidence.',
+].join('\n'));
+const PEOPLE_REPORT = F.frostReportParts(PEOPLE_SOURCE);
+
+check('dated employee H4s stay inside their H3 report, with references kept current', () => {
+  assert.strictEqual(PEOPLE_REPORT.historyCount, 3);
+  assert.match(PEOPLE_REPORT.current, /Avery current appointment/);
+  assert.match(PEOPLE_REPORT.current, /Blair current appointment/);
+  assert.match(PEOPLE_REPORT.current, /Current vendor context/);
+  assert.match(PEOPLE_REPORT.current, /Permanent reference evidence/);
+  assert.doesNotMatch(PEOPLE_REPORT.current, /previous appointment|carry-forward|Training shared evidence/);
+  assert.match(PEOPLE_REPORT.history, /Avery previous appointment/);
+  assert.match(PEOPLE_REPORT.history, /Casey previous appointment/);
+  assert.match(PEOPLE_REPORT.history, /Avery carry-forward/);
+  assert.doesNotMatch(PEOPLE_REPORT.history, /current appointment|Permanent reference/);
+  for (const marker of [
+    'Current shared introduction.', 'Avery current appointment.', 'Avery nested notes.',
+    'Blair current appointment.', 'Current vendor context.', 'Current unknown context.',
+    'Previous shared introduction.', 'Avery previous appointment.', 'Avery second previous appointment.',
+    'Casey previous appointment.', 'Previous vendor context.', 'Oldest shared introduction.',
+    'Avery carry-forward.', 'Team meeting context.', 'Training shared evidence.',
+    'Permanent reference format.', 'Permanent reference evidence.',
+  ]) assert.strictEqual((PEOPLE_REPORT.current + PEOPLE_REPORT.history).split(marker).length - 1, 1, marker);
+});
+
+check('one dated H3 run does not manufacture previous reports from appointment dates', () => {
+  const html = '<h2>Prep</h2><h3>2026-09-30 - Refresh</h3>' +
+    '<h4>Avery Example - 2026-10-02</h4><p>First.</p>' +
+    '<h4>Blair Sample - 2026-10-05</h4><p>Second.</p>';
+  const report = F.frostReportParts(html);
+  assert.strictEqual(report.current, html);
+  assert.strictEqual(report.history, '');
+  assert.strictEqual(report.historyCount, 0);
+  const undated = html.replace('2026-09-30 - Refresh', 'Refresh');
+  assert.strictEqual(F.frostReportParts(undated).history, '');
+});
+
+check('explicit history and ordinary documents keep all body content', () => {
+  const report = F.frostReportParts('<p>Intro</p><h2>Current</h2><p>Now</p>' +
+    '<h2>History</h2><h3>2026-08-01</h3><p>Then</p><h3>2026-07-01</h3><p>Earlier</p>' +
+    '<h2>Reference</h2><p>Always</p>');
+  assert.match(report.current, /Intro/);
+  assert.match(report.current, /Always/);
+  assert.match(report.history, /Then/);
+  assert.match(report.history, /Earlier/);
+  assert.strictEqual(report.historyCount, 2);
+  assert.doesNotMatch(report.current, /Then|Earlier/);
+  assert.strictEqual(F.frostReportParts('<p>No headings</p>').current, '<p>No headings</p>');
+});
+
+check('quoted dated headings cannot split reports or invent people', () => {
+  const html = renderMarkdown('## Current\n> ### 2026-09-30\n> #### Quoted Person - 2026-10-01\n> Quoted evidence.\n\n' +
+    '> ### 2026-09-29\n> Older quote.\n\n## Reference\nReference evidence.');
+  const report = F.frostReportParts(html);
+  assert.strictEqual(report.current, html);
+  assert.strictEqual(report.history, '');
+  assert.deepStrictEqual(F.frostEmployeeParts(html).names, []);
+  const context = '<h3>2026-09-30</h3><h4>Unknown context - 2026-10-01</h4><p>Shared.</p>';
+  assert.deepStrictEqual(F.frostEmployeeParts(context).names, []);
+});
+
+check('Current and Previous discover their own person labels, with no roster or shared identities', () => {
+  assert.deepStrictEqual(F.frostEmployeeParts(PEOPLE_REPORT.current, PEOPLE_SOURCE).names, ['Avery Example', 'Blair Sample']);
+  assert.deepStrictEqual(F.frostEmployeeParts(PEOPLE_REPORT.history, PEOPLE_SOURCE).names, ['Avery Example', 'Casey Fixture']);
+  const renamed = PEOPLE_SOURCE.replaceAll('Avery Example', 'Dana Newlabel');
+  assert.ok(F.frostEmployeeParts(renamed).names.includes('Dana Newlabel'));
+  assert.ok(!F.frostEmployeeParts(renamed).names.includes('Avery Example'));
+});
+
+check('one person spans every dated history block including repeat appointments and carry-forward', () => {
+  const html = F.frostEmployeeReport(PEOPLE_REPORT.history, PEOPLE_SOURCE, 'person:Avery Example', true);
+  assert.match(html, /Avery previous appointment/);
+  assert.match(html, /Avery second previous appointment/);
+  assert.match(html, /Avery carry-forward/);
+  assert.match(html, /Previous shared introduction/);
+  assert.match(html, /Oldest shared introduction/);
+  assert.doesNotMatch(html, /Casey previous appointment|Previous vendor context|Team meeting context/);
+  assert.match(html, /aria-selected="true" tabindex="0" data-fcc-person="person:Avery Example"/);
+  assert.match(html, /role="tabpanel" tabindex="0" aria-labelledby="fcc-person-2"/);
+});
+
+check('All and Shared preserve unknown and shared content without pretending it belongs to a person', () => {
+  const all = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, '', false);
+  const shared = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, 'shared', false);
+  const person = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, 'person:Avery Example', false);
+  for (const html of [all, shared]) {
+    assert.match(html, /Current unknown context/);
+    assert.match(html, /Current vendor context/);
+    assert.match(html, /Permanent reference evidence/);
+  }
+  assert.doesNotMatch(shared, /Avery current appointment|Blair current appointment|Avery nested notes/);
+  assert.match(person, /Avery nested notes/);
+  assert.match(person, /Current shared introduction/);
+  assert.doesNotMatch(person, /Current unknown context|Blair current appointment/);
+});
+
+check('missing selections and boards without person structure fall back without hiding source', () => {
+  const fallback = F.frostEmployeeReport(PEOPLE_REPORT.current, PEOPLE_SOURCE, 'person:Missing', false);
+  assert.match(fallback, /aria-selected="true" tabindex="0" data-fcc-person=""/);
+  assert.match(fallback, /Avery current appointment/);
+  assert.match(fallback, /Blair current appointment/);
+  const source = '<h2>Service</h2><p>Neutral service evidence.</p><h4>Unknown notes</h4><p>More detail.</p>';
+  const plain = F.frostEmployeeReport(source, source, 'shared', false);
+  assert.ok(plain.includes(source));
+  assert.doesNotMatch(plain, /role="tablist"/);
+});
+
+check('derived outline labels and bullet counts never become executive priorities or health', () => {
+  const board = { ...EXECUTIVE_BOARD, body_html: PEOPLE_SOURCE,
+    synopsis: { derived: true, status: 'green', headline: '120 items', items: ['Headline', 'Wins', 'Risks', 'Ask'] } };
+  const executive = F.frostBoardCard(board, 'overview');
+  assert.doesNotMatch(executive, /Priority Signals|120 items|Wins|is-green|fcc-exec-metric/);
+  assert.match(executive, /No executive snapshot was published/);
+  const current = F.frostBoardCard(board, 'current');
+  assert.match(current, /Dashboard/);
+  assert.match(current, /leadership\/prep\.md/);
+});
+
+check('metadata cannot mask later measured tables, including zeroes and quantities with units', () => {
+  const html = PEOPLE_REPORT.current + renderMarkdown([
+    '| Observation | Value |', '| --- | --- |',
+    '| Open loops | 0 |', '| Completion | 92% |', '| Latency | 42ms |', '| Active people | 7 active |',
+  ].join('\n'));
+  assert.deepStrictEqual(F.frostExecutiveMetrics(html), [
+    { label: 'Open loops', value: '0' }, { label: 'Completion', value: '92%' },
+    { label: 'Latency', value: '42ms' }, { label: 'Active people', value: '7 active' },
+  ]);
+  assert.deepStrictEqual(F.frostExecutiveMetrics('<table><tr><td>Source</td><td>123</td></tr>' +
+    '<tr><td>As of</td><td>2026-09-30</td></tr><tr><td>Dashboard</td><td>5</td></tr></table>'), []);
+  assert.deepStrictEqual(F.frostExecutiveMetrics('<table><tr><td>Report throughput</td><td>4/7</td></tr>' +
+    '<tr><td>Source events</td><td>12</td></tr></table>'),
+  [{ label: 'Report throughput', value: '4/7' }, { label: 'Source events', value: '12' }]);
+  assert.deepStrictEqual(F.frostExecutiveMetrics(renderMarkdown('| Metric | Value | Trend |\n| --- | --- | --- |\n| Errors | 0 | Stable |')),
+    [{ label: 'Errors', value: '0' }]);
+  assert.deepStrictEqual(F.frostExecutiveMetrics(renderMarkdown('| Person | Meeting | Notes |\n| --- | --- | --- |\n| Avery Example | 10:00 | Prep |')), []);
+});
+
+check('explicit color status tokens keep readable labels and add non-color shape cues', () => {
+  for (const [label, icon] of Object.entries({ Green: '✓', Yellow: '!', Amber: '▲', Red: '×', Blue: '◆', Grey: '–', Gray: '–' })) {
+    const html = F.frostReportStatuses('<table><tr><td>' + label + '</td></tr></table>');
+    assert.match(html, new RegExp('class="fcc-report-status is-' + label.toLowerCase() + '"'));
+    assert.ok(html.includes('aria-hidden="true">' + icon + '</span>' + label));
+    assert.strictEqual(F.frostReportStatuses(html), html, 'decoration must be idempotent');
+  }
+  for (const text of ['<p>Status: Amber — review needed.</p>', '<li>RAG: Red</li>',
+    '<p><strong>Health:</strong> <em>Green</em></p>']) {
+    assert.match(F.frostReportStatuses(text), /fcc-report-status-icon/);
+  }
+});
+
+check('status decoration does not infer health from prose, neutral headings, links, code or unknown tokens', () => {
+  for (const html of ['<h4>Green</h4>', '<p>Green energy project</p>', '<p>Everything is fine</p>',
+    '<p>Status: blocked</p>', '<p>Status: amberish</p>', '<p><a href="/red">Red</a></p>',
+    '<pre><code>Status: Red</code></pre>', '<p><code>Amber</code></p>',
+    '<p><img src="/red.png" alt="Status: Red" /></p>']) assert.strictEqual(F.frostReportStatuses(html), html);
+});
+
+check('hostile person labels, source text, synopsis and metric values remain safely escaped', () => {
+  const hostileName = 'Avery "][onclick=alert(1)] <img src=x onerror=alert(1)>';
+  const source = renderMarkdown('### 2026-09-30 - Refresh\n#### ' + hostileName +
+    ' - 2026-10-01\nStatus: Red <script>alert(2)</script>\n[Amber](javascript:alert(3))');
+  const html = F.frostEmployeeReport(source, source, 'person:' + hostileName, false);
+  assert.doesNotMatch(html, /<script|<img|data-fcc-person="[^"]*"[^>]* onclick=|href="javascript:/);
+  assert.match(html, /&lt;img/);
+  assert.match(html, /&quot;/);
+  assert.match(html, /&lt;script&gt;/);
+  const executive = F.frostExecutiveView({
+    synopsis: { headline: '<svg onload=alert(1)>', items: ['<script>alert(2)</script>'], status: 'red" onmouseover="bad' },
+  }, { current: '<table><tr><td>Quantity</td><td>7 &lt;script&gt;</td></tr></table>', sections: [] });
+  assert.doesNotMatch(executive, /<svg|<script|onmouseover="/);
+  assert.match(executive, /7 &lt;script&gt;/);
+});
+
+function navigationHarness() {
+  let focus = null;
+  let parsedTabs = [];
+  const panel = {
+    style: { setProperty() {} }, scrollTop: 0, querySelector() { return null; },
+    set innerHTML(html) {
+      parsedTabs = [...html.matchAll(/<button[^>]*data-fcc-(view|person)="([^"]*)"[^>]*>/g)].map(match => {
+        const node = {
+          dataset: { [match[1] === 'view' ? 'fccView' : 'fccPerson']: match[2] },
+          focus() { focus = node; },
+          closest(selector) {
+            return selector === '[role="tablist"]'
+              ? { querySelectorAll: () => parsedTabs.filter(tab => (tab.dataset.fccView !== undefined) === (node.dataset.fccView !== undefined)) }
+              : node;
+          },
+        };
+        return node;
+      });
+    },
+  };
+  const host = { innerHTML: 'account content' };
+  const document = {
+    ...fakeDocument(),
+    querySelector() {
+      return { querySelectorAll: () => [], querySelector: () => panel };
+    },
+    querySelectorAll(selector) {
+      return selector === '.custom-body--command' ? [host] :
+        parsedTabs.filter(tab => selector.includes('data-fcc-person') ? tab.dataset.fccPerson !== undefined : tab.dataset.fccView !== undefined);
+    },
+  };
+  const api = buildSandbox(null, document);
+  const data = makeData();
+  data.boards.push({ ...EXECUTIVE_BOARD, slug: 'people', body_html: PEOPLE_SOURCE });
+  api.getState().data = data;
+  api.frostSetTab('hub', 'people', 'current');
+  return { api, host, get focus() { return focus; }, tabs: () => parsedTabs };
+}
+
+check('employee selection is per view; arrows/Home/End restore focus to the replaced active tab', () => {
+  const harness = navigationHarness();
+  const api = harness.api;
+  const avery = () => harness.tabs().find(tab => tab.dataset.fccPerson === 'person:Avery Example');
+  api.frostActivateReportTab(avery());
+  assert.strictEqual(api.getState().employeeViews.current, 'person:Avery Example');
+  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Avery Example');
+  let prevented = 0;
+  api.frostReportTabKeydown({ target: avery(), key: 'End', preventDefault() { prevented++; } });
+  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Blair Sample');
+  api.frostReportTabKeydown({ target: harness.focus, key: 'ArrowRight', preventDefault() { prevented++; } });
+  assert.strictEqual(harness.focus.dataset.fccPerson, '');
+  api.frostReportTabKeydown({ target: harness.focus, key: 'ArrowLeft', preventDefault() { prevented++; } });
+  assert.strictEqual(harness.focus.dataset.fccPerson, 'person:Blair Sample');
+  api.frostReportTabKeydown({ target: harness.focus, key: 'Home', preventDefault() { prevented++; } });
+  assert.strictEqual(harness.focus.dataset.fccPerson, '');
+  assert.strictEqual(prevented, 4);
+  api.frostActivateReportTab(avery());
+  api.frostActivateReportTab(harness.tabs().find(tab => tab.dataset.fccView === 'history'));
+  assert.strictEqual(harness.focus.dataset.fccView, 'history');
+  api.frostActivateReportTab(harness.tabs().find(tab => tab.dataset.fccPerson === 'person:Casey Fixture'));
+  assert.strictEqual(api.getState().employeeViews.history, 'person:Casey Fixture');
+  api.frostActivateReportTab(harness.tabs().find(tab => tab.dataset.fccView === 'current'));
+  assert.strictEqual(api.getState().employeeViews.current, 'person:Avery Example');
+  assert.strictEqual(api.getState().employeeViews.history, 'person:Casey Fixture');
+});
+
+check('board changes, back navigation and account reset clear person selections', () => {
+  const { api, host } = navigationHarness();
+  api.getState().employeeViews.current = 'person:Avery Example';
+  api.frostSetTab('hub', 'hub-0');
+  assert.deepStrictEqual(api.getState().employeeViews, {});
+  api.getState().employeeViews.current = 'person:Avery Example';
+  api.frostSetTab('hub', null);
+  assert.deepStrictEqual(api.getState().employeeViews, {});
+  api.getState().employeeViews.history = 'person:Casey Fixture';
+  const before = api.getState();
+  api.resetFrostCommand();
+  assert.notStrictEqual(api.getState(), before);
+  assert.deepStrictEqual(api.getState().employeeViews, {});
+  assert.strictEqual(api.getState().data, null);
+  assert.strictEqual(api.getState().activeView, 'overview');
+  assert.strictEqual(host.innerHTML, '');
+});
+
 // ---------------------------------------------------------------------------
 // The grouping key is CARRIED, not derived
 // ---------------------------------------------------------------------------
@@ -888,5 +1167,38 @@ check('MUST-FAIL CONTROL: the extraction really is executing app.js', () => {
      'not what is under test');
 });
 
-console.log(`\n  passed ${passed}  failed ${failed}\n`);
-process.exit(failed ? 1 : 0);
+async function checkAccountRequests() {
+  for (const stage of ['response', 'json']) {
+    let finish;
+    const host = { innerHTML: 'old account content' };
+    const pendingValue = new Promise(resolve => { finish = resolve; });
+    const response = { ok: true, json: () => stage === 'json' ? pendingValue : Promise.resolve({ boards: [] }) };
+    const fetch = () => stage === 'response' ? pendingValue : Promise.resolve(response);
+    const code = STATE_LINE + '\n' +
+      extractFn(appJs, 'async function loadFrostCommand(force) {') + '\n' +
+      extractFn(appJs, 'function resetFrostCommand() {') +
+      '\nreturn { loadFrostCommand, resetFrostCommand, state: () => frostState };';
+    let rendered = 0;
+    const api = new Function('document', 'fetch', 'frostRenderCockpit', code)(
+      { querySelectorAll: () => [host] }, fetch, () => { rendered++; });
+    const pending = api.loadFrostCommand(true);
+    if (stage === 'json') await Promise.resolve();
+    api.resetFrostCommand();
+    finish(stage === 'response' ? response : { boards: [{ title: 'old account' }] });
+    await pending;
+    check('account reset discards late board ' + stage + ' before repopulating content', () => {
+      assert.strictEqual(host.innerHTML, '');
+      assert.strictEqual(api.state().data, null);
+      assert.strictEqual(api.state().loaded, false);
+      assert.strictEqual(rendered, 0);
+    });
+  }
+}
+
+checkAccountRequests().then(() => {
+  console.log(`\n  passed ${passed}  failed ${failed}\n`);
+  process.exit(failed ? 1 : 0);
+}).catch(error => {
+  console.error(error);
+  process.exit(1);
+});

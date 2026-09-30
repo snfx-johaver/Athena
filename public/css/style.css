@@ -5934,6 +5934,66 @@ body.blog-reader-open .blog-card {
   opacity: 0.55;
 }
 
+.fcc-employee-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.fcc-employee-tab {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 12px;
+  font: 600 0.78rem/1.3 var(--font);
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fcc-employee-tab:hover,
+.fcc-employee-tab.is-active {
+  color: var(--text);
+  border-color: var(--fcc-accent, var(--accent));
+}
+.fcc-employee-tab.is-active {
+  background: color-mix(in srgb, var(--fcc-accent, var(--accent)) 14%, var(--surface-inset));
+  box-shadow: inset 0 -2px var(--fcc-accent, var(--accent));
+}
+.fcc-employee-tab:focus-visible,
+.fcc-board-view-panel:focus-visible,
+#fcc-person-panel:focus-visible {
+  outline: 2px solid var(--fcc-accent, var(--accent));
+  outline-offset: 3px;
+}
+.fcc-report-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  color: inherit;
+}
+.fcc-report-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.1em;
+  height: 1.1em;
+  font: 800 0.85em/1 var(--font);
+  color: var(--fcc-status, var(--muted));
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+.fcc-report-status.is-green { --fcc-status: #26de81; }
+.fcc-report-status.is-yellow { --fcc-status: #f5d547; }
+.fcc-report-status.is-amber { --fcc-status: #ff9f43; }
+.fcc-report-status.is-red { --fcc-status: #ff4757; }
+.fcc-report-status.is-blue { --fcc-status: #4a9eff; }
+.fcc-report-status.is-grey,
+.fcc-report-status.is-gray { --fcc-status: #9a9aaa; }
+
 .fcc-exec-view {
   display: grid;
   gap: 12px;
@@ -6685,14 +6745,13 @@ body.blog-reader-open .blog-card {
    Replaces the standalone kometa-web page, which was styled GitHub-dark
    (#0d1117 / #58a6ff). Reusing that palette here would produce a page that is
    visibly a different product embedded in this one, so this is built on the
-   same tokens and the same idiom as the command cockpit above: an opaque
-   surface over the WebGL backdrop, one bounded viewport, internal scrolling.
+   same tokens and the same idiom as the command cockpit above. Working tools
+   keep their bounded viewport; Overview grows with its service cards.
    ============================================ */
 .section-custom--kometa .section-content {
   max-width: 1200px;
   width: 100%;
-  /* Same constraint as the cockpit: a section gets exactly one viewport, and
-     anything taller is clipped and unreachable. */
+  /* Bound the working tools, not the overview dashboard below. */
   height: calc(100vh - 240px);
   display: flex;
   flex-direction: column;
@@ -6781,6 +6840,19 @@ body.blog-reader-open .blog-card {
   border-radius: 4px;
 }
 .kmt-panel::-webkit-scrollbar-thumb:hover { background: var(--kmt-accent, var(--accent)); }
+
+/* Service cards belong to the document flow, not a second vertical viewport.
+   The selected-tab scope leaves editor, log and galaxy scrolling untouched. */
+.section-custom--kometa:has(.kmt-tab[data-kmt-tab="overview"][aria-selected="true"]) .section-content {
+  height: auto;
+  max-height: none;
+}
+.kmt-console:has(.kmt-tab[data-kmt-tab="overview"][aria-selected="true"]) .kmt-panel {
+  flex: 0 0 auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+  padding-right: 0;
+}
 
 /* ---- Copy blocks ---- */
 .kmt-hint,

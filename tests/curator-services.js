@@ -96,12 +96,66 @@ async function main() {
         sonarrUrl: 'https://sonarr.test', sonarrApiKey: 'sonarr-key',
       }, {});
       assert.strictEqual(result.seerr.requestCount, 0);
+      assert.strictEqual(result.seerr.state, 'available');
+      assert.ok(calls.some((call) =>
+        call.url === 'https://seerr.test/api/v1/request?take=8&skip=0&sort=modified'));
       assert.strictEqual(result.radarr.queue, 0);
       assert.strictEqual(result.sonarr.queue, 0);
       assert.ok(calls.length >= 10);
       assert.ok(calls.every((call) => call.options.method === 'GET'));
       assert.ok(calls.every((call) => call.options.headers['X-Api-Key']));
       assert.ok(calls.every((call) => !call.url.includes('apiKey=') && !call.url.includes('apikey=')));
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  await check('Seerr requests use its accepted modified sort and retain real request data', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = async (url) => {
+      if (url.endsWith('/api/v1/status')) return response({ version: '3.4.1' });
+      assert.strictEqual(new URL(url).searchParams.get('sort'), 'modified');
+      return response({ results: [{ id: 12, type: 'movie', status: 2,
+        media: { title: 'Synthetic movie', status: 3 }, requestedBy: { displayName: 'Fixture user' },
+      }] });
+    };
+    try {
+      const result = await curator.inspectSeerr({
+        id: 'seerr', label: 'Seerr', url: 'https://seerr.test',
+        apiKey: 'test-key', configured: true, missing: [],
+      });
+      assert.strictEqual(result.state, 'available');
+      assert.strictEqual(result.requestCount, 1);
+      assert.strictEqual(result.requests[0].title, 'Synthetic movie');
+      assert.deepStrictEqual(result.detail, { status: null, requests: null });
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  await check('Seerr malformed successful request responses remain explicitly degraded', async () => {
+    const originalFetch = global.fetch;
+    try {
+      for (const data of [{}, null, { results: null }, { results: {} }, { results: [null] }]) {
+        global.fetch = async (url) => response(url.endsWith('/api/v1/status') ? { version: '3.4.1' } : data);
+        const result = await curator.inspectSeerr({
+          id: 'seerr', label: 'Seerr', url: 'https://seerr.test',
+          apiKey: 'test-key', configured: true, missing: [],
+        });
+        assert.strictEqual(result.state, 'degraded');
+        assert.strictEqual(result.requests, null);
+        assert.strictEqual(result.requestCount, null);
+        assert.strictEqual(result.detail.requests.reason, 'invalid_response');
+      }
+      global.fetch = async (url) => url.endsWith('/api/v1/status')
+        ? response({ version: '3.4.1' }) : { ok: false, status: 403 };
+      const denied = await curator.inspectSeerr({
+        id: 'seerr', label: 'Seerr', url: 'https://seerr.test',
+        apiKey: 'test-key', configured: true, missing: [],
+      });
+      assert.strictEqual(denied.state, 'degraded');
+      assert.strictEqual(denied.requestCount, null);
+      assert.strictEqual(denied.detail.requests.status, 403);
     } finally {
       global.fetch = originalFetch;
     }

@@ -744,6 +744,7 @@
     activeTab: 'overview',
     activeBoard: null,
     activeView: 'overview',
+    employeeViews: {},
     data: null,
     actions: [],
   };
@@ -1006,68 +1007,209 @@
     return max && text.length > max ? text.slice(0, max - 1).trimEnd() + '\u2026' : text;
   }
 
-  // Boards are durable documents, so several producers append dated runs to
-  // one Markdown file. That history is valuable evidence, but rendering every
-  // run at once turns the cockpit into a document dump. Split the sanitised
-  // heading stream without changing or discarding the source.
-  function frostReportParts(bodyHtml) {
+  function frostReportSections(bodyHtml) {
     const html = String(bodyHtml || '');
-    const heading = /<h([2-4])>([\s\S]*?)<\/h\1>/gi;
+    const tags = /<(\/?)([a-z][a-z0-9]*)\b[^>]*>/gi;
     const sections = [];
     let match;
     let previousEnd = 0;
-    while ((match = heading.exec(html)) !== null) {
+    let depth = 0;
+    while ((match = tags.exec(html)) !== null) {
+      const name = match[2].toLowerCase();
+      if (match[1]) { depth = Math.max(0, depth - 1); continue; }
+      if (depth || !/^h[2-6]$/.test(name)) {
+        if (!/^(br|hr|img)$/.test(name)) depth += 1;
+        continue;
+      }
+      // Quoted headings are evidence, not document structure. Only direct
+      // children of the sanitised fragment can delimit reports or people.
+      const close = html.indexOf('</' + name + '>', tags.lastIndex);
+      if (close < 0) continue;
+      const end = close + name.length + 3;
       if (sections.length) sections[sections.length - 1].html += html.slice(previousEnd, match.index);
       else if (match.index) {
         sections.push({
           title: '',
+          level: 0,
           heading: '',
-          html: html.slice(0, match.index).replace(/<h1>[\s\S]*?<\/h1>/gi, ''),
+          html: html.slice(0, match.index),
         });
       }
       sections.push({
-        title: frostPlainText(match[2], 160),
-        heading: match[0],
+        title: frostPlainText(html.slice(tags.lastIndex, close)),
+        level: Number(name[1]),
+        heading: html.slice(match.index, end),
         html: '',
       });
-      previousEnd = heading.lastIndex;
+      previousEnd = end;
+      tags.lastIndex = end;
     }
     if (sections.length) sections[sections.length - 1].html += html.slice(previousEnd);
-    if (!sections.length) {
-      return { current: html.replace(/<h1>[\s\S]*?<\/h1>/gi, ''), history: '', historyCount: 0, sections: [] };
-    }
+    else if (html) sections.push({ title: '', level: 0, heading: '', html });
+    return sections;
+  }
 
-    const dated = sections
-      .map((section, index) => ({ index, dated: /\b20\d{2}-\d{2}-\d{2}\b/.test(section.title) }))
-      .filter(entry => entry.dated);
-    const explicitHistory = sections.findIndex(section => /^(previous|history|archive)/i.test(section.title));
-    const historyStart = explicitHistory > -1
-      ? explicitHistory
-      : dated.length > 1 ? dated[1].index : -1;
-    const currentSections = historyStart > -1 ? sections.slice(0, historyStart) : sections;
-    const historySections = historyStart > -1 ? sections.slice(historyStart) : [];
-    const render = list => list.map(section => section.heading + section.html).join('');
+  function frostRenderSections(sections) {
+    return sections.map(section => section.heading + section.html).join('');
+  }
+
+  // A dated child heading is evidence WITHIN a run, not another report.
+  // Reference sections outside the dated run hierarchy remain in Current.
+  function frostReportParts(bodyHtml) {
+    const sections = frostReportSections(String(bodyHtml || '').replace(/^\s*<h1>[\s\S]*?<\/h1>/i, ''));
+    const dated = sections.filter(section => (section.level <= 3 &&
+      /\b20\d{2}-\d{2}-\d{2}\b/.test(section.title)) ||
+      (section.level === 4 && /^20\d{2}-\d{2}-\d{2}\b/.test(section.title)));
+    const datedSections = new Set(dated);
+    const reportLevel = dated.length ? Math.min(...dated.map(section => section.level)) : 0;
+    const currentSections = [];
+    const historySections = [];
+    let runCount = 0;
+    let historyCount = 0;
+    let runHistory = false;
+    let explicitLevel = 0;
+    let explicitRuns = 0;
+    sections.forEach(section => {
+      if (section.level && explicitLevel && section.level <= explicitLevel &&
+          !datedSections.has(section)) explicitLevel = 0;
+      if (/^(previous|history|archive)\b/i.test(section.title) &&
+          (!reportLevel || section.level <= reportLevel)) {
+        explicitLevel = section.level;
+        explicitRuns = 0;
+        historyCount += 1;
+      }
+      if (section.level && section.level <= reportLevel) {
+        runHistory = false;
+        if (section.level === reportLevel && datedSections.has(section)) {
+          runCount += 1;
+          runHistory = runCount > 1;
+          if (explicitLevel) {
+            if (explicitRuns > 0) historyCount += 1;
+            explicitRuns += 1;
+          } else if (runHistory) historyCount += 1;
+        }
+      }
+      (explicitLevel || runHistory ? historySections : currentSections).push(section);
+    });
 
     return {
-      current: render(currentSections),
-      history: render(historySections),
-      historyCount: explicitHistory > -1
-        ? Math.max(1, dated.filter(entry => entry.index >= explicitHistory).length)
-        : Math.max(0, dated.length - 1),
+      current: frostRenderSections(currentSections),
+      history: frostRenderSections(historySections),
+      historyCount,
       sections: currentSections,
     };
   }
 
+  // Names are source labels, not a roster or an identity lookup. Only H4
+  // appointment-shaped labels establish a person; a matching carry-forward
+  // heading can then join them. Unknown/context headings stay shared.
+  function frostEmployeeParts(html, sourceHtml) {
+    const sections = frostReportSections(html);
+    const source = frostReportSections(sourceHtml || html);
+    const labelOf = title => {
+      const match = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+      if (!match || /\b(shared|context|vendor|team|hub|meeting|agenda|notes?|summary|project|training|readiness)\b/i.test(match[1])) return null;
+      return { name: match[1].trim(), detail: match[2] };
+    };
+    const names = new Set(source.filter(section => section.level === 4)
+      .map(section => labelOf(section.title))
+      .filter(label => label && /^20\d{2}-\d{2}-\d{2}\b/.test(label.detail))
+      .map(label => label.name));
+    let owner = '';
+    const blocks = sections.map(section => {
+      if (section.level && section.level <= 4) {
+        const label = section.level === 4 ? labelOf(section.title) : null;
+        owner = label && names.has(label.name) ? label.name : '';
+      }
+      return { ...section, owner };
+    });
+    return { blocks, names: [...new Set(blocks.map(block => block.owner).filter(Boolean))] };
+  }
+
+  function frostEmployeeReport(html, sourceHtml, selected, history) {
+    const parts = frostEmployeeParts(html, sourceHtml);
+    const bodyClass = 'fcc-board-body' + (history ? ' fcc-board-history' : '');
+    if (!parts.names.length) return '<div class="' + bodyClass + '">' + frostReportStatuses(html) + '</div>';
+    const options = [
+      { key: '', label: 'All people & shared' },
+      { key: 'shared', label: 'Shared context' },
+      ...parts.names.map(name => ({ key: 'person:' + name, label: name })),
+    ];
+    const active = options.some(option => option.key === selected) ? selected : '';
+    // Keep each dated heading and its pre-person context while filtering its
+    // children. Non-person H4s are available in All / Shared, never discarded.
+    const blocks = parts.blocks.filter(block => !active ||
+      (active === 'shared' ? !block.owner : block.owner === active.slice(7) ||
+        (!block.owner && block.level < 4)));
+    const tabs = '<div class="fcc-employee-tabs" role="tablist" aria-label="Report people">' +
+      options.map((option, index) => '<button type="button" class="fcc-employee-tab' +
+        (option.key === active ? ' is-active' : '') + '" role="tab" id="fcc-person-' + index +
+        '" aria-controls="fcc-person-panel" aria-selected="' + (option.key === active) +
+        '" tabindex="' + (option.key === active ? '0' : '-1') + '" data-fcc-person="' +
+        escapeHtml(option.key) + '">' + escapeHtml(option.label) + '</button>').join('') + '</div>';
+    return tabs + '<div id="fcc-person-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-person-' +
+      options.findIndex(option => option.key === active) + '" class="' + bodyClass + '">' +
+      frostReportStatuses(frostRenderSections(blocks)) + '</div>';
+  }
+
+  // Transform only text tokens in the server-sanitised Markdown subset.
+  // Never decode entities or rewrite attributes, links, headings or code.
+  function frostReportStatuses(html) {
+    const source = String(html || '');
+    if (source.length > 2 * 1024 * 1024) return source;
+    const icons = { green: '✓', yellow: '!', amber: '▲', red: '×', blue: '◆', grey: '–', gray: '–' };
+    const stack = [];
+    let preceding = '';
+    const mark = (label) => '<span class="fcc-report-status is-' + label.toLowerCase() +
+      '"><span class="fcc-report-status-icon" aria-hidden="true">' +
+      icons[label.toLowerCase()] + '</span>' + label + '</span>';
+    return source.replace(/<[^>]*>|[^<]+/g, token => {
+      if (token[0] === '<') {
+        const tag = token.match(/^<(\/?)([a-z][a-z0-9]*)\b/i);
+        if (tag) {
+          const name = tag[2].toLowerCase();
+          if (tag[1]) stack.pop();
+          else if (!/^(br|hr|img)$/.test(name)) stack.push(name);
+          if (/^(p|li|td|th|h[1-6]|pre|blockquote)$/.test(name)) preceding = '';
+        }
+        return token;
+      }
+      const eligible = stack.some(tag => /^(p|li|td)$/.test(tag)) &&
+        !stack.some(tag => /^(a|code|pre|h[1-6]|span)$/.test(tag));
+      let out = token;
+      if (eligible) {
+        if (/^\s*(green|yellow|amber|red|blue|gr[ae]y)\s*$/i.test(token) ||
+            /\b(?:status|rag|health)\s*:\s*$/i.test(preceding)) {
+          out = token.replace(/^(\s*)(green|yellow|amber|red|blue|gr[ae]y)\b/i,
+            (_, space, label) => space + mark(label));
+        } else {
+          out = token.replace(/(\b(?:status|rag|health)\s*:\s*)(green|yellow|amber|red|blue|gr[ae]y)\b/gi,
+            (_, prefix, label) => prefix + mark(label));
+        }
+      }
+      preceding = (preceding + token).slice(-80);
+      return out;
+    });
+  }
+
   function frostExecutiveMetrics(currentHtml) {
-    const table = String(currentHtml || '').match(/<table>[\s\S]*?<\/table>/i);
-    if (!table) return [];
+    const tables = String(currentHtml || '').match(/<table>[\s\S]*?<\/table>/gi) || [];
     const metrics = [];
-    const rows = table[0].match(/<tr>[\s\S]*?<\/tr>/gi) || [];
-    rows.forEach(row => {
-      const cells = [...row.matchAll(/<t[dh]>([\s\S]*?)<\/t[dh]>/gi)]
-        .map(cell => frostPlainText(cell[1], 120));
-      if (cells.length < 2 || /^field$/i.test(cells[0])) return;
-      if (metrics.length < 4 && cells[0] && cells[1]) metrics.push({ label: cells[0], value: cells[1] });
+    tables.forEach(table => {
+      const headers = [...table.matchAll(/<th>([\s\S]*?)<\/th>/gi)].map(cell => frostPlainText(cell[1]));
+      const measuredColumns = /^(metric|measure|indicator|observation|field)$/i.test(headers[0] || '') &&
+        /^(value|count|reading|current|actual)$/i.test(headers[1] || '');
+      (table.match(/<tr>[\s\S]*?<\/tr>/gi) || []).forEach(row => {
+        if (/<th>/.test(row)) return;
+        const cells = [...row.matchAll(/<td>([\s\S]*?)<\/td>/gi)]
+          .map(cell => frostPlainText(cell[1], 120));
+        if (cells.length < 2 || (cells.length > 2 && !measuredColumns) || !cells[0] || !cells[1]) return;
+        if (/^(field|dashboard(?: name| title| url)?|source(?: path| file| note| url| document)?|path|date|as of|last updated|updated(?: at)?|published(?: at)?|report(?: date| name| title)?|owner|agent|cadence|scope|visibility|status|health|rag)$/i.test(cells[0])) return;
+        if (/\b20\d{2}-\d{2}-\d{2}\b|https?:\/\/|(?:^|\s)[a-z][\w.-]*[/\\][\w./\\-]+/i.test(cells[1])) return;
+        // A numeric quantity is evidence; arbitrary first-table prose is not.
+        if (!/^(?:[<>≤≥~≈]\s*)?(?:[$€£]\s*)?[+-]?\d[\d,.]*(?:\s|%|\/|$|(?:ms|s|h|kb|mb|gb|tb)\b)/i.test(cells[1])) return;
+        if (metrics.length < 4) metrics.push({ label: cells[0], value: cells[1] });
+      });
     });
     return metrics;
   }
@@ -1079,10 +1221,10 @@
   }
 
   function frostExecutiveView(board, report) {
-    const syn = frostSynopsis(board, false);
+    const syn = board.synopsis && !board.synopsis.derived ? frostSynopsis(board, false) : '';
     const metrics = frostExecutiveMetrics(report.current);
     const action = frostExecutiveAction(report.sections);
-    const status = board.synopsis && FROST_STATUS_WORD[board.synopsis.status]
+    const status = board.synopsis && !board.synopsis.derived && FROST_STATUS_WORD[board.synopsis.status]
       ? board.synopsis.status : '';
     const metricHtml = metrics.length
       ? '<div class="fcc-exec-metrics">' + metrics.map(metric =>
@@ -1114,7 +1256,9 @@
     return '<div class="fcc-board-views" role="tablist" aria-label="Board views">' +
       tabs.map(tab => '<button type="button" role="tab" class="fcc-board-view' +
         (activeView === tab[0] ? ' is-active' : '') + '" aria-selected="' +
-        (activeView === tab[0] ? 'true' : 'false') + '" data-fcc-view="' + tab[0] + '">' +
+        (activeView === tab[0] ? 'true' : 'false') + '" tabindex="' +
+        (activeView === tab[0] ? '0' : '-1') + '" id="fcc-view-' + tab[0] +
+        '" aria-controls="fcc-board-view-panel" data-fcc-view="' + tab[0] + '">' +
         escapeHtml(tab[1]) + '</button>').join('') +
     '</div>';
   }
@@ -1185,11 +1329,9 @@
     const report = frostReportParts(board.body_html || '');
     const view = activeView === 'history' && report.history
       ? 'history' : activeView === 'current' ? 'current' : 'overview';
-    const content = view === 'history'
-      ? '<div class="fcc-board-body fcc-board-history">' + report.history + '</div>'
-      : view === 'current'
-        ? '<div class="fcc-board-body">' + report.current + '</div>'
-        : frostExecutiveView(board, report);
+    const content = view === 'overview' ? frostExecutiveView(board, report)
+      : frostEmployeeReport(view === 'history' ? report.history : report.current,
+        board.body_html || '', frostState.employeeViews[view] || '', view === 'history');
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
@@ -1202,7 +1344,8 @@
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
       frostBoardActionControls(board) +
       frostBoardViewTabs(report, view) +
-      '<div class="fcc-board-view-panel" role="tabpanel">' + content + '</div>' +
+      '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
+        view + '">' + content + '</div>' +
     '</article>';
   }
 
@@ -1537,6 +1680,7 @@
     key = frostResolveTab(key, frostState.data) || key;
     if (!tabs.some(t => t.key === key)) key = 'overview';
     const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
+    if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
     frostState.activeView = frostState.activeBoard
@@ -1557,6 +1701,31 @@
       frostWireFilter(panel);
     }
     if (window.ScrollTrigger) window.ScrollTrigger.refresh();
+  }
+
+  function frostActivateReportTab(button) {
+    if (!frostState.activeBoard) return;
+    const person = button.dataset.fccPerson;
+    const view = button.dataset.fccView;
+    if (person !== undefined) frostState.employeeViews[frostState.activeView] = person;
+    frostSetTab(frostState.activeTab, frostState.activeBoard, view || frostState.activeView);
+    // Rendering replaces the pressed button. Restore focus without putting
+    // untrusted names into a selector (quotes and brackets are valid labels).
+    const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
+    const target = Array.from(document.querySelectorAll('.fcc-panel ' + selector))
+      .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  function frostReportTabKeydown(event) {
+    const tab = event.target.closest('[data-fcc-view], [data-fcc-person]');
+    if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = Array.from(tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
+    const index = tabs.indexOf(tab);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    event.preventDefault();
+    frostActivateReportTab(tabs[next]);
   }
 
   function frostRenderCockpit(container, data) {
@@ -1603,9 +1772,9 @@
       // Open a board from its index card or from the detail pager.
       const card = e.target.closest('[data-fcc-board]');
       if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
-      const view = e.target.closest('[data-fcc-view]');
+      const view = e.target.closest('[data-fcc-view], [data-fcc-person]');
       if (view && frostState.activeBoard) {
-        frostSetTab(frostState.activeTab, frostState.activeBoard, view.dataset.fccView);
+        frostActivateReportTab(view);
         return;
       }
       // Back to the current tab's index.
@@ -1615,6 +1784,7 @@
       const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
       if (jump) frostSetTab(jump.dataset.fccTab, jump.dataset.fccOpen || null);
     });
+    container.addEventListener('keydown', frostReportTabKeydown);
 
     frostSetTab(frostState.activeTab, frostState.activeBoard);
   }
@@ -1693,8 +1863,10 @@
     const hosts = document.querySelectorAll('.custom-body--command');
     if (!hosts.length) return;
     if (frostState.loaded && !force) return;
+    const requestState = frostState;
     try {
       const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
+      if (requestState !== frostState) return;
       if (!res.ok) {
         // 401 simply means the session is gone; leave the shell in place.
         hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Frost is unavailable.</p></div>'; });
@@ -1704,6 +1876,7 @@
       const actionsRes = await fetch('/api/frost/actions', {
         cache: 'no-store', credentials: 'same-origin',
       });
+      if (requestState !== frostState) return;
       const actionsBody = actionsRes.ok ? await actionsRes.json() : { actions: [] };
       frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
       frostState.loaded = true;
@@ -1742,6 +1915,7 @@
       activeTab: 'overview',
       activeBoard: null,
       activeView: 'overview',
+      employeeViews: {},
       data: null,
       actions: [],
     };
