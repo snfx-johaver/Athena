@@ -13,8 +13,8 @@
 .writing-assistant-cancel {
   border: 1px solid color-mix(in srgb, var(--accent, #6c63ff) 55%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--surface, #151825) 92%, transparent);
-  color: var(--text-primary, #fff);
+  background: color-mix(in srgb, var(--surface-raised, #151825) 92%, transparent);
+  color: var(--text, #fff);
   padding: 6px 10px;
   cursor: pointer;
 }
@@ -39,7 +39,8 @@
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--accent, #6c63ff) 40%, transparent);
   border-radius: 12px;
-  background: var(--surface, #151825);
+  background: var(--surface-popover, #151825);
+  color: var(--text, #fff);
   box-shadow: 0 14px 40px rgba(0, 0, 0, .35);
 }
 
@@ -49,7 +50,7 @@
 
 .writing-assistant-scope,
 .writing-assistant-status {
-  color: var(--text-muted, #a6a9b8);
+  color: var(--muted, #a6a9b8);
   font-size: 12px;
 }
 
@@ -58,12 +59,17 @@
   width: 100%;
   box-sizing: border-box;
   margin-top: 8px;
-  border: 1px solid color-mix(in srgb, var(--text-muted, #a6a9b8) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted, #a6a9b8) 35%, transparent);
   border-radius: 8px;
-  background: var(--surface-raised, #202434);
-  color: var(--text-primary, #fff);
+  background: var(--surface-control, #202434);
+  color: var(--text, #fff);
   padding: 8px;
   font: inherit;
+}
+
+.writing-assistant-preset option {
+  background: var(--surface-popover, #151825);
+  color: var(--text, #fff);
 }
 
 .writing-assistant-instruction {

@@ -984,66 +984,67 @@
 .arch-root .node.g { border-left-color: var(--f-green); }
 .arch-root .node.v { border-left-color: var(--f-violet); }
 
-/* ---- the status dot -----------------------------------------------------
-   Three states, and they differ in SHAPE as well as colour:
-
-     live    filled, green, faint halo
-     down    filled, red, ring
-     unknown HOLLOW — transparent centre, dashed border
-
-   Shape-coding matters here. Red/green is the single most common colour-vision
-   confusion, and "unknown" distinguished from "live" by hue alone would be
-   invisible to a portion of readers on a page whose entire purpose is to be
-   honest about what it does and does not know. Every dot also carries a
-   title/aria-label with the state spelled out.
+/* ---- status indicators --------------------------------------------------
+   Match the site-wide icon vocabulary: check = healthy, exclamation = issue,
+   cross = failed/disabled, dash = standby, question = unknown. Colour remains
+   a secondary cue, never the only cue. Every indicator also receives the
+   server-owned state as title/aria-label in architecture.js.
    ------------------------------------------------------------------------- */
 
 .arch-root .dot {
   position: absolute;
-  top: 9px;
-  right: 9px;
-  width: 9px;
-  height: 9px;
+  top: 7px;
+  right: 7px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   box-sizing: border-box;
-  background: var(--f-unknown);
+  color: var(--f-unknown);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
 }
+.arch-root .dot::before { content: '?'; }
 .arch-root .dot.is-live {
-  background: var(--f-live);
+  color: var(--f-live);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--f-live) 22%, transparent);
 }
+.arch-root .dot.is-live::before,
+.arch-root .dot.is-implemented::before { content: '\2713'; }
 .arch-root .dot.is-down {
-  background: var(--f-down);
+  color: var(--f-down);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--f-down) 28%, transparent);
 }
+.arch-root .dot.is-down::before,
+.arch-root .dot.is-disabled::before { content: '\00d7'; }
 .arch-root .dot.is-unknown {
-  background: transparent;
-  border: 1.5px dashed var(--f-unknown);
+  color: var(--f-unknown);
   box-shadow: none;
 }
 .arch-root .dot.is-stale {
-  background: var(--f-amber);
+  color: var(--f-amber);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--f-amber) 24%, transparent);
 }
+.arch-root .dot.is-stale::before,
+.arch-root .dot.is-degraded::before { content: '!'; }
 .arch-root .dot.is-implemented {
-  background: var(--f-violet);
-  border-radius: 2px;
+  color: var(--f-violet);
 }
 .arch-root .dot.is-standby {
-  background: transparent;
-  border: 2px solid var(--f-amber);
+  color: var(--f-amber);
 }
+.arch-root .dot.is-standby::before { content: '\2013'; }
 .arch-root .dot.is-disabled {
-  background: transparent;
-  border: 1.5px solid var(--f-unknown);
+  color: var(--f-unknown);
   opacity: 0.55;
 }
+.arch-root .dot.is-degraded { color: var(--f-amber); }
 /* A weak signal is a live reading that does not prove much — a 200 from an SPA
-   shell. Hollowed centre: present, but not solid evidence. */
+   shell. The check remains, but loses its healthy halo. */
 .arch-root .dot.is-live.is-weak {
-  background: transparent;
-  border: 2px solid var(--f-live);
   box-shadow: none;
+  opacity: 0.72;
 }
 /* An authored caveat, independent of live status. It marks nodes the text has
    something to warn about, which is a permanent editorial fact and must not be
@@ -1060,19 +1061,32 @@
 }
 
 .arch-count .arch-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   box-sizing: border-box;
+  color: var(--f-unknown);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
+  font-style: normal;
 }
-.arch-count .arch-dot.is-live { background: var(--f-live); }
-.arch-count .arch-dot.is-down { background: var(--f-down); }
-.arch-count .arch-dot.is-unknown { background: transparent; border: 1.5px dashed var(--f-unknown); }
-.arch-count .arch-dot.is-stale { background: var(--f-amber); }
-.arch-count .arch-dot.is-implemented { background: var(--f-violet); border-radius: 2px; }
-.arch-count .arch-dot.is-standby { background: transparent; border: 2px solid var(--f-amber); }
-.arch-count .arch-dot.is-disabled { background: transparent; border: 1.5px solid var(--f-unknown); opacity: 0.55; }
+.arch-count .arch-dot::before { content: '?'; }
+.arch-count .arch-dot.is-live { color: var(--f-live); }
+.arch-count .arch-dot.is-live::before,
+.arch-count .arch-dot.is-implemented::before { content: '\2713'; }
+.arch-count .arch-dot.is-down { color: var(--f-down); }
+.arch-count .arch-dot.is-down::before,
+.arch-count .arch-dot.is-disabled::before { content: '\00d7'; }
+.arch-count .arch-dot.is-stale,
+.arch-count .arch-dot.is-degraded { color: var(--f-amber); }
+.arch-count .arch-dot.is-stale::before,
+.arch-count .arch-dot.is-degraded::before { content: '!'; }
+.arch-count .arch-dot.is-implemented { color: var(--f-violet); }
+.arch-count .arch-dot.is-standby { color: var(--f-amber); }
+.arch-count .arch-dot.is-standby::before { content: '\2013'; }
+.arch-count .arch-dot.is-disabled { opacity: 0.55; }
 
 /* ---- voice pipeline lanes ------------------------------------------------ */
 

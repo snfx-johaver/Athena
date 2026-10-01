@@ -886,7 +886,7 @@ async function main() {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=16'));
-    assert.match(index, /architecture\.css\?v=14/);
+    assert.match(index, /architecture\.css\?v=15/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
     assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);

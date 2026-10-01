@@ -775,12 +775,17 @@ body {
 }
 
 .dash-dot {
-  width: 8px;
-  height: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #4ade80;
+  color: #087967;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
   flex-shrink: 0;
 }
+.dash-dot::before { content: '\2713'; }
 
 .dash-dot.pulse {
   animation: dotPulse 2s ease-in-out infinite;
@@ -1089,14 +1094,20 @@ body {
 }
 
 .dash-recent-dot {
-  width: 8px;
-  height: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
   flex-shrink: 0;
 }
 
-.dash-recent-dot.live { background: #4ade80; box-shadow: 0 0 8px rgba(74, 222, 128, 0.4); }
-.dash-recent-dot.draft { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.3); }
+.dash-recent-dot.live { color: #087967; }
+.dash-recent-dot.live::before { content: '\2713'; }
+.dash-recent-dot.draft { color: #9a5b00; }
+.dash-recent-dot.draft::before { content: '\2013'; }
 
 .dash-recent-title {
   flex: 1;
@@ -1155,16 +1166,24 @@ body {
   color: var(--muted);
 }
 .dash-db-dot {
-  width: 8px;
-  height: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--muted);
-  transition: background 0.3s, box-shadow 0.3s;
+  color: var(--muted);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
+  transition: color 0.3s, background-color 0.3s;
 }
-.dash-db-dot.green { background: #4ade80; box-shadow: 0 0 8px rgba(74, 222, 128, 0.4); }
-.dash-db-dot.yellow { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.3); }
-.dash-db-dot.red { background: #ef4444; box-shadow: 0 0 8px rgba(239, 68, 68, 0.3); }
+.dash-db-dot::before { content: '?'; }
+.dash-db-dot.green { color: #087967; }
+.dash-db-dot.green::before { content: '\2713'; }
+.dash-db-dot.yellow { color: #9a5b00; }
+.dash-db-dot.yellow::before { content: '!'; }
+.dash-db-dot.red { color: #c6283a; }
+.dash-db-dot.red::before { content: '\00d7'; }
 
 .dash-action-btn {
   display: flex;
@@ -2786,15 +2805,22 @@ input:checked + .toggle-slider--auth {
   color: #ef4444;
 }
 .status-dot {
-  width: 8px;
-  height: 8px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
 }
-.status-dot.green { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,0.5); }
-.status-dot.yellow { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.5); }
-.status-dot.red { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.5); }
+.status-dot::before { content: '?'; }
+.status-dot.green { color: #087967; }
+.status-dot.green::before { content: '\2713'; }
+.status-dot.yellow { color: #9a5b00; }
+.status-dot.yellow::before { content: '!'; }
+.status-dot.red { color: #c6283a; }
+.status-dot.red::before { content: '\00d7'; }
 .int-status-badge {
   display: inline-flex;
   align-items: center;
@@ -2805,6 +2831,20 @@ input:checked + .toggle-slider--auth {
   font-weight: 500;
   letter-spacing: 0.3px;
 }
+.int-status-badge::before {
+  content: '?';
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
+}
+.int-status-configured::before { content: '\2713'; }
+.int-status-testing::before { content: '\2026'; }
+.int-status-error::before { content: '\00d7'; }
+.int-status-not-configured::before { content: '\2013'; }
 .int-status-configured {
   background: rgba(74, 222, 128, 0.1);
   color: #4ade80;
@@ -4491,6 +4531,7 @@ input:checked + .toggle-slider--auth {
   .dash-ring-fill,
   .dash-chart-wrap::before,
   .dash-bar-fill::after,
+  .dash-dot,
   .integrations-grouped > [data-integration-section]:not([hidden]) {
     animation: none;
   }

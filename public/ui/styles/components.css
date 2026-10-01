@@ -313,14 +313,22 @@ textarea { resize: vertical; }
 }
 
 .status-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
+  color: var(--muted);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
 }
-.status-dot.green  { background: #00d4aa; box-shadow: 0 0 6px rgba(0, 212, 170, 0.5); }
-.status-dot.yellow { background: #ffa502; box-shadow: 0 0 6px rgba(255, 165, 2, 0.5); }
-.status-dot.red    { background: #ff4757; box-shadow: 0 0 6px rgba(255, 71, 87, 0.5); }
+.status-dot::before { content: '?'; }
+.status-dot.green { color: #087967; }
+.status-dot.green::before { content: '\2713'; }
+.status-dot.yellow { color: #9a5b00; }
+.status-dot.yellow::before { content: '!'; }
+.status-dot.red { color: #c6283a; }
+.status-dot.red::before { content: '\00d7'; }
 
 /* ============================================
    THEME TOGGLE

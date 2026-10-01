@@ -8,6 +8,9 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
 const publicHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public', 'css', 'admin.css'), 'utf8');
+const publicCss = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+const architectureCss = fs.readFileSync(path.join(root, 'public', 'apps', 'architecture', 'architecture.css'), 'utf8');
+const componentsCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'components.css'), 'utf8');
 const navigationCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'navigation.css'), 'utf8');
 const js = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
 
@@ -119,10 +122,27 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=32'));
-  assert(html.includes('/js/admin.js?v=81'));
+  assert(html.includes('/css/admin.css?v=33'));
+  assert(html.includes('/js/admin.js?v=82'));
   assert(html.includes('/ui/styles/navigation.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
+  assert(publicHtml.includes('/ui/styles/components.css?v=3'));
+});
+
+test('status indicators use icons rather than color-only dots across site surfaces', () => {
+  for (const source of [css, publicCss, architectureCss]) {
+    assert.match(source, /::before\s*\{\s*content:\s*'\\2713'/, 'missing healthy check icon');
+    assert.match(source, /::before\s*\{\s*content:\s*'\\00d7'/, 'missing failure cross icon');
+    assert.match(source, /::before\s*\{\s*content:\s*'!'/, 'missing issue icon');
+  }
+  assert.match(architectureCss, /\.arch-root \.dot::before \{ content: '\?'; \}/);
+  assert.match(architectureCss, /\.arch-root \.dot\.is-standby::before \{ content: '\\2013'; \}/);
+  assert.match(css, /\.int-status-badge::before/);
+  assert.doesNotMatch(js, /int-status-badge[^<]*(?:🟢|🔴|⚪|⏳)/);
+  assert.match(publicCss, /\.social-status-dot\.green::before \{ content: '\\2713'; \}/);
+  assert.match(publicCss, /\.social-account-item \.account-dot::before \{ content: '\\2713'; \}/);
+  assert.match(publicCss, /\.infra-card-status-dot::before \{ content: '\\2713'; \}/);
+  assert.match(componentsCss, /\.status-dot\.green::before \{ content: '\\2713'; \}/);
 });
 
 test('Frost is the visible board name while command remains the internal key', () => {

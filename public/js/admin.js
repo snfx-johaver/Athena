@@ -3754,21 +3754,21 @@
 
   async function connectLocalAI(savedData) {
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to model service...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">Connecting to model service...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok && data.models) {
         cachedModels = data.models;
-        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">Connected — ${data.models.length} model(s) available</span>`;
         populateModelDropdowns(data.models, savedData);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
         // Still set saved values even if not connected
         setModelDropdownValues(savedData);
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      statusEl.innerHTML = '<span class="int-status-badge int-status-error">Connection error</span>';
       setModelDropdownValues(savedData);
     }
   }
@@ -3827,8 +3827,7 @@
   function updateIntegrationStatus(elementId, state, label) {
     const el = document.getElementById(elementId);
     if (!el) return;
-    const dot = state === 'configured' ? '🟢' : '⚪';
-    el.innerHTML = `<span class="int-status-badge int-status-${state}">${dot} ${escapeHtml(label)}</span>`;
+    el.innerHTML = `<span class="int-status-badge int-status-${state}">${escapeHtml(label)}</span>`;
   }
 
   function updateRedisIntegrationStatus(redis) {
@@ -3843,9 +3842,9 @@
     const host = redis?.host || '';
     const port = redis?.port || 6379;
     if (redis?.connected) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected</span>';
+      statusEl.innerHTML = '<span class="int-status-badge int-status-configured">Connected</span>';
     } else {
-      statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(redis?.error || 'Not connected')}</span>`;
+      statusEl.innerHTML = `<span class="int-status-badge int-status-error">${escapeHtml(redis?.error || 'Not connected')}</span>`;
     }
     if (configEl) configEl.textContent = host ? `${host}:${port}` : 'not configured';
   }
@@ -3975,20 +3974,20 @@
     // Preserve current dropdown selections before re-populating
     const currentSelections = getCurrentModelSelections();
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to model service...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">Connecting to model service...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok && data.models) {
         cachedModels = data.models;
-        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">Connected — ${data.models.length} model(s) available</span>`;
         // Re-populate dropdowns but keep current selections
         populateModelDropdowns(data.models, currentSelections);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      statusEl.innerHTML = '<span class="int-status-badge int-status-error">Connection error</span>';
     }
   });
 
@@ -4032,17 +4031,17 @@
   // Test SearXNG
   document.getElementById('test-searxng-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('int-searxng-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Testing...</span>';
+    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">Testing...</span>';
     try {
       const res = await fetch('/api/admin/integrations/test-searxng', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok) {
-        statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected — search working</span>';
+        statusEl.innerHTML = '<span class="int-status-badge int-status-configured">Connected — search working</span>';
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 Failed: ${escapeHtml(data.error)}</span>`;
+        statusEl.innerHTML = `<span class="int-status-badge int-status-error">Failed: ${escapeHtml(data.error)}</span>`;
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      statusEl.innerHTML = '<span class="int-status-badge int-status-error">Connection error</span>';
     }
   });
 

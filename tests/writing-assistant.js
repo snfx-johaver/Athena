@@ -21,6 +21,7 @@ const adminJs = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'ut
 const appJs = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const adminHtml = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
 const publicHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+const clientCss = fs.readFileSync(path.join(root, 'public', 'css', 'writing-assistant.css'), 'utf8');
 const docs = fs.readFileSync(path.join(root, 'docs', 'writing-assistant.md'), 'utf8');
 
 let passed = 0;
@@ -237,11 +238,18 @@ test('all supported editor families are wired idempotently with accessible contr
 
 test('assets, model copy, supported surfaces, and exclusions are documented', () => {
   for (const html of [adminHtml, publicHtml]) {
-    assert(html.includes('/css/writing-assistant.css?v=1'));
+    assert(html.includes('/css/writing-assistant.css?v=2'));
     assert(html.includes('/utils/writingAssistant.js?v=1'));
   }
-  assert(adminHtml.includes('/js/admin.js?v=81'));
+  assert(adminHtml.includes('/js/admin.js?v=82'));
   assert(publicHtml.includes('/js/app.js?v=109'));
+});
+
+test('native preset options remain readable in both themes', () => {
+  assert.match(clientCss, /\.writing-assistant-preset option\s*\{[^}]*background:\s*var\(--surface-popover,[^}]*color:\s*var\(--text,/s);
+  assert.match(clientCss, /\.writing-assistant-preset,[\s\S]*?background:\s*var\(--surface-control,[\s\S]*?color:\s*var\(--text,/);
+  assert.doesNotMatch(clientCss, /var\(--text-primary/);
+  assert.doesNotMatch(clientCss, /var\(--text-muted/);
   assert.match(adminHtml, /qwen3\.6:27b/);
   for (const term of ['hero headings', 'Timeline descriptions', 'gallery image captions', 'blog title', 'social composer title']) {
     assert(docs.includes(term), `documentation missing ${term}`);

@@ -2494,13 +2494,17 @@ body.cursor-hover .cursor-ring {
 }
 
 .infra-card-status-dot {
-  width: 6px;
-  height: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #4ade80;
-  box-shadow: 0 0 8px rgba(74, 222, 128, 0.6);
+  color: #4ade80;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
   animation: statusBlink 2s ease-in-out infinite;
 }
+.infra-card-status-dot::before { content: '\2713'; }
 
 @keyframes statusBlink {
   0%, 100% { opacity: 1; }
@@ -4686,7 +4690,8 @@ body.blog-reader-open .blog-card {
 @media (prefers-reduced-motion: reduce) {
   .loader-fill,
   .loader-fill::after,
-  .social-ring-fill {
+  .social-ring-fill,
+  .infra-card-status-dot {
     animation: none;
     transition-duration: 0.01ms;
   }
@@ -5418,14 +5423,20 @@ body.blog-reader-open .blog-card {
   background: rgba(255,255,255,0.02);
 }
 .social-account-item .account-dot {
-  width: 8px;
-  height: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #4ade80;
+  color: #087967;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
 }
+.social-account-item .account-dot::before { content: '\2713'; }
 .social-account-item .account-dot.disconnected {
-  background: #64748b;
+  color: #64748b;
 }
+.social-account-item .account-dot.disconnected::before { content: '\2013'; }
 .social-accounts-empty {
   font-size: 12px;
   opacity: 0.7;
@@ -5437,15 +5448,22 @@ body.blog-reader-open .blog-card {
   gap: 8px;
 }
 .social-status-dot {
-  width: 8px;
-  height: 8px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font: 800 11px/1 system-ui, sans-serif;
 }
-.social-status-dot.green { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,0.5); }
-.social-status-dot.yellow { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.5); }
-.social-status-dot.red { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.5); }
+.social-status-dot::before { content: '?'; }
+.social-status-dot.green { color: #087967; }
+.social-status-dot.green::before { content: '\2713'; }
+.social-status-dot.yellow { color: #9a5b00; }
+.social-status-dot.yellow::before { content: '!'; }
+.social-status-dot.red { color: #c6283a; }
+.social-status-dot.red::before { content: '\00d7'; }
 
 @media (max-width: 768px) {
   .section-social {
