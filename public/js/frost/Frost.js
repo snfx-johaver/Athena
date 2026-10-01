@@ -341,7 +341,14 @@ async function setupVoice() {
     catalogButton.className = 'frost-cc-catalog-button';
     catalogButton.setAttribute('aria-haspopup', 'dialog');
     catalogButton.setAttribute('aria-expanded', 'false');
-    catalogButton.textContent = 'Widgets';
+    const catalogIcon = document.createElement('span');
+    catalogIcon.className = 'frost-cc-catalog-button-icon';
+    catalogIcon.setAttribute('aria-hidden', 'true');
+    catalogIcon.textContent = '\u25a6';
+    const catalogLabel = document.createElement('span');
+    catalogLabel.className = 'frost-cc-catalog-button-label';
+    catalogLabel.textContent = 'Widgets';
+    catalogButton.append(catalogIcon, catalogLabel);
 
     // Every meter starts hidden and is revealed by its first real value.
     //
@@ -407,7 +414,7 @@ async function setupVoice() {
 
     const headerActions = document.createElement('div');
     headerActions.className = 'frost-cc-header-actions';
-    headerActions.append(meters, catalogButton);
+    headerActions.appendChild(meters);
     header.appendChild(state);
     header.appendChild(headerActions);
     main.appendChild(header);
@@ -432,6 +439,12 @@ async function setupVoice() {
     // positioning once it lives here, and the grid does the layout.
     if (panel && panel.parentNode !== main) {
       main.appendChild(panel);
+    }
+    const toolbarStart = panel?.querySelector('.frost-chat-toolbar-start');
+    if (toolbarStart) {
+      toolbarStart.insertBefore(catalogButton, toolbarStart.firstChild);
+    } else {
+      headerActions.appendChild(catalogButton);
     }
 
     // ---- Left rail: service status (spec 260-262) ------------------------
@@ -2168,6 +2181,9 @@ async function setupVoice() {
     }
 
     const layoutRetry = document.createElement('button');
+    const setCatalogButtonLabel = (text) => {
+      catalogLabel.textContent = text;
+    };
     layoutRetry.type = 'button';
     layoutRetry.className = 'frost-cc-layout-action';
     layoutRetry.textContent = 'Retry account save';
@@ -2195,7 +2211,7 @@ async function setupVoice() {
         layoutReload.hidden = state !== 'conflict';
         catalogButton.title = message;
         const label = { loading: 'Loading', saving: 'Saving', saved: 'Saved', error: 'Not saved', conflict: 'Not saved', 'signed-out': 'Sign in' }[state];
-        catalogButton.textContent = label ? `Widgets - ${label}` : 'Widgets';
+        setCatalogButtonLabel(label ? `Widgets - ${label}` : 'Widgets');
         catalogButton.setAttribute('aria-label', `Widget catalogue. ${message}`);
         if (state === 'conflict') setWidgetEditing(false);
         if (state === 'signed-out' || state === 'account-changed') clearAccountWidgets();
@@ -2262,7 +2278,7 @@ async function setupVoice() {
           if (token !== restoreGeneration) return;
           if (!catalogLoaded) {
             columnStatus.textContent = 'Widget defaults could not be loaded. Retry before saving your layout.';
-            catalogButton.textContent = 'Widgets - Not saved';
+            setCatalogButtonLabel('Widgets - Not saved');
             layoutRetry.hidden = false;
             return;
           }
@@ -2289,7 +2305,7 @@ async function setupVoice() {
         clearAccountWidgets();
         layoutState = 'signed-out';
         columnStatus.textContent = 'Sign in to load and save widget settings.';
-        catalogButton.textContent = 'Widgets - Sign in';
+        setCatalogButtonLabel('Widgets - Sign in');
         catalogButton.title = columnStatus.textContent;
         catalogButton.setAttribute('aria-label', `Widget catalogue. ${columnStatus.textContent}`);
         layoutRetry.hidden = false;

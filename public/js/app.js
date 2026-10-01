@@ -7663,7 +7663,7 @@
       var panel = document.createElement('div');
       panel.className = 'frost-panel';
       panel.innerHTML =
-        '<button class="frost-close-btn" title="Close">✕</button>' +
+        '<button class="frost-close-btn" type="button" aria-label="Close Frost" title="Close">✕</button>' +
         '<div class="frost-panel-top">' +
           '<div class="frost-panel-orb">' +
             '<canvas class="frost-panel-canvas" width="600" height="600"></canvas>' +

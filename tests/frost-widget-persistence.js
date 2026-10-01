@@ -491,7 +491,7 @@ async function main() {
       const ui = new Function('createWidgetLayoutStore', 'deps', `
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets } = deps;
         const modes = { mode: 'command-center' };
-        const columnStatus = node(), catalogButton = node(), catalogStatus = node();
+        const columnStatus = node(), catalogButton = node(), catalogLabel = node(), catalogStatus = node();
         const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
         const columnSettings = { querySelector: selector => controls[selector.includes('"left"') ? 'left' : 'right'] };
         const widgetRegistry = new Map([['clock', panel]]);

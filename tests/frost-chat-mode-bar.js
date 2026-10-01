@@ -18,10 +18,16 @@ class Element extends EventTarget {
   }
   setAttribute(name, value) { this.attributes[name] = value; }
   getAttribute(name) { return this.attributes[name]; }
-  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  appendChild(child) {
+    if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(item => item !== child);
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
   append(...children) { children.forEach(child => this.appendChild(child)); }
   get firstChild() { return this.children[0] || null; }
   insertBefore(child, before) {
+    if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(item => item !== child);
     child.parentNode = this;
     this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
   }
@@ -51,15 +57,23 @@ async function main() {
   };
   const doc = { defaultView: win, createElement: tag => new Element(tag, doc) };
   const panel = new Element('section', doc);
+  const close = new Element('button', doc);
+  close.className = 'frost-close-btn';
+  const history = new Element('button', doc);
+  history.className = 'frost-history-toggle';
+  const historyBackdrop = new Element('div', doc);
+  historyBackdrop.className = 'frost-history-backdrop';
   const select = new Element('select', doc);
   select.className = 'frost-mode-select';
   select.options = [{ value: 'direct' }, { value: 'agent' }];
   select.value = 'direct';
-  panel.appendChild(select);
+  panel.append(close, history, historyBackdrop, select);
   let changes = 0;
   select.addEventListener('change', () => { changes++; win.dispatchEvent(new Event('snfx-frost-route')); });
   const control = mountChatModeBar(panel);
-  const bar = panel.firstChild;
+  const toolbar = panel.firstChild;
+  const toolbarStart = toolbar.querySelector('.frost-chat-toolbar-start');
+  const bar = toolbar.querySelector('.frost-chat-modes');
   const buttons = bar.children.filter(child => child.tag === 'button');
   const particles = bar.children.find(child => child.className === 'frost-chat-mode-particles').children;
   const key = (button, value) => {
@@ -70,7 +84,11 @@ async function main() {
   };
 
   check('one top control replaces the visible native selector without deleting it', () => {
+    assert.equal(toolbar.className, 'frost-chat-toolbar');
+    assert.equal(toolbar.getAttribute('role'), 'toolbar');
     assert.equal(bar.className, 'frost-chat-modes');
+    assert.equal(toolbarStart.children[0], history);
+    assert.equal(toolbar.children[2], close);
     assert.equal(select.hidden, true);
     assert.equal(panel.children.includes(select), true);
     assert.equal(mountChatModeBar(panel), control);
@@ -132,7 +150,10 @@ async function main() {
   check('destroy restores the existing selector and removes route listeners', () => {
     control.destroy();
     assert.equal(select.hidden, false);
-    assert.equal(panel.children.length, 1);
+    assert.equal(panel.children.includes(toolbar), false);
+    assert.equal(panel.children.includes(close), true);
+    assert.equal(panel.children.includes(history), true);
+    assert.equal(panel.children.includes(select), true);
     assert.equal(panel.classList.contains('frost-has-mode-bar'), false);
     select.value = 'agent';
     win.dispatchEvent(new Event('snfx-frost-route'));
@@ -140,7 +161,10 @@ async function main() {
   });
   check('styling supports 44px targets, focus, light theme and reduced motion', () => {
     const css = read('public/ui/styles/chat-mode-bar.css');
-    assert.match(css, /min-height: 44px/);
+    assert.match(css, /--frost-toolbar-height: 52px/);
+    assert.match(css, /grid-template-columns: minmax\(0, 1fr\) minmax\(220px, 264px\) minmax\(0, 1fr\)/);
+    assert.match(css, /\.frost-chat-toolbar \.frost-history-toggle,[\s\S]*\.frost-chat-toolbar \.frost-cc-catalog-button,[\s\S]*\.frost-chat-toolbar > \.frost-close-btn[\s\S]*height: var\(--frost-toolbar-height\)/);
+    assert.match(css, /@media \(max-width: 760px\)[\s\S]*grid-row: 2/);
     assert.match(css, /:focus-visible/);
     assert.match(css, /\[data-theme="light"\]/);
     assert.match(css, /prefers-reduced-motion: reduce/);

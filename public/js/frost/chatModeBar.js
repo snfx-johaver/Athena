@@ -7,6 +7,14 @@ export function mountChatModeBar(panel) {
   const doc = panel.ownerDocument;
   const win = doc.defaultView;
   const originallyHidden = select.hidden;
+  const historyButton = panel.querySelector('.frost-history-toggle');
+  const closeButton = panel.querySelector('.frost-close-btn');
+  const toolbar = doc.createElement('div');
+  toolbar.className = 'frost-chat-toolbar';
+  toolbar.setAttribute('role', 'toolbar');
+  toolbar.setAttribute('aria-label', 'Frost conversation controls');
+  const toolbarStart = doc.createElement('div');
+  toolbarStart.className = 'frost-chat-toolbar-start';
   const bar = doc.createElement('div');
   bar.className = 'frost-chat-modes';
   bar.setAttribute('role', 'radiogroup');
@@ -95,7 +103,10 @@ export function mountChatModeBar(panel) {
   observer.observe(select, { attributes: true, attributeFilter: ['disabled'], childList: true, subtree: true });
   select.addEventListener('change', sync);
   win.addEventListener('snfx-frost-route', sync);
-  panel.insertBefore(bar, panel.firstChild);
+  if (historyButton) toolbarStart.appendChild(historyButton);
+  toolbar.append(toolbarStart, bar);
+  if (closeButton) toolbar.appendChild(closeButton);
+  panel.insertBefore(toolbar, panel.firstChild);
   panel.classList.add('frost-has-mode-bar');
   select.hidden = true;
   sync();
@@ -109,7 +120,10 @@ export function mountChatModeBar(panel) {
       select.removeEventListener('change', sync);
       select.hidden = originallyHidden;
       panel.classList.remove('frost-has-mode-bar');
-      bar.remove();
+      if (closeButton) panel.insertBefore(closeButton, panel.firstChild);
+      const historyBackdrop = panel.querySelector('.frost-history-backdrop');
+      if (historyButton) panel.insertBefore(historyButton, historyBackdrop);
+      toolbar.remove();
       mounted.delete(panel);
     },
   };

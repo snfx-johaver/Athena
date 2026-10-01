@@ -32,6 +32,9 @@ console.log('\nfrost widget catalogue');
 
 check('the command-center has one accessible catalogue launcher and dialog', () => {
   assert.match(frost, /className = 'frost-cc-catalog-button'/);
+  assert.match(frost, /className = 'frost-cc-catalog-button-icon'/);
+  assert.match(frost, /toolbarStart\.insertBefore\(catalogButton, toolbarStart\.firstChild\)/);
+  assert.match(frost, /setCatalogButtonLabel\(label \? `Widgets - \$\{label\}` : 'Widgets'\)/);
   assert.match(frost, /setAttribute\('aria-haspopup', 'dialog'\)/);
   assert.match(frost, /setAttribute\('aria-modal', 'true'\)/);
   assert.match(frost, /setAttribute\('aria-labelledby', 'frost-widget-catalog-title'\)/);
@@ -215,9 +218,9 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=34/);
-  assert.match(index, /Frost\.js\?v=98/);
+  assert.match(index, /Frost\.js\?v=99/);
   assert.match(index, /style\.css\?v=60/);
-  assert.match(index, /app\.js\?v=109/);
+  assert.match(index, /app\.js\?v=110/);
   assert.match(index, /architecture\.js\?v=16/);
   assert.match(adminHtml, /admin\.js\?v=82/);
 });
