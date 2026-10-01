@@ -214,7 +214,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=32/);
-  assert.match(index, /Frost\.js\?v=96/);
+  assert.match(index, /Frost\.js\?v=97/);
   assert.match(index, /style\.css\?v=58/);
   assert.match(index, /app\.js\?v=108/);
   assert.match(index, /architecture\.js\?v=15/);
@@ -383,7 +383,7 @@ function columnHarness(stored = null, failSave = false, failRead = false) {
   const properties = {};
   let saved;
   const start = frost.indexOf("    const columnSettings = document.createElement('fieldset');");
-  const end = frost.indexOf('    let catalogLoaded =', start);
+  const end = frost.indexOf("    weatherPanel.dataset.widgetReady = 'false';", start);
   assert.ok(start > 0 && end > start);
   const run = new Function('document', 'localStorage', 'surface', 'console', 'save',
     'let widgetPreferencesReady = true; function reflowWidgetColumns() {};' +
@@ -438,6 +438,16 @@ check('independent column preferences default to one, persist, and reload withou
     assert.equal(label.children[0].tag, 'select');
     assert.deepStrictEqual(label.children[0].children.map(option => option.value), ['1', '2', '3', '4', '5', '6']);
   }
+});
+
+check('column preferences initialize before the first widget refresh can read them', () => {
+  const reader = frost.indexOf('    function visibleWidgetColumnCount(side)');
+  const preferences = frost.indexOf('    const columnPreferences = { left: 1, right: 1 };');
+  const firstRegistration = frost.indexOf("    registerWidget(clockPanel, 'clock', 'left');");
+  assert.ok(reader > 0, 'the column-count reader must exist');
+  assert.ok(preferences > reader, 'the control requires the reader to close over columnPreferences');
+  assert.ok(firstRegistration > preferences,
+    'registerWidget refreshes columns immediately, so columnPreferences must be initialized first');
 });
 
 check('malformed preferences and failed storage are observable, never success-shaped saves', () => {

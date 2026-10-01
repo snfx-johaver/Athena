@@ -1690,24 +1690,6 @@ async function setupVoice() {
       },
     };
 
-    weatherPanel.dataset.widgetReady = 'false';
-    pulsePanel.dataset.widgetReady = 'false';
-    actPanel.dataset.widgetReady = 'false';
-    registerWidget(clockPanel, 'clock', 'left');
-    registerWidget(weatherPanel, 'weather', 'left');
-    registerWidget(sitePanel, 'site', 'left');
-    registerWidget(svcPanel, 'service', 'left');
-    registerWidget(pulsePanel, 'pulse', 'left');
-    registerWidget(actPanel, 'activity', 'right');
-    registerWidget(infrastructurePanel, 'infrastructure', 'left');
-    registerWidget(githubPanel, 'github', 'left');
-    registerWidget(homeAssistantPanel, 'home-assistant', 'left');
-    registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
-    registerWidget(browserTasksPanel, 'browser-tasks', 'right');
-    registerWidget(agentTasksPanel, 'agent-tasks', 'right');
-    registerWidget(securityPanel, 'system-security', 'right');
-    widgetManager.reconcile();
-
     const contextNotice = document.createElement('span');
     contextNotice.className = 'frost-cc-context-notice';
     contextNotice.setAttribute('role', 'status');
@@ -1819,6 +1801,24 @@ async function setupVoice() {
       label.appendChild(select);
       columnSettings.appendChild(label);
     }
+    weatherPanel.dataset.widgetReady = 'false';
+    pulsePanel.dataset.widgetReady = 'false';
+    actPanel.dataset.widgetReady = 'false';
+    registerWidget(clockPanel, 'clock', 'left');
+    registerWidget(weatherPanel, 'weather', 'left');
+    registerWidget(sitePanel, 'site', 'left');
+    registerWidget(svcPanel, 'service', 'left');
+    registerWidget(pulsePanel, 'pulse', 'left');
+    registerWidget(actPanel, 'activity', 'right');
+    registerWidget(infrastructurePanel, 'infrastructure', 'left');
+    registerWidget(githubPanel, 'github', 'left');
+    registerWidget(homeAssistantPanel, 'home-assistant', 'left');
+    registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
+    registerWidget(browserTasksPanel, 'browser-tasks', 'right');
+    registerWidget(agentTasksPanel, 'agent-tasks', 'right');
+    registerWidget(securityPanel, 'system-security', 'right');
+    widgetManager.reconcile();
+
     let catalogLoaded = false;
     let catalogError = '';
     let catalogInertElements = [];
