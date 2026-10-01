@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.30.0](https://github.com/snfx-johaver/snfx-online/compare/v5.29.17...v5.30.0) (2026-10-01)
+
+
+### Added
+
+* **voice:** add OpenClaw Talk streaming ([25c48fe](https://github.com/snfx-johaver/snfx-online/commit/25c48fe31f7a4226e05eb6072c495ea66d33cf32))
+
 ## [5.29.17](https://github.com/snfx-johaver/snfx-online/compare/v5.29.16...v5.29.17) (2026-09-21)
 
 
