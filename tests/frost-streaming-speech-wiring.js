@@ -40,8 +40,15 @@ test('THE ANSWER IS NO LONGER BUFFERED BEFORE SPEAKING', () => {
 });
 
 test('streamed deltas are fed to the speech pipeline', () => {
-  assert.match(src, /speech\.feed\(delta\.content\)/,
+  assert.match(src, /speech\.feed\(content\)/,
     'each streamed delta must reach the chunker as it arrives');
+});
+
+test('SSE frames are reassembled by the tested stream parser', () => {
+  assert.match(src, /FrostChatStream/);
+  assert.match(src, /createChatStreamParser\(/);
+  assert.match(src, /parser\.push\(value\)/);
+  assert.match(src, /parser\.finish\(\)/);
 });
 
 test('the stream is closed and awaited', () => {
@@ -95,9 +102,14 @@ test('the pipeline handle is cleared on the error path', () => {
   // -- the teardown this test actually guards had not changed at all. An
   // assertion about state teardown must not be coupled to error WORDING; the
   // two change for entirely unrelated reasons.
-  const catchIdx = src.indexOf('this.onError(voiceChatFailureMessage(');
+  const chatIdx = src.indexOf('async _doChat(userText)');
+  const catchIdx = src.indexOf('} catch (err) {', chatIdx);
   assert.ok(catchIdx !== -1, 'the chat error handler must still exist');
-  const handler = src.slice(catchIdx, catchIdx + 400);
+  const handler = src.slice(catchIdx, catchIdx + 900);
+  assert.match(handler, /this\.onError\(voiceChatFailureMessage\(/,
+    'the shared voice failure renderer must still run');
+  assert.match(handler, /speech\.stop\(\)/,
+    'a streamed terminal error must abandon queued partial speech');
   assert.match(handler, /_activeSpeech = null/, 'the handle must be cleared when a turn fails');
   // Either spelling. The flag used to be written with a per-field
   // `_setState('isSpeaking', false)`; the teardown is now batched into the
@@ -164,6 +176,8 @@ test('the modules are actually loaded by the page', () => {
     'speechChunker.js must be served to the browser');
   assert.match(indexHtml, /src="\/js\/frost\/speechPipeline\.js\?v=\d+"/,
     'speechPipeline.js must be served to the browser');
+  assert.match(indexHtml, /src="\/js\/frost\/chatStream\.js\?v=\d+"/,
+    'chatStream.js must be served to the browser');
 });
 
 test('the classic scripts are loaded before the module that uses them', () => {
@@ -171,9 +185,10 @@ test('the classic scripts are loaded before the module that uses them', () => {
   // if that ever changes, and the intent should be visible in the markup.
   const chunker = indexHtml.indexOf('speechChunker.js');
   const pipeline = indexHtml.indexOf('speechPipeline.js');
+  const chatStream = indexHtml.indexOf('chatStream.js');
   const frost = indexHtml.indexOf('type="module" src="/js/frost/Frost.js');
-  assert.ok(chunker !== -1 && pipeline !== -1 && frost !== -1);
-  assert.ok(chunker < frost && pipeline < frost,
+  assert.ok(chunker !== -1 && pipeline !== -1 && chatStream !== -1 && frost !== -1);
+  assert.ok(chunker < frost && pipeline < frost && chatStream < frost,
     'the helpers must be declared before the module that consumes them');
 });
 
