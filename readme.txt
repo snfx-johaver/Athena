@@ -1066,6 +1066,9 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    openclaw-talk-voice-pipeline.js
+                             Gateway deltas reach sentence TTS before final, even when
+                             SSE frames split, and terminal failures stay explicit
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
                               clients: the settings->env translation is applied on the

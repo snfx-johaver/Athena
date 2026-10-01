@@ -415,3 +415,25 @@ regression coverage: allowlist validation, the honest 424 (never a fallback),
 universal `X-SNFX-AI-Label` coverage, and that `configuredProviders` never
 leaks secrets.
 
+## 11. OpenClaw Talk Agent for spoken turns
+
+`integrations.voiceChatProvider` also accepts `openclaw-talk`. This is a third,
+spoken-only route beside the local model and the existing `openclaw` completed
+agent turn:
+
+- `openclaw` keeps the existing `agent` → `agent.wait` → `chat.history` flow.
+- `openclaw-talk` uses `chat.send` and consumes live `chat` delta events.
+- Typed chat does not accept `openclaw-talk` and its provider picker is
+  unchanged.
+
+This matches OpenClaw's native Talk ownership model for a browser that owns
+capture and playback: Frost records the microphone, Faster-Whisper produces the
+final transcript, OpenClaw owns the agent conversation, and Frost feeds the
+streamed answer through its existing sentence chunker and XTTS/Kokoro TTS path.
+No provider audio or Gateway credential is exposed to the browser.
+
+Talk sessions use a separate `snfx-talk-*` session key so an experimental Talk
+turn cannot queue behind or steer a completed-turn `snfx-web-*` agent run. A
+closed HTTP client sends `chat.abort` for the exact Talk run. Pairing, missing
+scope, timeout, agent failure, and empty output remain explicit failures; there
+is no silent fallback to Local.
