@@ -20,6 +20,21 @@ provider settings and permissions have the same source of truth. Arrow keys,
 Home and End switch modes. The active indicator slides and a brief particle
 burst marks a change; reduced-motion preferences disable those effects.
 
+## Widget controls and layout
+
+Every widget has move, minimize and remove controls. Removal saves the widget's
+rail, column, order and width to the account; Add restores that position.
+The catalogue shows inert layout previews in two columns (one on the narrowest
+phones), with Add/Added buttons rather than placement selectors. New widgets
+use their catalogue defaults. Dragging and arrow controls remain available.
+
+Routing and Curator Galaxy reuse their full sections' controls and inspectors,
+with separate state and rendering lifecycles. Two-column cards occupy their
+position among ordinary cards rather than a separate top row; narrow layouts
+collapse them without changing the saved width or column. Expanded visual
+cards are bounded to 75% of their previous two-column size. Their contents
+remain scrollable when space is tight, and unavailable states retain Refresh.
+
 ## Runtime registry and capability policy
 
 `lib/runtimeRegistry.js` is the typed inventory for direct providers, agent

@@ -280,7 +280,7 @@ async function main() {
     const frost = source('public/js/frost/Frost.js');
     assert.match(client, /header\.className = 'frost-cc-ha-header'/);
     assert.match(client, /header\.append\(title, status\)/);
-    assert.match(frost, /matches\('\.frost-cc-weather-head, \.frost-cc-ha-header'\)/);
+    assert.match(frost, /matches\('\.frost-cc-weather-head, \.frost-cc-ha-header, \.frost-cc-browser-heading'\)/);
     assert.match(css, /\.frost-cc-home-assistant \.frost-cc-ha-header,[^{]+\{[^}]*justify-content:\s*space-between/);
     assert.match(css, /\.frost-cc-home-assistant > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/);
     assert.match(css, /\.frost-cc-ha-badges\s*\{[^}]*gap:\s*4px/);

@@ -375,9 +375,10 @@
       : model.topology?.routing;
   }
 
-  function routingPoint(node) {
+  function routingPoint(node, model = state) {
+    const state = model;
     if (state.routing.mode === 'flat') return { x: node.x, y: node.y, scale: 1, depth: 0 };
-    const graph = currentGraph();
+    const graph = currentGraph(model);
     const cx = (graph?.width || 2400) / 2;
     const cy = (graph?.height || 1920) / 2;
     const angle = state.routing.angle * Math.PI / 180;
@@ -589,29 +590,49 @@
 
   window.mountFrostRoutingWidget = async function (host, signal, refresh) {
     const read = async url => {
-      const response = await fetch(url, { signal, cache: 'no-store', credentials: 'same-origin' });
+      const response = await fetch(url, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: 'no-store', credentials: 'same-origin',
+      });
       if (!response.ok) throw new Error(`Routing map HTTP ${response.status}`);
       return response.json();
     };
     const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
     signal.throwIfAborted();
-    const model = { topology, status, readings: {}, routing: { scope: 'routing' } };
+    const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
+    model.routing.scope = 'routing';
     const graph = currentGraph(model);
     if (!graph?.nodes?.length || !Array.isArray(graph.edges) || !Array.isArray(graph.layers)) {
       throw new Error('Routing map has no usable graph.');
     }
     if (!window.ArchitectureUniverse) throw new Error('Routing renderer is unavailable.');
-    const view = window.ArchitectureUniverse.mount(host, {
-      graph, evidence: node => routingEvidence(node, model), factLabels: FACT_LABELS,
-      select() {},
-      flat() { window.openArchitectureComponent?.(null); },
-      scope() { refresh(); },
-      scopeLabel: 'Reset map',
-      refresh,
-    });
-    host.querySelector('[data-au-action="scope"]').hidden = true;
-    host.querySelector('[data-au-action="flat"]').hidden = true;
-    return { destroy: () => view.destroy() };
+    const container = document.createElement('div');
+    container.className = 'frost-cc-routing-view';
+    container.innerHTML = '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
+    host.replaceChildren(container);
+    Object.assign(model, { signal, read, repaint: () => paintRouting(container, model) });
+    model.refresh = async button => {
+      if (model.busy) return;
+      model.busy = true;
+      button.disabled = true;
+      const note = container.querySelector('[role="status"], [role="alert"]');
+      note.setAttribute('role', 'status');
+      note.textContent = 'Refreshing routing map...';
+      try {
+        const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
+        signal.throwIfAborted();
+        Object.assign(model, { topology, status });
+        paintRouting(container, model);
+        note.textContent = 'Routing map refreshed.';
+      } catch (error) {
+        if (!signal.aborted) {
+          note.setAttribute('role', 'alert');
+          note.textContent = 'Routing refresh failed: ' + error.message;
+        }
+      } finally { model.busy = false; button.disabled = false; }
+    };
+    wire(container, model);
+    paintRouting(container, model);
+    return { destroy() { clearUniverses(container); container.remove(); } };
   };
 
   function routingSubtitle(node, evidence) {
@@ -624,7 +645,7 @@
     return node.detail;
   }
 
-  function routingShell() {
+  function routingShell(titleId = 'arch-component-title') {
     return '<div class="arch-viewer-frame"><div class="arch-routing-toolbar" role="group" aria-label="Diagram controls">'
       + '<button type="button" data-routing-scope="system">Whole system</button>'
       + '<button type="button" data-routing-scope="routing">AI routing detail</button>'
@@ -663,7 +684,7 @@
           + ' role="group" aria-label="Interactive routing and tool connections"></svg>'
       + '</div></div>'
       + '<div class="arch-routing-selection" aria-live="polite"></div>'
-      + '<dialog class="arch-component-dialog" aria-labelledby="arch-component-title">'
+      + '<dialog class="arch-component-dialog" aria-labelledby="' + titleId + '">'
         + '<header><span>COMPONENT TELEMETRY / CONFIGURATION</span>'
         + '<div><button type="button" data-routing-refresh>Refresh now</button>'
         + '<button type="button" data-routing-close aria-label="Close component details">Close</button></div></header>'
@@ -672,39 +693,39 @@
       + '</dialog>';
   }
 
-  function paintRouting(host) {
+  function paintRouting(host, model = state) {
     const root = host.querySelector('.arch-routing');
-    const graph = currentGraph();
+    const graph = currentGraph(model);
     if (!root) return;
     if (!graph || !Array.isArray(graph.nodes) || !graph.nodes.length || !Array.isArray(graph.edges)) {
       if (universes.has(root)) { universes.get(root).destroy(); universes.delete(root); }
       root.textContent = 'Routing map unavailable. The route tables below remain available.';
       return;
     }
-    if (state.routing.mode === '3d' && window.ArchitectureUniverse) {
+    if (model.routing.mode === '3d' && window.ArchitectureUniverse) {
       const options = {
-        graph, evidence: routingEvidence, factLabels: FACT_LABELS, metrics: compactMetrics(),
-        select(id) { state.routing.selected = id; if (id) readComponentMedia(id); },
+        graph, evidence: node => routingEvidence(node, model), factLabels: FACT_LABELS, metrics: compactMetrics(model),
+        select(id) { model.routing.selected = id; if (id) readComponentMedia(id, model); },
         flat() {
-          Object.assign(state.routing, { mode: 'flat', zoom: 1, fit: false });
-          paintRouting(host);
+          Object.assign(model.routing, { mode: 'flat', zoom: 1, fit: false });
+          paintRouting(host, model);
         },
         scope() {
           clearUniverses(host);
-          state.routing.scope = state.routing.scope === 'system' ? 'routing' : 'system';
-          state.routing.selected = null;
-          paintRouting(host);
+          model.routing.scope = model.routing.scope === 'system' ? 'routing' : 'system';
+          model.routing.selected = null;
+          paintRouting(host, model);
         },
-        scopeLabel: state.routing.scope === 'system' ? 'AI routing detail' : 'Whole system',
-        refresh(button) { if (!state.busy) doRefresh(host, button); },
+        scopeLabel: model.routing.scope === 'system' ? 'AI routing detail' : 'Whole system',
+        refresh(button) { if (model.refresh) model.refresh(button); else if (!state.busy) doRefresh(host, button); },
       };
       if (universes.has(root)) universes.get(root).update(options);
       else universes.set(root, window.ArchitectureUniverse.mount(root, options));
       return;
     }
     if (universes.has(root)) { universes.get(root).destroy(); universes.delete(root); }
-    if (!root.querySelector('.arch-routing-svg')) root.innerHTML = routingShell();
-    const view = state.routing;
+    if (!root.querySelector('.arch-routing-svg')) root.innerHTML = routingShell(model.dialogTitleId);
+    const view = model.routing;
     const layerNav = root.querySelector('.arch-routing-layers');
     const layersKey = (graph.layers || []).map(layer => layer.id).join(',');
     if (layerNav && layerNav.dataset.layers !== layersKey) {
@@ -721,7 +742,7 @@
           .map(node => '<option value="' + esc(node.id) + '">' + esc(node.label) + '</option>').join('') + '</optgroup>').join('');
     }
     if (picker) picker.value = view.selected || '';
-    const points = new Map(graph.nodes.map(node => [node.id, routingPoint(node)]));
+    const points = new Map(graph.nodes.map(node => [node.id, routingPoint(node, model)]));
     const related = new Set(view.selected ? [view.selected] : graph.nodes.map(node => node.id));
     const connections = graph.edges.filter(edge => !view.selected
       || edge.from === view.selected || edge.to === view.selected);
@@ -754,7 +775,7 @@
       for (const z of [layer.z, (layer.z || 0) - 45]) {
         for (const x of [20, (graph.width || 2400) - 20]) {
           for (const y of [layer.y - 55, layer.y + (layer.height ? layer.height - 45 : 150)]) {
-            bounds.push(routingPoint({ x, y, z }));
+            bounds.push(routingPoint({ x, y, z }, model));
           }
         }
       }
@@ -769,7 +790,7 @@
       : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
     if (view.fit) {
       const availableWidth = viewport?.clientWidth || baseWidth;
-      const availableHeight = (window.innerHeight || 1000) * .68;
+      const availableHeight = Math.min(viewport?.clientHeight || Infinity, (window.innerHeight || 1000) * .68);
       const fittedWidth = Math.min(availableWidth, availableHeight * viewWidth / viewHeight);
       view.zoom = Math.max(.1, fittedWidth / baseWidth);
       view.fit = false;
@@ -788,9 +809,9 @@
       const bottom = layer.y + (layer.height ? layer.height - 45 : 150);
       const coords = [[20, layer.y - 55], [right, layer.y - 55], [right, bottom], [20, bottom]];
       const corners = coords
-        .map(([x, y]) => routingPoint({ x, y, z: layer.z }));
-      const label = routingPoint({ x: 45, y: layer.y - 20, z: layer.z });
-      const back = coords.map(([x, y]) => routingPoint({ x, y, z: layer.z - 45 }));
+        .map(([x, y]) => routingPoint({ x, y, z: layer.z }, model));
+      const label = routingPoint({ x: 45, y: layer.y - 20, z: layer.z }, model);
+      const back = coords.map(([x, y]) => routingPoint({ x, y, z: layer.z - 45 }, model));
       const polygon = points => 'M' + points.map(point => point.x + ' ' + point.y).join(' L') + ' Z';
       markup += '<g class="arch-routing-layer" data-routing-layer="' + esc(layer.id) + '">'
         + (view.mode === '3d' ? '<path class="arch-layer-depth" d="' + polygon([corners[1], back[1], back[2], corners[2]]) + '"/>'
@@ -824,7 +845,7 @@
       const p = points.get(node.id);
       const lifted = view.mode === '3d';
       const selected = node.id === view.selected;
-      const evidence = routingEvidence(node);
+      const evidence = routingEvidence(node, model);
       const subtitle = routingSubtitle(node, evidence);
       const sourceLabel = {
         'infrastructure widget providers': 'host metrics',
@@ -856,7 +877,7 @@
     const names = new Map(graph.nodes.map(node => [node.id, node.label]));
     const health = root.querySelector('.arch-routing-health');
     if (health) health.innerHTML = ['gateway', 'pulse', 'widgets', 'process'].map(key => {
-      const reading = state.readings[key];
+      const reading = model.readings[key];
       return '<span>' + esc(key + ': ' + (reading?.error || (reading?.checkedAt
         ? 'received ' + ago(Date.now() - reading.checkedAt) : 'not measured'))) + '</span>';
     }).join('');
@@ -868,12 +889,12 @@
           : graph.coverage.additionalLogSources + ' additional log sources. ') + graph.coverage.note
         : 'Detailed AI request, policy and tool paths. Use Whole system for the wider estate.') + '</span>';
     const metrics = root.querySelector('.arch-routing-metrics');
-    if (metrics) metrics.innerHTML = compactMetrics();
+    if (metrics) metrics.innerHTML = compactMetrics(model);
     const selection = root.querySelector('.arch-routing-selection');
     selection.hidden = true;
     selection.innerHTML = selected
       ? '<h3>' + esc(selected.label) + '</h3><dl class="arch-routing-facts">'
-        + routingEvidence(selected).rows.map(([key, value]) => '<div><dt>' + esc(FACT_LABELS[key] || key) + '</dt><dd>'
+        + routingEvidence(selected, model).rows.map(([key, value]) => '<div><dt>' + esc(FACT_LABELS[key] || key) + '</dt><dd>'
           + esc(value) + (['cpuPercent', 'gpuPercent', 'gpuMemoryPercent', 'diskPercent', 'memoryPercent'].includes(key)
             && Number.isFinite(Number(value)) ? '<progress max="100" value="' + Number(value)
               + '" aria-label="' + esc(FACT_LABELS[key] || key) + '"></progress>' : '') + '</dd></div>').join('') + '</dl><h4>Connections</h4><ul>'
@@ -884,13 +905,14 @@
         + 'Configured means enabled, logging means Loki saw logs, unknown means no health measurement. '
         + 'Animation is illustrative, not measured activity. Reduced-motion settings stop all line animations.</p>';
     const dialog = root.querySelector('.arch-component-dialog');
-    if (dialog?.open && selected) paintComponentDialog(root, selected);
+    if (dialog?.open && selected) paintComponentDialog(root, selected, model.dialogTitleId);
     else if (dialog?.open) root.querySelector('.arch-component-body').innerHTML =
       '<h3 id="arch-component-title">Component not currently observed</h3>'
       + '<p>This component is absent from the current discovery snapshot. A quiet or unavailable log window does not prove it is down.</p>';
   }
 
-  function compactMetrics() {
+  function compactMetrics(model = state) {
+    const state = model;
     const widgets = state.readings.widgets;
     const metrics = widgets?.data?.infrastructure?.unraid;
     const pulse = state.readings.pulse;
@@ -910,37 +932,39 @@
     }).join('');
   }
 
-  function paintComponentDialog(root, node) {
+  function paintComponentDialog(root, node, titleId = 'arch-component-title') {
     const body = root.querySelector('.arch-component-body');
     const focused = body.contains(document.activeElement) ? document.activeElement.dataset.routingInspect : null;
     body.innerHTML = root.querySelector('.arch-routing-selection').innerHTML;
-    body.querySelector('h3').id = 'arch-component-title';
+    body.querySelector('h3').id = titleId;
     body.querySelector('h3').setAttribute('aria-live', 'polite');
     if (focused) body.querySelector('[data-routing-inspect="' + focused + '"]')?.focus({ preventScroll: true });
   }
 
-  function inspectComponent(host, id) {
-    const node = currentGraph()?.nodes.find(node => node.id === id);
+  function inspectComponent(host, id, model = state) {
+    const node = currentGraph(model)?.nodes.find(node => node.id === id);
     if (!node) return;
-    state.routing.selected = id;
-    paintRouting(host);
+    model.routing.selected = id;
+    paintRouting(host, model);
     const root = host.querySelector('.arch-routing');
     const dialog = root.querySelector('.arch-component-dialog');
-    if (!dialog.open) paintComponentDialog(root, node);
+    if (!dialog.open) paintComponentDialog(root, node, model.dialogTitleId);
     dialog.dataset.returnNode = id;
     if (!dialog.open) dialog.showModal();
-    readComponentMedia(id);
+    readComponentMedia(id, model);
   }
 
-  function readComponentMedia(id) {
-    if (MEDIA_COMPONENTS.includes(id) && !state.readings.media?.pending
-      && (!state.readings.media?.checkedAt || Date.now() - state.readings.media.checkedAt >= POLL_MS)) {
-      const current = state;
+  function readComponentMedia(id, model = state) {
+    if (MEDIA_COMPONENTS.includes(id) && !model.readings.media?.pending
+      && (!model.readings.media?.checkedAt || Date.now() - model.readings.media.checkedAt >= POLL_MS)) {
+      const current = model;
       current.readings.media = { data: null, checkedAt: null, pending: true };
-      readOperationalSource(current, 'media', MEDIA_URL).then(() => {
+      const repaint = () => {
         if (state === current) paintAll();
-      });
-      paintAll();
+        else if (current.signal && !current.signal.aborted) current.repaint();
+      };
+      readOperationalSource(current, 'media', MEDIA_URL).then(repaint);
+      repaint();
     }
   }
 
@@ -1073,7 +1097,8 @@
     paintAll();
   }
 
-  function wire(host) {
+  function wire(host, model) {
+    const currentState = () => model || state;
     let drag = null;
     let suppressClick = false;
     host.addEventListener('toggle', e => {
@@ -1086,6 +1111,7 @@
       if (menu) { menu.open = false; menu.querySelector('summary').focus(); e.stopPropagation(); }
     });
     host.addEventListener('pointerdown', e => {
+      const state = currentState();
       const viewport = e.target.closest('.arch-routing-viewport');
       if (!viewport || e.button !== 0 || state.routing.mode !== '3d') return;
       drag = { id: e.pointerId, viewport, x: e.clientX, y: e.clientY,
@@ -1095,6 +1121,7 @@
       viewport.setPointerCapture(e.pointerId);
     });
     host.addEventListener('pointermove', e => {
+      const state = currentState();
       if (!drag || drag.id !== e.pointerId) return;
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;
@@ -1106,7 +1133,7 @@
       } else {
         state.routing.angle = Math.max(-65, Math.min(65, drag.angle + dx * .18));
         state.routing.tilt = Math.max(0, Math.min(65, drag.tilt - dy * .15));
-        paintRouting(host);
+        paintRouting(host, model);
       }
       e.preventDefault();
     });
@@ -1120,7 +1147,7 @@
       if (!ended.moved && e.type === 'pointerup') {
         const node = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-routing-node]');
         if (node) {
-          inspectComponent(host, node.dataset.routingNode);
+          inspectComponent(host, node.dataset.routingNode, model);
           suppressClick = true;
         }
       }
@@ -1128,13 +1155,14 @@
     host.addEventListener('pointerup', release);
     host.addEventListener('pointercancel', release);
     host.addEventListener('input', (e) => {
+      const state = currentState();
       if (e.target.matches('[data-routing-angle]')) state.routing.angle = Number(e.target.value);
       else if (e.target.matches('[data-routing-zoom]')) state.routing.zoom = Number(e.target.value);
       else return;
-      paintRouting(host);
+      paintRouting(host, model);
     });
     host.addEventListener('change', e => {
-      if (e.target.matches('[data-routing-picker]') && e.target.value) inspectComponent(host, e.target.value);
+      if (e.target.matches('[data-routing-picker]') && e.target.value) inspectComponent(host, e.target.value, model);
     });
     host.addEventListener('close', e => {
       if (!e.target.matches('.arch-component-dialog')) return;
@@ -1148,6 +1176,7 @@
       node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     host.addEventListener('click', (e) => {
+      const state = currentState();
       if (suppressClick) {
         suppressClick = false;
         if (e.target.closest('.arch-routing-viewport')) return;
@@ -1157,15 +1186,15 @@
         return;
       }
       const refresh = e.target.closest('[data-routing-refresh]');
-      if (refresh) { if (!state.busy) doRefresh(host, refresh); return; }
+      if (refresh) { if (state.refresh) state.refresh(refresh); else if (!state.busy) doRefresh(host, refresh); return; }
       const inspect = e.target.closest('[data-routing-inspect]');
-      if (inspect) { inspectComponent(host, inspect.dataset.routingInspect); return; }
+      if (inspect) { inspectComponent(host, inspect.dataset.routingInspect, model); return; }
       const jump = e.target.closest('[data-routing-jump]');
       if (jump) {
         if (state.routing.zoom < .75) {
           state.routing.zoom = 1;
           state.routing.fit = false;
-          paintRouting(host);
+          paintRouting(host, model);
         }
         host.querySelectorAll('.arch-viewer-menu').forEach(menu => { menu.open = false; });
         const layer = host.querySelector('[data-routing-layer="' + jump.dataset.routingJump + '"]');
@@ -1202,10 +1231,10 @@
           viewport.scrollTop = 0;
         }
         if (routing.hasAttribute('data-routing-node')) {
-          inspectComponent(host, routing.dataset.routingNode);
+          inspectComponent(host, routing.dataset.routingNode, model);
           return;
         }
-        paintRouting(host);
+        paintRouting(host, model);
         return;
       }
       const tabBtn = e.target.closest('.arch-tab');
@@ -1231,10 +1260,10 @@
 
   async function readOperationalSource(current, key, url) {
     try {
-      const data = await getJSON(url);
-      if (state === current) current.readings[key] = { data, checkedAt: Date.now() };
+      const data = await (current.read || getJSON)(url);
+      if (state === current || (current.signal && !current.signal.aborted)) current.readings[key] = { data, checkedAt: Date.now() };
     } catch (err) {
-      if (state === current) current.readings[key] = { data: null, checkedAt: null, error: 'unavailable: ' + err.message };
+      if (state === current || (current.signal && !current.signal.aborted)) current.readings[key] = { data: null, checkedAt: null, error: 'unavailable: ' + err.message };
     }
   }
 

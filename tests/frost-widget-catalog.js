@@ -40,7 +40,7 @@ check('the command-center has one accessible catalogue launcher and dialog', () 
 });
 
 check('catalogue add and remove persist removed state and refresh columns', () => {
-  assert.match(frost, /dataset\.catalogAction = attached \? 'remove' : 'add'/);
+  assert.match(frost, /dataset\.catalogAction = 'add'/);
   assert.match(frost, /savedWidgetLayout\[id\] = \{ \.\.\.\(savedWidgetLayout\[id\] \|\| \{\}\), removed: true \}/);
   assert.match(frost, /savedWidgetLayout\[id\] = \{ \.\.\.\(savedWidgetLayout\[id\] \|\| \{\}\), removed: false \}/);
   assert.match(frost, /persistWidgetLayout\(\);\s*refreshWidgetColumns\(\);\s*renderCatalog\(\)/);
@@ -64,7 +64,8 @@ check('all existing and new widgets use the shared registry', () => {
   ]) {
     assert.match(frost, new RegExp(`registerWidget\\([^,]+, '${id}',`), id);
   }
-  assert.doesNotMatch(frost, /data-widget-action="remove"/);
+  assert.match(frost, /\['remove', '×', 'Remove widget'\]/);
+  assert.match(frost, /button\.dataset\.widgetAction === 'remove'[^]*?removeWidget\(panel\)[^]*?catalogButton\.focus/);
 });
 
 check('routing and Curator visualizations are bounded independent widgets', () => {
@@ -213,11 +214,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=32/);
-  assert.match(index, /Frost\.js\?v=97/);
+  assert.match(index, /frost-command-center\.css\?v=33/);
+  assert.match(index, /Frost\.js\?v=98/);
   assert.match(index, /style\.css\?v=58/);
-  assert.match(index, /app\.js\?v=108/);
-  assert.match(index, /architecture\.js\?v=15/);
+  assert.match(index, /app\.js\?v=109/);
+  assert.match(index, /architecture\.js\?v=16/);
   assert.match(adminHtml, /admin\.js\?v=80/);
 });
 
@@ -299,11 +300,13 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
      function renderCatalog() {}
      function syncHomeAssistant() {}
      const visualWidgets = { sync() {} };
+     const widgetGrid = { layout() {} };
      let draggedWidget = null;
      ${frost.slice(layoutStart, layoutEnd)}
+     ${frost.slice(frost.indexOf('    function removeWidget('), frost.indexOf('    function registerWidget('))}
      ${frost.slice(actionStart, actionEnd)}
      ${frost.slice(dropStart, dropEnd)}
-     return { placeWidget, persistWidgetLayout, moveWidget, widgetColumns, reflowWidgetColumns, widgetDropTarget,
+     return { placeWidget, removeWidget, persistWidgetLayout, moveWidget, widgetColumns, reflowWidgetColumns, widgetDropTarget,
        drag(panel) { draggedWidget = panel; } };`
   )(widgetRegistry, railLeft, railRight,
     { classList: { toggle() {} } },
@@ -318,13 +321,14 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
     column: (rail, index = 0) => api.widgetColumns(rail)[index],
     resize(value) { width = value; api.reflowWidgetColumns(); },
     action(id, action) {
+      if (action === 'remove') { api.removeWidget(widgetRegistry.get(id)); return; }
       const button = { dataset: { catalogWidget: id, catalogAction: action } };
       click({ target: { closest: () => button } });
     },
   };
 }
 
-check('actual catalogue removal/re-add preserves a dragged rail and order across reload', () => {
+check('actual widget removal/catalogue re-add preserves a dragged rail and order across reload', () => {
   const h = layoutHarness();
   for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
   h.persistWidgetLayout(); // The drag/drop handler persists this exact DOM ordering.
@@ -579,10 +583,49 @@ check('empty column space appends, drag hover never reorders, and accessible pla
   const end = frost.indexOf("    surface.addEventListener('drop'", start);
   assert.ok(start > 0 && end > start);
   assert.doesNotMatch(frost.slice(start, end), /insertBefore|appendChild|moveWidget\(/);
-  assert.match(frost, /placementLabel\.textContent = `Placement for/);
-  assert.match(frost, /moveWidget\(panel, widgetColumnTarget\(side, column\), null, column\)/);
+  assert.doesNotMatch(frost, /data-widget-placement|dataset\.widgetPlacement|Placement for/);
+  assert.match(frost, /button\.dataset\.widgetAction === 'move-up'/);
+  assert.match(frost, /button\.dataset\.widgetAction === 'move-down'/);
   assert.match(css, /\.frost-cc-widget-column\s*\{[^}]*flex-direction: column/);
   assert.match(css, /\.frost-cc-widget-column > \.frost-cc-panel\s*\{[^}]*flex-shrink: 0/);
+});
+
+check('catalogue has inert two-column layout previews and one Add action', () => {
+  assert.match(frost, /card\.append\(widgetPreview\(panel\), copy, button\)/);
+  assert.match(frost, /preview\.inert = true/);
+  assert.match(frost, /node\.removeAttribute\('id'\)/);
+  assert.match(frost, /button\.textContent = attached \? 'Added' : 'Add'/);
+  assert.match(css, /\.frost-cc-catalog-group \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+});
+
+const gridSource = read('public/js/frost/widgetGrid.js');
+const pack = new Function(gridSource.replace(/^export /gm, '') + ';return packWidgetColumns;')();
+check('two-column cards pack between ordinary cards without a separate top dock', () => {
+  const items = [
+    { id: 'clock', column: 0, span: 1, height: 100 },
+    { id: 'galaxy', column: 0, span: 2, height: 270 },
+    { id: 'site', column: 0, span: 1, height: 60 },
+    { id: 'weather', column: 1, span: 1, height: 80 },
+    { id: 'service', column: 1, span: 1, height: 50 },
+    { id: 'other', column: 2, span: 1, height: 50 },
+  ];
+  const placed = pack(items, 3);
+  const at = id => placed.find(item => item.id === id);
+  assert.equal(at('galaxy').top, 154);
+  assert.equal(at('site').top, 436);
+  assert.equal(at('other').top, 0, 'uncovered columns remain independent');
+  assert.ok(at('galaxy').top > at('clock').top);
+  assert.throws(() => assert.equal(at('galaxy').top, 0), 'old top docking must fail');
+  for (const a of placed) for (const b of placed) {
+    if (a === b || a.column + a.span <= b.column || b.column + b.span <= a.column) continue;
+    assert.ok(a.top + a.height <= b.top || b.top + b.height <= a.top, `${a.id} overlaps ${b.id}`);
+  }
+  assert.ok(pack(items, 1).every(item => item.span === 1 && item.column === 0));
+  assert.deepEqual(pack(items, 3), placed, 'responsive collapse must not mutate saved inputs');
+  const narrow = pack(items.map(item => item.id === 'galaxy' ? { ...item, span: 1 } : item), 3);
+  assert.equal(narrow.find(item => item.id === 'galaxy').top, 112);
+  assert.equal(pack([{ id: 'wide', column: 5, span: 2, height: 100 }], 6)[0].column, 4);
+  assert.doesNotMatch(frost, /frost-cc-wide-widgets/);
 });
 
 (async () => {

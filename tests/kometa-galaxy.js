@@ -354,7 +354,7 @@ ok(constSrc.every(Boolean),
 const RENDER_FNS = [
   'kometaGalaxyStatusLabel', 'kometaGalaxyDuration', 'kometaGalaxyConstellation',
   'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaGalaxySearchNotice',
-  'kometaGalaxyPosterNote', 'kometaRenderGalaxy',
+  'kometaGalaxyPosterNote', 'kometaRenderGalaxy', 'kometaGalaxyMoviePanel', 'kometaPlexWatchUrl',
 ];
 const renderFnSrc = RENDER_FNS.map(n => sliceFunction(appSrc, n));
 ok(renderFnSrc.every(Boolean),
@@ -381,6 +381,37 @@ const render = new Function('kometaState', 'escapeHtml', 'kometaUnconfigured',
   (s) => String(s).replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
   () => '<div class="kmt-empty"></div>');
+
+const widgetMovie = {
+  title: 'Widget <movie>', year: 2024, duration: 6000000, rating: 8.1,
+  studio: 'Studio', directors: ['Director'], genres: ['Drama'], collections: ['Collection'],
+  library: 'Movies', summary: 'Full popup detail', plexUrl: 'https://app.plex.tv/desktop/#!/details/1',
+};
+const widgetModel = {
+  galaxy3D: true, galaxyCollections: [{ name: 'Movies', items: [widgetMovie] }],
+  galaxyStats: { totalMovies: 1, libraryCount: 1 }, galaxyMovie: widgetMovie, galaxyQuery: 'Widget',
+};
+const originalState = JSON.stringify(renderState);
+const widgetHtml = render(widgetModel);
+ok(['Widget &lt;movie&gt;', 'Full popup detail', '100 min', '8.1 / 10', 'Director', 'Studio',
+  'Drama', 'Collection', 'Open in Plex', 'data-kmt-movie-close', 'data-kmt-galaxy-control="center"']
+  .every(text => widgetHtml.includes(text)), 'widget model uses the complete section controls and movie popup');
+eq(JSON.stringify(renderState), originalState, 'rendering a widget does not overwrite the main section state');
+const otherHtml = render({ ...widgetModel, galaxyMovie: { title: 'Other instance', plexUrl: 'javascript:alert(1)' } });
+ok(otherHtml.includes('Other instance') && !otherHtml.includes('javascript:') && !otherHtml.includes('Full popup detail'),
+  'independent widget details cannot leak another selection or unsafe Plex links');
+const cameraControl = new Function(sliceFunction(appSrc, 'kometaGalaxyControl') + ';return kometaGalaxyControl;')();
+const cameraCalls = [];
+const camera = {
+  rotateBy: value => cameraCalls.push(['rotate', value]),
+  zoomBy: value => cameraCalls.push(['zoom', value]),
+  resetView: () => cameraCalls.push(['reset']),
+};
+for (const action of ['rotate-left', 'rotate-right', 'zoom-in', 'zoom-out', 'center']) {
+  cameraControl(camera, action, () => cameraCalls.push(['clear']));
+}
+same(cameraCalls, [['rotate', -Math.PI / 12], ['rotate', Math.PI / 12], ['zoom', .78],
+  ['zoom', 1.28], ['reset'], ['clear']], 'widget and section camera controls share exact movement and reset semantics');
 
 function skyWith(collections, eventsEach, durationOf, itemsOf) {
   renderState.galaxyCollections = Array.from({ length: collections }, (unused, i) => ({

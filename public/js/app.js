@@ -3214,7 +3214,8 @@
     '</div>';
   }
 
-  function kometaRenderGalaxy() {
+  function kometaRenderGalaxy(model = kometaState) {
+    const kometaState = model;
     if (kometaState.galaxyLoading && !kometaState.galaxyLoaded) {
       return '<p class="kmt-hint">Reading movie libraries from Plex\u2026</p>';
     }
@@ -3290,7 +3291,7 @@
           '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
             ' role="img" aria-label="Plex movie galaxy in three dimensions. ' +
             'Drag to rotate, scroll to zoom, or select a movie poster for details."></canvas>' +
-          kometaGalaxyMoviePanel() +
+          kometaGalaxyMoviePanel(kometaState.galaxyMovie) +
         '</div>';
     }
 
@@ -3420,7 +3421,15 @@
     }];
   }
 
-  window.mountFrostGalaxyWidget = async function (host, signal) {
+  function kometaGalaxyControl(scene, action, clearSelection) {
+    if (action === 'rotate-left') scene.rotateBy(-Math.PI / 12);
+    if (action === 'rotate-right') scene.rotateBy(Math.PI / 12);
+    if (action === 'zoom-in') scene.zoomBy(0.78);
+    if (action === 'zoom-out') scene.zoomBy(1.28);
+    if (action === 'center') { scene.resetView(); clearSelection(); }
+  }
+
+  window.mountFrostGalaxyWidget = async function (host, signal, refresh) {
     const response = await fetch('/api/kometa/plex/library', {
       signal, cache: 'no-store', credentials: 'same-origin',
     });
@@ -3432,53 +3441,62 @@
     if (!collections.length) throw new Error('Plex returned no movie titles for this galaxy.');
     const { Galaxy3D } = await import('/js/galaxy3d.js?v=6');
     signal.throwIfAborted();
-    const canvas = document.createElement('canvas');
-    canvas.className = 'frost-cc-galaxy-canvas';
-    canvas.setAttribute('aria-label', 'Plex movie galaxy. Use search and camera buttons to explore.');
-    const controls = document.createElement('div');
-    controls.className = 'frost-cc-visual-camera';
-    const search = document.createElement('input');
-    search.type = 'search';
-    search.placeholder = 'Find a movie';
-    search.setAttribute('aria-label', 'Find a movie in this galaxy');
-    const detail = document.createElement('p');
-    detail.className = 'frost-cc-visual-detail';
-    detail.setAttribute('role', 'status');
-    const note = document.createElement('p');
-    note.className = 'frost-cc-visual-note';
     const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
     const returnedMovies = collections.reduce((total, collection) => total + collection.items.length, 0);
+    const model = {
+      galaxyLoaded: true, galaxy3D: true, galaxyCollections: collections,
+      galaxyStats: { totalMovies: returnedMovies, libraryCount: data.libraries.length },
+      galaxyQuery: '', galaxyMovie: null,
+    };
+    host.classList.add('kmt-console');
+    host.innerHTML = kometaRenderGalaxy(model);
+    const canvas = host.querySelector('[data-kmt-galaxy-canvas]');
+    canvas.tabIndex = 0;
+    const search = host.querySelector('[data-kmt-galaxy-search]');
+    const note = document.createElement('p');
+    note.className = 'frost-cc-visual-note';
     note.textContent = returnedMovies + ' returned movies' +
       (incomplete ? '. Partial library; some titles are unavailable.' : '. Positions are decorative, not similarity.');
-    host.replaceChildren(canvas, controls, search, detail, note);
+    note.hidden = !incomplete;
+    host.appendChild(note);
+    const showMovie = item => {
+      model.galaxyMovie = item || null;
+      host.querySelector('[data-kmt-movie-panel]').outerHTML = kometaGalaxyMoviePanel(model.galaxyMovie);
+    };
     const scene = new Galaxy3D(canvas, {
-      onSelect(item) { detail.textContent = item ? item.title + (item.year ? ' (' + item.year + ')' : '') : ''; },
+      onSelect: showMovie,
     });
     let observer;
+    let searchTimer;
     try {
       const built = scene.build(collections);
       scene.truncatedSky = incomplete;
       const posterNote = kometaGalaxyPosterNote({ ...built, configured: true });
-      if (posterNote) note.textContent += ' ' + posterNote;
-      for (const [label, icon, action] of [
-        ['Rotate left', '\u2190', () => scene.rotateBy(-Math.PI / 12)],
-        ['Rotate right', '\u2192', () => scene.rotateBy(Math.PI / 12)],
-        ['Zoom in', '+', () => scene.zoomBy(.78)],
-        ['Zoom out', '\u2212', () => scene.zoomBy(1.28)],
-        ['Reset galaxy', 'Reset', () => scene.resetView()],
-      ]) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = icon;
-        button.setAttribute('aria-label', label);
-        button.addEventListener('click', action, { signal });
-        controls.appendChild(button);
-      }
-      search.addEventListener('change', () => {
-        const result = scene.search(search.value);
-        detail.textContent = result.matches?.length
-          ? result.matches.map(item => item.title || item.name).join(', ')
-          : incomplete ? 'No match in the returned library; source is incomplete.' : 'No matching movie in the returned library.';
+      const posterStatus = host.querySelector('[data-kmt-galaxy-posters]');
+      posterStatus.className = 'kmt-galaxy-status-item' + (posterNote ? ' is-info' : ' is-hidden');
+      posterStatus.textContent = posterStatus.title = posterNote || '';
+      host.addEventListener('click', event => {
+        if (event.target.closest('[data-kmt-galaxy-refresh]')) { refresh(); return; }
+        const control = event.target.closest('[data-kmt-galaxy-control]');
+        if (control) kometaGalaxyControl(scene, control.dataset.kmtGalaxyControl, () => showMovie(null));
+        if (event.target.closest('[data-kmt-movie-close]')) {
+          scene.clearFocus(); showMovie(null); canvas.focus({ preventScroll: true });
+        }
+      }, { signal });
+      host.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && model.galaxyMovie) {
+          scene.clearFocus(); showMovie(null); canvas.focus({ preventScroll: true });
+          event.stopPropagation();
+        }
+      }, { signal });
+      search.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          const notice = kometaGalaxySearchNotice(scene.search(search.value), search.value);
+          const status = host.querySelector('[data-kmt-galaxy-searchnote]');
+          status.className = 'kmt-galaxy-status-item' + (notice ? ' is-' + notice.tone : ' is-hidden');
+          status.textContent = status.title = notice ? notice.text : '';
+        }, 220);
       }, { signal });
       observer = new ResizeObserver(() => scene.resize());
       observer.observe(host);
@@ -3488,7 +3506,7 @@
       scene.dispose();
       throw error;
     }
-    return { destroy() { observer.disconnect(); scene.dispose(); host.replaceChildren(); } };
+    return { destroy() { clearTimeout(searchTimer); observer.disconnect(); scene.dispose(); host.replaceChildren(); } };
   };
 
   function kometaPlexWatchUrl(value) {
@@ -3504,8 +3522,7 @@
     }
   }
 
-  function kometaGalaxyMoviePanel() {
-    const item = kometaState.galaxyMovie;
+  function kometaGalaxyMoviePanel(item = kometaState.galaxyMovie) {
     if (!item) {
       return '<aside class="kmt-movie-panel" data-kmt-movie-panel="1" hidden></aside>';
     }
@@ -3555,7 +3572,7 @@
 
   function kometaGalaxyShowMovie(item) {
     kometaState.galaxyMovie = item || null;
-    const panel = document.querySelector('[data-kmt-movie-panel]');
+    const panel = document.querySelector('.custom-body--kometa [data-kmt-movie-panel]');
     if (panel) panel.outerHTML = kometaGalaxyMoviePanel();
   }
 
@@ -3628,7 +3645,7 @@
   }
 
   async function kometaGalaxyMount3D() {
-    const canvas = document.querySelector('[data-kmt-galaxy-canvas]');
+    const canvas = document.querySelector('.custom-body--kometa [data-kmt-galaxy-canvas]');
     if (!canvas || !kometaGalaxyIsOpen()) return;
     if (kometaGalaxy3D && kometaGalaxy3D.canvas === canvas) return;
     if (kometaGalaxyMountPromise) {
@@ -3663,7 +3680,7 @@
           : 0,
       });
       kometaGalaxy3D.start();
-      const note = document.querySelector('[data-kmt-galaxy-posters]');
+      const note = document.querySelector('.custom-body--kometa [data-kmt-galaxy-posters]');
       const text = kometaGalaxyPosterNote(kometaState.galaxyPlex);
       if (note) {
         note.className = 'kmt-galaxy-status-item' + (text ? ' is-info' : ' is-hidden');
@@ -3726,7 +3743,7 @@
     kometaState.galaxySearchResult = kometaGalaxy3D.search(q);
     // Repaint the notice only. A full repaint would replace the canvas element
     // the renderer is drawing into and tear down the WebGL context mid-flight.
-    const note = document.querySelector('[data-kmt-galaxy-searchnote]');
+    const note = document.querySelector('.custom-body--kometa [data-kmt-galaxy-searchnote]');
     const rendered = kometaGalaxySearchNotice(kometaState.galaxySearchResult, q);
     if (note) {
       note.className = 'kmt-galaxy-status-item' +
@@ -4088,15 +4105,7 @@
       }
       const galaxyControl = e.target.closest('[data-kmt-galaxy-control]');
       if (galaxyControl && kometaGalaxy3D) {
-        const action = galaxyControl.dataset.kmtGalaxyControl;
-        if (action === 'rotate-left') kometaGalaxy3D.rotateBy(-Math.PI / 12);
-        if (action === 'rotate-right') kometaGalaxy3D.rotateBy(Math.PI / 12);
-        if (action === 'zoom-in') kometaGalaxy3D.zoomBy(0.78);
-        if (action === 'zoom-out') kometaGalaxy3D.zoomBy(1.28);
-        if (action === 'center') {
-          kometaGalaxy3D.resetView();
-          kometaGalaxyShowMovie(null);
-        }
+        kometaGalaxyControl(kometaGalaxy3D, galaxyControl.dataset.kmtGalaxyControl, () => kometaGalaxyShowMovie(null));
         return;
       }
       if (e.target.closest('[data-kmt-movie-close]')) {

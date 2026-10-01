@@ -1,7 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=3';
-import { createVisualWidgets } from './visualWidgets.js?v=1';
+import { createVisualWidgets } from './visualWidgets.js?v=2';
 import { contextualWidgetIds } from './widgetContext.js?v=1';
+import { createWidgetGrid } from './widgetGrid.js?v=1';
 import { createAgentWidgets, statusDot } from './agentWidgets.js?v=5';
 import { VoiceController } from './VoiceController.js?v=59';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
@@ -1196,8 +1197,8 @@ async function setupVoice() {
     });
     const browserTasksHeading = document.createElement('div');
     browserTasksHeading.className = 'frost-cc-browser-heading';
-    browserTasksHeading.append(browserTasksTitle, browserTaskLaunch);
-    browserTasksPanel.append(browserTasksHeading, browserTasksBody);
+    browserTasksHeading.append(browserTasksTitle);
+    browserTasksPanel.append(browserTasksHeading, browserTasksBody, browserTaskLaunch);
 
     const securityPanel = document.createElement('section');
     securityPanel.className = 'frost-cc-panel';
@@ -1432,6 +1433,7 @@ async function setupVoice() {
     }
 
     const widgetRegistry = new Map();
+    const widgetGrid = createWidgetGrid();
     let homeAssistantRequested = false;
     function syncHomeAssistant() {
       const visible = [homeAssistantPanel, securityPanel].some(panel =>
@@ -1528,16 +1530,8 @@ async function setupVoice() {
 
     function refreshWidgetColumns() {
       for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
-        let wide = rail.querySelector('.frost-cc-wide-widgets');
-        if (!wide) {
-          wide = document.createElement('div');
-          wide.className = 'frost-cc-wide-widgets';
-          wide.setAttribute('role', 'group');
-          wide.setAttribute('aria-label', `${side} two-column widgets`);
-          rail.prepend(wide);
-        }
         const count = visibleWidgetColumnCount(side);
-        wide.style.setProperty('--frost-wide-columns', String(count));
+        const placements = [];
         for (const panel of Array.from(rail.querySelectorAll('.frost-cc-widget'))) {
           const span = panel.dataset.widgetResizable === 'true' && savedWidgetLayout[panel.dataset.widgetId]?.span === 2 ? 2 : 1;
           const button = panel.querySelector('[data-widget-action="resize"]');
@@ -1545,13 +1539,10 @@ async function setupVoice() {
             button.setAttribute('aria-pressed', String(span === 2));
             button.setAttribute('aria-label', span === 2 ? 'Use one widget column' : 'Use two widget columns when space permits');
           }
-          if (span === 2 && count >= 2 && !panel.classList.contains('is-minimized')) {
-            if (panel.parentNode !== wide) wide.appendChild(panel);
-          } else if (panel.parentNode === wide) {
-            widgetColumnTarget(side, widgetColumn(panel, side)).appendChild(panel);
-          }
+          placements.push({ panel, column: Number(panel.parentNode.dataset.columnIndex),
+            span: panel.classList.contains('is-minimized') ? 1 : span });
         }
-        wide.hidden = !wide.children.length;
+        widgetGrid.layout(rail, count, placements);
         const hasWidgets = rail.querySelectorAll('.frost-cc-widget').length > 0;
         surface.classList.toggle(`frost-cc-with-${side}`, hasWidgets);
         rail.classList.toggle('is-empty', !hasWidgets);
@@ -1630,6 +1621,15 @@ async function setupVoice() {
       refreshWidgetColumns();
     }
 
+    function removeWidget(panel) {
+      persistWidgetLayout();
+      const id = panel.dataset.widgetId;
+      panel.remove();
+      savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: true };
+      persistWidgetLayout();
+      refreshWidgetColumns();
+    }
+
     function registerWidget(panel, id, rail) {
       if (!Number.isInteger(defaultOrder[id])) defaultOrder[id] = widgetRegistry.size;
       panel.classList.add('frost-cc-widget');
@@ -1638,7 +1638,7 @@ async function setupVoice() {
       const title = panel.querySelector('.frost-cc-title');
       panel.setAttribute('aria-label', title ? title.textContent : id);
       if (title) {
-        const heading = title.parentElement?.matches('.frost-cc-weather-head, .frost-cc-ha-header')
+        const heading = title.parentElement?.matches('.frost-cc-weather-head, .frost-cc-ha-header, .frost-cc-browser-heading')
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');
@@ -1655,6 +1655,7 @@ async function setupVoice() {
         ['move-down', '↓', 'Move widget down'],
         ['toggle', '−', 'Minimize widget'],
         ...(panel.dataset.widgetResizable === 'true' ? [['resize', '\u2194', 'Use two widget columns when space permits']] : []),
+        ['remove', '×', 'Remove widget'],
       ]) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1741,7 +1742,7 @@ async function setupVoice() {
     catalogStatus.setAttribute('role', 'status');
     const catalogHelp = document.createElement('p');
     catalogHelp.className = 'frost-cc-empty-state';
-    catalogHelp.textContent = 'Each column is an independent stack. Drag a heading above or below a widget, or into empty column space. Other columns stay put. Arrows move within a column, then across columns at an edge; the placement menu below also works by keyboard or touch. Choose up to six columns per side. Screens allow two at 2000px, three at 3000px, four at 3600px, five at 4200px and six at 4800px. Smaller layouts combine columns without forgetting their positions, with chat first on mobile. Removed widgets keep their position.';
+    catalogHelp.textContent = 'Add a widget, then drag its heading or use its arrow controls to move it. Close a widget to remove it; adding it again restores its saved position. Choose up to six columns per side as screen space allows.';
     const columnSettings = document.createElement('fieldset');
     columnSettings.className = 'frost-cc-column-settings';
     const columnLegend = document.createElement('legend');
@@ -1827,9 +1828,42 @@ async function setupVoice() {
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);
 
+    function widgetPreview(panel) {
+      const preview = document.createElement('div');
+      preview.className = 'frost-cc-catalog-preview';
+      preview.setAttribute('aria-hidden', 'true');
+      preview.inert = true;
+      const content = panel.cloneNode(true);
+      content.classList.remove('frost-cc-widget', 'is-minimized', 'is-dragging', 'is-context-widget');
+      content.classList.add('frost-cc-preview-content');
+      content.removeAttribute('style');
+      content.removeAttribute('data-widget-id');
+      content.querySelectorAll('.frost-cc-widget-controls, iframe, video, audio, script').forEach(node => node.remove());
+      for (const node of [content, ...content.querySelectorAll('*')]) {
+        node.removeAttribute('id');
+        node.removeAttribute('for');
+        node.removeAttribute('autofocus');
+        node.removeAttribute('aria-labelledby');
+        node.removeAttribute('aria-describedby');
+        node.removeAttribute('aria-controls');
+        node.removeAttribute('name');
+        node.removeAttribute('draggable');
+      }
+      content.querySelectorAll('button, input, select, textarea').forEach(node => { node.disabled = true; });
+      content.querySelectorAll('canvas, img').forEach(node => {
+        const illustration = document.createElement('div');
+        illustration.className = 'frost-cc-preview-scene';
+        node.replaceWith(illustration);
+      });
+      const label = document.createElement('span');
+      label.className = 'frost-cc-preview-label';
+      label.textContent = 'Layout preview';
+      preview.append(content, label);
+      return preview;
+    }
+
     function renderCatalog() {
       const focusedId = document.activeElement?.dataset.catalogWidget;
-      const focusedPlacement = document.activeElement?.dataset.widgetPlacement;
       catalogList.replaceChildren();
       catalogStatus.textContent = catalogError || (!catalogLoaded ? 'Loading widget catalogue…' : '');
       const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id));
@@ -1868,31 +1902,13 @@ async function setupVoice() {
           button.type = 'button';
           const attached = widgetConnected(panel);
           button.dataset.catalogWidget = item.id;
-          button.dataset.catalogAction = attached ? 'remove' : 'add';
-          button.textContent = attached ? 'Remove' : 'Add';
+          button.dataset.catalogAction = 'add';
+          button.textContent = attached ? 'Added' : 'Add';
           if (!attached && panel.dataset.widgetReady === 'false') button.textContent = 'Awaiting data';
           button.setAttribute('aria-label', `${button.textContent} ${item.title || item.id}`);
-          button.disabled = !widgetPreferencesReady || (attached && item.removable === false)
+          button.disabled = !widgetPreferencesReady || attached
             || (!attached && panel.dataset.widgetReady === 'false');
-          card.append(copy, button);
-          const placementLabel = document.createElement('label');
-          placementLabel.className = 'frost-cc-widget-placement';
-          placementLabel.textContent = `Placement for ${item.title || item.id}`;
-          const placement = document.createElement('select');
-          placement.dataset.widgetPlacement = item.id;
-          placement.disabled = !widgetPreferencesReady || !attached;
-          for (const side of ['left', 'right']) {
-            for (let column = 0; column < 6; column += 1) {
-              const option = document.createElement('option');
-              option.value = `${side}:${column}`;
-              option.textContent = `${side === 'left' ? 'Left' : 'Right'} column ${column + 1}`;
-              placement.appendChild(option);
-            }
-          }
-          const side = attached ? widgetRail(panel) : (savedWidgetLayout[item.id]?.rail || panel.dataset.defaultRail);
-          placement.value = `${side}:${widgetColumn(panel, side)}`;
-          placementLabel.appendChild(placement);
-          card.appendChild(placementLabel);
+          card.append(widgetPreview(panel), copy, button);
           group.appendChild(card);
         }
         catalogList.appendChild(group);
@@ -1900,10 +1916,6 @@ async function setupVoice() {
       if (focusedId) {
         const replacement = Array.from(catalogList.querySelectorAll('[data-catalog-widget]'))
           .find(button => button.dataset.catalogWidget === focusedId && !button.disabled);
-        (replacement || catalogClose).focus();
-      } else if (focusedPlacement) {
-        const replacement = Array.from(catalogList.querySelectorAll('[data-widget-placement]'))
-          .find(select => select.dataset.widgetPlacement === focusedPlacement && !select.disabled);
         (replacement || catalogClose).focus();
       }
     }
@@ -1960,34 +1972,11 @@ async function setupVoice() {
       if (!button) return;
       const id = button.dataset.catalogWidget;
       const panel = widgetRegistry.get(id);
-      if (!panel) return;
-      if (button.dataset.catalogAction === 'remove') {
-        persistWidgetLayout();
-        panel.remove();
-        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: true };
-      } else {
-        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
-        placeWidget(panel);
-      }
+      if (!panel || button.disabled || widgetConnected(panel)) return;
+      savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+      placeWidget(panel);
       persistWidgetLayout();
       refreshWidgetColumns();
-      renderCatalog();
-    });
-
-    catalogList.addEventListener('change', (event) => {
-      if (!widgetPreferencesReady) return;
-      const select = event.target.closest('[data-widget-placement]');
-      if (!select) return;
-      const panel = widgetRegistry.get(select.dataset.widgetPlacement);
-      if (!panel || !widgetConnected(panel)) return;
-      const match = /^(left|right):([0-5])$/.exec(select.value);
-      if (!match) {
-        catalogStatus.textContent = 'Choose a valid widget column.';
-        return;
-      }
-      const side = match[1];
-      const column = Number(match[2]);
-      moveWidget(panel, widgetColumnTarget(side, column), null, column);
       renderCatalog();
     });
 
@@ -2045,6 +2034,12 @@ async function setupVoice() {
       if (!button) return;
       const panel = button.closest('.frost-cc-widget');
       if (!panel) return;
+      if (button.dataset.widgetAction === 'remove') {
+        removeWidget(panel);
+        contextNotice.textContent = `${panel.getAttribute('aria-label')} removed. Add it again from Widgets.`;
+        catalogButton.focus({ preventScroll: true });
+        return;
+      }
       if (button.dataset.widgetAction === 'resize') {
         const id = panel.dataset.widgetId;
         savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), span: savedWidgetLayout[id]?.span === 2 ? 1 : 2 };
@@ -2091,7 +2086,18 @@ async function setupVoice() {
       const rail = event.target.closest('.frost-cc-rail');
       if (!rail) return null;
       const columns = widgetColumns(rail).filter(column => !column.hidden);
-      const column = event.target.closest('.frost-cc-widget-column') || columns.reduce((nearest, candidate) => {
+      let column;
+      if (rail.classList.contains('is-spanning')) {
+        const bounds = rail.getBoundingClientRect();
+        const style = getComputedStyle(rail);
+        const left = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+        const width = rail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const gap = parseFloat(style.columnGap);
+        const index = Math.floor((event.clientX - bounds.left - left) / ((width + gap) / columns.length));
+        const span = draggedWidget && !draggedWidget.classList.contains('is-minimized')
+          && savedWidgetLayout[draggedWidget.dataset.widgetId]?.span === 2 ? 2 : 1;
+        column = columns[Math.max(0, Math.min(columns.length - span, index))];
+      } else column = event.target.closest('.frost-cc-widget-column') || columns.reduce((nearest, candidate) => {
         const distance = element => {
           const bounds = element.getBoundingClientRect();
           return Math.abs(event.clientX - bounds.left - bounds.width / 2);

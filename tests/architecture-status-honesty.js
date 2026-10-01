@@ -120,6 +120,28 @@ function rendererHarness(mutate = source => source) {
   return { api: window.test, element, created };
 }
 
+function assertMainControlsAfterReset(mutate) {
+  const { api, element } = rendererHarness(mutate);
+  const previous = api.initialState();
+  previous.topology = topology.getTopology();
+  const next = api.initialState();
+  next.topology = previous.topology;
+  api.setState(previous);
+  const svg = element('svg');
+  const other = element('button');
+  const root = element('root');
+  root.querySelectorAll = () => [];
+  root.querySelector = selector => selector.includes('svg') ? svg : other;
+  const events = {};
+  const host = { querySelector: () => root, addEventListener: (name, handler) => { events[name] = handler; } };
+  api.wire(host);
+  api.setState(next);
+  const button = { dataset: { routingMode: 'flat' }, hasAttribute: name => name === 'data-routing-mode' };
+  events.click({ target: { closest: selector => selector.includes('[data-routing-scope],') ? button : null } });
+  assert.strictEqual(next.routing.mode, 'flat', 'surviving main handler must use the new authenticated state');
+  assert.strictEqual(previous.routing.mode, '3d', 'old account model must remain untouched');
+}
+
 function assertExpandedRenderer(mutate) {
   const { api, element, created } = rendererHarness(mutate);
   const call = element('call');
@@ -644,6 +666,39 @@ async function main() {
     assert.match(svg.innerHTML, /&lt;script&gt;/);
   });
 
+  check('widget rendering and hierarchy controls cannot overwrite the main Architecture model', () => {
+    const { api, element } = rendererHarness();
+    const main = api.initialState();
+    const widget = api.initialState();
+    widget.topology = topology.getTopology();
+    widget.routing.scope = 'routing';
+    widget.routing.mode = 'flat';
+    api.setState(main);
+    const before = JSON.stringify(main);
+    const svg = element('svg');
+    const selection = element('selection');
+    const controlElement = element('button');
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector.includes('selection') ? selection : controlElement;
+    const events = {};
+    const host = { querySelector: () => root, addEventListener: (name, handler) => { events[name] = handler; } };
+    api.paintRouting(host, widget);
+    assert.ok(svg.innerHTML.includes('data-routing-node='));
+    assert.doesNotMatch(svg.innerHTML, /arch-routing-plinth/);
+    api.wire(host, widget);
+    const button = { dataset: { routingMode: '3d' }, hasAttribute: name => name === 'data-routing-mode' };
+    events.click({ target: { closest: selector => selector.includes('[data-routing-scope],') ? button : null } });
+    assert.strictEqual(widget.routing.mode, '3d');
+    assert.match(svg.innerHTML, /arch-routing-plinth/);
+    assert.strictEqual(JSON.stringify(main), before);
+  });
+
+  check('main controls follow the new account state after authentication reset', () => assertMainControlsAfterReset());
+  control('capturing the previous account model is rejected', () =>
+    assertMainControlsAfterReset(source => source.replace('function wire(host, model)', 'function wire(host, model = state)')));
+
   control('a flattened 3D projection fails the depth assertion', () => {
     const { api } = rendererHarness(source =>
       source.replace("state.routing.mode === 'flat'", 'true'));
@@ -830,7 +885,7 @@ async function main() {
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=15'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=16'));
     assert.match(index, /architecture\.css\?v=13/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);

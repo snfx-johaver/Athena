@@ -1254,6 +1254,7 @@ snfx-online/
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
         widgetContext.js      Chat-intent mapping for contextual widget reveal
+        widgetGrid.js         Inline spanning placement within independent widget columns
         widgetLayoutStore.js  Account layout restore, serialized saves and local recovery
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference

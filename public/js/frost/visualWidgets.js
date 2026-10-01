@@ -12,6 +12,7 @@ export function createVisualWidgets({ register, visible }) {
     card.controller = null;
     card.view?.destroy();
     card.view = null;
+    card.panel.classList.remove('is-visual-loaded');
     card.body.replaceChildren();
   }
 
@@ -34,6 +35,7 @@ export function createVisualWidgets({ register, visible }) {
         return;
       }
       card.view = view;
+      card.panel.classList.add('is-visual-loaded');
       card.status.textContent = 'Snapshot loaded. Refresh for current readings.';
     } catch (error) {
       if (card.controller !== controller) return;
