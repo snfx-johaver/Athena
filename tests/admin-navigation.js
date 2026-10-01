@@ -90,9 +90,37 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
   assert(css.includes('@media (prefers-reduced-motion: reduce)'));
 });
 
+test('mobile drawer mirrors the desktop group hierarchy and child order', () => {
+  const expected = {
+    Overview: ['dashboard'],
+    Content: ['content', 'blog', 'shortlinks'],
+    Frost: ['command', 'widgets', 'models3d'],
+    Connections: ['integrations', 'database'],
+    Operations: ['logs', 'audit'],
+    Administration: ['users', 'settings'],
+  };
+  const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);
+  assert(drawer, 'mobile sidebar navigation is missing');
+  const groups = [...drawer[1].matchAll(/<div class="sidebar-group">\s*<div class="sidebar-group-label">([^<]+)<\/div>([\s\S]*?)<\/div>/g)];
+  assert.deepStrictEqual(groups.map(match => match[1]), Object.keys(expected));
+  for (const [, label, body] of groups) {
+    const panels = [...body.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]);
+    assert.deepStrictEqual(panels, expected[label], `${label} drawer order diverges from desktop`);
+  }
+  assert.match(html, /id="admin-menu-toggle"[^>]*aria-controls="admin-sidebar"/);
+  assert.match(js, /adminMain\.inert = true/);
+  assert.match(js, /adminTopbar\.inert = true/);
+  assert.match(js, /adminSectionTabs\.inert = true/);
+  assert.match(js, /sidebar\.querySelector\('\.sidebar-link\.active'\)/);
+  assert.match(js, /matchMedia\('\(min-width: 769px\)'\)/);
+  assert.match(js, /event\.matches[^]*?closeMobileMenu\(\{ restoreFocus: false \}\)/);
+  assert.match(js, /e\.key === 'Tab'/);
+  assert.match(js, /menuReturnFocus/);
+});
+
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=31'));
-  assert(html.includes('/js/admin.js?v=80'));
+  assert(html.includes('/css/admin.css?v=32'));
+  assert(html.includes('/js/admin.js?v=81'));
   assert(html.includes('/ui/styles/navigation.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
 });

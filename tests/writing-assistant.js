@@ -240,7 +240,7 @@ test('assets, model copy, supported surfaces, and exclusions are documented', ()
     assert(html.includes('/css/writing-assistant.css?v=1'));
     assert(html.includes('/utils/writingAssistant.js?v=1'));
   }
-  assert(adminHtml.includes('/js/admin.js?v=80'));
+  assert(adminHtml.includes('/js/admin.js?v=81'));
   assert(publicHtml.includes('/js/app.js?v=109'));
   assert.match(adminHtml, /qwen3\.6:27b/);
   for (const term of ['hero headings', 'Timeline descriptions', 'gallery image captions', 'blog title', 'social composer title']) {

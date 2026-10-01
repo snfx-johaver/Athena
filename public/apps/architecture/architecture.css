@@ -107,16 +107,16 @@
    anywhere else in this file. */
 [data-theme="light"] .arch-root,
 [data-admin-theme="light"] .arch-root {
-  --f-deep: #f7f7fb;
+  --f-deep: #f7f9fc;
   --f-panel: #ffffff;
   /* On white, --border's rgba(108,99,255,0.2) is barely a line, and with the
      surfaces now white the borders are what carries the structure. */
-  --f-edge: rgba(108, 99, 255, 0.34);
+  --f-edge: rgba(33, 46, 72, 0.24);
 
-  --f-ink: #1a1a2e;      /* 15.96 on --f-deep */
-  --f-dim: #4b4b5b;      /*  8.00 — was text@55%, measured 3.58 */
-  --f-unknown: #5e5e6d;  /*  5.96 — was text@45%, measured 2.72 */
-  --f-faint: #6a6a78;    /*  4.98 — was text@38%, measured 2.28 */
+  --f-ink: #172033;
+  --f-dim: #465267;
+  --f-unknown: #566176;
+  --f-faint: #626d81;
 
   /* The status palette, darkened until it is readable ON white instead of
      against black. These hues were chosen for a dark page; unchanged, every
@@ -382,6 +382,54 @@
   border-radius: 16px;
   overflow: hidden;
   color-scheme: dark;
+}
+
+[data-theme="light"] .arch-universe,
+[data-admin-theme="light"] .arch-universe {
+  --au-ink: #172033;
+  --au-muted: #566176;
+  --au-edge: rgba(33, 46, 72, 0.24);
+  background: var(--surface-raised);
+  color-scheme: light;
+  box-shadow: var(--shadow-sm);
+}
+[data-theme="light"] .arch-universe .au-header,
+[data-admin-theme="light"] .arch-universe .au-header,
+[data-theme="light"] .arch-universe .au-toolbar,
+[data-admin-theme="light"] .arch-universe .au-toolbar,
+[data-theme="light"] .arch-universe footer,
+[data-admin-theme="light"] .arch-universe footer {
+  background: var(--surface-raised);
+}
+[data-theme="light"] .arch-universe .au-search input,
+[data-admin-theme="light"] .arch-universe .au-search input,
+[data-theme="light"] .arch-universe .au-results,
+[data-admin-theme="light"] .arch-universe .au-results,
+[data-theme="light"] .arch-universe button,
+[data-admin-theme="light"] .arch-universe button {
+  background: var(--surface-control);
+  border-color: var(--au-edge);
+  color: var(--au-ink);
+}
+[data-theme="light"] .arch-universe button:hover,
+[data-theme="light"] .arch-universe button[aria-pressed="true"],
+[data-admin-theme="light"] .arch-universe button:hover,
+[data-admin-theme="light"] .arch-universe button[aria-pressed="true"] {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+[data-theme="light"] .arch-universe .au-eyebrow,
+[data-admin-theme="light"] .arch-universe .au-eyebrow,
+[data-theme="light"] .arch-universe .au-help,
+[data-admin-theme="light"] .arch-universe .au-help {
+  color: var(--accent);
+}
+[data-theme="light"] .arch-universe .au-search input::placeholder,
+[data-admin-theme="light"] .arch-universe .au-search input::placeholder,
+[data-theme="light"] .arch-universe footer,
+[data-admin-theme="light"] .arch-universe footer {
+  color: var(--au-muted);
 }
 .arch-universe * { box-sizing: border-box; }
 .arch-universe [hidden] { display: none !important; }

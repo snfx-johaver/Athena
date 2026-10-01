@@ -58,7 +58,7 @@ html {
 /* Light takes --bg/--bg2 straight from tokens.css and only re-tunes the glow,
    which this surface pitches brighter than the shared token in both themes. */
 [data-theme="light"] {
-  --glow: 0 0 40px rgba(108, 99, 255, 0.15);
+  --glow: 0 16px 44px rgba(31, 43, 68, 0.16);
 }
 
 body {
@@ -221,8 +221,9 @@ body.cursor-hover .cursor-ring {
 }
 
 [data-theme="light"] #nav {
-  background: linear-gradient(180deg, rgba(240, 240, 245, 0.85) 0%, rgba(240, 240, 245, 0.5) 100%);
-  border-bottom-color: rgba(108, 99, 255, 0.12);
+  background: linear-gradient(180deg, rgba(244, 246, 250, 0.96) 0%, rgba(244, 246, 250, 0.82) 100%);
+  border-bottom-color: var(--border);
+  box-shadow: var(--shadow-sm);
 }
 
 #nav::after {
@@ -816,6 +817,12 @@ body.cursor-hover .cursor-ring {
   gap: 32px;
   transition: right 0.4s cubic-bezier(0.16, 1, 0.3, 1);
   border-left: 1px solid var(--border);
+  padding:
+    calc(28px + env(safe-area-inset-top, 0px))
+    calc(24px + env(safe-area-inset-right, 0px))
+    calc(28px + env(safe-area-inset-bottom, 0px))
+    24px;
+  overscroll-behavior: contain;
 }
 
 .mobile-menu.active { right: 0; }
@@ -921,6 +928,11 @@ body.cursor-hover .cursor-ring {
   min-height: 100vh;
   justify-content: center;
   padding-top: 0;
+}
+
+.section-hero .section-content {
+  position: relative;
+  z-index: 2;
 }
 
 .hero-main-title-content {
@@ -3800,10 +3812,18 @@ body.cursor-hover .cursor-ring {
 @media (max-width: 768px) {
   .section {
     min-height: 100dvh;
-    padding: calc(100px + env(safe-area-inset-top, 0px)) 24px calc(60px + env(safe-area-inset-bottom, 0px));
+    padding:
+      calc(104px + env(safe-area-inset-top, 0px))
+      calc(24px + env(safe-area-inset-right, 0px))
+      calc(72px + env(safe-area-inset-bottom, 0px))
+      calc(24px + env(safe-area-inset-left, 0px));
   }
   #nav {
-    padding: calc(16px + env(safe-area-inset-top, 0px)) 24px 16px;
+    padding:
+      calc(12px + env(safe-area-inset-top, 0px))
+      calc(18px + env(safe-area-inset-right, 0px))
+      12px
+      calc(18px + env(safe-area-inset-left, 0px));
   }
   .nav-links { display: none; }
   .nav-menu {
@@ -3850,6 +3870,34 @@ body.cursor-hover .cursor-ring {
   a, button { cursor: pointer; }
   /* Touch targets: bump to 44px minimum */
   .jelly-toggle, .bubble-toggle, .snow-toggle, .theme-toggle { width: 44px; height: 44px; }
+  .nav-menu {
+    width: 44px;
+    height: 44px;
+    padding: 12px 8px;
+  }
+  .section-hero {
+    align-items: flex-start;
+    padding-top: calc(112px + env(safe-area-inset-top, 0px));
+  }
+  .section-hero .section-content {
+    width: min(100%, 560px);
+    margin: 0 auto;
+    padding-right: clamp(0px, 10vw, 64px);
+    text-shadow: 0 2px 18px var(--bg);
+  }
+  .hero-title {
+    font-size: clamp(38px, 11vw, 70px);
+    max-width: 12ch;
+    text-wrap: balance;
+  }
+  .hero-sub {
+    max-width: 30ch;
+    line-height: 1.65;
+    text-wrap: balance;
+  }
+  .scroll-indicator {
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  }
   #nav .nav-controls {
     position: fixed;
     right: 12px;
@@ -3982,9 +4030,19 @@ body.cursor-hover .cursor-ring {
 
 @media (max-width: 480px) {
   .section {
-    padding: calc(80px + env(safe-area-inset-top, 0px)) 16px calc(48px + env(safe-area-inset-bottom, 0px));
+    padding:
+      calc(92px + env(safe-area-inset-top, 0px))
+      calc(16px + env(safe-area-inset-right, 0px))
+      calc(64px + env(safe-area-inset-bottom, 0px))
+      calc(16px + env(safe-area-inset-left, 0px));
   }
-  #nav { padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; }
+  #nav {
+    padding:
+      calc(10px + env(safe-area-inset-top, 0px))
+      calc(12px + env(safe-area-inset-right, 0px))
+      10px
+      calc(12px + env(safe-area-inset-left, 0px));
+  }
   .contact-links {
     width: 100%;
     gap: 12px;
@@ -3995,6 +4053,17 @@ body.cursor-hover .cursor-ring {
     overflow-wrap: anywhere;
     justify-content: center;
     text-align: center;
+  }
+  .nav-logo { padding: 10px 13px; font-size: 18px; }
+  .section-hero {
+    padding-top: calc(104px + env(safe-area-inset-top, 0px));
+  }
+  .section-hero .section-content {
+    padding-right: 0;
+  }
+  .hero-title {
+    font-size: clamp(36px, 12vw, 54px);
+    max-width: 10ch;
   }
   .hero-sub { font-size: 11px; letter-spacing: 2px; }
   .mobile-menu { width: 100%; }

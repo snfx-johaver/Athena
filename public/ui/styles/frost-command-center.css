@@ -1832,7 +1832,7 @@
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(70vh, 1fr) auto auto;
+    grid-template-rows: minmax(clamp(360px, 58dvh, 560px), auto) auto auto;
     overflow-y: auto;
   }
 
@@ -1849,7 +1849,8 @@
     padding-left: 0;
     padding-right: 0;
     padding-top: 16px;
-    max-height: 34vh;
+    max-height: none;
+    overflow: visible;
   }
 
   .frost-cc-rail-left {
@@ -1877,7 +1878,7 @@
   }
 
   .frost-cc-main {
-    min-height: calc(100dvh - 20px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    min-height: clamp(360px, 58dvh, 520px);
   }
 
   .frost-cc-rail {

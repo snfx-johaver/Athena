@@ -418,13 +418,15 @@ function setThemeEffects(theme) {
   ensureModelEffects();
 
   if (theme === 'light') {
-    renderer.setClearColor(0xf0f0f5);
-    scene.fog = new THREE.FogExp2(0xf0f0f5, 0.004);
-    // Bright white glow
+    renderer.setClearColor(0xdce3ed);
+    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
+    renderer.toneMappingExposure = 1.08;
+    bloom.strength = isMobile ? 0.08 : 0.14;
+    // Cool restrained rim glow keeps the model separate from the pale scene.
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(1, 1, 1);
-        m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.25 : 0.1;
+        m.material.uniforms.uColor.value.setRGB(0.28, 0.36, 0.72);
+        m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.09 : 0.035;
       });
       modelGlow.visible = true;
     }
@@ -433,6 +435,8 @@ function setThemeEffects(theme) {
   } else {
     renderer.setClearColor(0x050508);
     scene.fog = new THREE.FogExp2(0x050508, 0.003);
+    renderer.toneMappingExposure = 1.4;
+    bloom.strength = isMobile ? 0.2 : 0.35;
     // Soft organic glow in dark
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
@@ -457,6 +461,13 @@ scene.fog = new THREE.FogExp2(0x050508, 0.004);
 // ---- CAMERA — starts at 1.5m (150 units), dolly-in to 100 on load ----
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
 camera.position.set(0, 10, 75); // closer starting distance
+
+function applyResponsiveHeroComposition() {
+  if (!fox) return;
+  const width = window.innerWidth;
+  fox.group.position.x = width <= 480 ? 7 : width <= 768 ? 5 : 0;
+  fox.group.position.y = width <= 480 ? -4 : width <= 768 ? 0 : 10;
+}
 
 // ---- POST-PROCESSING ----
 const composer = new EffectComposer(renderer);
@@ -3129,13 +3140,14 @@ async function init() {
 
   // Apply theme to 3D scene
   if (resolvedTheme === 'light') {
-    renderer.setClearColor(0xf0f0f5);
-    scene.fog = new THREE.FogExp2(0xf0f0f5, 0.004);
+    renderer.setClearColor(0xdce3ed);
+    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
   }
 
   // ---- Build scene objects with progress ----
   if (!isAdminPage) {
     fox = new ArcticFox();
+    applyResponsiveHeroComposition();
     fox.glowingEyesEnabled = glowingEyes;
     if (mainModel) {
       fox.loadModel(mainModel);
@@ -3226,6 +3238,7 @@ async function init() {
       composer.setSize(w, h);
       bloom.resolution.set(w, h);
       if (abstractBackground) abstractBackground.resize(w, h);
+      applyResponsiveHeroComposition();
     }, 100);
   });
 
@@ -3412,10 +3425,11 @@ function animate() {
 
   if (scrollProgress < 0.02) {
     // Hero: standard dolly-in with parallax
-    camera.position.x += (mouse.sx * 15 - camera.position.x) * 0.02;
-    camera.position.y += (10 + mouse.sy * 10 - camera.position.y) * 0.03;
+    const narrow = window.innerWidth <= 768;
+    camera.position.x += ((narrow ? mouse.sx * 4 : mouse.sx * 15) - camera.position.x) * 0.02;
+    camera.position.y += ((narrow ? 5 : 10) + mouse.sy * (narrow ? 3 : 10) - camera.position.y) * 0.03;
     camera.position.z = cameraZ;
-    camera.lookAt(0, 5, 0);
+    camera.lookAt(narrow ? 4 : 0, narrow ? 0 : 5, 0);
   } else if (spine && spine.spineCurve && scrollProgress < 0.95) {
     // Follow spine path as user scrolls
     const spineT = Math.min((scrollProgress - 0.02) / 0.93, 1); // 0→1 over scroll 2%→95%

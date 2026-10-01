@@ -11,6 +11,9 @@
   --accent2: #00d4aa;
   --accent3: #ff6b9d;
   --danger:  #ff4757;
+  --warning: #f59e0b;
+  --info:    #38bdf8;
+  --success: #00d4aa;
   --ha-blue: #2196f3;
   --ha-amber: #ffc107;
   --ha-red: #f44336;
@@ -31,8 +34,11 @@
   --surface-glass-strong: rgba(12, 12, 20, 0.85);
   --surface-popover: rgba(20, 20, 35, 0.92);
   --surface-nav: rgba(8, 8, 18, 0.88);
-  --surface-raised: rgba(14, 14, 24, 0.9);
+  --surface-raised: rgba(18, 18, 28, 0.92);
   --surface-inset: rgba(0, 0, 0, 0.28);
+  --surface-control: #1a1a28;
+  --surface-hover: rgba(108, 99, 255, 0.12);
+  --focus-ring: #8b83ff;
 
   /* ---- Typography ---- */
   --font:      'Space Grotesk', 'Inter', -apple-system, sans-serif;
@@ -45,25 +51,41 @@
 
   /* ---- Effects ---- */
   --glow: 0 0 30px rgba(108, 99, 255, 0.2);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.38);
 }
 
 /* ---- Light mode (both surfaces) ---- */
 [data-theme="light"],
 [data-admin-theme="light"] {
   color-scheme: light;
-  --bg:      #f0f0f5;
-  --bg2:     #e4e4ec;
-  --bg3:     #dcdce6;
-  --text:    #1a1a2e;
-  --muted:   #5f6472;
-  --card-bg: rgba(255, 255, 255, 0.85);
-  --canvas-content-wash: rgba(240, 240, 245, 0.72);
-  --surface-glass: rgba(255, 255, 255, 0.8);
-  --surface-glass-strong: rgba(255, 255, 255, 0.88);
-  --surface-popover: rgba(255, 255, 255, 0.94);
-  --surface-nav: rgba(250, 250, 253, 0.94);
-  --surface-raised: rgba(255, 255, 255, 0.9);
-  --surface-inset: rgba(255, 255, 255, 0.72);
-  --border:  rgba(108, 99, 255, 0.2);
-  --glow:    0 0 30px rgba(108, 99, 255, 0.12);
+  --accent:  #5147d9;
+  --accent2: #007f6d;
+  --accent3: #c43f74;
+  --danger:  #c6283a;
+  --warning: #9a5b00;
+  --info:    #096da8;
+  --success: #087967;
+  --bg:      #e7ebf2;
+  --bg2:     #f4f6fa;
+  --bg3:     #dde3ec;
+  --text:    #172033;
+  --muted:   #566176;
+  --card-bg: rgba(255, 255, 255, 0.94);
+  --canvas-content-wash: rgba(231, 235, 242, 0.82);
+  --surface-glass: rgba(255, 255, 255, 0.9);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-popover: rgba(255, 255, 255, 0.98);
+  --surface-nav: rgba(244, 246, 250, 0.96);
+  --surface-raised: #ffffff;
+  --surface-inset: #f7f9fc;
+  --surface-control: #f7f9fc;
+  --surface-hover: rgba(81, 71, 217, 0.09);
+  --border:  rgba(33, 46, 72, 0.22);
+  --focus-ring: #5147d9;
+  --glow:    0 12px 36px rgba(43, 55, 85, 0.14);
+  --shadow-sm: 0 2px 10px rgba(31, 43, 68, 0.1);
+  --shadow-md: 0 14px 36px rgba(31, 43, 68, 0.14);
+  --shadow-lg: 0 28px 72px rgba(31, 43, 68, 0.18);
 }

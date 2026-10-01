@@ -214,12 +214,12 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=33/);
+  assert.match(index, /frost-command-center\.css\?v=34/);
   assert.match(index, /Frost\.js\?v=98/);
-  assert.match(index, /style\.css\?v=58/);
+  assert.match(index, /style\.css\?v=59/);
   assert.match(index, /app\.js\?v=109/);
   assert.match(index, /architecture\.js\?v=16/);
-  assert.match(adminHtml, /admin\.js\?v=80/);
+  assert.match(adminHtml, /admin\.js\?v=81/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {

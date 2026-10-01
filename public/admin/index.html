@@ -7,6 +7,7 @@
     (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0a0a12" />
   <title>My Space — SNFX Admin</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,11 +15,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
   <!-- SNFX Design System -->
-  <link rel="stylesheet" href="/ui/styles/tokens.css?v=5" />
-  <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
+  <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
+  <link rel="stylesheet" href="/ui/styles/base.css?v=2" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=31" />
+  <link rel="stylesheet" href="/css/admin.css?v=32" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=1" />
 </head>
@@ -166,61 +167,79 @@
     </nav>
 
     <!-- Mobile hamburger -->
-    <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Toggle menu" aria-expanded="false">
+    <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Open admin navigation" aria-expanded="false" aria-controls="admin-sidebar">
       <span></span><span></span><span></span>
     </button>
     <!-- Mobile menu backdrop -->
-    <div id="admin-menu-backdrop" class="admin-menu-backdrop"></div>
+    <div id="admin-menu-backdrop" class="admin-menu-backdrop" aria-hidden="true"></div>
     <!-- Sidebar -->
     <aside class="sidebar" id="admin-sidebar" role="navigation" aria-label="Admin navigation">
       <div class="sidebar-logo">
         <span class="fox-emoji">🦊</span> SNFX
       </div>
-      <nav class="sidebar-nav">
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Overview</div>
         <a href="#" class="sidebar-link active" data-panel="dashboard">
-          <span class="icon">🏠</span> Dashboard
+          <span class="icon" aria-hidden="true">🏠</span> Dashboard
         </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Content</div>
         <a href="#" class="sidebar-link" data-panel="content">
-          <span class="icon">📝</span> Site Content
+          <span class="icon" aria-hidden="true">📝</span> Site Content
         </a>
         <a href="#" class="sidebar-link" data-panel="blog">
-          <span class="icon">📰</span> Blog Posts
-        </a>
-        <a href="#" class="sidebar-link" data-panel="command">
-          <span class="icon">❄️</span> Frost
+          <span class="icon" aria-hidden="true">📰</span> Blog Posts
         </a>
         <a href="#" class="sidebar-link" data-panel="shortlinks">
-          <span class="icon">🔗</span> Short Links
+          <span class="icon" aria-hidden="true">🔗</span> Short Links
         </a>
-        <a href="#" class="sidebar-link" data-panel="integrations">
-          <span class="icon">🔌</span> Integrations
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Frost</div>
+        <a href="#" class="sidebar-link" data-panel="command">
+          <span class="icon" aria-hidden="true">❄️</span> Frost
         </a>
         <a href="#" class="sidebar-link" data-panel="widgets">
-          <span class="icon">🧩</span> Widgets
-        </a>
-        <a href="#" class="sidebar-link" data-panel="database">
-          <span class="icon">🗄️</span> Database
-        </a>
-        <a href="#" class="sidebar-link" data-panel="logs">
-          <span class="icon">📋</span> Logs
-        </a>
-        <a href="#" class="sidebar-link" data-panel="audit">
-          <span class="icon">🔍</span> Audit Trail
-        </a>
-        <a href="#" class="sidebar-link" data-panel="users">
-          <span class="icon">👥</span> Users
+          <span class="icon" aria-hidden="true">🧩</span> Widgets
         </a>
         <a href="#" class="sidebar-link" data-panel="models3d">
-          <span class="icon fox-emoji">🦊</span> 3D Models
+          <span class="icon fox-emoji" aria-hidden="true">🦊</span> 3D Models
+        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Connections</div>
+        <a href="#" class="sidebar-link" data-panel="integrations">
+          <span class="icon" aria-hidden="true">🔌</span> Integrations
+        </a>
+        <a href="#" class="sidebar-link" data-panel="database">
+          <span class="icon" aria-hidden="true">🗄️</span> Database &amp; Services
+        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Operations</div>
+        <a href="#" class="sidebar-link" data-panel="logs">
+          <span class="icon" aria-hidden="true">📋</span> Logs
+        </a>
+        <a href="#" class="sidebar-link" data-panel="audit">
+          <span class="icon" aria-hidden="true">🔍</span> Audit Trail
+        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Administration</div>
+        <a href="#" class="sidebar-link" data-panel="users">
+          <span class="icon" aria-hidden="true">👥</span> Users
         </a>
         <a href="#" class="sidebar-link" data-panel="settings">
-          <span class="icon">⚙️</span> Settings
+          <span class="icon" aria-hidden="true">⚙️</span> Settings
         </a>
+        </div>
       </nav>
     </aside>
 
     <!-- Main Content Area -->
-    <main class="admin-main">
+    <main class="admin-main" id="admin-main">
       <!-- Dashboard Panel -->
       <div class="panel active" id="panel-dashboard">
         <!-- Animated mesh background -->
@@ -1712,10 +1731,10 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=15"></script>
+  <script type="module" src="/js/scene.js?v=16"></script>
 
   <!-- SNFX Design System modules -->
-  <script src="/ui/theme.js?v=2"></script>
+  <script src="/ui/theme.js?v=3"></script>
   <script src="/ui/animations.js?v=2"></script>
   <script src="/ui/audio.js?v=1"></script>
   <!-- Admin application -->
@@ -1725,7 +1744,7 @@
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
-  <script src="/js/admin.js?v=80"></script>
+  <script src="/js/admin.js?v=81"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

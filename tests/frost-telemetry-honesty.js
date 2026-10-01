@@ -370,8 +370,12 @@ async function run() {
       'widget layout is not persisted');
   });
   check('mobile keeps chat first and widgets available below it', function () {
-    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*calc\(100dvh - 20px - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\)/.test(css),
-      'mobile does not reserve the first viewport for chat');
+    assert.ok(/@media \(max-width: 900px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/.test(css),
+      'mobile does not keep chat first while revealing the first widget region');
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*clamp\(360px, 58dvh, 520px\)/.test(css),
+      'phone chat height is not bounded for widget discoverability');
+    assert.ok(!/@media \(max-width: 900px\)[^]*?max-height:\s*34vh/.test(css),
+      'mobile widget rails are still clipped');
     assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-rail\s*\{[^}]*display:\s*flex/.test(css),
       'mobile still removes the widgets instead of placing them below chat');
     assert.ok(/\.frost-cc-widget-heading\s*\{[^}]*cursor:\s*grab/.test(css),

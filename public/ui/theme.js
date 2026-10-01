@@ -59,6 +59,8 @@
       } else {
         document.documentElement.setAttribute(attr, resolved);
       }
+      var themeColor = document.querySelector('meta[name="theme-color"]');
+      if (themeColor) themeColor.setAttribute('content', resolved === 'light' ? '#e7ebf2' : '#0a0a12');
       // Update toggle button icons
       if (btn) {
         var moonEl = btn.querySelector('[data-icon="moon"]');
