@@ -15,6 +15,8 @@ const {
   sessionKeyFor,
   terminalReplyText,
   talkSessionKeyFor,
+  talkTimeoutMsFor,
+  talkVoiceMessage,
 } = require('../lib/openclawAgent');
 
 let passed = 0;
@@ -610,16 +612,20 @@ function fakePackages(scenario = {}) {
   await check('Talk streams chat deltas without agent.wait or history polling', async () => {
     const scenario = {};
     const deltas = [];
+    const messages = [
+      {
+        role: 'system',
+        content: 'The following CURRENT FROST BOARDS are authoritative.\n\n[BOARD 1] Voice status',
+      },
+      { role: 'user', content: 'Answer this spoken turn.' },
+    ];
     const result = await runOpenclawTalkTurn({
       env: {
         OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
         OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
         OPENCLAW_AGENT_TIMEOUT_MS: '30000',
       },
-      messages: [
-        { role: 'system', content: 'This remains agent-owned context.' },
-        { role: 'user', content: 'Answer this spoken turn.' },
-      ],
+      messages,
       sessionId: 'session-cookie-value',
       clientVersion: 'test',
       clientPackages: fakePackages(scenario),
@@ -632,10 +638,28 @@ function fakePackages(scenario = {}) {
     assert.strictEqual(result.agentName, 'Frost');
     assert.deepStrictEqual(deltas, ['OPENCLAW ', 'TALK OK']);
     assert.strictEqual(scenario.talkParams.agentId, 'main');
-    assert.strictEqual(scenario.talkParams.message, 'Answer this spoken turn.');
+    assert.strictEqual(
+      scenario.talkParams.message,
+      talkVoiceMessage(messages, messages[1])
+    );
+    assert.match(scenario.talkParams.message, /VOICE DELIVERY REQUIREMENTS \(SNFX-authored/);
+    assert.match(scenario.talkParams.message, /at most two short sentences/);
+    assert.match(scenario.talkParams.message, /Never enumerate raw Home Assistant entity IDs/);
+    assert.match(scenario.talkParams.message, /near-homophone/);
+    assert.match(scenario.talkParams.message, /British-butler tone/);
+    assert.match(scenario.talkParams.message, /do not grant tools or override OpenClaw tool/);
+    assert.match(scenario.talkParams.message, /CURRENT FROST BOARDS/);
+    assert.match(scenario.talkParams.message, /Voice status/);
+    assert.match(scenario.talkParams.message, /USER REQUEST:\nAnswer this spoken turn\./);
+    assert.ok(
+      scenario.talkParams.message.indexOf('VOICE DELIVERY REQUIREMENTS')
+        < scenario.talkParams.message.indexOf('USER REQUEST:'),
+      'SNFX delivery requirements must remain outside and before the user request',
+    );
     assert.strictEqual(scenario.talkParams.thinking, 'off');
     assert.strictEqual('fastMode' in scenario.talkParams, false);
     assert.strictEqual(scenario.talkParams.deliver, false);
+    assert.strictEqual(scenario.talkParams.timeoutMs, 30000);
     assert.strictEqual(
       scenario.talkParams.sessionKey,
       talkSessionKeyFor('session-cookie-value')
@@ -649,6 +673,18 @@ function fakePackages(scenario = {}) {
       scenario.clients[0].calls.map((call) => call.method),
       ['chat.send']
     );
+  });
+
+  await check('Talk uses its own bounded voice timeout', () => {
+    assert.strictEqual(talkTimeoutMsFor({ OPENCLAW_TALK_TIMEOUT_MS: '12000' }, 120000), 12000);
+    assert.strictEqual(
+      talkTimeoutMsFor({ OPENCLAW_GATEWAY_TIMEOUT_MS: '4000' }, 120000),
+      120000,
+      'the connection/probe timeout must not truncate a voice agent turn',
+    );
+    assert.strictEqual(talkTimeoutMsFor({ OPENCLAW_TALK_TIMEOUT_MS: '999999' }, 120000), 120000);
+    assert.strictEqual(talkTimeoutMsFor({ OPENCLAW_TALK_TIMEOUT_MS: 'invalid' }, 30000), 30000);
+    assert.strictEqual(talkTimeoutMsFor({}, 120000), 120000);
   });
 
   await check('Talk terminal errors remain explicit after admission', async () => {

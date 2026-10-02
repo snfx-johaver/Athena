@@ -490,3 +490,20 @@ turn cannot queue behind or steer a completed-turn `snfx-web-*` agent run. A
 closed HTTP client sends `chat.abort` for the exact Talk run. Pairing, missing
 scope, timeout, agent failure, and empty output remain explicit failures; there
 is no silent fallback to Local.
+
+Each Talk turn adds a compact voice-delivery contract to the transcript before
+`chat.send`: Frost answers bottom-line-first in at most two short sentences,
+keeps the established calm British-butler tone, summarizes tool results instead
+of reading raw Home Assistant entities, and asks one brief clarification when a
+speech near-homophone would materially change the request. Persistent identity
+still belongs in OpenClaw's workspace `SOUL.md` and `AGENTS.md`; this bridge
+adds only the constraints that are specific to spoken delivery. The contract
+wraps the existing permission-checked Frost board, task, and site grounding
+rather than replacing it, and it explicitly does not grant tools or override
+OpenClaw approval, privacy, or security policy.
+
+Talk uses `OPENCLAW_TALK_TIMEOUT_MS` when set (capped at 120000 ms); otherwise it
+keeps the configured OpenClaw agent-turn budget (`OPENCLAW_AGENT_TIMEOUT_MS`,
+default 120000 ms). It deliberately does not inherit the much shorter Gateway
+connection/probe timeout (`integrations.openclawTimeoutMs`, default 4000 ms).
+Model selection remains owned by OpenClaw's agent configuration.
