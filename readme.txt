@@ -1362,6 +1362,9 @@ snfx-online/
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
     agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring
+    openclaw-talk-voice-pipeline.js
+                             Gateway deltas reach sentence TTS before final, even when
+                             SSE frames split, and terminal failures stay explicit
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
                               clients: the settings->env translation is applied on the

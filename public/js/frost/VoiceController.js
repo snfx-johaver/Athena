@@ -2457,6 +2457,7 @@ export class VoiceController {
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
     let tokenCount = 0;
+    let speech = null;
     try {
       const browserTask = this.tryBrowserTask(userText);
       if (browserTask) {
@@ -2513,44 +2514,37 @@ export class VoiceController {
         throw err;
       }
 
-      // Parse SSE streaming response
+      const streamApi = typeof window !== 'undefined' ? window.FrostChatStream : null;
+      if (!streamApi || typeof streamApi.createChatStreamParser !== 'function') {
+        throw new Error('Chat stream parser is unavailable');
+      }
       const reader = res.body.getReader();
-      const decoder = new TextDecoder();
       let assistantText = '';
 
       // Speech now starts while the answer is still being generated. Previously
       // the whole response was buffered, then synthesised, then played -- two
       // slow stages stacked instead of overlapped, and several seconds of
       // silence in which Frost looked dead.
-      const speech = this._createStreamingSpeech({ syncText: this.conversationActive });
+      speech = this._createStreamingSpeech({ syncText: this.conversationActive });
+      const parser = streamApi.createChatStreamParser({
+        onDelta: (content) => {
+          assistantText += content;
+          tokenCount++;
+          speech.feed(content);
+          // In voice conversation mode the text is revealed in sync with
+          // the audio instead, so it is not echoed here.
+          if (!this.conversationActive) {
+            this.onResponse(content);
+          }
+        },
+      });
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (trimmed === 'data: [DONE]') continue;
-          if (trimmed.startsWith('data: ')) {
-            try {
-              const json = JSON.parse(trimmed.slice(6));
-              const delta = json.choices?.[0]?.delta;
-              if (delta?.content) {
-                assistantText += delta.content;
-                tokenCount++;
-                speech.feed(delta.content);
-                // In voice conversation mode the text is revealed in sync with
-                // the audio instead, so it is not echoed here.
-                if (!this.conversationActive) {
-                  this.onResponse(delta.content);
-                }
-              }
-            } catch (e) { /* skip malformed chunk */ }
-          }
-        }
+        parser.push(value);
       }
+      parser.finish();
 
       this._setState('isStreaming', false);
       this.chatHistory.push({ role: 'assistant', content: assistantText });
@@ -2580,6 +2574,7 @@ export class VoiceController {
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
         false,
       );
+      if (speech) speech.stop();
       this.onError(voiceChatFailureMessage(err));
       this._setStates({
         isProcessing: false,

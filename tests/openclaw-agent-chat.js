@@ -10,8 +10,10 @@ const {
   normalizeOpenclawApprovalEvent,
   readAgentConfig,
   runOpenclawAgentTurn,
+  runOpenclawTalkTurn,
   sessionKeyFor,
   terminalReplyText,
+  talkSessionKeyFor,
 } = require('../lib/openclawAgent');
 
 let passed = 0;
@@ -90,6 +92,55 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'agent.wait') {
         return scenario.terminal || { runId: params.runId, status: 'ok', stopReason: 'stop' };
+      }
+      if (method === 'chat.send') {
+        scenario.talkParams = params;
+        const events = scenario.talkEvents || [
+          {
+            event: 'chat',
+            payload: {
+              runId: params.idempotencyKey,
+              sessionKey: params.sessionKey,
+              seq: 1,
+              state: 'delta',
+              deltaText: 'OPENCLAW ',
+            },
+          },
+          {
+            event: 'chat',
+            payload: {
+              runId: params.idempotencyKey,
+              sessionKey: params.sessionKey,
+              seq: 2,
+              state: 'delta',
+              deltaText: 'TALK OK',
+            },
+          },
+          {
+            event: 'chat',
+            payload: {
+              runId: params.idempotencyKey,
+              sessionKey: params.sessionKey,
+              seq: 3,
+              state: 'final',
+              message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'OPENCLAW TALK OK' }],
+              },
+            },
+          },
+        ];
+        queueMicrotask(() => {
+          for (const event of events) this.options.onEvent(event);
+        });
+        return scenario.talkAccepted || {
+          runId: params.idempotencyKey,
+          status: 'started',
+        };
+      }
+      if (method === 'chat.abort') {
+        scenario.abortParams = params;
+        return { ok: true };
       }
       if (method === 'chat.history') {
         return {
@@ -404,6 +455,87 @@ function fakePackages(scenario = {}) {
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-error-'))),
     });
     assert.deepStrictEqual(result, { ok: false, reason: 'agent_failed' });
+  });
+
+  await check('Talk streams chat deltas without agent.wait or history polling', async () => {
+    const scenario = {};
+    const deltas = [];
+    const result = await runOpenclawTalkTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        OPENCLAW_AGENT_TIMEOUT_MS: '30000',
+      },
+      messages: [
+        { role: 'system', content: 'This remains agent-owned context.' },
+        { role: 'user', content: 'Answer this spoken turn.' },
+      ],
+      sessionId: 'session-cookie-value',
+      clientVersion: 'test',
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-talk-'))),
+      onDelta: (delta) => deltas.push(delta),
+    });
+
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.text, 'OPENCLAW TALK OK');
+    assert.strictEqual(result.agentName, 'Frost');
+    assert.deepStrictEqual(deltas, ['OPENCLAW ', 'TALK OK']);
+    assert.strictEqual(scenario.talkParams.agentId, 'main');
+    assert.strictEqual(scenario.talkParams.message, 'Answer this spoken turn.');
+    assert.strictEqual(scenario.talkParams.thinking, 'off');
+    assert.strictEqual('fastMode' in scenario.talkParams, false);
+    assert.strictEqual(scenario.talkParams.deliver, false);
+    assert.strictEqual(
+      scenario.talkParams.sessionKey,
+      talkSessionKeyFor('session-cookie-value')
+    );
+    assert.notStrictEqual(
+      scenario.talkParams.sessionKey,
+      sessionKeyFor('session-cookie-value'),
+      'Talk and completed-turn agent chat must not share an accidental queue'
+    );
+    assert.deepStrictEqual(
+      scenario.clients[0].calls.map((call) => call.method),
+      ['chat.send']
+    );
+  });
+
+  await check('Talk terminal errors remain explicit after admission', async () => {
+    const scenario = {
+      talkEvents: [
+        {
+          event: 'chat',
+          payload: {
+            runId: 'placeholder',
+            sessionKey: 'placeholder',
+            seq: 1,
+            state: 'error',
+            errorKind: 'timeout',
+          },
+        },
+      ],
+    };
+    const packages = fakePackages(scenario);
+    const originalRequest = packages.GatewayClient.prototype.request;
+    packages.GatewayClient.prototype.request = async function(method, params) {
+      if (method === 'chat.send') {
+        scenario.talkEvents[0].payload.runId = params.idempotencyKey;
+        scenario.talkEvents[0].payload.sessionKey = params.sessionKey;
+      }
+      return originalRequest.call(this, method, params);
+    };
+    const result = await runOpenclawTalkTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Hello' }],
+      sessionId: 'session',
+      clientPackages: packages,
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-talk-error-'))),
+    });
+    assert.deepStrictEqual(result, { ok: false, reason: 'timeout' });
   });
 
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');

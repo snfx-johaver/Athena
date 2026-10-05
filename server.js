@@ -102,7 +102,7 @@ const {
 } = require('./lib/weather');
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
-const { runOpenclawAgentTurn } = require('./lib/openclawAgent');
+const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
 const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
@@ -5322,6 +5322,7 @@ function getHermesChatConfig() {
 // ONLY — never against whatever happens to be configured, so an invalid guess
 // cannot be used to fingerprint which providers hold credentials.
 const CHAT_PROVIDERS = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
+const VOICE_CHAT_PROVIDERS = [...CHAT_PROVIDERS, 'openclaw-talk'];
 
 function setExecutionVisibilityHeaders(res, metadata) {
   res.setHeader('X-SNFX-Runtime-Id', metadata.runtimeId);
@@ -5345,6 +5346,13 @@ function isChatProviderUsable(providerId, int) {
     case 'openclaw': return int.openclawEnabled === true && Boolean(getGatewayEnv().OPENCLAW_GATEWAY_URL);
     default: return false;
   }
+}
+
+function isVoiceChatProviderUsable(providerId, int) {
+  if (providerId === 'openclaw-talk') {
+    return int.openclawEnabled === true && Boolean(getGatewayEnv().OPENCLAW_GATEWAY_URL);
+  }
+  return isChatProviderUsable(providerId, int);
 }
 
 const aiLimiter = rateLimit({
@@ -5833,7 +5841,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     // no surface and falls through to the admin default below, exactly as
     // before. The change cannot arrive halfway.
     const requested = getVoiceChatRoute();
-    if (!CHAT_PROVIDERS.includes(requested)) {
+    if (!VOICE_CHAT_PROVIDERS.includes(requested)) {
       // Only reachable via voiceChatProvider:'auto' mirroring a cloudProvider
       // this build does not know. Named as a configuration fault rather than
       // quietly answering with something the operator did not choose.
@@ -5845,7 +5853,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
-    if (!isChatProviderUsable(requested, int)) {
+    if (!isVoiceChatProviderUsable(requested, int)) {
       // BEHAVIOUR CHANGE, named deliberately. Before this, a misconfigured
       // provider failed silently somewhere deep in the branch below and the
       // voice client said "Chat failed". Now it is an honest 424 carrying the
@@ -6123,6 +6131,74 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       pumpHermes();
       req.on('close', function() { reader.cancel(); });
+
+    } else if (provider === 'openclaw-talk') {
+      res.setHeader('X-SNFX-AI-Label', 'OpenClaw Talk / Frost');
+      res.setHeader('X-SNFX-AI-Mode', 'talk');
+      const talkAbort = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) talkAbort.abort();
+      });
+      let streamStarted = false;
+      let emittedText = '';
+      const startStream = () => {
+        if (streamStarted) return;
+        streamStarted = true;
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      };
+      const emitDelta = (text) => {
+        if (!text || res.writableEnded) return;
+        startStream();
+        emittedText += text;
+        res.write(`data: ${JSON.stringify({
+          choices: [{ delta: { content: text }, index: 0, finish_reason: null }],
+        })}\n\n`);
+      };
+
+      const result = await runOpenclawTalkTurn({
+        env: getGatewayEnv(),
+        messages: clean,
+        sessionId: req.sessionID,
+        clientVersion: pkg.version,
+        signal: talkAbort.signal,
+        onDelta: emitDelta,
+      });
+      if (result.reason === 'client_gone' || res.writableEnded) return;
+      if (!result.ok) {
+        if (streamStarted) {
+          res.write(`data: ${JSON.stringify({
+            error: 'OpenClaw Talk failed',
+            reason: result.reason,
+            provider: 'openclaw-talk',
+          })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+        const pairing = result.pairingRequestId
+          ? { pairingRequestId: result.pairingRequestId }
+          : {};
+        return res.status(424).json({
+          error: 'OpenClaw Talk is unavailable',
+          provider: 'openclaw-talk',
+          reason: result.reason,
+          ...pairing,
+        });
+      }
+
+      if (!emittedText && result.text) {
+        emitDelta(result.text);
+      } else if (result.text && result.text.startsWith(emittedText)) {
+        emitDelta(result.text.slice(emittedText.length));
+      }
+      startStream();
+      res.write(`data: ${JSON.stringify({
+        choices: [{ delta: {}, index: 0, finish_reason: 'stop' }],
+      })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      return res.end();
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');

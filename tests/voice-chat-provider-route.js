@@ -134,6 +134,10 @@ eq(resolveEffectiveVoiceChatRoute('openclaw', 'local'), 'openclaw',
   'an EXPLICIT value wins over the default',
   'an operator who deliberately puts voice on openclaw must get openclaw');
 
+eq(resolveEffectiveVoiceChatRoute('openclaw-talk', 'local'), 'openclaw-talk',
+  'OpenClaw Talk is a separate explicit spoken backend',
+  'it must not overwrite or alias the existing completed-turn OpenClaw route');
+
 eq(resolveEffectiveVoiceChatRoute('auto', 'openclaw'), 'openclaw',
   '"auto" mirrors the text provider',
   'this is how an operator asks for ONE assistant, rather than us\n      '
@@ -165,8 +169,9 @@ eq(resolveVoiceChatProviderMode(undefined), 'local',
 
 ok(VOICE_CHAT_PROVIDER_VALUES.includes('auto')
   && VOICE_CHAT_PROVIDER_VALUES.includes('local')
-  && VOICE_CHAT_PROVIDER_VALUES.includes('openclaw'),
-  'the accepted-value list covers local, openclaw and auto');
+  && VOICE_CHAT_PROVIDER_VALUES.includes('openclaw')
+  && VOICE_CHAT_PROVIDER_VALUES.includes('openclaw-talk'),
+  'the accepted-value list covers local, both OpenClaw modes and auto');
 
 ok(!VOICE_CHAT_PROVIDER_VALUES.includes(''),
   'the accepted-value list does NOT contain the empty string',
@@ -213,6 +218,33 @@ ok(!/getCloudProvider\(\)/.test(VOICE_BRANCH),
     'an EXPLICIT provider is tested BEFORE the voice surface',
     'order is the whole guarantee that a request-scoped choice still wins;\n      '
     + 'swap these and `surface: "voice"` would override an explicit provider');
+}
+
+ok(/VOICE_CHAT_PROVIDERS/.test(VOICE_BRANCH)
+  && /isVoiceChatProviderUsable/.test(VOICE_BRANCH),
+  'the spoken branch accepts Talk without adding it to typed chat providers');
+
+ok(/provider === 'openclaw-talk'/.test(SERVER_JS)
+  && /runOpenclawTalkTurn/.test(SERVER_JS)
+  && /onDelta: emitDelta/.test(SERVER_JS),
+  'the Talk provider streams Gateway deltas into the existing SSE voice path');
+
+{
+  const talkStart = SERVER_JS.indexOf("provider === 'openclaw-talk'");
+  const talkEnd = SERVER_JS.indexOf("provider === 'openclaw'", talkStart);
+  const talkBranch = SERVER_JS.slice(talkStart, talkEnd);
+  ok(/res\.on\('close'/.test(talkBranch)
+    && /if \(!res\.writableEnded\) talkAbort\.abort\(\)/.test(talkBranch)
+    && !/req\.on\('close'/.test(talkBranch),
+    'Talk aborts only when the unfinished RESPONSE closes',
+    'request completion is not a client disconnect and must not cancel the live Gateway run');
+}
+
+{
+  const providerList = /const CHAT_PROVIDERS = \[([^\]]+)\]/.exec(SERVER_JS);
+  ok(providerList && !/openclaw-talk/.test(providerList[1]),
+    'OpenClaw Talk is NOT added to the typed chat provider picker',
+    'the requested third path is spoken-only; typed Local and OpenClaw must remain unchanged');
 }
 
 {
@@ -388,6 +420,8 @@ ok(m(503, null, null, true) !== m(null, null, null, true),
 
 eq(chatFailure.providerProse('openclaw'), 'OpenClaw',
   'the emoji prefix is stripped for prose');
+eq(chatFailure.providerProse('openclaw-talk'), 'OpenClaw Talk Agent',
+  'the Talk provider has its own spoken failure name');
 eq(chatFailure.providerProse('made-up'), 'made-up',
   'an unknown provider id passes through rather than rendering as undefined');
 
@@ -482,8 +516,8 @@ ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
   'the shared persona carries the canonical Frost response style');
 ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
   'the shared persona preserves truth and capability boundaries');
-ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=111')
-    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=100'),
+ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=116')
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=110'),
   'the shared persona loads before typed and spoken Frost consumers');
 
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',

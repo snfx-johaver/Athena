@@ -33,6 +33,7 @@
     anthropic: '\u{1F7E3} Anthropic',
     hermes: '\u{1FABD} Hermes',
     openclaw: '\u{1F9CA} OpenClaw',
+    'openclaw-talk': '\u{1F399}\u{FE0F} OpenClaw Talk Agent',
   };
 
   // The emoji prefix is stripped for prose: "Sorry, OpenClaw isn't configured"

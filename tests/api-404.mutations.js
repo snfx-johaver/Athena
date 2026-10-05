@@ -11,7 +11,7 @@
 // fell exactly as fast when somebody wrote a comment, which is not a defect at
 // all. On 2026-09-21 it stood at 60.0174% against a 60% floor: SEVENTY-FOUR
 // characters of added comment away from red, a figure this control re-measures
-// on every run rather than trusting. Ten added comment lines turned it red. No
+// on every run rather than trusting. A small comment block turned it red. No
 // behaviour had changed; nothing had regressed; the guard had quietly become a
 // budget on how much you were allowed to explain yourself. tests/soft-404.js
 // carried a byte-identical copy of the same check against the same file.
@@ -98,7 +98,19 @@ const quotedRoutes = (n) =>
     (_, i) => `// Retired in 5.x: app.get('/api/legacy-${i + 1}', legacyHandler);`
   ).join('\n');
 
+const commentsPastRetiredLedge = (text) => {
+  let count = 1;
+  while (retiredRatio(insert(text, lines(count, 'measured note'))) > RETIRED_FLOOR) {
+    count += 1;
+  }
+  return lines(count, 'measured note');
+};
+
 const GREEN = [
+  ['comment lines sized past the currently measured retired ledge', commentsPastRetiredLedge],
+  ['a hundred added comment lines', lines(100, 'note')],
+  ['five hundred added comment lines', lines(500, 'note')],
+  ['a two-hundred-line block comment (collapses to one space, so it is the only shape that erodes a LINE ratio)', block(200, 'design note')],
   ['sixty comment lines that quote /api route registrations', quotedRoutes(60)],
 ];
 
@@ -215,7 +227,10 @@ try {
   );
 
   console.log('  GREEN ARM -- writing comments is not a regression\n');
-  for (const [label, payload] of GREEN) {
+  for (const [label, payloadValue] of GREEN) {
+    const payload = typeof payloadValue === 'function'
+      ? payloadValue(original)
+      : payloadValue;
     const mutated = insert(original, payload);
     if (mutated === original) {
       console.log(`  \u2717 ANCHOR  ${label} -- payload did not land`);
