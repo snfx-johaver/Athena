@@ -1389,6 +1389,7 @@ snfx-online/
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
     openclaw-linkedin-integration.js
                              ENVOY LinkedIn tool boundary, secret reference and activation rollback
+    openclaw-searxng-plugin.js Official package identity, SecretRef config and duplicate-route guard
     gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
                               clients: the settings->env translation is applied on the
                               STARTUP path, not only inside the admin save handler, and an
