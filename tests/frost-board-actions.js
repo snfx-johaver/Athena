@@ -233,6 +233,12 @@ check('board ingestion attaches site-owned action catalogue only when the produc
   assert.match(serverSource, /!Object\.prototype\.hasOwnProperty\.call\(metadata, 'action_items'\)/);
 });
 
+check('existing boards receive missing catalogue actions at read and queue time', () => {
+  assert.match(serverSource, /function withCatalogActionItems\(board\)/);
+  assert.match(serverSource, /const cataloguedBoards = boards\.map\(withCatalogActionItems\)/);
+  assert.match(serverSource, /withCatalogActionItems\(await dal\.frost\.getBoard\(boardSlug\)\)/);
+});
+
 check('Scout and OpenClaw use separate runtime credentials', () => {
   assert.match(serverSource, /FROST_SCOUT_ACTION_TOKEN/);
   assert.match(serverSource, /FROST_OPENCLAW_ACTION_TOKEN/);

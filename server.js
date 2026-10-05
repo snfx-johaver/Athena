@@ -1390,6 +1390,22 @@ function normaliseFrostBoard(raw, knownTabKeys) {
   };
 }
 
+function withCatalogActionItems(board) {
+  if (!board || typeof board !== 'object') return board;
+  const metadata = board.metadata && typeof board.metadata === 'object' && !Array.isArray(board.metadata)
+    ? board.metadata
+    : {};
+  if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) return board;
+  const actionItems = catalogActionItems({
+    slug: board.slug,
+    agent_key: board.agent_key || board.agentKey,
+    metadata,
+  });
+  return actionItems.length
+    ? { ...board, metadata: { ...metadata, action_items: actionItems } }
+    : board;
+}
+
 // Ingest — bearer token only, no session, no CSRF (machine-to-machine).
 app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
@@ -1450,6 +1466,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       dal.frost.agents(),
       dal.frost.listBoards({ agentKey: req.query.agent || undefined }),
     ]);
+    const cataloguedBoards = boards.map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     // EMPTY STATIC TABS ARE NOT OFFERED.
@@ -1483,7 +1500,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
         ...agents.map(a => ({ ...a, static: false })),
         ...staticTabs,
       ],
-      boards,
+      boards: cataloguedBoards,
       ingestConfigured: !!frostIngestToken(),
     });
   } catch (err) {
@@ -1530,7 +1547,7 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
   try {
     const boardSlug = frostSlug(req.body && req.body.board_slug);
     const itemId = String(req.body && req.body.item_id || '').trim();
-    const board = await dal.frost.getBoard(boardSlug);
+    const board = withCatalogActionItems(await dal.frost.getBoard(boardSlug));
     if (!board || board.visibility !== 'private') {
       return res.status(404).json({ error: 'Private board not found' });
     }
