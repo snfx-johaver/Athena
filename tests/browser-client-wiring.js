@@ -155,6 +155,13 @@ check('manual takeover invalidates model actions planned from stale snapshots', 
   assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
 });
 
+check('logout tears down the private Frost surface and releases voice resources', () => {
+  assert.match(app, /function teardownFrostWidget\(\)/);
+  assert.match(app, /window\.Frost\.voiceController\.dismiss\(\)/);
+  assert.match(app, /\.frost-orb, \.frost-mute-btn, \.frost-panel, \.frost-browser-task-panel/);
+  assert.match(app, /else teardownFrostWidget\(\)/);
+});
+
 async function checkVoiceDispatch() {
   const method = voice.match(/^ {2}async _doChat\([^]*?^ {2}\}$/m);
   assert.ok(method, 'actual voice dispatcher must be exercised');

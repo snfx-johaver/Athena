@@ -4727,11 +4727,15 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
       SELECT relname as name,
              pg_total_relation_size(relid) as total_bytes,
              pg_relation_size(relid) as table_bytes,
-             pg_indexes_size(relid) as index_bytes,
-             n_live_tup as row_count
+             pg_indexes_size(relid) as index_bytes
       FROM pg_stat_user_tables
       ORDER BY pg_total_relation_size(relid) DESC
     `);
+    const exactRowCounts = new Map(await Promise.all(tablesResult.rows.map(async table => {
+      const quotedName = `"${String(table.name).replaceAll('"', '""')}"`;
+      const result = await pool.query(`SELECT COUNT(*)::bigint AS row_count FROM ${quotedName}`);
+      return [table.name, Number.parseInt(result.rows[0].row_count, 10)];
+    })));
 
     const totalSize = parseInt(sizeResult.rows[0].size);
     let totalTableBytes = 0;
@@ -4744,7 +4748,7 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
         totalBytes: parseInt(t.total_bytes),
         tableBytes: parseInt(t.table_bytes),
         indexBytes: parseInt(t.index_bytes),
-        rows: parseInt(t.row_count),
+        rows: exactRowCounts.get(t.name) || 0,
       };
     });
 
@@ -6426,14 +6430,28 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         })}\n\n`);
       };
 
-      const result = await runOpenclawTalkTurn({
-        env: getGatewayEnv(),
-        messages: modelMessages,
-        sessionId: req.sessionID,
-        clientVersion: pkg.version,
-        signal: talkAbort.signal,
-        onDelta: emitDelta,
-      });
+      // Open the SSE response before the model starts. The first Gateway delta
+      // can take several seconds; leaving the HTTP response completely silent
+      // until then lets front proxies close a healthy turn as idle.
+      startStream();
+      res.write(': openclaw-talk connected\n\n');
+      const keepalive = setInterval(() => {
+        if (!res.writableEnded) res.write(': keepalive\n\n');
+      }, 4000);
+      keepalive.unref?.();
+      let result;
+      try {
+        result = await runOpenclawTalkTurn({
+          env: getGatewayEnv(),
+          messages: modelMessages,
+          sessionId: req.sessionID,
+          clientVersion: pkg.version,
+          signal: talkAbort.signal,
+          onDelta: emitDelta,
+        });
+      } finally {
+        clearInterval(keepalive);
+      }
       if (result.reason === 'client_gone' || res.writableEnded) return;
       if (!result.ok) {
         if (streamStarted) {

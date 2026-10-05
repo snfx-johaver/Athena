@@ -7436,6 +7436,22 @@
   (function initFrost() {
     // Only build the widget after auth check confirms logged in
     var authChecked = false;
+    var frostNodes = [];
+
+    function teardownFrostWidget() {
+      if (window.Frost && window.Frost.voiceController
+        && typeof window.Frost.voiceController.dismiss === 'function') {
+        window.Frost.voiceController.dismiss();
+      }
+      frostNodes.forEach(function(node) { if (node && node.remove) node.remove(); });
+      frostNodes = [];
+      document.querySelectorAll(
+        '.frost-orb, .frost-mute-btn, .frost-panel, .frost-browser-task-panel'
+      ).forEach(function(node) { node.remove(); });
+      window.Frost = null;
+      window.SNFXFrostChatRouteSelection = null;
+      authChecked = false;
+    }
 
     function buildFrostWidget() {
       if (authChecked) return;
@@ -7855,6 +7871,7 @@
       document.body.appendChild(orb);
       document.body.appendChild(muteBtn);
       document.body.appendChild(panel);
+      frostNodes = [orb, muteBtn, panel];
 
       // ---- Particle animation (shared state for audio reactivity) ----
       var frostAudioLevel = 0; // 0-1, driven by voice
@@ -10167,6 +10184,7 @@
     // Also listen for login events (the site dispatches custom events)
     document.addEventListener('snfx-auth', function(e) {
       if (e.detail && e.detail.authenticated) defaultsReady.then(buildFrostWidget);
+      else teardownFrostWidget();
     });
   })();
 

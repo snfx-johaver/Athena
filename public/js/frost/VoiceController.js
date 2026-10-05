@@ -2581,7 +2581,7 @@ export class VoiceController {
           webSearch: typeof window !== 'undefined' && window.SNFXFrostSearchEnabled === true,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
-      }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
+      }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
 
       if (!res.ok) {

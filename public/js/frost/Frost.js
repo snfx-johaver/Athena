@@ -4,7 +4,7 @@ import { createVisualWidgets } from './visualWidgets.js?v=2';
 import { contextualWidgetIds, isExplicitWidgetRequest } from './widgetContext.js?v=2';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=62';
+import { VoiceController } from './VoiceController.js?v=63';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 

@@ -43,6 +43,13 @@ test('admin pages are excluded from search indexing without hiding the public si
   }
 });
 
+test('database storage reports exact row counts rather than stale planner estimates', () => {
+  const route = server.match(/app\.get\('\/api\/admin\/db-stats'[\s\S]*?\n\}\);/);
+  assert(route, 'database stats route is missing');
+  assert.match(route[0], /SELECT COUNT\(\*\)::bigint AS row_count FROM/);
+  assert.doesNotMatch(route[0], /n_live_tup/);
+});
+
 test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
