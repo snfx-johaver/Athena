@@ -173,6 +173,7 @@ async function checkVoiceDispatch() {
     };
     const context = {
       controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
       startBrowserTask: async () => { calls.push('browser'); },
     };
