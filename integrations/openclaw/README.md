@@ -79,6 +79,9 @@ tokens are restricted to `private` and `shared`. Every projected record retains
 its source system, source key/path, hash, timestamp, agent key, type and trust
 domain. A complete successful manifest push removes stale records from that
 publisher; a partial or rejected push never performs stale deletion.
+Because Scout has no LAN-resident runtime, its publisher should run immediately
+after the existing Scout registry ingest, using the same mounted FrostVault but
+a separate exact-heading manifest and knowledge write token.
 Successful runs with no user-facing text, or only the exact `NO_REPLY` /
 `HEARTBEAT_OK` control marker, are logged as skipped and do not overwrite the
 last substantive activity board. Failed runs still publish a failure. Activity
