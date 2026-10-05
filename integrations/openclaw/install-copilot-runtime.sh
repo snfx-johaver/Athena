@@ -43,6 +43,9 @@ for raw_agent in "${AGENT_IDS[@]}"; do
   agent="$(printf '%s' "$raw_agent" | xargs)"
   [ -n "$agent" ] || die "OPENCLAW_COPILOT_AGENTS contains an empty agent id"
   contract="$SCRIPT_DIR/contracts/$agent.md"
+  if [ ! -f "$contract" ]; then
+    contract="$SCRIPT_DIR/contracts/$(printf '%s' "$agent" | tr '[:lower:]' '[:upper:]').md"
+  fi
   target="/home/node/.openclaw/workspaces/$agent/AGENTS.md"
   [ -f "$contract" ] || die "contract not found for agent $agent: $contract"
   docker exec "$CONTAINER" test -f "$target" ||

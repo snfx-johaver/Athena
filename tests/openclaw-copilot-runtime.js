@@ -84,6 +84,7 @@ test('installer pins official package and validates before and after restart', (
   assert.match(INSTALLER, /docker restart/);
   assert.match(INSTALLER, /plugins inspect copilot --runtime --json/);
   assert.match(INSTALLER, /configure-agent-contract\.js/);
+  assert.match(INSTALLER, /tr '\[:lower:\]' '\[:upper:\]'/);
   assert.match(INSTALLER, /copilot_auth action_required/);
 });
 
