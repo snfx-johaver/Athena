@@ -80,6 +80,7 @@ test('agent contract merge is bounded, replaceable and rejects partial markers',
 
 test('installer pins official package and validates before and after restart', () => {
   assert.match(INSTALLER, /@openclaw\/copilot@2026\.9\.8/);
+  assert.match(INSTALLER, /could not parse OpenClaw version/);
   assert.match(INSTALLER, /openclaw doctor/);
   assert.match(INSTALLER, /docker restart/);
   assert.match(INSTALLER, /plugins inspect copilot --runtime --json/);

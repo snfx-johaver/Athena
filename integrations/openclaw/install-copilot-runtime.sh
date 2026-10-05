@@ -16,8 +16,10 @@ command -v docker >/dev/null 2>&1 || die "docker is required"
 [ -f "$HOST_CONFIG" ] || die "host config not found: $HOST_CONFIG"
 docker inspect "$CONTAINER" >/dev/null 2>&1 || die "container not found: $CONTAINER"
 
-HOST_VERSION="$(docker exec "$CONTAINER" openclaw --version)"
-receipt host_version "$HOST_VERSION"
+HOST_VERSION_RAW="$(docker exec "$CONTAINER" openclaw --version)"
+HOST_VERSION="$(printf '%s\n' "$HOST_VERSION_RAW" | sed -nE 's/.*([0-9]{4}\.[0-9]+\.[0-9]+).*/\1/p')"
+[ -n "$HOST_VERSION" ] || die "could not parse OpenClaw version: $HOST_VERSION_RAW"
+receipt host_version "$HOST_VERSION_RAW"
 docker exec "$CONTAINER" node -e '
   const v = process.argv[1].replace(/^v/, "").split(".").map(Number);
   const min = [2026, 5, 28];
