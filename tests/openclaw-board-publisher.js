@@ -88,6 +88,14 @@ async function main() {
   }).body_md, /NO_REPLY is a protocol marker/);
 
   const pluginPath = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'index.mjs');
+  const pluginManifest = JSON.parse(fs.readFileSync(
+    path.join(path.dirname(pluginPath), 'openclaw.plugin.json'),
+    'utf8'
+  ));
+  assert.deepStrictEqual(pluginManifest.contracts.tools, [
+    'knowledge_search',
+    'knowledge_get_document',
+  ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
   assert.ok(source.includes(dependency), 'Plugin SDK test shim must replace a real import');
