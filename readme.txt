@@ -1113,6 +1113,7 @@ snfx-online/
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
+    agentBoardContext.js      Deterministic current-board grounding for explicit agent status questions
     agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
@@ -1316,6 +1317,7 @@ snfx-online/
 
   tests/
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
+    agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
     agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback

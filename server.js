@@ -20,6 +20,7 @@ const tubeqrRouter = require('./apps/tubeqr/router');
 const social = require('./social');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const siteEmbeddings = require('./social/embeddings');
+const agentBoardContext = require('./lib/agentBoardContext');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
@@ -5176,6 +5177,33 @@ async function withSiteRag(messages, req, res) {
     return messages;
   }
 }
+
+async function withAgentBoardContext(messages, res) {
+  const query = [...messages].reverse().find(message => message.role === 'user')?.content || '';
+  const intent = agentBoardContext.detectAgentBoardRequest(query);
+  if (!intent) {
+    res.setHeader('X-SNFX-Board-Context', 'not_requested');
+    return messages;
+  }
+  try {
+    const boards = await dal.frost.listBoards({ limit: 200 });
+    const context = agentBoardContext.buildAgentBoardContext(boards, intent);
+    res.setHeader('X-SNFX-Board-Context', context.sources.length ? 'ready' : 'no_results');
+    if (context.sources.length) {
+      res.setHeader('X-SNFX-Board-Sources', encodeURIComponent(JSON.stringify(context.sources)));
+    }
+    if (!context.message) return messages;
+    const lastUser = messages.map(message => message.role).lastIndexOf('user');
+    const enhanced = messages.slice();
+    enhanced.splice(lastUser < 0 ? enhanced.length : lastUser, 0, context.message);
+    return enhanced;
+  } catch (err) {
+    console.error('[Boards] Agent dashboard context unavailable:', err.message);
+    res.setHeader('X-SNFX-Board-Context', 'error');
+    return messages;
+  }
+}
+
 function describeAiProxyFailure(status) {
   if (status === 401 || status === 403) {
     return { status, error: `AI backend authentication failed (HTTP ${status})` };
@@ -5889,7 +5917,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
-  const modelMessages = await withSiteRag(clean, req, res);
+  const boardMessages = await withAgentBoardContext(clean, res);
+  const modelMessages = await withSiteRag(boardMessages, req, res);
 
   // ---- MCP TOOL PATH ----
   //
@@ -6177,7 +6206,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
       const result = await runOpenclawTalkTurn({
         env: getGatewayEnv(),
-        messages: clean,
+        messages: modelMessages,
         sessionId: req.sessionID,
         clientVersion: pkg.version,
         signal: talkAbort.signal,

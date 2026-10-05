@@ -32,6 +32,7 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
   assert.strictEqual(context.detect('Use LOCAL and turn on MCP'), false);
   for (const prompt of [
     'Open a Google website and search for something cool.',
+    'Can you actually open up a browser to Google.com?',
     'Now I would like you to launch BrowserTask to browse to google.com',
     'Please open google.com',
     'Could you please visit https://example.com?',
@@ -53,6 +54,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   for (const search of [false, true]) {
     for (const [text, browser] of [
       ['Open a Google website and search for something cool.', true],
+      ['Can you actually open up a browser to Google.com?', true],
       ['Now I would like you to launch BrowserTask to browse to google.com', true],
       ['Search the web for recent AI news', false],
       ['What is the weather tomorrow?', false],

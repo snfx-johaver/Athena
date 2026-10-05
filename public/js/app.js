@@ -8799,7 +8799,8 @@
         var value = String(text || '').trim();
         if (/^\/browse(?:\s|$)/i.test(value) || /^browser\s*:/i.test(value)) return true;
         value = value.replace(/^(?:(?:hey\s+)?frost[,:\s]+|(?:now|please)[,\s]+|(?:can|could|would|will)\s+you\s+|i(?:'d|\s+would)\s+like\s+you\s+to\s+|i\s+want\s+you\s+to\s+)*/i, '');
-        if (!/^(?:use|open|start|launch|browse|visit|navigate\s+to|go\s+to|click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)) return false;
+        value = value.replace(/^(?:(?:actually|really|just|directly)\s+)*/i, '');
+        if (!/^(?:use|open(?:\s+up)?|start|launch|browse|visit|navigate\s+to|go\s+to|click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)) return false;
         return /\b(?:browser(?:\s*task)?|web|website|site|page)\b/i.test(value)
           || /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value);
       }

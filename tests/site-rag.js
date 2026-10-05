@@ -367,7 +367,7 @@ async function withFetch(fake, fn) {
     serverSource.indexOf('function describeAiProxyFailure')
   );
   assert(ragHelper.indexOf('if (!settings.embeddings?.enabled)') < ragHelper.indexOf('siteEmbeddings.search('));
-  assert.match(serverSource, /const modelMessages = await withSiteRag\(clean, req, res\)/);
+  assert.match(serverSource, /const boardMessages = await withAgentBoardContext\(clean, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\)/);
   assert.match(serverSource, /withMcpToolInstructions\(modelMessages/);
   assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: modelMessages/);
   assert.match(serverSource, /surface \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'voice'/);

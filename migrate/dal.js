@@ -450,7 +450,7 @@ const frost = {
 
   async listBoards({ visibility, agentKey, limit = 200 } = {}) {
     const params = [];
-    let query = `SELECT id, slug, agent_key, title, summary, body_html, visibility,
+    let query = `SELECT id, slug, agent_key, title, summary, body_md, body_html, visibility,
                         source_path, checksum, published_at, updated_at, metadata,
                         category, pinned, sort_order, synopsis
                  FROM frost_boards WHERE 1=1`;
