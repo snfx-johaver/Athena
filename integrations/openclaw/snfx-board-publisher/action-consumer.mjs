@@ -83,21 +83,42 @@ async function requestJson(url, { token, timeoutMs, body }) {
   }
 }
 
-function parseAgentResult(text) {
+function parseAgentResult(text, expectedOperation) {
   const source = String(text || "").trim();
   const match = source.match(/\{[\s\S]*\}/);
   if (!match) return { status: "failed", summary: "Agent returned no structured action receipt." };
   try {
     const parsed = JSON.parse(match[0]);
     const status = FINAL_STATUSES.has(parsed.status) ? parsed.status : "failed";
+    const operation = String(parsed.operation || "").trim();
+    const arrays = ["evidence", "changes", "validation", "handoffs", "errors"];
+    if (parsed.schemaVersion !== contractCatalog.receiptSchemaVersion
+        || operation !== expectedOperation
+        || arrays.some((key) => !Array.isArray(parsed[key]) || parsed[key].length > 100)) {
+      return {
+        status: "failed",
+        summary: "Agent returned an invalid action receipt.",
+        errors: ["invalid_execution_receipt"],
+      };
+    }
     return {
       status,
+      schemaVersion: parsed.schemaVersion,
+      operation,
       summary: String(parsed.summary || "").trim().slice(0, 1000)
         || "Agent returned an action receipt without a summary.",
-      evidence: parsed.evidence && typeof parsed.evidence === "object" ? parsed.evidence : {},
+      evidence: parsed.evidence,
+      changes: parsed.changes,
+      validation: parsed.validation,
+      handoffs: parsed.handoffs,
+      errors: parsed.errors,
     };
   } catch {
-    return { status: "failed", summary: "Agent returned malformed action receipt JSON." };
+    return {
+      status: "failed",
+      summary: "Agent returned malformed action receipt JSON.",
+      errors: ["malformed_execution_receipt"],
+    };
   }
 }
 
@@ -116,7 +137,7 @@ function actionPrompt(action, permission = executionPermission(action)) {
     `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
     "",
     "Perform the exact action only when authorized. Return JSON only:",
-    '{"status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":{"checks":[]},"changes":[],"validation":[],"handoffs":[],"errors":[]}',
+    `{"schemaVersion":${contractCatalog.receiptSchemaVersion},"operation":"${permission.operation || ""}","status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":[],"changes":[],"validation":[],"handoffs":[],"errors":[]}`,
   ].join("\n");
 }
 
@@ -181,11 +202,21 @@ export function createActionConsumer({
   let spool = new Map();
 
   async function acknowledge(action, result) {
+    const arrayField = (value) => Array.isArray(value)
+      ? value.slice(0, 100)
+      : value && typeof value === "object" ? [value] : [];
     const receipt = {
       producer: normalizedWorker,
       at: new Date().toISOString(),
+      schemaVersion: result.schemaVersion || contractCatalog.receiptSchemaVersion,
+      operation: result.operation || String(action.action_payload?.target?.operation || ""),
+      status: result.status,
       summary: result.summary,
-      evidence: result.evidence || {},
+      evidence: arrayField(result.evidence),
+      changes: arrayField(result.changes),
+      validation: arrayField(result.validation),
+      handoffs: arrayField(result.handoffs),
+      errors: arrayField(result.errors),
     };
     const response = await requestJson(`${normalizedEndpoint}/${action.id}/ack`, {
       token: normalizedToken,
@@ -237,7 +268,7 @@ export function createActionConsumer({
           message: actionPrompt(action, permission),
           timeoutMs: Math.max(timeoutMs, 120000),
         });
-        result = parseAgentResult(execution && execution.text);
+        result = parseAgentResult(execution && execution.text, permission.operation);
       }
     }
 

@@ -113,13 +113,20 @@ async function main() {
     'openclaw:nas:snfx-board-publisher');
   assert.strictEqual(actionTesting.safeAction({ id: 'bad' }), null);
   assert.deepStrictEqual(actionTesting.parseAgentResult(
-    '{"status":"completed","summary":"Sent exactly once.","evidence":{"messageId":"1"}}'
+    '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent exactly once.","evidence":[{"messageId":"1"}],"changes":[],"validation":["read back"],"handoffs":[],"errors":[]}',
+    'message.send'
   ), {
     status: 'completed',
+    schemaVersion: 1,
+    operation: 'message.send',
     summary: 'Sent exactly once.',
-    evidence: { messageId: '1' },
+    evidence: [{ messageId: '1' }],
+    changes: [],
+    validation: ['read back'],
+    handoffs: [],
+    errors: [],
   });
-  assert.strictEqual(actionTesting.parseAgentResult('not json').status, 'failed');
+  assert.strictEqual(actionTesting.parseAgentResult('not json', 'message.send').status, 'failed');
 
   const spoolPath = path.join(os.tmpdir(), `snfx-openclaw-actions-${process.pid}.jsonl`);
   const claimed = {
@@ -153,6 +160,8 @@ async function main() {
     }
     ackCalls++;
     assert.strictEqual(body.receipt.producer, 'openclaw:test:snfx-board-publisher');
+    assert.strictEqual(body.receipt.operation, 'message.send');
+    assert.deepStrictEqual(body.receipt.validation, ['message read back']);
     if (ackCalls === 1) return { status: 503, ok: false, text: async () => '{"error":"retry"}' };
     return {
       status: 200,
@@ -173,7 +182,9 @@ async function main() {
       assert.strictEqual(agentId, 'envoy');
       assert.match(message, /Operation: message\.send/);
       assert.match(message, /Authorization mode: execute/);
-      return { text: '{"status":"completed","summary":"Sent once.","evidence":{"messageId":"m1"}}' };
+      return {
+        text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',
+      };
     },
     logger: { error: text => consumerLogs.push(text) },
   });
@@ -185,7 +196,9 @@ async function main() {
     assert.strictEqual(executeCalls, 1, 'reclaimed action executed twice instead of replaying its spool');
     assert.strictEqual(claimCalls, 2);
     assert.strictEqual(ackCalls, 2);
-    assert.match(fs.readFileSync(spoolPath, 'utf8'), /"messageId":"m1"/);
+    const spooled = fs.readFileSync(spoolPath, 'utf8');
+    assert.match(spooled, /"messageId":"m1"/);
+    assert.match(spooled, /"operation":"message\.send"/);
   } finally {
     consumer.stop();
     global.fetch = originalFetch;
