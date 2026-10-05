@@ -79,6 +79,7 @@ check('the config patch uses an env SecretRef and selects web_search', () => {
   const patch = fs.readFileSync(script.PATCH_FILE, 'utf8');
   assert.match(patch, /provider:\s*"searxng"/);
   assert.match(patch, /source:\s*"env"/);
+  assert.match(patch, /provider:\s*"default"/);
   assert.match(patch, /id:\s*"SEARXNG_BASE_URL"/);
   assert.doesNotMatch(patch, /192\.168\.|localhost|127\.0\.0\.1/);
 });
@@ -90,6 +91,14 @@ check('architecture keeps the shared proxy but removes OpenClaw duplication', ()
   assert.doesNotMatch(now, /all nine proxies by IP and port/);
   const topology = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'topology.js'), 'utf8');
   assert.match(topology, /mcp-proxy-searxng/);
+});
+
+check('the runbook requires the direct JSON GET API rather than an MCP endpoint', () => {
+  const runbook = fs.readFileSync(path.join(ROOT, 'docs', 'openclaw-searxng-plugin.md'), 'utf8');
+  assert.match(runbook, /direct SearXNG HTTP base URL/);
+  assert.match(runbook, /search\.formats/);
+  assert.match(runbook, /server\.method: "GET"/);
+  assert.match(runbook, /not an MCP proxy or SSE endpoint/);
 });
 
 check('activation removes MCP only after official runtime inspection succeeds', () => {

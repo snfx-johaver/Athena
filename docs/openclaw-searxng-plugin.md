@@ -20,8 +20,8 @@ can reject an otherwise supported older gateway.
 
 `config/openclaw-searxng.patch.json5` selects `searxng` as OpenClaw's
 `web_search` provider and enables the plugin. The SearXNG endpoint is a
-`SecretRef` to `SEARXNG_BASE_URL`, so no private endpoint or credential is
-stored in git.
+`SecretRef` through the default env provider to `SEARXNG_BASE_URL`, so no
+private endpoint or credential is stored in git.
 
 The gateway host must export the existing SearXNG service URL:
 
@@ -29,6 +29,11 @@ The gateway host must export the existing SearXNG service URL:
 export SEARXNG_BASE_URL='http://your-searxng-host:port'
 node scripts/configure-openclaw-searxng.js
 ```
+
+Use the direct SearXNG HTTP base URL, not an MCP proxy or SSE endpoint. The
+official plugin calls `GET /search?format=json`, so the SearXNG instance must
+include `json` under `search.formats` and permit GET requests with
+`server.method: "GET"`.
 
 The script:
 

@@ -14,6 +14,7 @@
           webSearch: {
             baseUrl: {
               source: "env",
+              provider: "default",
               id: "SEARXNG_BASE_URL",
             },
             categories: "general",
