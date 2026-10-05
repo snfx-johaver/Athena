@@ -1,0 +1,44 @@
+{
+  "plugins": {
+    "entries": {
+      "agntdata-linkedin": {
+        "enabled": true,
+        "config": {
+          "apiKey": "${AGNTDATA_API_KEY}"
+        }
+      }
+    }
+  },
+  "agents": {
+    "entries": {
+      "envoy": {
+        "tools": {
+          "allow": [
+            "agntdata_linkedin_Get_Company_By_Domain",
+            "agntdata_linkedin_Get_Company_Details_by_ID",
+            "agntdata_linkedin_Get_Company_Details",
+            "agntdata_linkedin_Get_Company_s_Post",
+            "agntdata_linkedin_Get_Company_Employees_Count",
+            "agntdata_linkedin_Search_Companies",
+            "agntdata_linkedin_Get_Company_Jobs",
+            "agntdata_linkedin_Get_Company_Jobs_Count",
+            "agntdata_linkedin_Search_People",
+            "agntdata_linkedin_Get_Profile_Data",
+            "agntdata_linkedin_Get_Profile_Data_By_URL",
+            "agntdata_linkedin_Get_Profile_Top_Position",
+            "agntdata_linkedin_Get_Profile_Recent_Activity_Time",
+            "agntdata_linkedin_Get_Profile_s_Posts",
+            "agntdata_linkedin_Search_Jobs_V2",
+            "agntdata_linkedin_Get_Job_Details",
+            "agntdata_linkedin_Get_Hiring_Team",
+            "agntdata_linkedin_Search_Posts",
+            "agntdata_linkedin_Get_Post",
+            "agntdata_linkedin_Search_Post_by_Hashtag",
+            "agntdata_linkedin_Search_Locations",
+            "agntdata_linkedin_Health_Check"
+          ]
+        }
+      }
+    }
+  }
+}
