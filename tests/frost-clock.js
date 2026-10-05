@@ -8,6 +8,7 @@ const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
+const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 let checks = 0;
 function check(label, fn) {
   fn();
@@ -76,6 +77,19 @@ check('typed and spoken turns send the browser zone to the authoritative server 
   assert.match(voice, /timeZone:\s*Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
   assert.match(server, /buildClockContext\(/);
   assert.match(server, /currentTimeAnswer\(clean, clock\)/);
+});
+check('explicit time-widget commands open the Clock locally instead of reaching a model', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  assert.deepStrictEqual(module.exports.contextualWidgetIds('Show me the widget of time'), ['clock']);
+  assert.strictEqual(module.exports.isExplicitWidgetRequest('Show me the widget of time'), true);
+  assert.strictEqual(module.exports.isExplicitWidgetRequest('What time is it?'), false);
+  assert.match(app, /cancelable:\s*true/);
+  assert.match(app, /if \(widgetHandled\) \{[\s\S]*?Opened the requested widget\./);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

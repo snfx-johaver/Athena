@@ -36,7 +36,7 @@
      one place it must NOT go. The rails hold real content -- service rows, and
      now measured tool activity -- so width spent on them buys legible detail;
      width spent on the transcript buys a 3000px line. */
-  --frost-cc-rail-w: clamp(280px, 19vw, 460px);
+  --frost-cc-rail-w: clamp(250px, 16vw, 360px);
   --frost-cc-gutter: 24px;
   --frost-cc-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --frost-cc-dur: 320ms;
@@ -54,7 +54,7 @@
 
      Wider displays can spend the surplus on additional widget columns without
      increasing this reading measure. */
-  --frost-cc-measure: clamp(0px, 100%, 1100px);
+  --frost-cc-measure: clamp(0px, 100%, 720px);
 }
 
 /* --------------------------------------------------------------------------
@@ -106,10 +106,11 @@
 
 .frost-cc-surface {
   --frost-cc-column-cap: 1;
-  --frost-cc-left-columns: min(var(--frost-cc-left-max, 1), var(--frost-cc-column-cap));
-  --frost-cc-right-columns: min(var(--frost-cc-right-max, 1), var(--frost-cc-column-cap));
-  --frost-cc-left-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-left-columns) - 1) * 292px);
-  --frost-cc-right-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-right-columns) - 1) * 292px);
+  --frost-cc-auto-columns: 1;
+  --frost-cc-left-columns: min(max(var(--frost-cc-left-max, 1), var(--frost-cc-auto-columns)), var(--frost-cc-column-cap));
+  --frost-cc-right-columns: min(max(var(--frost-cc-right-max, 1), var(--frost-cc-auto-columns)), var(--frost-cc-column-cap));
+  --frost-cc-left-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-left-columns) - 1) * 272px);
+  --frost-cc-right-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-right-columns) - 1) * 272px);
   position: fixed;
   inset: 0;
   /* 9001, which is `.frost-panel`'s own value in style.css:2773.
@@ -158,16 +159,19 @@
    the growth goes somewhere deliberate instead of into the reading column.
    Prose has an optimal measure of roughly 70-90 characters and a 3438px line
    is not better than a 900px one, it is worse. */
-.frost-cc-surface.frost-cc-with-left  { grid-template-columns: var(--frost-cc-left-w) minmax(0, var(--frost-cc-measure)); }
-.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(0, var(--frost-cc-measure)) var(--frost-cc-right-w); }
+.frost-cc-surface.frost-cc-with-left  { grid-template-columns: minmax(var(--frost-cc-rail-w), 1fr) minmax(0, var(--frost-cc-measure)); }
+.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(0, var(--frost-cc-measure)) minmax(var(--frost-cc-rail-w), 1fr); }
 .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
-  grid-template-columns: var(--frost-cc-left-w) minmax(0, var(--frost-cc-measure)) var(--frost-cc-right-w);
+  grid-template-columns:
+    minmax(var(--frost-cc-rail-w), 1fr)
+    minmax(0, var(--frost-cc-measure))
+    minmax(var(--frost-cc-rail-w), 1fr);
 }
 
 /* Centre the whole composition once the tracks stop growing, so the surplus is
    split evenly instead of pooling on one side. Below the cap this is a no-op --
    the tracks still fill the surface. */
-.frost-cc-surface { justify-content: center; }
+.frost-cc-surface { justify-content: stretch; }
 
 .frost-cc-active.frost-cc-mode-command-center .frost-cc-surface {
   opacity: 1;
@@ -345,9 +349,21 @@
   .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { height: calc(max(375px, 54vh) + 147px); }
   .frost-cc-visual-widget[data-widget-id="curator-galaxy"]:not(.is-minimized) { height: 547.5px; }
 }
-@container (max-width: 480px) {
+@container (max-width: 700px) {
   .frost-cc-visual-widget .arch-universe .au-header { width: auto; inset: 10px 10px auto; }
-  .frost-cc-visual-widget .arch-universe .au-toolbar { top: 64px; right: 10px; }
+  .frost-cc-visual-widget .arch-universe .au-toolbar {
+    top: 64px;
+    right: 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .frost-cc-visual-widget .arch-universe .au-toolbar > * { flex: 0 0 auto; }
+  .frost-cc-visual-widget .arch-universe .au-hud {
+    top: 120px;
+    bottom: 112px;
+  }
 }
 .frost-cc-visual-widget button:focus-visible, .frost-cc-visual-body input:focus-visible {
   outline: 2px solid var(--frost-status-ok); outline-offset: 2px;
@@ -378,6 +394,11 @@
   font-size: 0.75rem;
   text-align: center;
   pointer-events: none;
+}
+
+.frost-cc-surface.is-widget-dragging .frost-cc-rail:not(.is-spanning) > .frost-cc-widget-column:not([hidden]) {
+  min-height: 100%;
+  border-radius: 12px;
 }
 
 /* The left rail's divider belongs on its inner edge, not its outer one. */
@@ -416,12 +437,18 @@
 
 @media (min-width: 901px) {
   .frost-cc-surface.is-widget-dragging {
-    grid-template-columns: var(--frost-cc-left-w) minmax(0, var(--frost-cc-measure)) var(--frost-cc-right-w);
+    grid-template-columns:
+      minmax(var(--frost-cc-rail-w), 1fr)
+      minmax(0, var(--frost-cc-measure))
+      minmax(var(--frost-cc-rail-w), 1fr);
   }
 }
 
-@media (min-width: 2000px) {
-  .frost-cc-surface { --frost-cc-column-cap: 2; }
+@media (min-width: 1280px) {
+  .frost-cc-surface {
+    --frost-cc-column-cap: 2;
+    --frost-cc-auto-columns: 2;
+  }
 
   .frost-cc-rail,
   .frost-cc-surface.is-widget-dragging .frost-cc-rail:empty,
@@ -583,8 +610,14 @@
 }
 
 .frost-cc-agent-status[data-status="running"],
-.frost-cc-agent-status[data-status="queued"] {
+.frost-cc-agent-status[data-status="queued"],
+.frost-cc-agent-status[data-status="delegated"] {
   color: var(--accent);
+}
+
+.frost-cc-agent-status[data-status="waiting_for_approval"],
+.frost-cc-agent-status[data-status="cancellation_requested"] {
+  color: var(--frost-status-issue, #fbbf24);
 }
 
 .frost-cc-agent-status[data-status="completed"] {
@@ -594,6 +627,81 @@
 .frost-cc-agent-status[data-status="failed"],
 .frost-cc-agent-status[data-status="cancelled"] {
   color: var(--danger);
+}
+
+.frost-cc-task-group {
+  margin: 0.75rem 0 0.2rem;
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  list-style: none;
+  text-transform: uppercase;
+}
+
+.frost-cc-task-group:first-child {
+  margin-top: 0;
+}
+
+.frost-cc-agent-tasks .frost-cc-act-head {
+  align-items: center;
+}
+
+.frost-cc-agent-tasks .frost-status-dot {
+  flex: 0 0 auto;
+}
+
+.frost-cc-agent-tasks .frost-cc-act-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.frost-cc-agent-tasks .frost-cc-act[data-group="attention"] {
+  border-color: color-mix(in srgb, var(--frost-status-issue, #fbbf24) 34%, var(--border));
+}
+
+.frost-cc-task-approval {
+  margin: 0.55rem 0 0;
+  color: var(--text);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.frost-cc-task-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 0.55rem;
+}
+
+.frost-cc-task-actions button {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-control, var(--card-bg));
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.frost-cc-task-actions button:first-child {
+  border-color: color-mix(in srgb, var(--accent2) 45%, var(--border));
+}
+
+.frost-cc-task-actions button:last-child {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+
+.frost-cc-task-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.frost-cc-task-actions button:disabled {
+  cursor: wait;
+  opacity: 0.58;
 }
 
 .frost-cc-panel {
@@ -2123,6 +2231,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 4px;
   padding: 8px;
+  container-type: inline-size;
 }
 
 .frost-cc-active .frost-cc-agent-card > * {
@@ -2155,7 +2264,9 @@
 
 .frost-cc-active .frost-cc-agent-card .frost-cc-title span {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .frost-cc-active .frost-cc-agent-portrait {
@@ -2199,7 +2310,9 @@
 .frost-cc-active .frost-cc-agent-metric-label {
   font-size: 0.7rem;
   align-self: center;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
 }
 
@@ -2369,4 +2482,27 @@
 .frost-cc-active .frost-cc-agent-card .frost-cc-widget-link:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+
+@container (max-width: 320px) {
+  .frost-cc-active .frost-cc-agent-card .frost-cc-title {
+    gap: 4px;
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
+  }
+
+  .frost-cc-active .frost-cc-agent-portrait {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+  }
+
+  .frost-cc-active .frost-cc-agent-metric[data-inline="true"] {
+    grid-column: 1 / -1;
+  }
+
+  .frost-cc-active .frost-cc-agent-metric-value {
+    font-size: 0.76rem;
+    line-height: 1.3;
+  }
 }

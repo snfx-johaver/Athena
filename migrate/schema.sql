@@ -219,8 +219,13 @@ CREATE TABLE IF NOT EXISTS frost_agents (
   accent_color VARCHAR(20) DEFAULT '#6c63ff',
   image_url    VARCHAR(255) DEFAULT '',
   sort_order   INTEGER DEFAULT 0,
-  visible      BOOLEAN DEFAULT TRUE
+  visible      BOOLEAN DEFAULT TRUE,
+  runtimes     JSONB DEFAULT '[]'::jsonb,
+  tools        JSONB DEFAULT '[]'::jsonb
 );
+
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS runtimes JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS tools JSONB DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS frost_boards (
   id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -296,100 +301,106 @@ CREATE INDEX IF NOT EXISTS idx_frost_board_actions_owner
 CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
   ON frost_board_actions(runtime, status, not_before, requested_at);
 
--- ROLE GROUPING. A split role is TWO agent rows that must present as ONE role
--- in the cockpit overview. role_key names that role explicitly.
---
--- It is a stored column rather than something the client derives by stripping
--- '-life', because that suffix is not decoration: it is part of an OpenClaw
--- agent id, and string surgery on an identifier that carries meaning elsewhere
--- mis-groups the first role whose keys do not happen to follow that spelling —
--- silently, and in the direction of showing two identical tiles again.
---
--- Added after the initial ship, so it is an ALTER plus a backfill rather than a
--- column in the CREATE above. An existing deployment must pick it up, and this
--- block is re-applied by server.js on EVERY boot, so both backfills are guarded
--- on `role_key IS NULL`. They fill a gap exactly once and can never stomp a
--- hand-tuned value on a later restart — the same discipline as the
--- DO NOTHING seed below, for the same reason.
-ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);
+-- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
+-- and tool availability are metadata; neither is encoded in the agent name.
+INSERT INTO frost_agents
+  (key, name, tagline, accent_color, image_url, sort_order, runtimes, tools)
+VALUES
+  ('nexus',    'NEXUS',    'Executive orchestration across work and private life', '#6c63ff', '/images/frost/nexus-tab.png', 1,
+    '["scout","openclaw"]', '["Microsoft 365","Private briefings"]'),
+  ('hub',      'HUB',      'Team leadership and MSX business context', '#00d4aa', '/images/frost/hub-tab.png', 2,
+    '["scout"]', '["Microsoft 365","Teams"]'),
+  ('atlas',    'ATLAS',    'Strategic thinking and long-range direction', '#4a9eff', '/images/frost/atlas-tab.png', 3,
+    '["scout"]', '["Strategy","Planning"]'),
+  ('sentinel', 'SENTINEL', 'Systems, secrets and boundaries', '#ff4757', '/images/frost/sentinel-tab.png', 4,
+    '["scout","openclaw"]', '["Work security","Home security"]'),
+  ('forge',    'FORGE',    'Design, creation and innovation', '#ff9f43', '/images/frost/forge-tab.png', 5,
+    '["scout","openclaw"]', '["GitHub","Home lab"]'),
+  ('keeper',   'KEEPER',   'Memory and knowledge', '#a55eea', '/images/frost/keeper-tab.png', 6,
+    '["scout","openclaw"]', '["Work knowledge","Private memory"]'),
+  ('curator',  'CURATOR',  'Home media and entertainment', '#ff6b9d', '/images/frost/curator-tab.png', 7,
+    '["openclaw"]', '["Plex","Radarr","Sonarr","Seerr","SABnzbd"]'),
+  ('grid',     'GRID',     'Infrastructure and home lab', '#26de81', '/images/frost/grid-tab.png', 8,
+    '["openclaw"]', '["Infrastructure","Service monitoring"]'),
+  ('hearth',   'HEARTH',   'Family, household and private messaging', '#fd79a8', '/images/frost/hearth-tab.png', 9,
+    '["openclaw"]', '["Home Assistant","Family and household state"]'),
+  ('aureus',   'AUREUS',   'Protect the base, then compound asymmetric upside', '#d7a93b', '/images/frost/aureus-tab.png', 10,
+    '["openclaw"]', '["ABN-AMRO","Creditcards","Fidelity"]'),
+  ('pulse',    'PULSE',    'Sustainable health, performance and longevity', '#e14f9a', '/images/frost/pulse-tab.png', 11,
+    '["openclaw"]', '["Home Assistant health/environment sensors","Wearable data (TBD)","Google Health"]'),
+  ('envoy',    'ENVOY',    'Genuine relationships and long-term reciprocity', '#6d8de8', '/images/frost/envoy-tab.png', 12,
+    '["scout","openclaw"]', '["Microsoft 365 People","Outlook","Teams","LinkedIn/public research"]')
+ON CONFLICT (key) DO UPDATE SET
+  name = EXCLUDED.name,
+  tagline = EXCLUDED.tagline,
+  accent_color = EXCLUDED.accent_color,
+  image_url = EXCLUDED.image_url,
+  sort_order = EXCLUDED.sort_order,
+  visible = TRUE,
+  runtimes = EXCLUDED.runtimes,
+  tools = EXCLUDED.tools;
 
--- The pair mapping runs FIRST. Order is load-bearing: the generic default below
--- would otherwise claim these four rows as their own roles and the guard would
--- then stop this statement from ever correcting them.
---
--- Enumerated rather than computed, so adding a fifth split role is a visible
--- edit here instead of an emergent property of how someone spelled a key.
-UPDATE frost_agents SET role_key = pair.role
-FROM (VALUES
-  ('nexus-life',    'nexus'),
-  ('sentinel-life', 'sentinel'),
-  ('forge-life',    'forge'),
-  ('keeper-life',   'keeper')
-) AS pair(member, role)
-WHERE frost_agents.key = pair.member AND frost_agents.role_key IS NULL;
+-- Migrate the former OpenClaw aliases without orphaning their boards or queued
+-- actions. Source metadata preserves the private segment after the key merge.
+UPDATE frost_boards SET
+  agent_key = regexp_replace(agent_key, '-life$', ''),
+  metadata = COALESCE(metadata, '{}'::jsonb)
+    || '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private"}'::jsonb
+WHERE agent_key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
 
--- Everything else is its own role. An unsplit agent is not a special case; it
--- is a role group of one, which is what keeps the client from needing a
--- "does this agent have a twin" branch in the grouping itself.
-UPDATE frost_agents SET role_key = key WHERE role_key IS NULL;
+UPDATE frost_board_actions
+SET agent_key = regexp_replace(agent_key, '-life$', '')
+WHERE agent_key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
 
--- Presentation-name migration only. Stable keys and all board relationships
--- remain untouched, and customized text is not overwritten.
-UPDATE frost_agents SET
-  tagline = REPLACE(tagline, '(Scout)', '(Copilot)')
-WHERE (key = 'nexus' AND tagline = 'Daily executive operations - work side (Scout)')
-   OR (key = 'sentinel' AND tagline = 'Systems, secrets and boundaries - work side (Scout)')
-   OR (key = 'forge' AND tagline = 'Design, creation and innovation - work side (Scout)')
-   OR (key = 'keeper' AND tagline = 'Memory and knowledge - work side (Scout)');
+DELETE FROM frost_agents
+WHERE key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
 
--- Council seed. Order mirrors the local cockpit tab strip.
---
--- ON CONFLICT (key) DO NOTHING means this list only ever INSERTS keys the
--- database does not have yet. Editing an existing row here — its name, tagline,
--- colour or sort_order — has NO effect on any database that already has that
--- key. It changes what a FRESH deploy is born with, nothing else. Post-ship
--- changes to a live row are therefore applied by hand, and this seed is then
--- updated to match so a rebuild reproduces the same state.
--- It is deliberately not DO UPDATE: a redeploy must never silently stomp
--- hand-tuned tab ordering.
---
--- SPLIT ROLES AND THE KEY RULE
--- Four Council roles run as two agents in two trust domains: a work-side agent
--- on Scout and a home-side agent on OpenClaw. KEEPER split first; NEXUS,
--- SENTINEL and FORGE followed on 2026-09-17. The rule is the same for all four
--- and is not KEEPER-specific:
---
---   the work side KEEPS its original bare key ('nexus', 'sentinel', 'forge',
---   'keeper') and is renamed for DISPLAY only; the home side gets a new
---   '-life' key.
---
--- That is not cosmetic. frost_boards.agent_key is a plain text column with no
--- foreign key, so changing a work-side key would silently orphan every board
--- already published under it and nothing in the schema would object. The
--- '-life' keys match the OpenClaw agent ids exactly, so Scout's publisher and
--- the OpenClaw runtime agree on one spelling.
---
--- Each pair shares the accent colour and tab image of its role, and sits side
--- by side in sort_order, so a split role still reads as one role in two
--- contexts.
---
--- role_key is spelled out per row so a FRESH deploy is born grouped rather than
--- relying on the backfill above, which only ever sees NULLs.
-INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order, role_key) VALUES
-  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Copilot)',                                                    '#6c63ff', '/images/frost/nexus-tab.png',     1, 'nexus'),
-  ('nexus-life',    'NEXUS LIFE',    'Personal mail and calendar - home side (OpenClaw). No tools yet: no private M365 connector exists.',  '#6c63ff', '/images/frost/nexus-tab.png',     2, 'nexus'),
-  ('hub',           'HUB',           'Team leadership and MSX business context',                                                            '#00d4aa', '/images/frost/hub-tab.png',       3, 'hub'),
-  ('atlas',         'ATLAS',         'Strategic thinking',                                                                                  '#4a9eff', '/images/frost/atlas-tab.png',     4, 'atlas'),
-  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Copilot)',                                               '#ff4757', '/images/frost/sentinel-tab.png',  5, 'sentinel'),
-  ('sentinel-life', 'SENTINEL LIFE', 'Systems, secrets and boundaries - home side (OpenClaw)',                                              '#ff4757', '/images/frost/sentinel-tab.png',  6, 'sentinel'),
-  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Copilot)',                                               '#ff9f43', '/images/frost/forge-tab.png',     7, 'forge'),
-  ('forge-life',    'FORGE LIFE',    'Personal projects and home-lab engineering - home side (OpenClaw)',                                   '#ff9f43', '/images/frost/forge-tab.png',     8, 'forge'),
-  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Copilot)',                                                          '#a55eea', '/images/frost/keeper-tab.png',    9, 'keeper'),
-  ('keeper-life',   'KEEPER LIFE',   'Memory and knowledge - home side (OpenClaw)',                                                         '#a55eea', '/images/frost/keeper-tab.png',   10, 'keeper'),
-  ('curator',       'CURATOR',       'Home, media and entertainment',                                                                       '#ff6b9d', '/images/frost/curator-tab.png',  11, 'curator'),
-  ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12, 'grid'),
-  ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13, 'hearth')
-ON CONFLICT (key) DO NOTHING;
+INSERT INTO frost_boards
+  (slug, agent_key, title, summary, body_md, body_html, visibility,
+   source_path, category, pinned, sort_order, synopsis, metadata)
+VALUES
+  ('aureus-mandate', 'aureus', 'Aureus mandate',
+   'Wealth and capital strategy focused on protecting the base before compounding upside.',
+   E'# Aureus\n\nAureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.\n\nDeclared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.',
+   '<h1>Aureus</h1><p>Aureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.</p><p>Declared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 0,
+   '{"status":"blue","headline":"Protect the base, then pursue asymmetric upside.","items":["Assets, liabilities and cash flow","Investment risk and opportunity"]}',
+   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
+  ('pulse-mandate', 'pulse', 'Pulse mandate',
+   'Health, performance and longevity guidance grounded in sustainable habits and professional medical boundaries.',
+   E'# Pulse\n\nPulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.\n\nHome Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.',
+   '<h1>Pulse</h1><p>Pulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.</p><p>Home Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 0,
+   '{"status":"blue","headline":"Optimize sustainable performance, not short-term extremes.","items":["Health, sleep and recovery","Nutrition, fitness and longevity"]}',
+   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
+  ('envoy-work-mandate', 'envoy', 'Envoy work mandate',
+   'Relationship, network and influence strategy for professional connections.',
+   E'# Envoy — Work\n\nEnvoy maintains professional relationship context, prepares follow-ups and introductions, and surfaces opportunities to strengthen the network through genuine long-term reciprocity.\n\nDeclared work sources: Microsoft 365 People, Outlook, Teams and LinkedIn or other public research.',
+   '<h1>Envoy — Work</h1><p>Envoy maintains professional relationship context, prepares follow-ups and introductions, and surfaces opportunities to strengthen the network through genuine long-term reciprocity.</p><p>Declared work sources: Microsoft 365 People, Outlook, Teams and LinkedIn or other public research.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 0,
+   '{"status":"blue","headline":"Turn professional context into genuine long-term relationships.","items":["Reconnect and follow up","Prepare introductions and meetings"]}',
+   '{"producer":"scout","action_runtime":"scout","trust_domain":"work","profile_board":true}'),
+  ('envoy-private-mandate', 'envoy', 'Envoy private mandate',
+   'Private relationship context, commitments and meaningful personal follow-up.',
+   E'# Envoy — Private\n\nEnvoy also supports private relationship context without changing its name or identity. Private and work sources stay separated by runtime and trust-domain metadata.',
+   '<h1>Envoy — Private</h1><p>Envoy also supports private relationship context without changing its name or identity. Private and work sources stay separated by runtime and trust-domain metadata.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 1,
+   '{"status":"blue","headline":"Maintain private relationship context with clear trust boundaries.","items":["Track commitments","Surface meaningful reconnections"]}',
+   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}')
+ON CONFLICT (slug) DO UPDATE SET
+  agent_key = EXCLUDED.agent_key,
+  title = EXCLUDED.title,
+  summary = EXCLUDED.summary,
+  body_md = EXCLUDED.body_md,
+  body_html = EXCLUDED.body_html,
+  visibility = EXCLUDED.visibility,
+  source_path = EXCLUDED.source_path,
+  category = EXCLUDED.category,
+  pinned = EXCLUDED.pinned,
+  sort_order = EXCLUDED.sort_order,
+  synopsis = EXCLUDED.synopsis,
+  metadata = EXCLUDED.metadata,
+  updated_at = NOW();
 CREATE TABLE IF NOT EXISTS frost_widget_layouts (
   owner_id    VARCHAR(255) PRIMARY KEY,
   revision    INTEGER NOT NULL CHECK (revision > 0),
@@ -441,6 +452,10 @@ CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_status
   ON frost_agent_tasks(status, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_parent
   ON frost_agent_tasks(parent_task_id);
+
+UPDATE frost_agent_tasks
+SET agent_id = regexp_replace(agent_id, '-life$', '')
+WHERE agent_id IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
 
 CREATE TABLE IF NOT EXISTS frost_agent_runs (
   id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

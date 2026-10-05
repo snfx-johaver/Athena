@@ -161,7 +161,11 @@ async function main() {
   });
   check('styling supports 44px targets, focus, light theme and reduced motion', () => {
     const css = read('public/ui/styles/chat-mode-bar.css');
-    assert.match(css, /--frost-toolbar-height: 52px/);
+    assert.match(css, /--frost-toolbar-height: 39px/);
+    assert.match(css, /@media \(max-width: 760px\)[\s\S]*--frost-toolbar-height: 52px/);
+    assert.match(css, /@container \(min-width: 601px\) and \(max-width: 760px\)/);
+    assert.match(css, /\.frost-chat-toolbar:has\(\.frost-talk-route:not\(\[hidden\]\)\)\s*\{[^}]*minmax\(150px, 0\.9fr\)[^}]*minmax\(180px, 1\.1fr\)/);
+    assert.match(css, /@container \(max-width: 600px\)/);
     assert.match(css, /grid-template-columns: minmax\(0, 1fr\) minmax\(220px, 264px\) minmax\(0, 1fr\)/);
     assert.match(css, /\.frost-chat-toolbar \.frost-history-toggle,[\s\S]*\.frost-chat-toolbar \.frost-cc-catalog-button,[\s\S]*\.frost-chat-toolbar > \.frost-close-btn[\s\S]*height: var\(--frost-toolbar-height\)/);
     assert.match(css, /@media \(max-width: 760px\)[\s\S]*grid-row: 2/);

@@ -1,7 +1,7 @@
 .frost-panel.frost-has-mode-bar {
-  --frost-toolbar-height: 52px;
+  --frost-toolbar-height: 39px;
   container-type: inline-size;
-  padding-top: max(82px, calc(72px + env(safe-area-inset-top, 0px)));
+  padding-top: max(69px, calc(59px + env(safe-area-inset-top, 0px)));
 }
 .frost-chat-toolbar {
   position: absolute;
@@ -115,9 +115,9 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 44px;
+  min-height: 100%;
   min-width: 0;
-  padding: 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 12px;
   background: transparent;
@@ -160,8 +160,56 @@
   background: linear-gradient(135deg, #f4f7ff, #e7edf9);
   color: #354260;
 }
+@container (min-width: 601px) and (max-width: 760px) {
+  .frost-chat-toolbar {
+    right: 16px;
+    left: 16px;
+    gap: 8px;
+  }
+  .frost-chat-toolbar:has(.frost-talk-route:not([hidden])) {
+    grid-template-columns:
+      max-content
+      minmax(150px, 0.9fr)
+      minmax(180px, 1.1fr)
+      var(--frost-toolbar-height);
+  }
+  .frost-chat-toolbar:not(:has(.frost-talk-route:not([hidden]))) {
+    grid-template-columns: max-content minmax(180px, 1fr) var(--frost-toolbar-height);
+  }
+  .frost-chat-toolbar-start { gap: 4px; }
+  .frost-chat-toolbar .frost-history-toggle,
+  .frost-chat-toolbar .frost-cc-catalog-button {
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .frost-chat-modes {
+    min-width: 0;
+  }
+  .frost-chat-mode {
+    gap: 4px;
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+  .frost-chat-mode-icon { font-size: 14px; }
+  .frost-talk-route {
+    min-width: 0;
+    gap: 4px;
+    padding: 2px 6px 2px 3px;
+  }
+  .frost-talk-agent-avatar {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+  }
+  .frost-talk-route-label,
+  .frost-talk-agent-select {
+    font-size: 10px;
+  }
+}
 @media (max-width: 760px) {
   .frost-panel.frost-has-mode-bar {
+    --frost-toolbar-height: 52px;
     padding-top: max(142px, calc(132px + env(safe-area-inset-top, 0px)));
   }
   .frost-chat-toolbar {
@@ -185,8 +233,9 @@
     justify-self: center;
   }
 }
-@container (max-width: 760px) {
+@container (max-width: 600px) {
   .frost-panel.frost-has-mode-bar {
+    --frost-toolbar-height: 52px;
     padding-top: max(142px, calc(132px + env(safe-area-inset-top, 0px)));
   }
   .frost-chat-toolbar {

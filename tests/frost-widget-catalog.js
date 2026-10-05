@@ -93,7 +93,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'curator-galaxy']) {
     assert.match(widgetContext, new RegExp(`\\['${id}',`));
   }
-  assert.match(app, /appendMessage\('user', text\);[^]*?globalThis\.window\.dispatchEvent\(new globalThis\.CustomEvent\('frost:widget-context'/);
+  assert.match(app, /widgetHandled = !globalThis\.window\.dispatchEvent\(new globalThis\.CustomEvent\([^]*?'frost:widget-context'[^]*?appendMessage\('user', text\)/);
   assert.match(frost, /appendMessageToChat\(panel, 'user', text\);\s*window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
   assert.match(frost, /modes\.mode !== 'command-center'/);
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
@@ -101,12 +101,10 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
 });
 
-check('widgets have pointer, keyboard, and mobile-friendly ordering controls', () => {
-  assert.match(frost, /\['move-up', '↑', 'Move widget up'\]/);
-  assert.match(frost, /\['move-down', '↓', 'Move widget down'\]/);
-  assert.match(frost, /button\.dataset\.widgetAction === 'move-up'/);
-  assert.match(frost, /button\.dataset\.widgetAction === 'move-down'/);
+check('widgets support mouse dragging and compact keyboard movement without visible ordering buttons', () => {
   assert.match(frost, /heading\.draggable = widgetPreferencesReady/);
+  assert.match(frost, /heading\.setAttribute\('aria-keyshortcuts', 'Alt\+ArrowUp Alt\+ArrowDown Alt\+ArrowLeft Alt\+ArrowRight'\)/);
+  assert.match(frost, /heading\.addEventListener\('keydown'/);
 });
 
 check('widget data uses authenticated aggregate and Home Assistant refresh endpoints', () => {
@@ -217,10 +215,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=34/);
-  assert.match(index, /Frost\.js\?v=99/);
-  assert.match(index, /style\.css\?v=60/);
-  assert.match(index, /app\.js\?v=110/);
+  assert.match(index, /frost-command-center\.css\?v=42/);
+  assert.match(index, /Frost\.js\?v=110/);
+  assert.match(frost, /widgetGrid\.js\?v=2/);
+  assert.match(index, /style\.css\?v=68/);
+  assert.match(index, /app\.js\?v=116/);
   assert.match(index, /architecture\.js\?v=16/);
   assert.match(adminHtml, /admin\.js\?v=82/);
 });
@@ -333,6 +332,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
 
 check('actual widget removal/catalogue re-add preserves a dragged rail and order across reload', () => {
   const h = layoutHarness();
+  h.resize(1279);
   for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
   h.persistWidgetLayout(); // The drag/drop handler persists this exact DOM ordering.
   h.action('github', 'remove');
@@ -344,6 +344,7 @@ check('actual widget removal/catalogue re-add preserves a dragged rail and order
   assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']);
 
   const reloaded = layoutHarness(saved);
+  reloaded.resize(1279);
   for (const panel of reloaded.widgetRegistry.values()) reloaded.placeWidget(panel);
   assert.deepStrictEqual(reloaded.order(reloaded.railLeft), ['clock', 'infrastructure']);
   reloaded.action('github', 'add');
@@ -353,6 +354,7 @@ check('actual widget removal/catalogue re-add preserves a dragged rail and order
 
 check('multiple removals restored in reverse order do not lose their reserved positions', () => {
   const h = layoutHarness();
+  h.resize(1279);
   for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
   h.persistWidgetLayout();
   h.action('github', 'remove');
@@ -368,6 +370,7 @@ check('layout regression harness rejects the old detached-slot collision', () =>
     clock: { rail: 'left', order: 0 },
     infrastructure: { rail: 'left', order: 1 },
   });
+  h.resize(1279);
   for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
   h.action('github', 'add');
   assert.throws(() => assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']));
@@ -492,7 +495,7 @@ check('six-column maxima save independently and columns four through six survive
   for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
   h.persistWidgetLayout();
   const saved = JSON.stringify(h.saved());
-  for (const [width, expected] of [[1999, 1], [2000, 2], [2999, 2], [3000, 3],
+  for (const [width, expected] of [[1279, 1], [1280, 2], [2999, 2], [3000, 3],
     [3599, 3], [3600, 4], [4199, 4], [4200, 5], [4799, 5], [4800, 6]]) {
     h.resize(width);
     assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, expected);
@@ -506,10 +509,22 @@ check('six-column maxima save independently and columns four through six survive
   assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 5));
 });
 
-check('responsive rails cap each preference without stretching cards or changing DOM order', () => {
-  assert.match(css, /--frost-cc-left-columns:\s*min\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-column-cap\)\)/);
-  assert.match(css, /--frost-cc-right-columns:\s*min\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-column-cap\)\)/);
-  assert.match(css, /@media \(min-width: 2000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 2;/);
+check('responsive rails auto-fill two columns before honoring larger saved maxima', () => {
+  assert.match(css, /--frost-cc-auto-columns:\s*1/);
+  assert.match(css, /--frost-cc-left-columns:\s*min\(max\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-auto-columns\)\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-right-columns:\s*min\(max\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-auto-columns\)\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-measure:\s*clamp\(0px, 100%, 720px\)/);
+  assert.match(css, /--frost-cc-rail-w:\s*clamp\(250px, 16vw, 360px\)/);
+  assert.match(css, /--frost-cc-left-w:\s*calc\(var\(--frost-cc-rail-w\) \+ \(var\(--frost-cc-left-columns\) - 1\) \* 272px\)/);
+  assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\.frost-cc-surface \{\s*--frost-cc-column-cap: 2;\s*--frost-cc-auto-columns: 2;/);
+  assert.ok(frost.includes("'(min-width: 1280px)'"));
+  assert.match(frost, /const automaticMinimum = cap >= 2 \? 2 : 1;/);
+  assert.match(frost, /const automaticallyExpanded = visibleColumns > columnPreferences\[side\];/);
+  assert.match(frost, /const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;/);
+  assert.match(frost, /const needsAttachedRebalance = visibleColumns > 1 && panels\.length > 1/);
+  assert.ok(frost.includes("for (const query of ['(min-width: 1280px)'"));
+  assert.match(css, /minmax\(var\(--frost-cc-rail-w\), 1fr\)[\s\S]*minmax\(0, var\(--frost-cc-measure\)\)[\s\S]*minmax\(var\(--frost-cc-rail-w\), 1fr\)/);
+  assert.match(css, /\.frost-cc-surface \{ justify-content: stretch; \}/);
   assert.match(css, /@media \(min-width: 3000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 3;/);
   for (const [width, cap] of [[3600, 4], [4200, 5], [4800, 6]]) {
     assert.ok(css.includes(`@media (min-width: ${width}px) {\n  .frost-cc-surface { --frost-cc-column-cap: ${cap}; }`));
@@ -519,6 +534,49 @@ check('responsive rails cap each preference without stretching cards or changing
   assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
   assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
   assert.match(css, /\.frost-cc-layout-action,\s*\.frost-cc-catalog-item button,\s*\.frost-cc-widget-link\s*\{\s*min-height: 44px/);
+});
+
+check('wide screens populate both rail columns even for an existing one-column layout', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 0 },
+    infrastructure: { rail: 'left', order: 1, column: 0 },
+    github: { rail: 'right', order: 1, column: 0 },
+  });
+
+  check('a saved two-column preference rebalances layouts that never populated column two', () => {
+    const h = layoutHarness({
+      clock: { rail: 'left', order: 0, column: 0 },
+      infrastructure: { rail: 'left', order: 1, column: 0 },
+      github: { rail: 'right', order: 1, column: 0 },
+      activity: { rail: 'right', order: 0, column: 0 },
+    }, { left: 2, right: 2 });
+    h.resize(1280);
+    for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+    assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 0));
+    assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 1));
+    assert.equal(h.widgetRegistry.get('activity').parentNode, h.column(h.railRight, 0));
+    assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 1));
+  });
+
+  check('widget chrome relies on direct manipulation instead of redundant movement buttons', () => {
+    for (const action of ['move-up', 'move-down', 'move-column-left', 'move-column-right']) {
+      assert.doesNotMatch(frost, new RegExp(`\\['${action}'`));
+    }
+    assert.match(frost, /heading\.draggable = widgetPreferencesReady/);
+    assert.match(css, /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:not\(\.is-spanning\) > \.frost-cc-widget-column:not\(\[hidden\]\)/);
+  });
+
+  check('narrow agent cards keep titles and inline metrics legible', () => {
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card\s*\{[^}]*container-type:\s*inline-size/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-title span\s*\{[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/);
+    assert.match(css, /@container \(max-width: 320px\)[^]*?\.frost-cc-active \.frost-cc-agent-metric\[data-inline="true"\]\s*\{[^}]*grid-column:\s*1 \/ -1/);
+  });
+  h.resize(1280);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, 2);
+  assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 0));
+  assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 1));
+  assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 1));
 });
 
 check('independent column placement moves Weather below Clock without moving other columns', () => {
@@ -587,8 +645,7 @@ check('empty column space appends, drag hover never reorders, and accessible pla
   assert.ok(start > 0 && end > start);
   assert.doesNotMatch(frost.slice(start, end), /insertBefore|appendChild|moveWidget\(/);
   assert.doesNotMatch(frost, /data-widget-placement|dataset\.widgetPlacement|Placement for/);
-  assert.match(frost, /button\.dataset\.widgetAction === 'move-up'/);
-  assert.match(frost, /button\.dataset\.widgetAction === 'move-down'/);
+  assert.match(frost, /heading\.addEventListener\('keydown'/);
   assert.match(css, /\.frost-cc-widget-column\s*\{[^}]*flex-direction: column/);
   assert.match(css, /\.frost-cc-widget-column > \.frost-cc-panel\s*\{[^}]*flex-shrink: 0/);
 });
@@ -603,6 +660,11 @@ check('catalogue has inert two-column layout previews and one Add action', () =>
 
 const gridSource = read('public/js/frost/widgetGrid.js');
 const pack = new Function(gridSource.replace(/^export /gm, '') + ';return packWidgetColumns;')();
+check('spanning widget rows use layout height so root zoom cannot cause overlap', () => {
+  assert.match(gridSource, /height: Math\.ceil\(item\.panel\.offsetHeight\)/);
+  assert.doesNotMatch(gridSource, /getBoundingClientRect\(\)\.height/);
+});
+
 check('two-column cards pack between ordinary cards without a separate top dock', () => {
   const items = [
     { id: 'clock', column: 0, span: 1, height: 100 },

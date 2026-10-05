@@ -45,7 +45,7 @@ const context = vm.createContext({
   clearInterval(id) { intervals.delete(id); },
 });
 vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''), context);
-const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage } = context;
+const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
 const snapshot = {
@@ -66,10 +66,19 @@ const snapshot = {
 };
 
 (async () => {
-  await check('all 13 seeded agents have independent catalogue and persistent-layout identities', () => {
-    const schema = read('migrate/schema.sql').split('INSERT INTO frost_agents ')[1].split('ON CONFLICT')[0];
+  await check('GitHub operational status renders as healthy rather than unknown', () => {
+    assert.equal(statusTone('All Systems Operational'), 'ok');
+    assert.equal(statusTone('Operational'), 'ok');
+    assert.equal(statusTone('Partially Operational'), 'unknown');
+    assert.equal(statusTone('Degraded'), 'issue');
+  });
+
+  await check('all 12 canonical agents have catalogue and persistent-layout identities', () => {
+    const schema = read('migrate/schema.sql').match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\)/)[0];
     const keys = [...schema.matchAll(/\('([^']+)',/g)].map(match => match[1]);
-    assert.equal(keys.length, 13);
+    assert.equal(keys.length, 12);
+    assert.deepEqual(keys.slice(-3), ['aureus', 'pulse', 'envoy']);
+    assert.ok(!keys.some(key => key.endsWith('-life')));
     for (const key of keys) {
       const item = CATALOG.find(entry => entry.agentKey === key);
       assert.ok(item, key);
@@ -78,6 +87,27 @@ const snapshot = {
       assert.deepEqual(validateWidgetLayout({ columns: { left: 3, right: 1 }, widgets: { [item.id]: value } }).widgets[item.id], value);
     }
     assert.equal(publicCatalog([]).filter(item => item.agentKey && item.enabled).length, 0);
+  });
+  await check('legacy duplicate widget settings migrate to one canonical card', () => {
+    const catalog = publicCatalog(['agent-keeper-life', 'agent-keeper']);
+    assert.equal(catalog.find(item => item.id === 'agent-keeper').enabled, true);
+    assert.equal(catalog.some(item => item.id === 'agent-keeper-life'), false);
+    const legacy = { rail: 'right', column: 1, order: 7, minimized: false, removed: false };
+    assert.deepEqual(
+      validateWidgetLayout({
+        columns: { left: 2, right: 2 },
+        widgets: { 'agent-keeper-life': legacy },
+      }).widgets,
+      { 'agent-keeper': legacy },
+    );
+    const canonical = { ...legacy, rail: 'left', order: 2 };
+    assert.deepEqual(
+      validateWidgetLayout({
+        columns: { left: 2, right: 2 },
+        widgets: { 'agent-keeper-life': legacy, 'agent-keeper': canonical },
+      }).widgets['agent-keeper'],
+      canonical,
+    );
   });
   await check('Grid measures actual component count and separates evidence from healthy', () => {
     const result = systemMapSummary(snapshot, now);
@@ -124,17 +154,58 @@ const snapshot = {
     assert.equal(rows('curator', { home: { connected: true,
       badges: [{ id: 'sensor.sabnzbd_speed', values: [null] }] } }).SABnzbd, 'Unavailable');
   });
-  await check('Work and Life cards use exact identities and bound task claims to the returned sample', () => {
+  await check('canonical widgets aggregate work and private history under one identity', () => {
     const data = { boards: { boards: [
       { agent_key: 'keeper', title: 'Work', updated_at: '2026-09-29T10:00:00Z' },
       { agent_key: 'keeper-life', title: 'Private', updated_at: '2026-09-29T11:00:00Z' },
     ] }, tasks: { tasks: [{ agent_id: 'keeper-life', status: 'running' }] } };
-    assert.equal(rows('keeper', data)['Latest report'], 'Work');
-    assert.equal(rows('keeper-life', data)['Latest report'], 'Private');
-    assert.equal(rows('keeper', data)['Recent task'], 'None in latest 100 tasks');
-    assert.equal(rows('keeper-life', data)['Recent task'], 'running');
+    assert.equal(rows('keeper', data)['Briefings'], 2);
+    assert.equal(rows('keeper', data)['Latest report'], 'Private');
+    assert.equal(rows('keeper', data)['Recent task'], 'running');
     assert.equal(rows('keeper', {})['Briefings'], 'Unavailable');
     assert.equal(rows('keeper', { boards: { boards: [] } })['Briefings'], 0);
+  });
+  await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
+    const result = rows('keeper', {
+      agents: { agents: [{
+        id: 'keeper',
+        execution: {
+          runtimes: ['scout', 'openclaw'],
+          operations: [
+            { id: 'memory.search', approval: 'observe' },
+            { id: 'memory.propose', approval: 'prepare' },
+            { id: 'memory.commit', approval: 'execute' },
+          ],
+          handoffs: [{ agent: 'sentinel' }],
+        },
+      }] },
+      boards: { boards: [{
+        agent_key: 'keeper',
+        metadata: { action_items: [{ id: 'audit' }] },
+      }] },
+    });
+    assert.equal(result.Runtime, 'Work + Private');
+    assert.equal(result.Operations, '3 bounded');
+    assert.equal(result['Approval gate'], '1 read / 1 prepare / 1 execute');
+    assert.equal(result.Handoffs, '1 defined');
+    assert.equal(result['Available actions'], 1);
+  });
+  await check('Aureus renders measured MSFT price and market ranges', () => {
+    const result = rows('aureus', { market: { quotes: [{
+      symbol: 'MSFT', currency: 'USD', price: 420, changePercent: 5,
+      dayLow: 395, dayHigh: 425, fiftyTwoWeekLow: 300, fiftyTwoWeekHigh: 450,
+      asOf: '2026-10-05T12:00:00.000Z', stale: false,
+    }] } });
+    assert.equal(result['MSFT price'], '$420.00');
+    assert.equal(result['Day change'], '+5.00%');
+    assert.equal(result['Day range'], '$395.00 - $425.00');
+    assert.equal(result['52-week range'], '$300.00 - $450.00');
+    assert.match(result['Quote time'], /^2026-10-05/);
+    assert.equal(rows('aureus', {})['MSFT price'], 'Unavailable');
+    assert.equal(rows('aureus', { market: { quotes: [{
+      symbol: 'MSFT', currency: 'USD', price: 390, changePercent: -2.5,
+    }] } })['Day change'], '-2.50%');
+    assert.equal(metricPresentation('Day change', '-1.25%').tone, 'critical');
   });
   await check('navigation uses the actual section anchor, validates bridge results and reports fallback', async () => {
     let scrolled = 0, left = 0, focused = null;
@@ -172,36 +243,53 @@ const snapshot = {
     assert.match(admin, /title: '<p>Grid<\/p>'/);
     assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
   });
-  await check('each icon opens its exact agent board through existing Work/Life role selection', async () => {
+  await check('Hearth owns the Home Assistant snapshot while Grid remains infrastructure-only', () => {
+    const agentSource = read('public/js/frost/agentWidgets.js');
+    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'boards', 'agents'\]/);
+    assert.match(agentSource, /\['sentinel', 'hearth'\]\.includes\(key\)/);
+  });
+  await check('each icon opens the canonical agent board', async () => {
     const source = read('public/js/app.js');
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
     assert.match(bridge, /window.openFrostAgentBoard/);
     let loaded = 0, selected = null, focused = false;
-    const member = { dataset: { fccRoleMember: 'keeper-life' }, focus() { focused = true; }, scrollIntoView() {} };
-    const host = { querySelector: () => ({}), querySelectorAll: () => [member] };
+    const member = { dataset: { fccRoleMember: 'openclaw' }, focus() { focused = true; }, scrollIntoView() {} };
+    const host = {
+      querySelector: selector => selector === '.fcc-cockpit' ? {} : selector === '.fcc-panel' ? member : null,
+      querySelectorAll: () => [member],
+    };
     const state = { data: null };
     const win = {};
     vm.runInNewContext(bridge, {
       window: win, frostState: state, Array,
       document: { querySelector: () => host },
-      async loadFrostCommand() { loaded++; state.data = { tabs: [{ key: 'keeper-life', static: false }] }; },
+      async loadFrostCommand() { loaded++; state.data = {
+        tabs: [{ key: 'keeper', static: false }],
+        boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }],
+      }; },
       frostSetTab(key, slug) { selected = [key, slug]; },
+      frostCanonicalAgentKey(key) { return key; },
     });
-    assert.equal((await win.openFrostAgentBoard('keeper-life')).ok, true);
-    assert.deepEqual(selected, ['keeper-life', null]);
+    assert.equal((await win.openFrostAgentBoard('keeper')).ok, true);
+    assert.deepEqual(selected, ['keeper', null]);
     assert.equal(focused, true);
+    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
+    assert.deepEqual(selected, ['keeper', 'openclaw-keeper-memory']);
+    assert.equal((await win.openFrostAgentBoard('keeper', 'foreign-board')).ok, false);
     selected = null;
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
     assert.equal(selected, null);
     assert.ok(loaded > 0);
 
-    let passed;
-    const result = await openAgentDestination('command', 'keeper-life', {
+    let passed, passedSlug;
+    const result = await openAgentDestination('command', 'keeper', {
       doc: { querySelector: () => ({ closest: () => ({ id: 'boards' }) }) },
-      win: { async openFrostAgentBoard(key) { passed = key; return { ok: true }; } }, leave() {},
+      boardSlug: 'openclaw-keeper-memory',
+      win: { async openFrostAgentBoard(key, slug) { passed = key; passedSlug = slug; return { ok: true }; } }, leave() {},
     });
     assert.equal(result.ok, true);
-    assert.equal(passed, 'keeper-life');
+    assert.equal(passed, 'keeper');
+    assert.equal(passedSlug, 'openclaw-keeper-memory');
   });
   await check('actual architecture bridge loads before focus; unknown IDs preserve existing selection', async () => {
     const source = read('public/apps/architecture/architecture.js');
@@ -265,7 +353,8 @@ const snapshot = {
       async fetchImpl(url) {
         requests.push(url);
         if (url.includes('curator')) throw new Error('media down');
-        return { ok: true, json: async () => url.includes('architecture') ? snapshot
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('architecture') ? snapshot
           : url.includes('boards') ? { boards: [], tabs: [] }
             : { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '2 MB/s' }] }] } };
       },
@@ -276,7 +365,7 @@ const snapshot = {
     assert.match(registered.get('agent-curator').text, /Plex \u2014/);
     assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
     assert.match(registered.get('agent-grid').text, /Map nodes 8/);
-    assert.equal(requests.length, 4);
+    assert.equal(requests.length, 5);
     assert.equal(registered.get('agent-grid').children[3].children.length, 3);
     assert.doesNotMatch(registered.get('agent-grid').text, /Open Grid/);
     assert.doesNotMatch(registered.get('agent-curator').text, /Open Curator/);
@@ -301,7 +390,8 @@ const snapshot = {
     widgets.start();
     widgets.stop();
     assert.ok(requests.every(request => request.signal.aborted));
-    requests.forEach(request => request.resolve({ ok: true, json: async () => request.url.includes('architecture') ? snapshot : { boards: [] } }));
+    requests.forEach(request => request.resolve({ ok: true, json: async () => request.url.includes('/agents')
+      ? { agents: [] } : request.url.includes('architecture') ? snapshot : { boards: [] } }));
     await new Promise(done => setImmediate(done));
     assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
   });
@@ -320,7 +410,8 @@ const snapshot = {
     for (const item of CATALOG.filter(item => item.agentKey)) {
       assert.equal(agentImage(item.imageUrl), item.imageUrl);
       assert.ok(fs.existsSync(path.join(root, 'public', item.imageUrl)));
-      assert.ok(schema.includes(item.imageUrl), 'portrait must come from the seeded Command menu');
+      assert.ok(schema.includes(`/images/frost/${item.agentKey}-tab.png`),
+        'board card must come from the seeded Frost menu');
     }
     for (const url of ['javascript:alert(1)', '//example.test/x.png', '/images/frost/../x.png', 'https://external.test/x.png']) {
       assert.equal(agentImage(url), null);
@@ -355,21 +446,22 @@ const snapshot = {
     assert.equal(metricPresentation('Offline', 1).tone, 'critical');
     assert.equal(metricPresentation('Unknown / unmeasured', 4).tone, 'unknown');
   });
-  await check('Gateway session counts require reachable status and exact agent identity, never another role', () => {
+  await check('Gateway session counts accept legacy aliases but render on canonical widgets', () => {
     const data = { gateway: { openclaw: { reachable: true, agents: [
       { id: 'keeper-life', sessionCount: 0 }, { id: 'main', sessionCount: 99 },
     ] } } };
-    assert.equal(rows('keeper-life', data).Sessions, 0);
-    assert.equal(rows('forge-life', data).Sessions, 'Unavailable');
+    assert.equal(rows('keeper', data).Sessions, 0);
+    assert.equal(rows('forge', data).Sessions, 'Unavailable');
     data.gateway.openclaw.reachable = false;
-    assert.equal(rows('keeper-life', data).Sessions, 'Unavailable');
+    assert.equal(rows('keeper', data).Sessions, 'Unavailable');
   });
   await check('metric nodes stay stable; only real changed readings animate and reduced motion disables it', async () => {
     let current = 1, animations = 0;
     const registered = new Map();
     const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
       visible: () => true, leave() {}, async fetchImpl(url) {
-        return { ok: true, json: async () => url.includes('boards')
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('boards')
           ? { boards: Array.from({ length: current }, () => ({ agent_key: 'atlas', title: 'Report' })), tabs: [] }
           : { tasks: [] } };
       } });
@@ -393,17 +485,18 @@ const snapshot = {
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: false });
     const portrait = panel.children[0].children[0];
-    assert.equal(portrait.src, '/images/frost/atlas-tab.png');
+    assert.equal(portrait.src, '/images/agents/atlas.png');
     portrait.events.error();
     assert.equal(portrait.hidden, true);
     widgets.stop();
   });
-  await check('portrait overrides, malformed tabs and invalid snapshot dates cannot break cards', async () => {
+  await check('board-card overrides, malformed tabs and invalid dates cannot replace head portraits', async () => {
     let tabs = [{ key: 'curator', image_url: '/uploads/curator-custom.png' }];
     const registered = new Map();
     const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
       visible: () => true, leave() {}, async fetchImpl(url) {
-        return { ok: true, json: async () => url.includes('boards') ? { boards: [], tabs }
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('boards') ? { boards: [], tabs }
           : url.includes('overview') ? { plex: { state: 'unavailable' }, checkedAt: 'invalid-date' }
             : { connected: false } };
       } });
@@ -411,12 +504,12 @@ const snapshot = {
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
     const panel = registered.get('agent-curator');
-    assert.equal(panel.children[0].children[0].src, '/uploads/curator-custom.png');
+    assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
     assert.equal(panel.children[3].children[1].title, 'No current snapshot');
-    assert.equal(panel.children[3].children[0].text.trim(), 'No data');
+    assert.equal(panel.children[3].children[0].text.trim(), 'Partial');
     tabs = { malformed: true };
     await widgets.refresh();
-    assert.equal(panel.children[0].children[0].src, '/images/frost/curator-tab.png');
+    assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
     widgets.stop();
   });
   await check('old hidden-card samples expire on refresh without falsely retaining live counts', async () => {
@@ -425,7 +518,8 @@ const snapshot = {
     const registered = new Map();
     const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
       visible: () => shown, leave() {}, async fetchImpl(url) {
-        return { ok: true, json: async () => url.includes('boards') ? { boards: [] } : snapshot };
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('boards') ? { boards: [] } : snapshot };
       } });
     try {
       widgets.add(CATALOG.find(item => item.agentKey === 'grid'));

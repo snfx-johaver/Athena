@@ -6,7 +6,7 @@
     "onStartup": true
   },
   "name": "SNFX Board Publisher",
-  "description": "Publishes completed OpenClaw life-agent runs to their existing SNFX Command Centre boards.",
+  "description": "Publishes completed private OpenClaw runs to canonical SNFX Command Centre agent boards.",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -62,7 +62,7 @@
     },
     "agentIds": {
       "label": "Published agent IDs",
-      "help": "OpenClaw agent IDs that own existing SNFX board tabs. Defaults to the four *-life agents."
+      "help": "Canonical OpenClaw agent IDs whose private board segment is published to SNFX."
     },
     "timeoutMs": {
       "label": "Publish timeout",

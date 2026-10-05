@@ -4,12 +4,25 @@ const SOURCES = {
   media: '/api/curator/overview',
   architecture: '/api/architecture/status',
   home: '/api/frost/widgets/home-assistant',
+  market: '/api/frost/widgets/market?symbols=MSFT',
   gateway: '/api/frost/gateway/status',
+  agents: '/api/frost/agents',
 };
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const count = (value, label) => number(value) === null ? 'Unavailable' : `${value} ${label}`;
 const records = (value, key) => Array.isArray(value)
   && value.every(item => item && typeof item[key] === 'string' && item[key].length > 0);
+const AGENT_ALIASES = Object.freeze({
+  'nexus-life': 'nexus',
+  'sentinel-life': 'sentinel',
+  'forge-life': 'forge',
+  'keeper-life': 'keeper',
+});
+const canonicalAgentKey = value => AGENT_ALIASES[value] || value;
+const OPENCLAW_AGENTS = new Set([
+  'nexus', 'sentinel', 'forge', 'keeper', 'curator', 'grid', 'hearth',
+  'aureus', 'pulse', 'envoy',
+]);
 
 export function systemMapSummary(snapshot, now = Date.now()) {
   if (!records(snapshot?.system?.nodes, 'id') || !snapshot.system.nodes.length) return null;
@@ -48,33 +61,56 @@ function badge(home, id) {
 }
 
 export function agentRows(key, data) {
+  const rows = [];
   if (key === 'curator') {
     const media = data.media || {};
-    return [
+    rows.push(
       ['Plex', mediaReading(media.plex, `${count(media.plex?.movies, 'movies')} / ${count(media.plex?.series, 'series')}`)],
       ['Radarr', mediaReading(media.radarr, `${count(media.radarr?.inventory?.total, 'movies')} / ${count(media.radarr?.queue, 'queued')}`)],
       ['Sonarr', mediaReading(media.sonarr, `${count(media.sonarr?.inventory?.total, 'series')} / ${count(media.sonarr?.queue, 'queued')}`)],
       ['SABnzbd', badge(data.home, 'sensor.sabnzbd_speed')],
       ['Seerr', mediaReading(media.seerr, count(media.seerr?.requestCount, 'recent requests'))],
-    ];
+    );
   }
   if (key === 'grid') {
     const map = systemMapSummary(data.architecture);
-    return map ? [
-      ['System map', count(map.total, 'components')],
-      ['Healthy (probed)', map.counts.healthy], ['Live evidence only', map.counts.live],
-      ['Degraded', map.counts.degraded], ['Offline', map.counts.offline],
-      [map.fresh ? 'Unknown / unmeasured' : 'Stale / unmeasured', map.counts.unknown],
-    ] : [['System map', 'Unavailable']];
+    rows.push(...(map ? [
+        ['System map', count(map.total, 'components')],
+        ['Healthy (probed)', map.counts.healthy], ['Live evidence only', map.counts.live],
+        ['Degraded', map.counts.degraded], ['Offline', map.counts.offline],
+        [map.fresh ? 'Unknown / unmeasured' : 'Stale / unmeasured', map.counts.unknown],
+      ] : [['System map', 'Unavailable']]));
   }
   const boards = records(data.boards?.boards, 'agent_key')
-    ? data.boards.boards.filter(board => board.agent_key === key) : null;
+    ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
   const latest = boards?.slice().sort((a, b) =>
     (Date.parse(b.published_at || b.updated_at) || 0) - (Date.parse(a.published_at || a.updated_at) || 0))[0];
   const tasks = records(data.tasks?.tasks, 'agent_id')
-    ? data.tasks.tasks.filter(task => task.agent_id === key) : null;
-  const rows = [];
-  if (key === 'sentinel-life') {
+    ? data.tasks.tasks.filter(task => canonicalAgentKey(task.agent_id) === key) : null;
+  const profile = Array.isArray(data.agents?.agents)
+    ? data.agents.agents.find(agent => canonicalAgentKey(agent?.id || agent?.key) === key) : null;
+  const execution = profile?.execution
+    && Array.isArray(profile.execution.runtimes)
+    && Array.isArray(profile.execution.operations)
+    && Array.isArray(profile.execution.handoffs)
+    ? profile.execution : null;
+  if (key === 'aureus') {
+    const quote = Array.isArray(data.market?.quotes)
+      ? data.market.quotes.find(item => item?.symbol === 'MSFT' && !item.error) : null;
+    const money = value => number(value) === null ? 'Unavailable'
+      : `${quote?.currency === 'USD' ? '$' : ''}${value.toFixed(2)}`;
+    rows.push(
+      ['MSFT price', quote ? money(quote.price) : 'Unavailable'],
+      ['Day change', quote && typeof quote.changePercent === 'number' && Number.isFinite(quote.changePercent)
+        ? `${quote.changePercent >= 0 ? '+' : ''}${quote.changePercent.toFixed(2)}%` : 'Unavailable'],
+      ['Day range', quote && number(quote.dayLow) !== null && number(quote.dayHigh) !== null
+        ? `${money(quote.dayLow)} - ${money(quote.dayHigh)}` : 'Unavailable'],
+      ['52-week range', quote && number(quote.fiftyTwoWeekLow) !== null && number(quote.fiftyTwoWeekHigh) !== null
+        ? `${money(quote.fiftyTwoWeekLow)} - ${money(quote.fiftyTwoWeekHigh)}` : 'Unavailable'],
+      ['Quote time', quote ? `${quote.asOf}${quote.stale ? ' (stale)' : ''}` : 'Unavailable'],
+    );
+  }
+  if (key === 'sentinel') {
     rows.push(['Home security', data.home?.security || 'Unavailable'],
       ['Windows open', count(data.home?.windowsOpen, 'open')]);
   }
@@ -86,16 +122,31 @@ export function agentRows(key, data) {
     rows.push(['Pull requests', count(data.github?.openPullRequests, 'open')],
       ['Workflow', data.github?.workflowStatus || 'Unavailable']);
   }
+  if (execution) {
+    const approvals = execution.operations.reduce((counts, operation) => {
+      if (Object.prototype.hasOwnProperty.call(counts, operation.approval)) counts[operation.approval] += 1;
+      return counts;
+    }, { observe: 0, prepare: 0, execute: 0 });
+    rows.push(
+      ['Runtime', execution.runtimes.map(runtime => runtime === 'scout' ? 'Work' : 'Private').join(' + ') || 'Unavailable'],
+      ['Operations', count(execution.operations.length, 'bounded')],
+      ['Approval gate', `${approvals.observe} read / ${approvals.prepare} prepare / ${approvals.execute} execute`],
+      ['Handoffs', count(execution.handoffs.length, 'defined')],
+    );
+  }
   rows.push(['Briefings', boards ? boards.length : 'Unavailable']);
+  rows.push(['Available actions', boards
+    ? boards.reduce((total, board) => total + (Array.isArray(board.metadata?.action_items) ? board.metadata.action_items.length : 0), 0)
+    : 'Unavailable']);
   rows.push(['Latest report', latest
     ? String(latest.synopsis?.headline || latest.title || 'Untitled').slice(0, 140)
     : boards ? 'None published' : 'Unavailable']);
   if (latest) rows.push(['Report dated', latest.published_at || latest.updated_at || 'Unknown']);
   rows.push(['Recent task', tasks ? tasks.length ? tasks[0].status || 'Unavailable' : 'None in latest 100 tasks' : 'Unavailable']);
-  if (key.endsWith('-life')) {
+  if (OPENCLAW_AGENTS.has(key)) {
     const gateway = data.gateway?.openclaw;
     const agent = gateway?.reachable === true && Array.isArray(gateway.agents)
-      ? gateway.agents.find(item => item?.id === key) : null;
+      ? gateway.agents.find(item => canonicalAgentKey(item?.id) === key) : null;
     rows.push(['Sessions', number(agent?.sessionCount) ?? 'Unavailable']);
   }
   return rows;
@@ -130,6 +181,12 @@ const METRICS = {
   Workflow: ['activity', 'Workflow'], Briefings: ['document', 'Briefings'],
   'Latest report': ['document', 'Latest briefing'], 'Recent task': ['activity', 'Task'],
   Sessions: ['people', 'Sessions'],
+  'MSFT price': ['activity', 'MSFT'], 'Day change': ['activity', 'Day change'],
+  'Day range': ['activity', 'Day range'], '52-week range': ['activity', '52-week range'],
+  'Quote time': ['clock', 'Quote time'],
+  Runtime: ['activity', 'Runtime'], Operations: ['check', 'Bounded operations'],
+  'Approval gate': ['shield', 'Approval gate'], Handoffs: ['branch', 'Handoffs'],
+  'Available actions': ['activity', 'Available actions'],
 };
 
 export function metricPresentation(label, value) {
@@ -145,6 +202,9 @@ export function metricPresentation(label, value) {
     tone = /^(completed|success)$/.test(text) ? 'ok'
       : /^(failed|failure|error)$/.test(text) ? 'critical'
         : text === 'blocked' ? 'issue' : 'neutral';
+  } else if (!unavailable && label === 'Day change') {
+    const change = Number.parseFloat(text);
+    tone = Number.isFinite(change) ? change > 0 ? 'ok' : change < 0 ? 'critical' : 'neutral' : 'unknown';
   } else if (typeof value === 'number' && ['Degraded', 'Offline', 'Healthy (probed)', 'Unknown / unmeasured', 'Stale / unmeasured'].includes(label)) {
     tone = label === 'Degraded' ? value > 0 ? 'issue' : 'ok'
       : label === 'Offline' ? value > 0 ? 'critical' : 'ok'
@@ -169,6 +229,15 @@ export function statusDot(tone, label) {
   return dot;
 }
 
+export function statusTone(value) {
+  const reading = String(value || '').trim().toLowerCase();
+  if (/^(ok|healthy|available|connected|success|completed|operational|all systems operational)$/.test(reading)) return 'ok';
+  if (/^(critical|failed|failure|down|error)$/.test(reading)) return 'critical';
+  if (/^(degraded|partial|warning|issue)$/.test(reading)) return 'issue';
+  if (/^(running|queued|pending|in_progress)$/.test(reading)) return 'neutral';
+  return 'unknown';
+}
+
 function metricIcon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -185,7 +254,7 @@ function metricIcon(name) {
 }
 
 export function agentImage(value) {
-  return typeof value === 'string' && /^\/(?:images\/frost|uploads)\/[^?#\\]+(?:\?[^#\\]*)?$/.test(value)
+  return typeof value === 'string' && /^\/(?:images\/(?:frost|agents)|uploads)\/[^?#\\]+(?:\?[^#\\]*)?$/.test(value)
     && !value.split('/').includes('..') ? value : null;
 }
 
@@ -194,11 +263,13 @@ export function sectionDestination(template, doc = document) {
   return section ? { section, href: `/#${encodeURIComponent(section.id)}` } : null;
 }
 
-export async function openAgentDestination(template, component, { doc = document, win = window, leave = () => {} } = {}) {
+export async function openAgentDestination(template, component, {
+  doc = document, win = window, leave = () => {}, boardSlug = null,
+} = {}) {
   const destination = sectionDestination(template, doc);
   if (!destination) return { ok: false, error: 'Section is not available.' };
   if (template === 'command' && component && typeof win.openFrostAgentBoard === 'function') {
-    const result = await win.openFrostAgentBoard(component);
+    const result = await win.openFrostAgentBoard(component, boardSlug);
     if (!result.ok) return result;
     leave();
     return result;
@@ -245,9 +316,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const { key, body, footer, status, problems, image, metrics, indicator } = card;
     const current = Object.fromEntries(Object.entries(data).filter(([source]) =>
       typeof received[source] === 'number' && Date.now() - received[source] < 90000));
-    const configuredImage = (Array.isArray(current.boards?.tabs) ? current.boards.tabs : [])
-      .find(tab => tab?.key === key)?.image_url;
-    const imageUrl = agentImage(configuredImage) || card.defaultImage;
+    const imageUrl = agentImage(card.defaultImage);
     if (imageUrl && image.getAttribute('src') !== imageUrl) {
       image.hidden = false;
       image.src = imageUrl;
@@ -318,6 +387,26 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         if (focusedComponent === problem.id) button.focus({ preventScroll: true });
       }
     }
+    const actionableBoards = records(current.boards?.boards, 'agent_key')
+      ? current.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
+        && Array.isArray(board.metadata?.action_items) && board.metadata.action_items.length)
+        .sort((a, b) => (Date.parse(b.published_at || b.updated_at) || 0)
+          - (Date.parse(a.published_at || a.updated_at) || 0))
+      : [];
+    for (const board of actionableBoards.slice(0, 2)) {
+      for (const item of board.metadata.action_items.slice(0, 2)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'frost-cc-widget-link';
+        button.textContent = item.action_label || item.label;
+        button.title = `${item.label}. Opens the frozen action on ${board.title || 'the agent board'}.`;
+        button.addEventListener('click', async () => {
+          const result = await openAgentDestination('command', key, { leave, boardSlug: board.slug });
+          status.textContent = result.ok ? '' : result.error;
+        });
+        problems.append(button);
+      }
+    }
     const sources = sourcesFor(key).filter(source => source !== 'boards' || !['curator', 'grid'].includes(key));
     const failed = sources.filter(source => errors[source]);
     const states = [...metrics.values()].map(metric => metric.row.dataset.state);
@@ -340,10 +429,11 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
   }
 
   function sourcesFor(key) {
-    if (key === 'curator') return ['media', 'home', 'boards'];
-    if (key === 'grid') return ['architecture', 'boards'];
-    return ['boards', 'tasks', ...(key.endsWith('-life') ? ['gateway'] : []),
-      ...(['sentinel-life', 'hearth'].includes(key) ? ['home'] : [])];
+    if (key === 'curator') return ['media', 'home', 'boards', 'agents'];
+    if (key === 'grid') return ['architecture', 'boards', 'agents'];
+    if (key === 'aureus') return ['market', 'boards', 'tasks', 'gateway', 'agents'];
+    return ['boards', 'tasks', 'agents', ...(OPENCLAW_AGENTS.has(key) ? ['gateway'] : []),
+      ...(['sentinel', 'hearth'].includes(key) ? ['home'] : [])];
   }
 
   function add(item) {
@@ -411,9 +501,12 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const value = await response.json();
       const valid = source === 'boards' ? records(value?.boards, 'agent_key')
         : source === 'tasks' ? records(value?.tasks, 'agent_id')
+          : source === 'agents' ? Array.isArray(value?.agents)
+            && value.agents.every(agent => agent && typeof (agent.id || agent.key) === 'string')
           : source === 'architecture' ? systemMapSummary(value) !== null
             : source === 'gateway' ? value && typeof value.openclaw?.reachable === 'boolean'
               : source === 'home' ? typeof value?.connected === 'boolean' && (!value.connected || Array.isArray(value.badges))
+                : source === 'market' ? Array.isArray(value?.quotes)
               : value && typeof value.plex === 'object' && value.plex !== null;
       if (!valid) throw new Error('Invalid snapshot');
       if (token !== generation) return;

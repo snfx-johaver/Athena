@@ -94,7 +94,7 @@
   padding: 10px 0;
   color: var(--text);
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 2px;
   text-decoration: none;
@@ -147,6 +147,15 @@
 .snfx-nav-controls .music-wrapper {
   position: relative;
   margin-left: 12px;
+}
+
+@media (min-width: 1181px) {
+  #nav .snfx-nav-links {
+    position: absolute;
+    left: 50%;
+    margin-left: 0;
+    transform: translateX(-50%);
+  }
 }
 
 .snfx-nav-controls .jelly-toggle,

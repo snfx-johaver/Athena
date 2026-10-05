@@ -412,6 +412,20 @@ function fakePackages(scenario = {}) {
     assert.match(appJs, /recordActivity\(\s*'model',\s*activityLabel,/);
   });
 
+  await check('conversation bubbles use server-authored routing and privacy metadata', () => {
+    for (const header of [
+      'X-SNFX-Runtime-Id',
+      'X-SNFX-Execution-Class',
+      'X-SNFX-Data-Boundary',
+      'X-SNFX-Privacy-Label',
+      'X-SNFX-Routing-Reason',
+    ]) {
+      assert.match(appJs, new RegExp(`response\\.headers\\.get\\('${header}'\\)`));
+    }
+    assert.match(appJs, /appendExecutionVisibility\(msgDiv, executionVisibility\)/);
+    assert.match(appJs, /privacyLabel:\s*executionVisibility && executionVisibility\.privacyLabel/);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 })();

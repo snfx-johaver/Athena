@@ -10,6 +10,7 @@ const {
   publicCatalog,
 } = require('../lib/widgetCatalog');
 const { finite, homeAssistant, parseJson, percent } = require('../lib/widgetData');
+const { marketSnapshot, normalizeSymbol, quoteFromChart } = require('../lib/marketData');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -25,6 +26,10 @@ console.log('\nfrost widget backend');
 check('unknown and duplicate widget ids cannot be persisted', () => {
   assert.deepStrictEqual(normalizeEnabled(['clock', 'unknown', 'clock', 'github']), ['clock', 'github']);
   assert.deepStrictEqual(normalizeEnabled(null), [...DEFAULT_ENABLED]);
+  assert.deepStrictEqual(
+    normalizeEnabled(['clock', 'agent-keeper-life', 'agent-keeper']),
+    ['clock', 'agent-keeper', 'agent-aureus', 'agent-pulse', 'agent-envoy'],
+  );
 });
 
 check('catalogue enabled flags are derived from the normalized server list', () => {
@@ -56,9 +61,23 @@ check('metric helpers preserve unavailable values rather than inventing zero', (
 check('widget routes are authenticated and widget writes are CSRF protected', () => {
   assert.match(server, /app\.get\('\/api\/frost\/widgets', requireAuth,/);
   assert.match(server, /app\.get\('\/api\/frost\/widgets\/data', requireAuth,/);
+  assert.match(server, /app\.get\('\/api\/frost\/widgets\/market', requireAuth,/);
   assert.match(server, /app\.put\('\/api\/admin\/frost\/widgets', requireAuth, verifyCsrf,/);
   assert.match(server, /Unknown widget id:/);
   assert.match(server, /Home Assistant URL must be an HTTP or HTTPS URL/);
+});
+
+check('market symbols are bounded and quote changes are derived from provider evidence', () => {
+  assert.strictEqual(normalizeSymbol('msft'), 'MSFT');
+  assert.strictEqual(normalizeSymbol('MSFT; rm -rf'), '');
+  const quote = quoteFromChart('MSFT', { chart: { result: [{ meta: {
+    regularMarketPrice: 420, previousClose: 400, regularMarketTime: 1_700_000_000,
+    currency: 'USD', regularMarketDayLow: 395, regularMarketDayHigh: 425,
+    fiftyTwoWeekLow: 300, fiftyTwoWeekHigh: 450,
+  } }] } }, 1_700_000_100_000);
+  assert.strictEqual(quote.change, 20);
+  assert.strictEqual(quote.changePercent, 5);
+  assert.strictEqual(quote.stale, false);
 });
 
 check('browser routes are separate from chat and preserve request-scoped providers', () => {
@@ -67,10 +86,25 @@ check('browser routes are separate from chat and preserve request-scoped provide
   assert.ok(limiterDefinition >= 0, 'browser task limiter must be defined');
   assert.ok(browserRoute > limiterDefinition, 'browser task limiter must be initialized before route registration');
   assert.match(server, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth,/);
-  assert.match(server, /let provider;\s*if \('provider' in req\.body\)/);
+  assert.match(server, /let provider;\s*let routingReason;\s*if \('provider' in req\.body\)/);
+  assert.match(server, /setExecutionVisibilityHeaders\(res, executionVisibility\(provider, routingReason\)\)/);
 });
 
 (async () => {
+  const market = await marketSnapshot(['MSFT'], {
+    now: 1_700_000_100_000,
+    fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ chart: { result: [{ meta: {
+      regularMarketPrice: 420, previousClose: 400, regularMarketTime: 1_700_000_000,
+      currency: 'USD', regularMarketDayLow: 395, regularMarketDayHigh: 425,
+      fiftyTwoWeekLow: 300, fiftyTwoWeekHigh: 450,
+    } }] } }) }),
+  });
+  check('market snapshots expose an explicit available count and timestamp', () => {
+    assert.strictEqual(market.available, 1);
+    assert.strictEqual(market.requested, 1);
+    assert.strictEqual(market.quotes[0].symbol, 'MSFT');
+    assert.strictEqual(market.checkedAt, new Date(1_700_000_100_000).toISOString());
+  });
   const responses = {
     homeassistant__get_version: '2026.9.2',
     'homeassistant__domain_summary_tool:light': JSON.stringify({ state_distribution: { on: 3, off: 7, unavailable: 2 } }),

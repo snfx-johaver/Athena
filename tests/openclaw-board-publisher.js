@@ -26,32 +26,33 @@ async function main() {
   ));
   const { createActionConsumer, testing: actionTesting } = await import(actionModuleUrl.href);
 
-  assert.strictEqual(resolveAgentId({ agentId: 'forge-life' }), 'forge-life');
+  assert.strictEqual(resolveAgentId({ agentId: 'forge' }), 'forge');
   assert.strictEqual(
-    resolveAgentId({ sessionKey: 'agent:keeper-life:telegram:123' }),
-    'keeper-life'
+    resolveAgentId({ sessionKey: 'agent:keeper:telegram:123' }),
+    'keeper'
   );
 
   const board = boardPayload({
-    agentId: 'nexus-life',
+    agentId: 'nexus',
     event: {
       success: true,
       runId: 'run-1',
       prompt: 'Plan my day',
       messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }],
     },
-    context: { sessionKey: 'agent:nexus-life:main' },
+    context: { sessionKey: 'agent:nexus:main' },
   });
-  assert.strictEqual(board.agent_key, 'nexus-life');
-  assert.strictEqual(board.slug, 'openclaw-nexus-life-activity');
+  assert.strictEqual(board.agent_key, 'nexus');
+  assert.strictEqual(board.slug, 'openclaw-nexus-activity');
   assert.strictEqual(board.metadata.producer, 'openclaw');
   assert.strictEqual(board.metadata.action_runtime, 'openclaw');
+  assert.strictEqual(board.metadata.trust_domain, 'private');
   assert.strictEqual(board.synopsis.status, 'blue');
   assert.match(board.body_md, /Plan my day/);
   assert.match(board.body_md, /Done\./);
 
   const failed = boardPayload({
-    agentId: 'sentinel-life',
+    agentId: 'sentinel',
     event: { success: false },
     context: {},
   });
@@ -60,20 +61,20 @@ async function main() {
 
   for (const content of ['NO_REPLY', '  HEARTBEAT_OK\n', '', [{ type: 'text', text: 'NO_REPLY' }]]) {
     assert.strictEqual(boardPayload({
-      agentId: 'keeper-life',
+      agentId: 'keeper',
       event: { success: true, messages: [{ role: 'assistant', content }] },
       context: {},
     }), null, 'Silent successful runs must preserve the last substantive board');
   }
   const failedSilent = boardPayload({
-    agentId: 'keeper-life',
+    agentId: 'keeper',
     event: { success: false, messages: [{ role: 'assistant', content: 'NO_REPLY' }] },
     context: {},
   });
   assert.strictEqual(failedSilent.synopsis.status, 'red');
   assert.doesNotMatch(failedSilent.body_md, /NO_REPLY/);
   assert.match(boardPayload({
-    agentId: 'forge-life',
+    agentId: 'forge',
     event: { success: true, messages: [{ role: 'assistant', content: 'NO_REPLY is a protocol marker.' }] },
     context: {},
   }).body_md, /NO_REPLY is a protocol marker/);
@@ -101,9 +102,9 @@ async function main() {
   let calls = 0;
   global.fetch = async () => { calls++; throw new Error('must not publish control text'); };
   try {
-    await handler({ success: true, messages: [{ role: 'assistant', content: 'NO_REPLY' }] }, { agentId: 'keeper-life' });
+    await handler({ success: true, messages: [{ role: 'assistant', content: 'NO_REPLY' }] }, { agentId: 'keeper' });
     assert.strictEqual(calls, 0);
-    assert.ok(logs.some((text) => text.includes('skipped keeper-life; no user-facing result')));
+    assert.ok(logs.some((text) => text.includes('skipped keeper; no user-facing result')));
   } finally {
     global.fetch = originalFetch;
   }
@@ -123,11 +124,11 @@ async function main() {
   const spoolPath = path.join(os.tmpdir(), `snfx-openclaw-actions-${process.pid}.jsonl`);
   const claimed = {
     id: '12345678-1234-4234-9234-123456789abc',
-    board_slug: 'openclaw-keeper-life-activity',
+    board_slug: 'openclaw-envoy-activity',
     board_checksum: 'a'.repeat(64),
     item_id: 'follow-up-1',
     item_label: 'Send the agreed reminder',
-    agent_key: 'keeper-life',
+    agent_key: 'envoy',
     action_type: 'do_now',
     capability: 'message.send',
     action_payload: {
@@ -166,11 +167,12 @@ async function main() {
     workerId: 'openclaw:test:snfx-board-publisher',
     pollMs: 300000,
     spoolPath,
-    agentIds: ['keeper-life'],
+    agentIds: ['envoy'],
     execute: async ({ agentId, message }) => {
       executeCalls++;
-      assert.strictEqual(agentId, 'keeper-life');
-      assert.match(message, /without another approval|Authorization mode: execute/);
+      assert.strictEqual(agentId, 'envoy');
+      assert.match(message, /Operation: message\.send/);
+      assert.match(message, /Authorization mode: execute/);
       return { text: '{"status":"completed","summary":"Sent once.","evidence":{"messageId":"m1"}}' };
     },
     logger: { error: text => consumerLogs.push(text) },

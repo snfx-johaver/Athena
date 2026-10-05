@@ -1,5 +1,12 @@
 'use strict';
 
+const AGENT_ALIASES = Object.freeze({
+  'nexus-life': 'nexus',
+  'sentinel-life': 'sentinel',
+  'forge-life': 'forge',
+  'keeper-life': 'keeper',
+});
+
 function createAgentFabricRepository(pool) {
   function taskProjection(alias = '', includeObjective = false) {
     const p = alias ? `${alias}.` : '';
@@ -16,9 +23,10 @@ function createAgentFabricRepository(pool) {
     async listAgents() {
       const { rows } = await pool.query(
         `SELECT key AS id, name, tagline AS description,
-                CASE WHEN key LIKE '%-life' OR key IN ('curator', 'grid', 'hearth')
-                  THEN 'openclaw' ELSE 'copilot' END AS runtime_id,
-                COALESCE(role_key, key) AS role_key,
+                CASE WHEN COALESCE(runtimes, '[]'::jsonb) ? 'scout'
+                  THEN 'copilot' ELSE 'openclaw' END AS runtime_id,
+                key AS role_key, COALESCE(runtimes, '[]'::jsonb) AS runtimes,
+                COALESCE(tools, '[]'::jsonb) AS tools,
                 accent_color, image_url, visible
          FROM frost_agents WHERE visible = TRUE
          ORDER BY sort_order ASC, key ASC`
@@ -29,12 +37,13 @@ function createAgentFabricRepository(pool) {
     async getAgent(agentId) {
       const { rows } = await pool.query(
         `SELECT key AS id, name, tagline AS description,
-                CASE WHEN key LIKE '%-life' OR key IN ('curator', 'grid', 'hearth')
-                  THEN 'openclaw' ELSE 'copilot' END AS runtime_id,
-                COALESCE(role_key, key) AS role_key,
+                CASE WHEN COALESCE(runtimes, '[]'::jsonb) ? 'scout'
+                  THEN 'copilot' ELSE 'openclaw' END AS runtime_id,
+                key AS role_key, COALESCE(runtimes, '[]'::jsonb) AS runtimes,
+                COALESCE(tools, '[]'::jsonb) AS tools,
                 accent_color, image_url, visible
          FROM frost_agents WHERE key = $1`,
-        [agentId]
+        [AGENT_ALIASES[agentId] || agentId]
       );
       return rows[0] || null;
     },
@@ -87,7 +96,31 @@ function createAgentFabricRepository(pool) {
       }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
       const { rows } = await pool.query(
-        `SELECT ${taskProjection('t')}
+        `SELECT ${taskProjection('t')},
+                COALESCE((
+                  SELECT COUNT(*)::int
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                ), 0) AS pending_approval_count,
+                (
+                  SELECT a.id
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                  ORDER BY a.requested_at ASC
+                  LIMIT 1
+                ) AS pending_approval_id,
+                (
+                  SELECT a.safe_summary
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                  ORDER BY a.requested_at ASC
+                  LIMIT 1
+                ) AS pending_approval_summary,
+                COALESCE((
+                  SELECT COUNT(*)::int
+                  FROM frost_agent_artifacts ar
+                  WHERE ar.task_id = t.id
+                ), 0) AS artifact_count
          FROM frost_agent_tasks t WHERE ${where}
          ORDER BY t.created_at DESC LIMIT $${params.length}`,
         params

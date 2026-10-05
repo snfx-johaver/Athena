@@ -73,7 +73,6 @@ a, button, input, select, textarea { touch-action: manipulation; }
 /* --- PERFORMANCE: GPU-accelerated canvas layer --- */
 #webgl {
   will-change: transform;
-  contain: strict;
 }
 
 /* ---- LOADER ---- */
@@ -160,8 +159,10 @@ a, button, input, select, textarea { touch-action: manipulation; }
   position: fixed;
   top: 0;
   left: 0;
-  width: 100%;
-  height: 100%;
+  width: 100vw !important;
+  height: 100vh !important;
+  transform: scale(1.25);
+  transform-origin: 0 0;
   z-index: 0;
 }
 
@@ -868,7 +869,7 @@ body.cursor-hover .cursor-ring {
 
 /* ---- SECTIONS ---- */
 .section {
-  min-height: 100vh;
+  min-height: 125vh;
   display: flex;
   align-items: center;
   position: relative;
@@ -877,7 +878,7 @@ body.cursor-hover .cursor-ring {
 
 .section-content {
   width: 100%;
-  max-width: 1200px;
+  max-width: 1400px;
   margin: 0 auto;
 }
 
@@ -925,7 +926,7 @@ body.cursor-hover .cursor-ring {
 
 /* ---- HERO ---- */
 .section-hero {
-  min-height: 100vh;
+  min-height: 125vh;
   justify-content: center;
   padding-top: 0;
 }
@@ -1024,7 +1025,7 @@ body.cursor-hover .cursor-ring {
 }
 
 .scroll-indicator span {
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 4px;
   text-transform: uppercase;
   color: var(--muted);
@@ -2067,7 +2068,7 @@ body.cursor-hover .cursor-ring {
   max-width: 100%;
   padding: 0;
   position: relative;
-  height: 100vh;
+  height: 125vh;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -2092,7 +2093,7 @@ body.cursor-hover .cursor-ring {
 
 .section-infra {
   padding: 0 !important;
-  min-height: 100vh;
+  min-height: 125vh;
   overflow: hidden;
 }
 
@@ -2103,8 +2104,8 @@ body.cursor-hover .cursor-ring {
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  height: 65vh;
+  overflow: visible;
+  height: 81.25vh;
 }
 
 /* Spine axis runs through the center */
@@ -2158,9 +2159,13 @@ body.cursor-hover .cursor-ring {
 
 /* Rotating helix — the corkscrew container */
 .infra-cylinder {
-  position: relative;
-  width: 420px;
-  height: 280px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--infra-card-width, 420px);
+  height: var(--infra-card-height, 280px);
+  margin-top: calc(var(--infra-card-height, 280px) / -2);
+  margin-left: calc(var(--infra-card-width, 420px) / -2);
   transform-style: preserve-3d;
   will-change: transform;
 }
@@ -2168,8 +2173,8 @@ body.cursor-hover .cursor-ring {
 /* Each face of the helix — corkscrew positioning */
 .infra-card-face {
   position: absolute;
-  width: 420px;
-  height: 280px;
+  width: var(--infra-card-width, 420px);
+  height: var(--infra-card-height, 280px);
   backface-visibility: hidden;
   /* Corkscrew: rotateY around spine, translateZ outward, translateY helix offset, rotateX tilt */
   transform:
@@ -3176,6 +3181,41 @@ body.cursor-hover .cursor-ring {
   color: rgba(108, 140, 255, 0.95);
   text-decoration: none;
 }
+.frost-msg-execution {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  color: var(--text-secondary, #a8a6a3);
+  font-size: 10px;
+  line-height: 1.35;
+}
+.frost-msg-execution-marker {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  font-size: 10px;
+  font-weight: 700;
+}
+.frost-msg-execution[data-boundary="local"] .frost-msg-execution-marker {
+  color: var(--success, #4ade80);
+}
+.frost-msg-execution[data-boundary="cloud"] .frost-msg-execution-marker {
+  color: var(--accent, #6c8cff);
+}
+.frost-msg-execution[data-boundary="runtime"] .frost-msg-execution-marker {
+  color: var(--warning, #fbbf24);
+}
+.frost-msg-execution-reason::before {
+  content: "·";
+  margin-right: 5px;
+}
 .frost-msg-search {
   align-self: flex-start;
   background: rgba(56, 189, 248, 0.06);
@@ -3815,7 +3855,7 @@ body.cursor-hover .cursor-ring {
 
 @media (max-width: 768px) {
   .section {
-    min-height: 100dvh;
+    min-height: 125dvh;
     padding:
       calc(104px + env(safe-area-inset-top, 0px))
       calc(24px + env(safe-area-inset-right, 0px))
@@ -3945,12 +3985,12 @@ body.cursor-hover .cursor-ring {
   /* Infra systems: same 3D carousel behavior as desktop, scaled for mobile. */
   .section-infra {
     padding: 0 !important;
-    min-height: 100dvh;
+    min-height: 125dvh;
     overflow: hidden;
     background: transparent;
   }
   .section-infra .section-content {
-    height: 100dvh;
+    height: 125dvh;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -3959,9 +3999,9 @@ body.cursor-hover .cursor-ring {
   }
   .infra-spine-wrapper {
     display: flex;
-    height: 64vh;
-    min-height: 470px;
-    overflow: hidden;
+    height: 80dvh;
+    min-height: 588px;
+    overflow: visible;
     perspective: 1000px;
   }
   .infra-cards-container {
@@ -3972,7 +4012,7 @@ body.cursor-hover .cursor-ring {
     perspective-origin: 50% 44%;
   }
   .infra-cylinder {
-    position: relative;
+    position: absolute;
     display: block;
     width: var(--infra-card-width, min(300px, calc(100vw - 64px)));
     height: var(--infra-card-height, 220px);
@@ -5574,12 +5614,12 @@ body.blog-reader-open .blog-card {
    local Scout cockpit stylesheet.
    ============================================ */
 .section-custom--command .section-content {
-  max-width: 1200px;
+  max-width: 1400px;
   width: 100%;
   /* The site gives every section exactly one viewport; anything taller is
      clipped and unreachable. So the cockpit is bounded here and scrolls
      internally instead of spilling out of its section. */
-  height: calc(100vh - 240px);
+  height: calc(125vh - 320px);
   display: flex;
   flex-direction: column;
 }
@@ -5725,7 +5765,7 @@ body.blog-reader-open .blog-card {
 /* ---- Agent grid ---- */
 .fcc-agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
   flex: 0 0 auto;
 }
@@ -6836,7 +6876,7 @@ body.blog-reader-open .blog-card {
    keep their bounded viewport; Overview grows with its service cards.
    ============================================ */
 .section-custom--kometa .section-content {
-  max-width: 1200px;
+  max-width: 1400px;
   width: 100%;
   /* Bound the working tools, not the overview dashboard below. */
   height: calc(100vh - 240px);
@@ -7907,6 +7947,73 @@ body.blog-reader-open .blog-card {
 .kmt-galaxy-kv dt { font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .kmt-galaxy-kv dd { margin: 0; font-size: 0.74rem; color: var(--text); text-align: right; word-break: break-word; }
 .kmt-galaxy-note { margin: 10px 0 0; font-size: 0.68rem; line-height: 1.5; color: var(--muted); }
+
+/* The global 80% density is right for the site shell, but these data-heavy
+   workspaces need one larger text step to remain comfortably readable. */
+.fcc-tab,
+.kmt-tab { font-size: 0.76rem; }
+.fcc-board-title { font-size: 1.03rem; }
+.fcc-board-summary,
+.fcc-board-body { font-size: 0.85rem; }
+.fcc-board-body h1 { font-size: 1.1rem; }
+.fcc-board-body h2 { font-size: 0.99rem; }
+.fcc-board-body h3,
+.fcc-card-title { font-size: 0.9rem; }
+.fcc-board-body h4,
+.fcc-card-summary,
+.fcc-index-tagline,
+.fcc-role-agent,
+.fcc-role-empty,
+.fcc-recent-title { font-size: 0.8rem; }
+.fcc-stat-label,
+.fcc-board-time,
+.fcc-index-count,
+.fcc-role-count,
+.fcc-group-title,
+.fcc-card-time,
+.fcc-recent-time { font-size: 0.72rem; }
+.fcc-agent-count,
+.fcc-badge,
+.fcc-recent-agent { font-size: 0.68rem; }
+.kmt-hint,
+.kmt-notice,
+.kmt-empty p,
+.kmt-list-empty,
+.kmt-item-name,
+.kmt-radarr-create label,
+.kmt-import-card label { font-size: 0.82rem; }
+.kmt-service-head h4,
+.kmt-requests h4,
+.kmt-config-section > header h4,
+.kmt-boundaries h4 { font-size: 0.82rem; }
+.kmt-service-copy,
+.kmt-summary dd,
+.kmt-request strong,
+.kmt-request--empty,
+.kmt-overview-bar p,
+.kmt-workflow strong,
+.kmt-galaxy-kv dd { font-size: 0.76rem; }
+.kmt-service-state,
+.kmt-summary dt,
+.kmt-requests p,
+.kmt-request-state,
+.kmt-health li,
+.kmt-subhead,
+.kmt-list-title,
+.kmt-count,
+.kmt-config-section > header p,
+.kmt-boundaries p,
+.kmt-galaxy-kv dt,
+.kmt-galaxy-note { font-size: 0.72rem; }
+.kmt-notice-detail,
+.kmt-request small,
+.kmt-import-lists small,
+.kmt-definition-rows small,
+.kmt-import-state,
+.kmt-definition-state,
+.kmt-workflow span,
+.kmt-person-metric,
+.kmt-film-status em { font-size: 0.68rem; }
 
 /* Motion is decoration here and nothing depends on it, so it all goes. The
    camera move goes too: a jump is a perfectly good way to arrive. */

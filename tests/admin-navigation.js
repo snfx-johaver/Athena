@@ -13,6 +13,7 @@ const architectureCss = fs.readFileSync(path.join(root, 'public', 'apps', 'archi
 const componentsCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'components.css'), 'utf8');
 const navigationCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'navigation.css'), 'utf8');
 const js = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 
 let passed = 0;
 function test(name, fn) {
@@ -27,6 +28,20 @@ function test(name, fn) {
 }
 
 console.log('Admin navigation');
+
+test('admin pages are excluded from search indexing without hiding the public site', () => {
+  assert.match(html, /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet"\s*\/>/);
+  assert.match(publicHtml, /<meta name="robots" content="index, follow"\s*\/>/);
+  assert.match(server, /function sendNoIndexHtml\(res, filePath\)[\s\S]*?X-Robots-Tag['"], ['"]noindex, nofollow, noarchive, nosnippet/);
+  for (const route of ['/admin', '/myspace', '/myspace/:path']) {
+    const escaped = route.replace(/[/:]/g, '\\$&');
+    assert.match(
+      server,
+      new RegExp(`app\\.get\\('${escaped}'[\\s\\S]*?sendNoIndexHtml\\(res,`),
+      `${route} must use the noindex response helper`,
+    );
+  }
+});
 
 test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
@@ -122,10 +137,10 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=33'));
+  assert(html.includes('/css/admin.css?v=36'));
   assert(html.includes('/js/admin.js?v=82'));
-  assert(html.includes('/ui/styles/navigation.css?v=1'));
-  assert(publicHtml.includes('/ui/styles/navigation.css?v=1'));
+  assert(html.includes('/ui/styles/navigation.css?v=3'));
+  assert(publicHtml.includes('/ui/styles/navigation.css?v=3'));
   assert(publicHtml.includes('/ui/styles/components.css?v=3'));
 });
 

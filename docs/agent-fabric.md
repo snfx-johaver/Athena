@@ -39,7 +39,10 @@ remain scrollable when space is tight, and unavailable states retain Refresh.
 
 `lib/runtimeRegistry.js` is the typed inventory for direct providers, agent
 runtimes, voice, speech-to-text, text-to-speech, and the MCP tool fabric. Its
-public projection deliberately omits endpoint URLs and credentials.
+public projection deliberately omits endpoint URLs and credentials. It also
+publishes a bounded execution class and data-boundary label so Frost can state
+whether a response was local, cloud-routed, or owned by an agent runtime
+without inferring that from display text.
 
 `lib/capabilityProfiles.js` defines bounded capability profiles. Direct-mode
 MCP catalogues are filtered before tools are sent to a model. The default
@@ -70,6 +73,55 @@ Task state is one of `queued`, `running`, `delegated`,
 lifecycle transitions and the numeric value moves from zero to 100 only after a
 verified completion.
 
+## Execution contracts
+
+`integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json` is
+the canonical machine-readable policy for Frost and every Council agent. Each
+entry defines its mandate, decision boundary, allowed runtimes, owned
+operations, capability, approval mode, tool/skill requirements, retry policy,
+audit requirements and named handoffs. `lib/agentExecutionContracts.js`
+enforces the same catalogue at task creation, OpenClaw dispatch and board-action
+creation; display text is never treated as permission.
+
+Structured task requests add an `execution` object:
+
+```json
+{
+  "operation": "market.quote",
+  "approval": { "mode": "observe", "approved": true },
+  "targets": { "symbol": "MSFT" },
+  "contextRefs": [],
+  "constraints": {}
+}
+```
+
+Approval modes are deliberately distinct:
+
+- `observe` permits bounded reads and analysis.
+- `prepare` permits drafts or proposed changes, but not sending or mutation.
+- `execute` permits the contract's exact write/send/mutation only when
+  `approved` is true.
+
+The adapter freezes this context into the runtime prompt. A structured run is
+complete only when the agent returns `SNFX_EXECUTION_RECEIPT` followed by JSON
+containing the exact operation, terminal status, summary, and arrays for
+evidence, changes, validation, handoffs and errors. Missing, malformed or
+mismatched receipts fail closed. Execute-mode work also fails if it has no
+independent validation evidence. The receipt is persisted with the result
+artifact and task audit metadata.
+
+Transient timeout, rate-limit, temporary-unavailable and connection-reset
+errors may be retried at most twice. Permission, approval, invalid-input and
+boundary errors are never retried. Cross-domain work is returned as a named
+handoff to the contract owner rather than duplicated by the current agent.
+
+The site-owned board-action catalogue exposes only bounded OpenClaw operations
+for GRID runtime inspection, CURATOR media inspection, HEARTH channel
+readiness, KEEPER memory hygiene, AUREUS quotes, PULSE wellbeing signals and
+ENVOY private research preparation. Producer-supplied action metadata takes
+precedence. Each action freezes both capability and exact operation, so another
+operation sharing a capability cannot inherit its authorization.
+
 ## Authenticated API
 
 All routes require the existing session. Unsafe methods require the existing
@@ -79,8 +131,8 @@ CSRF token, task creation is rate limited, and mutations are audit logged.
 | --- | --- | --- |
 | `GET` | `/api/frost/runtimes` | Sanitized runtime registry and support flags |
 | `GET` | `/api/frost/capabilities` | Capability profile catalogue |
-| `GET` | `/api/frost/agents` | Existing Council identities with runtime assignment |
-| `GET` | `/api/frost/agents/:agentId` | One Council identity |
+| `GET` | `/api/frost/agents` | Council identities, runtime assignment and sanitized execution contracts |
+| `GET` | `/api/frost/agents/:agentId` | One Council identity and sanitized execution contract |
 | `GET` / `POST` | `/api/frost/tasks` | List or create owned tasks |
 | `GET` | `/api/frost/tasks/:taskId` | Task detail and approval state |
 | `POST` | `/api/frost/tasks/:taskId/cancel` | Request cancellation |
@@ -107,6 +159,18 @@ Gateway approval persistence is opt-in with
 active session/run, and resolves an approval at the Gateway before changing
 the durable local decision. Existing paired devices keep their previous
 read/write scope and behavior until the option is enabled and approved.
+
+Current boundaries remain explicit:
+
+- Copilot/Scout task transport is `standby`; repository-driven Scout execution
+  is not claimed until a transport is implemented and verified.
+- Microsoft Graph is installed in OpenClaw, but no inspected agent-callable
+  Graph tool surface has been verified.
+- ABN-AMRO, credit-card and Fidelity connectors are not installed.
+- Wearable and Google Health connectors are not verified.
+- KEEPER must use bounded memory reads/proposals. Broad SQL execution is not an
+  acceptable memory-write boundary and should remain denied until a
+  schema-specific connector exists.
 
 ## Compatibility and configuration
 
@@ -161,7 +225,11 @@ requires verification on the production microphone and speakers.
 ## Operations
 
 The Command Centre Agent Tasks widget polls only while the Command Centre is
-visible and displays persisted status and current activity. The Architecture
+visible and displays persisted status and current activity. It groups pending
+approvals and failures ahead of active work and recent outcomes, exposes
+approval decisions through the existing authenticated task routes, and reports
+persisted artifact counts without copying artifacts into a second inbox store.
+The Architecture
 view distinguishes live, down, unknown, stale, captured, standby, and disabled
 states. It does not expose internal endpoints.
 

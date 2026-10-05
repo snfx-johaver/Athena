@@ -1,10 +1,10 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=2';
-import { contextualWidgetIds } from './widgetContext.js?v=1';
-import { createWidgetGrid } from './widgetGrid.js?v=1';
-import { createAgentWidgets, statusDot } from './agentWidgets.js?v=5';
-import { VoiceController } from './VoiceController.js?v=59';
+import { contextualWidgetIds, isExplicitWidgetRequest } from './widgetContext.js?v=2';
+import { createWidgetGrid } from './widgetGrid.js?v=2';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
+import { VoiceController } from './VoiceController.js?v=60';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
 
@@ -1099,23 +1099,80 @@ async function setupVoice() {
     agentTasksList.setAttribute('aria-live', 'polite');
     agentTasksPanel.append(agentTasksTitle, agentTasksSummary, agentTasksList);
 
+    function taskAttentionGroup(task) {
+      if (Number(task.pending_approval_count) > 0
+          || task.status === 'waiting_for_approval'
+          || task.status === 'failed') return 'attention';
+      if (!['completed', 'failed', 'cancelled'].includes(task.status)) return 'active';
+      return 'recent';
+    }
+
+    function taskStatusTone(task) {
+      if (taskAttentionGroup(task) === 'attention') {
+        return task.status === 'failed' ? 'critical' : 'issue';
+      }
+      if (task.status === 'completed') return 'ok';
+      if (task.status === 'cancelled') return 'unknown';
+      return 'neutral';
+    }
+
+    async function decideAgentApproval(taskId, approvalId, decision, item) {
+      const buttons = item.querySelectorAll('button');
+      buttons.forEach(button => { button.disabled = true; });
+      try {
+        const response = await fetch(`/api/frost/tasks/${encodeURIComponent(taskId)}/${decision}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+          },
+          body: JSON.stringify({ approvalId }),
+        });
+        if (!response.ok) throw new Error(`approval HTTP ${response.status}`);
+        await refreshAgentTasks();
+      } catch (_) {
+        buttons.forEach(button => { button.disabled = false; });
+        const detail = item.querySelector('.frost-cc-act-detail');
+        if (detail) detail.textContent = 'Approval decision failed. Try again.';
+      }
+    }
+
     async function refreshAgentTasks() {
       try {
-        const response = await fetch('/api/frost/tasks?limit=8', { cache: 'no-store' });
+        const response = await fetch('/api/frost/tasks?limit=20', { cache: 'no-store' });
         if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
         const payload = await response.json();
         const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
         agentTasksList.replaceChildren();
-        const active = tasks.filter((task) => !['completed', 'failed', 'cancelled'].includes(task.status));
+        const groups = { attention: [], active: [], recent: [] };
+        tasks.forEach((task) => groups[taskAttentionGroup(task)].push(task));
+        const attention = groups.attention.length;
+        const active = groups.active.length;
         agentTasksSummary.textContent = tasks.length
-          ? `${active.length} active · ${tasks.length} recent`
+          ? `${attention} need attention · ${active} active · ${groups.recent.length} recent`
           : 'No agent tasks have been created.';
-        tasks.forEach((task) => {
+        const ordered = [
+          ['attention', 'Needs attention'],
+          ['active', 'In progress'],
+          ['recent', 'Recent outcomes'],
+        ];
+        ordered.forEach(([group, heading]) => {
+          if (!groups[group].length) return;
+          const groupLabel = document.createElement('li');
+          groupLabel.className = 'frost-cc-task-group';
+          groupLabel.textContent = heading;
+          agentTasksList.appendChild(groupLabel);
+          groups[group].forEach((task) => {
           const item = document.createElement('li');
           item.className = 'frost-cc-act';
+          item.dataset.group = group;
           if (task.status === 'failed') item.setAttribute('data-failed', 'true');
           const head = document.createElement('div');
           head.className = 'frost-cc-act-head';
+          const indicator = statusDot(
+            taskStatusTone(task),
+            `${task.title || task.agent_id || 'Agent task'}: ${task.status}`
+          );
           const label = document.createElement('span');
           label.className = 'frost-cc-act-label';
           label.textContent = task.title || task.agent_id || 'Agent task';
@@ -1123,16 +1180,43 @@ async function setupVoice() {
           status.className = 'frost-cc-agent-status';
           status.dataset.status = task.status;
           status.textContent = task.status;
-          head.append(label, status);
+          head.append(indicator, label, status);
           const detail = document.createElement('div');
           detail.className = 'frost-cc-act-detail';
-          detail.textContent = task.current_activity || task.runtime_id;
+          const detailParts = [task.current_activity || task.runtime_id];
+          if (Number(task.artifact_count) > 0) {
+            detailParts.push(`${task.artifact_count} artifact${Number(task.artifact_count) === 1 ? '' : 's'}`);
+          }
+          detail.textContent = detailParts.filter(Boolean).join(' · ');
           item.append(head, detail);
+          if (task.pending_approval_id) {
+            const approval = document.createElement('p');
+            approval.className = 'frost-cc-task-approval';
+            approval.textContent = task.pending_approval_summary || 'This task is waiting for approval.';
+            const actions = document.createElement('div');
+            actions.className = 'frost-cc-task-actions';
+            const approve = document.createElement('button');
+            approve.type = 'button';
+            approve.textContent = 'Approve';
+            approve.addEventListener('click', () => {
+              decideAgentApproval(task.id, task.pending_approval_id, 'approve', item);
+            });
+            const reject = document.createElement('button');
+            reject.type = 'button';
+            reject.textContent = 'Reject';
+            reject.addEventListener('click', () => {
+              decideAgentApproval(task.id, task.pending_approval_id, 'reject', item);
+            });
+            actions.append(approve, reject);
+            item.append(approval, actions);
+          }
           agentTasksList.appendChild(item);
+          });
         });
       } catch (error) {
-        agentTasksList.replaceChildren();
-        agentTasksSummary.textContent = 'Agent task state is unavailable.';
+        agentTasksSummary.textContent = agentTasksList.childElementCount
+          ? 'Refresh failed. Showing the last known agent task state.'
+          : 'Agent task state is unavailable.';
       }
     }
 
@@ -1298,12 +1382,7 @@ async function setupVoice() {
           valueEl.textContent = String(value);
         }
         if (['Status', 'Workflow', 'Connection'].includes(label)) {
-          const reading = String(value || '').toLowerCase();
-          const tone = /^(ok|healthy|available|connected|success|completed)$/.test(reading) ? 'ok'
-            : /^(critical|failed|failure|down|error)$/.test(reading) ? 'critical'
-              : /^(degraded|partial|warning|issue)$/.test(reading) ? 'issue'
-                : /^(running|queued|pending|in_progress)$/.test(reading) ? 'neutral' : 'unknown';
-          valueEl.prepend(statusDot(tone, `${label}: ${valueEl.textContent}`));
+          valueEl.prepend(statusDot(statusTone(value), `${label}: ${valueEl.textContent}`));
         }
         rowEl.append(labelEl, valueEl);
         container.appendChild(rowEl);
@@ -1488,8 +1567,9 @@ async function setupVoice() {
         : window.matchMedia('(min-width: 4200px)').matches ? 5
         : window.matchMedia('(min-width: 3600px)').matches ? 4
         : window.matchMedia('(min-width: 3000px)').matches ? 3
-        : window.matchMedia('(min-width: 2000px)').matches ? 2 : 1;
-      return Math.min(columnPreferences[side], cap);
+        : window.matchMedia('(min-width: 1280px)').matches ? 2 : 1;
+      const automaticMinimum = cap >= 2 ? 2 : 1;
+      return Math.min(Math.max(columnPreferences[side], automaticMinimum), cap);
     }
 
     function widgetColumns(rail) {
@@ -1513,9 +1593,18 @@ async function setupVoice() {
     function widgetColumn(panel, side) {
       const saved = savedWidgetLayout[panel.dataset.widgetId] || {};
       const column = panel.dataset.widgetColumn === undefined ? saved.column : Number(panel.dataset.widgetColumn);
-      if (Number.isInteger(column) && column >= 0 && column < 6) return column;
+      const visibleColumns = visibleWidgetColumnCount(side);
+      const automaticallyExpanded = visibleColumns > columnPreferences[side];
+      const hasSecondaryPlacement = Object.entries(savedWidgetLayout).some(([id, entry]) => {
+        const registered = widgetRegistry.get(id);
+        const entrySide = entry.rail || registered?.dataset.defaultRail;
+        return entrySide === side && Number.isInteger(entry.column) && entry.column > 0;
+      });
+      const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;
+      if (!automaticallyExpanded && !needsColumnRebalance
+        && Number.isInteger(column) && column >= 0 && column < 6) return column;
       const order = Number.isInteger(saved.order) ? saved.order : defaultOrder[panel.dataset.widgetId];
-      return Math.max(0, order ?? 0) % columnPreferences[side];
+      return Math.max(0, order ?? 0) % visibleColumns;
     }
 
     function widgetColumnTarget(side, column) {
@@ -1531,11 +1620,14 @@ async function setupVoice() {
           (savedWidgetLayout[a.dataset.widgetId]?.order ?? defaultOrder[a.dataset.widgetId])
           - (savedWidgetLayout[b.dataset.widgetId]?.order ?? defaultOrder[b.dataset.widgetId]));
         widgetColumns(rail);
-        for (const panel of panels) {
-          const column = widgetColumn(panel, side);
+        const visibleColumns = visibleWidgetColumnCount(side);
+        const needsAttachedRebalance = visibleColumns > 1 && panels.length > 1
+          && !panels.some(panel => Number(panel.dataset.widgetColumn) > 0);
+        panels.forEach((panel, index) => {
+          const column = needsAttachedRebalance ? index % visibleColumns : widgetColumn(panel, side);
           panel.dataset.widgetColumn = String(column);
           widgetColumnTarget(side, column).appendChild(panel);
-        }
+        });
       }
       refreshWidgetColumns();
       if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
@@ -1656,7 +1748,30 @@ async function setupVoice() {
           : title;
         heading.classList.add('frost-cc-widget-heading');
         heading.draggable = widgetPreferencesReady;
-        heading.title = 'Drag widget';
+        heading.tabIndex = 0;
+        heading.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
+        heading.title = 'Drag widget. Use Alt+arrow keys to move it without a mouse.';
+        heading.addEventListener('keydown', (event) => {
+          if (!event.altKey || !widgetPreferencesReady) return;
+          let target = null;
+          let before;
+          if (event.key === 'ArrowUp') {
+            target = panel.parentNode;
+            before = panel.previousElementSibling;
+          } else if (event.key === 'ArrowDown') {
+            target = panel.parentNode;
+            before = panel.nextElementSibling?.nextElementSibling || null;
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const currentRail = widgetRail(panel) === 'right' ? railRight : railLeft;
+            const columns = widgetColumns(currentRail).filter(column => !column.hidden);
+            const direction = event.key === 'ArrowLeft' ? -1 : 1;
+            target = columns[columns.indexOf(panel.parentNode) + direction] || null;
+          } else return;
+          if (!target || (event.key === 'ArrowUp' && !before)) return;
+          event.preventDefault();
+          moveWidget(panel, target, before);
+          heading.focus({ preventScroll: true });
+        });
       }
 
       const controls = document.createElement('div');
@@ -1664,8 +1779,6 @@ async function setupVoice() {
       controls.setAttribute('role', 'group');
       controls.setAttribute('aria-label', `${title ? title.textContent : id} controls`);
       for (const [action, text, label] of [
-        ['move-up', '↑', 'Move widget up'],
-        ['move-down', '↓', 'Move widget down'],
         ['toggle', '−', 'Minimize widget'],
         ...(panel.dataset.widgetResizable === 'true' ? [['resize', '\u2194', 'Use two widget columns when space permits']] : []),
         ['remove', '×', 'Remove widget'],
@@ -1728,6 +1841,7 @@ async function setupVoice() {
       contextNotice.textContent = 'Showing ' + revealed.map(panel => panel.getAttribute('aria-label')).join(', ') + ' alongside the chat.';
       revealed[0].scrollIntoView({ block: 'nearest', inline: 'nearest',
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      if (event.cancelable && isExplicitWidgetRequest(event.detail?.text)) event.preventDefault();
     });
 
     const catalogBackdrop = document.createElement('div');
@@ -2061,28 +2175,6 @@ async function setupVoice() {
         button.focus({ preventScroll: true });
         return;
       }
-      if (button.dataset.widgetAction === 'move-up') {
-        const previous = panel.previousElementSibling;
-        if (previous) moveWidget(panel, panel.parentNode, previous);
-        else {
-          const columns = [...widgetColumns(railLeft), ...widgetColumns(railRight)].filter(column => !column.hidden);
-          const target = columns[columns.indexOf(panel.parentNode) - 1];
-          if (target) moveWidget(panel, target);
-        }
-        button.focus();
-        return;
-      }
-      if (button.dataset.widgetAction === 'move-down') {
-        const next = panel.nextElementSibling;
-        if (next) moveWidget(panel, panel.parentNode, next.nextElementSibling);
-        else {
-          const columns = [...widgetColumns(railLeft), ...widgetColumns(railRight)].filter(column => !column.hidden);
-          const target = columns[columns.indexOf(panel.parentNode) + 1];
-          if (target) moveWidget(panel, target, target.firstElementChild);
-        }
-        button.focus();
-        return;
-      }
       setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
       persistWidgetLayout();
     });
@@ -2176,7 +2268,7 @@ async function setupVoice() {
     surface.appendChild(main);
     surface.appendChild(railRight);
     reflowWidgetColumns();
-    for (const query of ['(min-width: 2000px)', '(min-width: 3000px)', '(min-width: 3600px)', '(min-width: 4200px)', '(min-width: 4800px)']) {
+    for (const query of ['(min-width: 1280px)', '(min-width: 3000px)', '(min-width: 3600px)', '(min-width: 4200px)', '(min-width: 4800px)']) {
       window.matchMedia(query).addEventListener('change', reflowWidgetColumns);
     }
 

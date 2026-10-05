@@ -1113,8 +1113,10 @@ snfx-online/
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
+    agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
+    frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     siteKnowledgeSources.js   Permission-aware blog, site, board, Grid and approved Markdown source adapters
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
@@ -1134,6 +1136,7 @@ snfx-online/
     kometaLog.js              Kometa log classification & one-pass statistics
     kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
+    marketData.js             Bounded cached market quotes with timestamps and explicit failures
     frostClock.js             Authoritative per-request time context and exact clock answers
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
     linkedinFormatter.js      LinkedIn post formatting
@@ -1313,6 +1316,7 @@ snfx-online/
 
   tests/
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
+    agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
     browser-client-wiring.js  Explicit browser dispatch, floating controls and mobile layout

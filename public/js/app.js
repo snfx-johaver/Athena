@@ -41,7 +41,13 @@
       if (cursorRaf) return;
       cursorRaf = true;
       requestAnimationFrame(() => {
-        gsap.to(cursor, { x: e.clientX, y: e.clientY, duration: 0.12, ease: 'power2.out' });
+        const pageZoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+        gsap.to(cursor, {
+          x: e.clientX / pageZoom,
+          y: e.clientY / pageZoom,
+          duration: 0.12,
+          ease: 'power2.out',
+        });
         cursorRaf = false;
       });
     });
@@ -742,42 +748,27 @@
   let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'overview', employeeViews: {}, data: null, actions: [] };
   let frostActionPollTimer = null;
 
-  // A board whose agent_key the server could not resolve would otherwise render
-  // nowhere at all, so it falls back to Overview rather than vanishing.
+  const frostAgentAliases = Object.freeze({
+    'nexus-life': 'nexus',
+    'sentinel-life': 'sentinel',
+    'forge-life': 'forge',
+    'keeper-life': 'keeper'
+  });
+
+  // Legacy aliases remain readable while persisted boards converge on the
+  // canonical identity. Runtime is carried separately in board metadata.
   function frostTabOf(board) {
-    return board.agent_key || 'overview';
+    const key = board.agent_key || 'overview';
+    return frostAgentAliases[key] || key;
   }
 
   function frostBoardsFor(key, data) {
     return (data.boards || []).filter(b => frostTabOf(b) === key);
   }
 
-  // ---- ROLE GROUPING ----
-  // Four Council roles run as TWO agent rows in two trust domains: a work-side
-  // agent on Scout and a home-side '-life' agent on OpenClaw. In the overview
-  // those two rows were two tiles, and because a tile renders its banner art
-  // only -- the art has the name painted into it, and each pair shares one
-  // image -- the two tiles were PIXEL-IDENTICAL. The distinction the split
-  // exists to express was invisible at exactly the surface meant to show it.
-  //
-  // So the overview and the tab strip present one entry per ROLE, and the role
-  // view splits WORK from PRIVATE inside itself.
-  //
-  // THIS IS PRESENTATION ONLY. The agent rows are not merged and no board's
-  // agent_key is rewritten: frost_boards.agent_key is plain text with no
-  // foreign key, the '-life' keys match OpenClaw agent ids exactly, and the
-  // ingest upsert re-writes agent_key on every push. Merging rows or
-  // repointing boards would orphan content and break ingest on the next push.
-  //
-  // The grouping key is CARRIED, not derived. Stripping a '-life' suffix in JS
-  // would be string surgery on an identifier that means something elsewhere,
-  // and it would mis-group the first role spelled differently -- silently, and
-  // in the direction of showing two identical tiles again. An agent with no
-  // twin is a role group of one rather than a special case, so nothing below
-  // needs a "does this have a twin" branch except the split renderer, where
-  // the distinction is the actual subject.
   function frostRoleOf(tab) {
-    return (tab && (tab.role_key || tab.key)) || '';
+    const key = (tab && tab.key) || '';
+    return frostAgentAliases[key] || key;
   }
 
   // Agent tabs only. Static tabs (mcp, governance, council-map) are owned by
@@ -787,16 +778,10 @@
     return (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
   }
 
-  // Members of one role, in API order. The work side sorts first, which is what
-  // makes it the representative below and what puts WORK before PRIVATE.
   function frostRoleMembers(roleKey, data) {
     return frostAgentTabs(data).filter(t => frostRoleOf(t) === roleKey);
   }
 
-  // One representative tab per role, order preserved. The representative is the
-  // member whose own key IS the role key -- the work side -- so a merged tile
-  // and a merged tab select the BARE key. Existing links and the ingest key
-  // space are therefore untouched by the merge.
   function frostRoleTabs(data) {
     const seen = new Set();
     const out = [];
@@ -804,33 +789,20 @@
       const role = frostRoleOf(t);
       if (seen.has(role)) return;
       seen.add(role);
-      const members = frostRoleMembers(role, data);
-      out.push(members.find(m => m.key === role) || members[0] || t);
+      out.push(t);
     });
     return out;
   }
 
-  // Every board belonging to ANY member of the role. This is the SINGLE source
-  // the tile's count, worst-status and freshness all read from. Keeping one of
-  // them keyed by the bare agent key while the others were group-aware is the
-  // exact bug shape that produces a tile whose count and status disagree, so
-  // the per-key `counts` map that used to feed the caption is gone rather than
-  // left sitting alongside this.
   function frostBoardsForRole(roleKey, data) {
-    const keys = new Set(frostRoleMembers(roleKey, data).map(m => m.key));
-    return (data.boards || []).filter(b => keys.has(frostTabOf(b)));
+    return frostBoardsFor(roleKey, data);
   }
 
-  // Resolve any tab key to the key that is actually selectable. A '-life' key
-  // no longer has a tab of its own, so a deep link or a recent-activity row
-  // pointing at one must land on its role rather than falling through to
-  // Overview -- "somewhere sensible" instead of a blank pane. An unknown key
-  // still resolves to nothing here and is handled by the caller.
   function frostResolveTab(key, data) {
     if (!key) return '';
     if ((data.tabs || []).some(t => t.static && t.key === key)) return key;
-    const member = frostAgentTabs(data).find(t => t.key === key);
-    return member ? frostRoleOf(member) : '';
+    const canonical = frostAgentAliases[key] || key;
+    return frostAgentTabs(data).some(t => frostRoleOf(t) === canonical) ? canonical : '';
   }
 
   function frostTimeAgo(value) {
@@ -1437,37 +1409,35 @@
     return n + ' board' + (n === 1 ? '' : 's');
   }
 
-  // The name a ROLE is shown under. A split role has no single agent name --
-  // its members are called "SENTINEL WORK" and "SENTINEL LIFE", and heading a
-  // panel that contains both with either one would be a false label. The role
-  // key is the role's identifier, so it is uppercased for display exactly as
-  // the recent-activity rows already do. That is reading an identifier, not
-  // stripping a suffix off one.
   function frostRoleLabel(tab, data) {
-    const role = frostRoleOf(tab);
-    return frostRoleMembers(role, data).length > 1 ? role.toUpperCase() : tab.name;
+    return tab.name || frostRoleOf(tab).toUpperCase();
   }
 
-  // One half of a split role. The label names the TRUST DOMAIN, because that is
-  // what the split actually is: a different machine and a different set of
-  // credentials, not a category.
-  //
-  // A member with no boards renders an EXPLICIT empty state and is never
-  // dropped. "There is no such thing" and "there is nothing here yet" must not
-  // render identically -- that is the whole point of this view, and it is the
-  // same rule the server already applies when it suppresses an empty static tab
-  // while keeping it registered. Three of the four private agents currently
-  // have zero boards, so this is the common case, not the edge.
-  function frostRoleSection(member, label, data) {
-    const boards = frostBoardsFor(member.key, data);
+  function frostAgentRuntimes(tab) {
+    return Array.isArray(tab && tab.runtimes)
+      ? tab.runtimes.filter(runtime => runtime === 'scout' || runtime === 'openclaw')
+      : [];
+  }
+
+  function frostBoardRuntime(board) {
+    const metadata = board && board.metadata && typeof board.metadata === 'object'
+      ? board.metadata : {};
+    const runtime = String(metadata.action_runtime || metadata.runtime || '').toLowerCase();
+    if (runtime === 'openclaw' || metadata.producer === 'openclaw'
+        || String(board && board.agent_key || '').endsWith('-life')) return 'openclaw';
+    return 'scout';
+  }
+
+  function frostRoleSection(tab, runtime, label, data) {
+    const boards = frostBoardsFor(tab.key, data).filter(board => frostBoardRuntime(board) === runtime);
     return '<section class="fcc-role-section"' +
-      ' data-fcc-role-member="' + escapeHtml(member.key) + '">' +
+      ' data-fcc-role-member="' + escapeHtml(runtime) + '">' +
       '<header class="fcc-role-head">' +
         '<h4 class="fcc-role-label">' + escapeHtml(label) + '</h4>' +
         '<span class="fcc-role-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
-      '<p class="fcc-role-agent">' + escapeHtml(member.name) +
-        (member.tagline ? ' \u2014 ' + escapeHtml(member.tagline) : '') +
+      '<p class="fcc-role-agent">' + escapeHtml(tab.name) +
+        (tab.tagline ? ' \u2014 ' + escapeHtml(tab.tagline) : '') +
       '</p>' +
       (boards.length
         ? frostCardGroups(boards)
@@ -1476,15 +1446,12 @@
   }
 
   function frostRenderIndex(key, data) {
-    const members = frostRoleMembers(key, data);
-    // Fewer than two members means a static tab or a role of one, and both
-    // render exactly as they did before: no split, and NO empty second section.
-    // A role with no twin must show no second half at all, or "this role has no
-    // private side" would read the same as "its private side is quiet".
-    if (members.length > 1) return frostRenderRoleIndex(key, members, data);
-
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+    const runtimes = frostAgentRuntimes(tab);
+    if (runtimes.includes('scout') && runtimes.includes('openclaw')) {
+      return frostRenderRoleIndex(key, tab, data);
+    }
 
     if (!boards.length) {
       return '<div class="fcc-empty">' +
@@ -1518,19 +1485,14 @@
     '</div>';
   }
 
-  // A split role: one panel, two labelled halves, in API order so the work side
-  // leads. The header count is the ROLE total -- the same number the merged
-  // overview tile shows, read from the same helper, so the two surfaces cannot
-  // disagree about how much is behind a role.
-  function frostRenderRoleIndex(roleKey, members, data) {
+  function frostRenderRoleIndex(roleKey, tab, data) {
     const boards = frostBoardsForRole(roleKey, data);
-    const label = roleKey.toUpperCase();
+    const label = tab.name || roleKey.toUpperCase();
 
-    const sections = members.map(m => frostRoleSection(
-      m,
-      m.key === roleKey ? 'WORK (Copilot)' : 'PRIVATE (OpenClaw)',
-      data
-    )).join('');
+    const sections = [
+      frostRoleSection(tab, 'scout', 'WORK (Scout)', data),
+      frostRoleSection(tab, 'openclaw', 'PRIVATE (OpenClaw)', data)
+    ].join('');
 
     const filter = boards.length > 6
       ? '<input type="search" class="fcc-filter" placeholder="Filter ' +
@@ -1541,7 +1503,7 @@
       '<header class="fcc-index-head">' +
         '<div>' +
           '<h3 class="fcc-index-title">' + escapeHtml(label) + '</h3>' +
-          '<p class="fcc-index-tagline">One role, two trust domains.</p>' +
+          '<p class="fcc-index-tagline">One agent, two trust domains.</p>' +
         '</div>' +
         '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
@@ -1552,11 +1514,7 @@
   }
 
   function frostRenderDetail(key, data, slug, activeView) {
-    // Role-wide, so the pager walks the whole role rather than stopping dead at
-    // the seam between its work and private halves. For a static tab or a role
-    // of one this is the same list frostBoardsFor would have returned.
-    const members = frostRoleMembers(key, data);
-    const boards = members.length ? frostBoardsForRole(key, data) : frostBoardsFor(key, data);
+    const boards = frostBoardsForRole(key, data);
     const board = boards.find(b => b.slug === slug);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     if (!board) return frostRenderIndex(key, data);
@@ -1976,7 +1934,7 @@
   }
   window.loadFrostCommand = loadFrostCommand;
 
-  window.openFrostAgentBoard = async function (key) {
+  window.openFrostAgentBoard = async function (key, boardSlug) {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     const current = frostState;
     await loadFrostCommand(false);
@@ -1985,7 +1943,11 @@
     }
     const host = document.querySelector('.custom-body--command');
     if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
-    frostSetTab(key, null);
+    const selectedBoard = boardSlug
+      ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostCanonicalAgentKey(board.agent_key) === key)
+      : null;
+    if (boardSlug && !selectedBoard) return { ok: false, error: 'This agent action board is unavailable.' };
+    frostSetTab(key, selectedBoard ? selectedBoard.slug : null);
     const member = Array.from(host.querySelectorAll('[data-fcc-role-member]'))
       .find(element => element.dataset.fccRoleMember === key);
     const target = member || host.querySelector('.fcc-panel');
@@ -1994,7 +1956,7 @@
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'start' });
     }
-    return { ok: true, key };
+    return { ok: true, key, boardSlug: selectedBoard?.slug || null };
   };
 
   // On logout the section may survive in the DOM, so wipe the rendered boards.
@@ -6335,10 +6297,18 @@
         const n = links.length;
         const angleStep = 360 / n;
         const isInfraMobile = window.matchMedia('(max-width: 768px)').matches;
-        const cardWidth = isInfraMobile ? Math.min(Math.max(window.innerWidth - 64, 260), 300) : 420;
-        const cardHeight = isInfraMobile ? 220 : 280;
-        // Radius sized so cards don't overlap while keeping the same 3D behavior on mobile.
-        const radius = isInfraMobile ? Math.max(cardWidth * 1.18, 330) : (n <= 3 ? 500 : n <= 5 ? 480 : 460);
+        const rootZoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+        const layoutWidth = container.getBoundingClientRect().width / rootZoom;
+        const cardWidth = isInfraMobile
+          ? Math.min(Math.max(window.innerWidth - 64, 260), 300)
+          : Math.min(Math.max(layoutWidth * 0.24, 420), 520);
+        const cardHeight = isInfraMobile ? 220 : Math.round(cardWidth * 2 / 3);
+        // Keep adjacent faces clear of the active card without exceeding the frame.
+        const idealRadius = cardWidth / (2 * Math.tan(Math.PI / Math.max(n, 3))) * 1.08;
+        const availableRadius = Math.max((layoutWidth - cardWidth) * 0.42, cardWidth);
+        const radius = isInfraMobile
+          ? Math.max(cardWidth * 1.18, 330)
+          : Math.min(Math.max(idealRadius, cardWidth), availableRadius);
         // Downward spiral: each card steps lower than the last
         const spiralStepDown = isInfraMobile ? 96 : 120; // px drop per card
         // Tilt follows the downward slope
@@ -6437,6 +6407,13 @@
 
         var faces = container.querySelectorAll('.infra-card-face');
 
+        function keepInfraPinCentered(trigger) {
+          if (rootZoom === 1 || !trigger || !trigger.isActive || !trigger.pin) return;
+          trigger.pin.style.setProperty('width', layoutWidth + 'px', 'important');
+          trigger.pin.style.setProperty('max-width', 'none', 'important');
+          trigger.pin.style.setProperty('left', '0px', 'important');
+        }
+
         // Apply initial fade state immediately (progress=0) so cards don't flash
         faces.forEach(function(face, i) {
           var faceAngle = i * angleStep;
@@ -6462,7 +6439,10 @@
               duration: { min: 0.25, max: 0.6 },
               ease: 'power3.inOut',
             },
+            onToggle: keepInfraPinCentered,
+            onRefresh: keepInfraPinCentered,
             onUpdate: function(self) {
+              keepInfraPinCentered(self);
               var progress = self.progress;
               gsap.set(cylinder, {
                 rotateY: -(progress * totalRotation),
@@ -6614,14 +6594,33 @@
         window.addEventListener('resize', resize, { passive: true });
       }
 
-      let running = true;
+      let running = false;
+      let frameId = 0;
+      function scheduleDraw() {
+        if (!running || document.hidden || frameId) return;
+        frameId = requestAnimationFrame(draw);
+      }
       const observer = new IntersectionObserver(entries => {
         running = entries[0].isIntersecting;
+        if (!running && frameId) {
+          cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+        scheduleDraw();
       }, { threshold: 0 });
       observer.observe(canvas);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && frameId) {
+          cancelAnimationFrame(frameId);
+          frameId = 0;
+        } else {
+          scheduleDraw();
+        }
+      });
 
       function draw() {
-        if (!running) { requestAnimationFrame(draw); return; }
+        frameId = 0;
+        if (!running || document.hidden) return;
         time += 0.008;
         ctx.clearRect(0, 0, w, h);
 
@@ -6697,9 +6696,9 @@
           ctx.fillRect(gx, gy, 1, 1);
         }
 
-        requestAnimationFrame(draw);
+        scheduleDraw();
       }
-      requestAnimationFrame(draw);
+      scheduleDraw();
     }
 
   })();
@@ -8342,7 +8341,7 @@
           chatHistory = resumed.chatHistory;
           messagesEl.innerHTML = '';
           resumed.messages.forEach(function(message) {
-            appendMessage(message.role, message.content);
+            appendMessage(message.role, message.content, message.metadata);
           });
           if (!resumed.messages.length) {
             renderEmptyConversation('No messages yet. Past Agent tasks remain available in Frost.');
@@ -9188,7 +9187,22 @@
       function sendMessage() {
         var text = inputEl.value.trim();
         if (!text || isStreaming) return;
+        var widgetHandled = false;
+        if (globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
+            && typeof globalThis.CustomEvent === 'function') {
+          widgetHandled = !globalThis.window.dispatchEvent(new globalThis.CustomEvent(
+            'frost:widget-context',
+            { detail: { text }, cancelable: true }
+          ));
+        }
         if (!currentProvider) {
+          if (widgetHandled) {
+            inputEl.value = '';
+            inputEl.style.height = 'auto';
+            appendMessage('user', text);
+            appendMessage('assistant', 'Opened the requested widget.');
+            return;
+          }
           appendMessage('assistant', interactionMode === 'agent'
             ? 'No runnable agent runtime is configured.'
             : 'No direct model provider is configured.');
@@ -9197,15 +9211,21 @@
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage('user', text);
-        if (globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
-            && typeof globalThis.CustomEvent === 'function') {
-          globalThis.window.dispatchEvent(new globalThis.CustomEvent('frost:widget-context', { detail: { text } }));
-        }
         chatHistory.push({ role: 'user', content: text });
         persistDurableMessage('user', text, {
           mode: interactionMode,
           provider: currentProvider,
         });
+        if (widgetHandled) {
+          var widgetReply = 'Opened the requested widget.';
+          appendMessage('assistant', widgetReply);
+          chatHistory.push({ role: 'assistant', content: widgetReply });
+          persistDurableMessage('assistant', widgetReply, {
+            mode: interactionMode,
+            provider: 'local-widget-action',
+          });
+          return;
+        }
         // Before the history is resent -- which is the moment the cost of an
         // old search block is actually paid.
         boundSearchContext();
@@ -9231,10 +9251,13 @@
         }
       });
 
-      function appendMessage(role, content) {
+      function appendMessage(role, content, metadata) {
         var div = document.createElement('div');
         div.className = 'frost-msg frost-msg-' + role;
         div.innerHTML = formatMarkdown(content);
+        if (role === 'assistant' && typeof appendExecutionVisibility === 'function') {
+          appendExecutionVisibility(div, metadata);
+        }
         messagesEl.appendChild(div);
         messagesEl.scrollTop = messagesEl.scrollHeight;
         return div;
@@ -9280,8 +9303,15 @@
           });
         }).then(function(task) {
           hideTyping();
+          var taskExecution = {
+            runtimeId: task.runtime_id || currentProvider,
+            executionClass: 'agent-runtime',
+            dataBoundary: task.runtime_id === 'copilot' ? 'cloud' : 'runtime',
+            privacyLabel: task.runtime_id === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
+            routingReason: 'agent-task',
+          };
           var taskMessage = appendMessage('assistant',
-            '**' + (task.title || 'Agent task') + '**\n\nStatus: queued');
+            '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution);
           window.SNFXAgentTaskRecovery.create({
             task: task,
             fetch: fetch,
@@ -9290,6 +9320,7 @@
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
               );
+              appendExecutionVisibility(taskMessage, taskExecution);
             },
             onReconnecting: function(latest) {
               if (latest && latest.current_activity) {
@@ -9298,12 +9329,14 @@
                   + '**\n\n' + latest.current_activity
                   + '\n\nLive updates interrupted; reconnecting.'
                 );
+                appendExecutionVisibility(taskMessage, taskExecution);
                 return;
               }
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task')
                 + '**\n\nLive updates interrupted; reconnecting.'
               );
+              appendExecutionVisibility(taskMessage, taskExecution);
             },
             onTerminal: function(latest) {
               var body = '**' + (latest.title || task.title || 'Agent task')
@@ -9311,6 +9344,7 @@
               if (latest.result_summary) body += '\n\n' + latest.result_summary;
               if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
               taskMessage.innerHTML = formatMarkdown(body);
+              appendExecutionVisibility(taskMessage, taskExecution);
               var durableResult = latest.result_summary
                 || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
               chatHistory.push({ role: 'assistant', content: durableResult });
@@ -9319,6 +9353,10 @@
                 runtimeId: latest.runtime_id || currentProvider,
                 taskId: latest.id || task.id,
                 taskStatus: latest.status,
+                executionClass: taskExecution.executionClass,
+                dataBoundary: taskExecution.dataBoundary,
+                privacyLabel: taskExecution.privacyLabel,
+                routingReason: taskExecution.routingReason,
               });
               endChatTurn();
             },
@@ -9499,6 +9537,62 @@
           link.textContent = '[' + (index + 1) + '] ' + String(source && source.title || 'Site source').slice(0, 200);
           wrap.appendChild(link);
         });
+        messageEl.appendChild(wrap);
+      }
+
+      function readExecutionVisibility(response) {
+        if (!response || !response.headers) return null;
+        var runtimeId = response.headers.get('X-SNFX-Runtime-Id');
+        var executionClass = response.headers.get('X-SNFX-Execution-Class');
+        var dataBoundary = response.headers.get('X-SNFX-Data-Boundary');
+        var privacyLabel = response.headers.get('X-SNFX-Privacy-Label');
+        var routingReason = response.headers.get('X-SNFX-Routing-Reason');
+        if (!runtimeId || !executionClass || !dataBoundary || !privacyLabel || !routingReason) return null;
+        return {
+          runtimeId: runtimeId,
+          executionClass: executionClass,
+          dataBoundary: dataBoundary,
+          privacyLabel: privacyLabel,
+          routingReason: routingReason,
+        };
+      }
+
+      function executionReasonLabel(reason) {
+        return {
+          'explicit-provider': 'Selected in Frost',
+          'admin-default': 'Admin default',
+          'voice-route': 'Voice route',
+          'live-clock': 'Live site data',
+          'live-weather': 'Live site data',
+          'agent-task': 'Delegated task',
+        }[reason] || 'Runtime route';
+      }
+
+      function appendExecutionVisibility(messageEl, metadata) {
+        if (!messageEl || !metadata || messageEl.querySelector('.frost-msg-execution')) return;
+        var privacyLabel = String(metadata.privacyLabel || '');
+        var runtimeId = String(metadata.runtimeId || metadata.provider || '');
+        var routingReason = String(metadata.routingReason || '');
+        if (!privacyLabel && metadata.mode === 'agent') privacyLabel = 'Agent runtime';
+        if (!runtimeId && !privacyLabel) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'frost-msg-execution';
+        wrap.dataset.boundary = String(metadata.dataBoundary || 'unknown');
+        var marker = document.createElement('span');
+        marker.className = 'frost-msg-execution-marker';
+        marker.setAttribute('aria-hidden', 'true');
+        marker.textContent = metadata.dataBoundary === 'cloud' ? '↗'
+          : metadata.dataBoundary === 'local' ? '✓'
+            : metadata.dataBoundary === 'runtime' ? '◆' : '–';
+        var label = document.createElement('span');
+        label.textContent = privacyLabel || runtimeId;
+        var reason = document.createElement('span');
+        reason.className = 'frost-msg-execution-reason';
+        reason.textContent = executionReasonLabel(routingReason);
+        wrap.title = 'Runtime: ' + (runtimeId || 'unknown')
+          + ' · Data boundary: ' + (metadata.dataBoundary || 'unknown')
+          + ' · Route: ' + reason.textContent;
+        wrap.append(marker, label, reason);
         messageEl.appendChild(wrap);
       }
 
@@ -9910,6 +10004,7 @@
 
         var chatStarted = performance.now();
         var activityLabel = chatModel;
+        var executionVisibility = null;
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -9929,6 +10024,7 @@
         .then(function(response) {
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
+          executionVisibility = readExecutionVisibility(response);
           var ragSources = readRagSources(response);
           if (!response.ok) {
             // Carry the status AND the honest reason/provider the server sent
@@ -9983,10 +10079,15 @@
             reader.read().then(function(result) {
               if (result.done) {
                 chatHistory.push({ role: 'assistant', content: assistantText });
+                appendExecutionVisibility(msgDiv, executionVisibility);
                 appendRagCitations(msgDiv, ragSources);
                 persistDurableMessage('assistant', assistantText, {
                   mode: 'direct',
-                  provider: currentProvider,
+                  provider: executionVisibility && executionVisibility.runtimeId || currentProvider,
+                  executionClass: executionVisibility && executionVisibility.executionClass,
+                  dataBoundary: executionVisibility && executionVisibility.dataBoundary,
+                  privacyLabel: executionVisibility && executionVisibility.privacyLabel,
+                  routingReason: executionVisibility && executionVisibility.routingReason,
                 });
                 endChatTurn();
                 recordActivity(
@@ -10044,7 +10145,11 @@
             performance.now() - chatStarted,
             false
           );
-          appendMessage('assistant', chatFailureMessage(err && err.status, err && err.reason, err && err.provider));
+          appendMessage(
+            'assistant',
+            chatFailureMessage(err && err.status, err && err.reason, err && err.provider),
+            executionVisibility
+          );
           endChatTurn();
         });
       }

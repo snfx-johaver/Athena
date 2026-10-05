@@ -171,6 +171,81 @@ function memoryRepository() {
         },
       }]]),
     });
+
+    await check('structured execution persists policy and requires validated receipts', async () => {
+      const repository = memoryRepository();
+      const service = createAgentFabric({
+        repository,
+        adapters: new Map([['openclaw', {
+          capabilities: { supportsConversation: false },
+          async startTask(task) {
+            assert.strictEqual(task.repository_context.execution.operation, 'home.control');
+            return {
+              ok: true,
+              text: 'Kitchen lights switched off.',
+              receipt: {
+                valid: true,
+                status: 'completed',
+                operation: 'home.control',
+                summary: 'Kitchen lights switched off.',
+                evidence: ['light.kitchen was on'],
+                changes: ['light.kitchen off'],
+                validation: ['light.kitchen re-read as off'],
+                handoffs: [],
+                errors: [],
+              },
+            };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const created = await service.createTask({
+        objective: 'Switch off the kitchen lights',
+        runtimeId: 'openclaw',
+        agentId: 'hearth',
+        execution: {
+          operation: 'home.control',
+          approvalMode: 'execute',
+          approved: true,
+          contextRefs: ['light.kitchen'],
+        },
+      }, 'owner@example.com');
+      assert.strictEqual(created.ok, true);
+      assert.strictEqual(created.task.repository_context.execution.capability, 'home.control');
+      await service.executeTask(created.task.id);
+      const task = await repository.getTask(created.task.id);
+      assert.strictEqual(task.status, 'completed');
+      assert.strictEqual(repository.artifacts[0].metadata.executionReceipt.validation.length, 1);
+      assert.strictEqual(repository.events.at(-1).metadata.validationCount, 1);
+    });
+
+    await check('structured execution fails closed without a receipt', async () => {
+      const repository = memoryRepository();
+      const service = createAgentFabric({
+        repository,
+        adapters: new Map([['openclaw', {
+          capabilities: { supportsConversation: false },
+          async startTask() {
+            return { ok: true, text: 'I changed it.' };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const created = await service.createTask({
+        objective: 'Prepare a relationship follow-up',
+        runtimeId: 'openclaw',
+        agentId: 'envoy',
+        execution: {
+          operation: 'followup.prepare',
+          approvalMode: 'prepare',
+        },
+      }, 'owner@example.com');
+      await service.executeTask(created.task.id);
+      const task = await repository.getTask(created.task.id);
+      assert.strictEqual(task.status, 'failed');
+      assert.strictEqual(task.error_code, 'missing_execution_receipt');
+      assert.strictEqual(repository.artifacts.length, 0);
+    });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
     const created = await service.createTask({
       title: 'Inspect deployment',
@@ -193,6 +268,31 @@ function memoryRepository() {
       'task.created', 'task.queued', 'task.started',
       'task.artifact_created', 'task.completed',
     ]);
+  });
+
+  await check('a promise to retrieve information is not recorded as a completed result', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() {
+          return { ok: true, text: "I'll check the light status for you. Let me retrieve the information." };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'List the lights that are on',
+      runtimeId: 'openclaw',
+      agentId: 'hearth',
+    }, 'owner@example.com');
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'failed');
+    assert.strictEqual(task.error_code, 'non_result_acknowledgement');
+    assert.strictEqual(repository.artifacts.length, 0);
+    assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
   });
 
   await check('queue failure is persisted and returned as unavailable', async () => {
@@ -432,6 +532,10 @@ function memoryRepository() {
     assert.ok(!/\bt\.objective\b/.test(queries[0]));
     assert.ok(!/\bt\.objective\b/.test(queries[1]));
     assert.ok(/\bt\.objective\b/.test(queries[2]));
+    assert.match(queries[1], /pending_approval_count/);
+    assert.match(queries[1], /pending_approval_id/);
+    assert.match(queries[1], /pending_approval_summary/);
+    assert.match(queries[1], /artifact_count/);
   });
 
   if (failed) {

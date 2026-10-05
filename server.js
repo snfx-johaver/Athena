@@ -143,6 +143,7 @@ const {
   publicCatalog: publicWidgetCatalog,
 } = require('./lib/widgetCatalog');
 const { buildWidgetData } = require('./lib/widgetData');
+const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt } = require('./social/crypto');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { createBrowserTaskClient } = require('./lib/browserTaskClient');
@@ -174,6 +175,7 @@ const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = r
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const { resolveJobConnection } = require('./lib/jobs/connection');
 const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('./lib/capabilityProfiles');
+const { executionVisibility } = require('./lib/runtimeRegistry');
 const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1021,6 +1023,11 @@ function sendNoStoreHtml(res, filePath) {
   res.sendFile(path.basename(filePath), { root: path.dirname(filePath) });
 }
 
+function sendNoIndexHtml(res, filePath) {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+  sendNoStoreHtml(res, filePath);
+}
+
 // Explicitly serve index.html for root
 app.get('/', (req, res) => {
   sendNoStoreHtml(res, path.join(__dirname, 'public', 'index.html'));
@@ -1190,6 +1197,7 @@ app.get('/api/content', (req, res) => {
 const frostMarkdown = require('./lib/frostMarkdown');
 const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
+const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -1268,10 +1276,20 @@ function frostSlug(value) {
 function normaliseFrostBoard(raw, knownTabKeys) {
   if (!raw || typeof raw !== 'object') return { error: 'Board must be an object' };
 
-  const slug = frostSlug(raw.slug || raw.id || raw.title);
+  let slug = frostSlug(raw.slug || raw.id || raw.title);
   if (!slug) return { error: 'Board requires a slug' };
 
-  const agentKeyRaw = frostSlug(raw.agent_key || raw.agentKey || raw.agent || '');
+  const legacyAgentKey = frostSlug(raw.agent_key || raw.agentKey || raw.agent || '');
+  const agentAliases = {
+    'nexus-life': 'nexus',
+    'sentinel-life': 'sentinel',
+    'forge-life': 'forge',
+    'keeper-life': 'keeper',
+  };
+  const agentKeyRaw = agentAliases[legacyAgentKey] || legacyAgentKey;
+  if (agentAliases[legacyAgentKey] && slug === `openclaw-${legacyAgentKey}-activity`) {
+    slug = `openclaw-${agentKeyRaw}-activity`;
+  }
   // Unknown tab keys are dropped rather than silently creating orphan tabs.
   const agentKey = knownTabKeys.has(agentKeyRaw) ? agentKeyRaw : null;
 
@@ -1293,15 +1311,47 @@ function normaliseFrostBoard(raw, knownTabKeys) {
 
   let metadata = {};
   if (raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)) {
-    // Cap metadata so a producer cannot use it as unbounded storage.
-    const json = JSON.stringify(raw.metadata);
-    if (json.length > 65536) return { error: 'Board metadata exceeds 65536 characters' };
-    metadata = raw.metadata;
+    metadata = { ...raw.metadata };
+    const declaredProducer = String(metadata.producer || '').trim().toLowerCase();
+    const declaredRuntime = String(metadata.action_runtime || metadata.runtime || '').trim().toLowerCase();
+    const scoutPublisher = String(metadata.publisher || '').trim().toLowerCase() === 'frost-snfx-board-publisher'
+      || String(metadata.generator || '').trim().toLowerCase() === 'publish-frost-boards';
+    const producer = declaredProducer === 'openclaw' || declaredRuntime === 'openclaw'
+      ? 'openclaw'
+      : declaredProducer === 'scout' || declaredRuntime === 'scout' || scoutPublisher
+        ? 'scout'
+        : '';
+    if (producer) {
+      metadata.producer = producer;
+      metadata.action_runtime = producer;
+      metadata.trust_domain = producer === 'openclaw' ? 'private' : 'work';
+    }
+    if (agentAliases[String(metadata.agentId || '').trim().toLowerCase()]) {
+      metadata.agentId = agentAliases[String(metadata.agentId).trim().toLowerCase()];
+    }
+    if (typeof metadata.sessionKey === 'string' && agentAliases[legacyAgentKey]) {
+      metadata.sessionKey = metadata.sessionKey.replace(
+        new RegExp(`^agent:${legacyAgentKey}:`),
+        `agent:${agentKeyRaw}:`,
+      );
+    }
     const actionItems = frostActions.normaliseActionItems(metadata.action_items);
     if (actionItems.error) return { error: actionItems.error };
     if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
       metadata = { ...metadata, action_items: actionItems.items };
     }
+    // Cap the stored form, including canonical producer metadata, so the
+    // normaliser cannot expand an already-maximal payload beyond the limit.
+    if (JSON.stringify(metadata).length > 65536) {
+      return { error: 'Board metadata exceeds 65536 characters' };
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
+    const catalogItems = catalogActionItems({ slug, agent_key: agentKey, metadata });
+    if (catalogItems.length) metadata = { ...metadata, action_items: catalogItems };
+  }
+  if (JSON.stringify(metadata).length > 65536) {
+    return { error: 'Board metadata exceeds 65536 characters' };
   }
 
   // Organisation hints. The producer groups and orders its own boards within a
@@ -1863,6 +1913,18 @@ app.get('/api/frost/widgets/home-assistant', requireAuth, async (req, res) => {
   } catch (error) {
     logger.warn('app', 'Home Assistant widget refresh failed');
     res.status(503).json({ error: 'Home Assistant widget data is unavailable' });
+  }
+});
+
+app.get('/api/frost/widgets/market', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const symbols = String(req.query.symbols || 'MSFT').split(',');
+    res.json(await marketSnapshot(symbols));
+  } catch (error) {
+    logger.warn('app', 'Market widget refresh failed', { message: error.message }, req.ip);
+    res.status(503).json({ error: 'Market widget data is unavailable' });
   }
 });
 
@@ -4572,15 +4634,15 @@ app.delete('/api/admin/audit', requireAuth, verifyCsrf, async (req, res) => {
 
 // SPA fallback for admin
 app.get('/myspace', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 app.get('/admin', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 app.get('/myspace/:path', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 // ---- TUBEQR API ----
@@ -5261,6 +5323,14 @@ function getHermesChatConfig() {
 // cannot be used to fingerprint which providers hold credentials.
 const CHAT_PROVIDERS = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
 
+function setExecutionVisibilityHeaders(res, metadata) {
+  res.setHeader('X-SNFX-Runtime-Id', metadata.runtimeId);
+  res.setHeader('X-SNFX-Execution-Class', metadata.executionClass);
+  res.setHeader('X-SNFX-Data-Boundary', metadata.dataBoundary);
+  res.setHeader('X-SNFX-Privacy-Label', metadata.privacyLabel);
+  res.setHeader('X-SNFX-Routing-Reason', metadata.routingReason);
+}
+
 // Whether a given provider id has enough configuration to actually be usable
 // right now. Local always is (it has an env/URL default even with no admin
 // config). This is the single source of truth for both the picker's
@@ -5645,6 +5715,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const exactClockAnswer = currentTimeAnswer(clean, clock);
   if (exactClockAnswer) {
     res.setHeader('X-SNFX-AI-Label', 'Frost / Live clock');
+    setExecutionVisibilityHeaders(res, {
+      runtimeId: 'snfx-clock',
+      executionClass: 'site-service',
+      dataBoundary: 'local',
+      privacyLabel: 'Local',
+      routingReason: 'live-clock',
+    });
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -5663,6 +5740,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         const exactWeatherAnswer = currentWeatherAnswer(latestUserText, weather);
         if (exactWeatherAnswer) {
           res.setHeader('X-SNFX-AI-Label', 'Frost / Live weather');
+          setExecutionVisibilityHeaders(res, {
+            runtimeId: 'snfx-weather',
+            executionClass: 'site-service',
+            dataBoundary: 'local',
+            privacyLabel: 'Local',
+            routingReason: 'live-weather',
+          });
           res.setHeader('Content-Type', 'text/event-stream');
           res.setHeader('Cache-Control', 'no-cache');
           res.setHeader('Connection', 'keep-alive');
@@ -5715,6 +5799,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   // Present + invalid id -> 400. Present + valid but not usably configured ->
   // honest 424, never a silent fallback to another provider.
   let provider;
+  let routingReason;
   if ('provider' in req.body) {
     const requested = String(req.body.provider || '').trim().toLowerCase();
     if (!CHAT_PROVIDERS.includes(requested)) {
@@ -5730,6 +5815,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     provider = requested;
+    routingReason = 'explicit-provider';
   } else if (String(req.body.surface || '').trim().toLowerCase() === 'voice') {
     // A SPOKEN turn, routed by voiceChatProvider rather than cloudProvider.
     //
@@ -5771,10 +5857,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     provider = requested;
+    routingReason = 'voice-route';
   } else {
     provider = getCloudProvider();
+    routingReason = 'admin-default';
   }
 
+  setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
   const modelMessages = await withSiteRag(clean, req, res);
 
   // ---- MCP TOOL PATH ----

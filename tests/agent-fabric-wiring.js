@@ -40,9 +40,10 @@ check('schema block contains every durable entity and boot applies the block', (
   assert.ok(server.includes("split('-- >>> AGENT FABRIC BEGIN')"));
   assert.ok(server.includes("split('-- <<< AGENT FABRIC END')"));
   assert.ok(!schema.includes("WHERE tagline LIKE '%(Scout)%'"));
-  assert.ok(schema.includes(
-    "key = 'nexus' AND tagline = 'Daily executive operations - work side (Scout)'",
-  ));
+  assert.ok(schema.includes("'nexus',    'NEXUS'"));
+  assert.ok(schema.includes("'[\"scout\",\"openclaw\"]'"));
+  const rosterSeed = schema.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
+  assert.ok(!rosterSeed.includes("('nexus-life',"));
 });
 
 check('agent API is authenticated, CSRF protected and rate limited on creation', () => {
@@ -62,6 +63,18 @@ check('agent API is authenticated, CSRF protected and rate limited on creation',
     'SSE must subscribe before replay so lifecycle events cannot fall into a gap',
   );
   assert.ok(router.includes("router.param('taskId'"));
+  assert.ok(router.includes("execution: publicContract(agent.id, agent.runtimes)"));
+});
+
+check('structured execution is enforced at both runtime and board boundaries', () => {
+  const adapters = read('lib/agentRuntimeAdapters.js');
+  const actions = read('lib/frostActions.js');
+  const consumer = read('integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
+  assert.ok(adapters.includes('executionPrompt(task)'));
+  assert.ok(adapters.includes('parseExecutionResult(result.text, execution.operation)'));
+  assert.ok(actions.includes('item.target && item.target.operation'));
+  assert.ok(consumer.includes('requestedOperation'));
+  assert.ok(consumer.includes('id === requestedOperation'));
 });
 
 check('Direct and Agent modes are explicit and persisted independently', () => {
@@ -85,7 +98,9 @@ check('Command Centre exposes durable agent task state', () => {
   const frost = read('public/js/frost/Frost.js');
   const catalog = read('lib/widgetCatalog.js');
   assert.ok(catalog.includes("id: 'agent-tasks'"));
-  assert.ok(frost.includes("fetch('/api/frost/tasks?limit=8'"));
+  assert.ok(frost.includes("fetch('/api/frost/tasks?limit=20'"));
+  assert.ok(frost.includes('pending_approval_count'));
+  assert.ok(frost.includes('pending_approval_id'));
   assert.ok(frost.includes("task.current_activity || task.runtime_id"));
   assert.ok(!frost.includes('Math.random() * 100'));
 });

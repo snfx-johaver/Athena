@@ -7,13 +7,16 @@ import {
 } from "./payload.mjs";
 import { createActionConsumer } from "./action-consumer.mjs";
 
-const DEFAULT_AGENTS = ["nexus-life", "sentinel-life", "forge-life", "keeper-life"];
+const DEFAULT_AGENTS = [
+  "nexus", "sentinel", "forge", "keeper", "curator",
+  "grid", "hearth", "aureus", "pulse", "envoy",
+];
 const DEFAULT_TIMEOUT_MS = 10000;
 
 export default definePluginEntry({
   id: "snfx-board-publisher",
   name: "SNFX Board Publisher",
-  description: "Publishes OpenClaw life-agent results to SNFX boards.",
+  description: "Publishes private OpenClaw agent results to canonical SNFX boards.",
   register(api) {
     const config = api.pluginConfig || {};
     const endpoint = String(config.endpoint || process.env.SNFX_BOARD_INGEST_URL || "").trim();

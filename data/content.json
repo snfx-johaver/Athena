@@ -33,7 +33,44 @@
       "sortOrder": 2,
       "template": "builtin",
       "title": "<p><br></p>",
-      "body": "<p><br></p>"
+      "body": "<p><br></p>",
+      "links": [
+        {
+          "name": "NAS",
+          "url": "https://nas.snfx.nl",
+          "icon": "💾"
+        },
+        {
+          "name": "Unraid",
+          "url": "https://aicompute.snfx.nl",
+          "icon": "🖥️"
+        },
+        {
+          "name": "Plex",
+          "url": "https://plex.snfx.nl",
+          "icon": "🎬"
+        },
+        {
+          "name": "Seerr",
+          "url": "https://seerr.snfx.nl",
+          "icon": "🎟️"
+        },
+        {
+          "name": "Sonarr",
+          "url": "http://192.168.1.2:8002",
+          "icon": "📺"
+        },
+        {
+          "name": "Radarr",
+          "url": "http://192.168.1.2:8003",
+          "icon": "🍿"
+        },
+        {
+          "name": "OpenwebUI",
+          "url": "http://192.168.1.5:10001",
+          "icon": "🤖"
+        }
+      ]
     },
     {
       "id": "contact",

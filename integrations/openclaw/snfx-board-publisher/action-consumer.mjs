@@ -1,11 +1,18 @@
 import { appendFile, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 
+const require = createRequire(import.meta.url);
+const contractCatalog = require("./agent-execution-contracts.json");
 const FINAL_STATUSES = new Set(["completed", "failed", "blocked", "needs_approval"]);
 const DEFAULT_CAPABILITIES = [
   "board.update_state",
   "draft.create",
+  "health.read",
   "investigation.run",
+  "market.read",
+  "media.read",
+  "memory.read",
   "message.send",
   "task.update",
 ];
@@ -29,6 +36,28 @@ function safeAction(value) {
   if (!["feedback", "prepare", "execute"].includes(authorizationMode)) return null;
   if (!value.action_payload || typeof value.action_payload !== "object") return null;
   return { ...value, id, agent_key: agentKey, action_type: actionType, capability, authorization_mode: authorizationMode };
+}
+
+function executionPermission(action) {
+  const contract = contractCatalog.agents[action.agent_key];
+  if (!contract || !contract.runtimes.includes("openclaw")) {
+    return { ok: false, summary: `Agent ${action.agent_key} has no OpenClaw execution contract.` };
+  }
+  const requestedOperation = String(action.action_payload?.target?.operation || "").trim();
+  const operation = requestedOperation
+    ? Object.entries(contract.operations)
+      .find(([id, policy]) => id === requestedOperation && policy.capability === action.capability)
+    : Object.entries(contract.operations)
+      .find(([, policy]) => policy.capability === action.capability);
+  if (!operation) {
+    return { ok: false, summary: `Capability ${action.capability} is not owned by ${action.agent_key}.` };
+  }
+  const expected = operation[1].approval === "execute" ? "execute"
+    : operation[1].approval === "prepare" ? "prepare" : action.authorization_mode;
+  if (action.authorization_mode !== expected) {
+    return { ok: false, summary: `Capability ${action.capability} requires ${expected} authorization.` };
+  }
+  return { ok: true, operation: operation[0], contract, policy: operation[1] };
 }
 
 async function requestJson(url, { token, timeoutMs, body }) {
@@ -72,10 +101,13 @@ function parseAgentResult(text) {
   }
 }
 
-function actionPrompt(action) {
+function actionPrompt(action, permission = executionPermission(action)) {
   return [
     "You are processing an exact SNFX board action authorized by the owner.",
     "Do not broaden, reinterpret, or add targets. If any scope differs or a required tool is unavailable, return blocked.",
+    `Mandate: ${permission.contract?.mandate || "Unavailable"}`,
+    `Decision boundary: ${permission.contract?.decisionBoundary || "Unavailable"}`,
+    `Operation: ${permission.operation || "unknown"}`,
     `Authorization mode: ${action.authorization_mode}`,
     `Action type: ${action.action_type}`,
     `Capability: ${action.capability}`,
@@ -84,8 +116,24 @@ function actionPrompt(action) {
     `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
     "",
     "Perform the exact action only when authorized. Return JSON only:",
-    '{"status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":{}}',
+    '{"status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":{"checks":[]},"changes":[],"validation":[],"handoffs":[],"errors":[]}',
   ].join("\n");
+}
+
+async function executeWithRetry(execute, input) {
+  let lastError;
+  for (let attempt = 1; attempt <= contractCatalog.defaults.retry.maxAttempts; attempt += 1) {
+    try {
+      const result = await execute(input);
+      if (result && typeof result.text === "string") return result;
+      lastError = new Error("Agent returned no text result");
+    } catch (error) {
+      lastError = error;
+      const reason = String(error && (error.code || error.message) || "").toLowerCase();
+      if (!contractCatalog.defaults.retry.retryable.some((value) => reason.includes(value))) throw error;
+    }
+  }
+  throw lastError || new Error("Agent execution failed");
 }
 
 async function loadSpool(path) {
@@ -180,12 +228,17 @@ export function createActionConsumer({
     } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
     } else {
-      const execution = await execute({
-        agentId: action.agent_key,
-        message: actionPrompt(action),
-        timeoutMs: Math.max(timeoutMs, 120000),
-      });
-      result = parseAgentResult(execution && execution.text);
+      const permission = executionPermission(action);
+      if (!permission.ok) {
+        result = { status: "blocked", summary: permission.summary };
+      } else {
+        const execution = await executeWithRetry(execute, {
+          agentId: action.agent_key,
+          message: actionPrompt(action, permission),
+          timeoutMs: Math.max(timeoutMs, 120000),
+        });
+        result = parseAgentResult(execution && execution.text);
+      }
     }
 
     const record = { id: action.id, ...result };
@@ -239,6 +292,8 @@ export function createActionConsumer({
 
 export const testing = {
   actionPrompt,
+  executeWithRetry,
+  executionPermission,
   loadSpool,
   parseAgentResult,
   safeAction,

@@ -1,0 +1,19 @@
+{
+  "id": "snfx-market-data",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["stock_quote"]
+  },
+  "name": "SNFX Market Data",
+  "description": "Read-only bounded stock quotes for AUREUS.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

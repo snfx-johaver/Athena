@@ -35,14 +35,16 @@ the repository when it identifies a private host.
 
 `snfx-board-publisher/` is a tracked OpenClaw plugin that listens to the typed
 `agent_end` lifecycle hook. It publishes a bounded private activity board for
-the existing `nexus-life`, `sentinel-life`, `forge-life`, and `keeper-life`
-agent keys through the existing `POST /api/frost/boards` contract.
+the canonical OpenClaw agent keys through the existing
+`POST /api/frost/boards` contract. Boards carry
+`metadata.action_runtime = "openclaw"` and
+`metadata.trust_domain = "private"` so the site can keep Work and Private
+segments without creating runtime-specific agent names.
 
-Scout remains the independent producer for the work-side keys. The plugin does
-not rename agents, create tabs, alter Scout's payload fields, or replace old
-boards. Install the plugin under OpenClaw's persistent extensions directory,
-enable it, explicitly grant its typed hook conversation access, and provide
-these deployment-only values:
+Scout remains the independent producer for work-side content under the same
+canonical keys. Install the plugin under OpenClaw's persistent extensions
+directory, enable it, explicitly grant its typed hook conversation access, and
+provide these deployment-only values:
 
 ```bash
 openclaw config set \
@@ -67,7 +69,9 @@ for failed runs.
 
 The same plugin registers a bounded startup service for OpenClaw-owned board
 actions. It claims one action at a time, accepts only configured agent IDs and
-capabilities, and calls the selected life agent with the exact frozen action.
+capabilities, verifies the agent owns the requested exact operation in
+`agent-execution-contracts.json`, and calls the selected private OpenClaw agent
+with the exact frozen action.
 `Do it now` is executed only when the server supplied `authorization_mode:
 execute`; changed scope is blocked rather than inferred. Done, Dismiss, and
 Snooze are separate feedback events.
@@ -78,6 +82,40 @@ Before acknowledging SNFX, every terminal result is appended to a private
 fails after execution and the lease is reclaimed, the plugin replays the saved
 receipt instead of executing the action twice. The action token is distinct
 from the board-ingest token and from Scout's action token.
+
+Install `skills/execution-contract/SKILL.md` as a shared skill and add
+`execution-contract` to every private agent without removing its existing
+skills. It requires bounded inputs, independent validation, explicit failures,
+named handoffs and a structured `SNFX_EXECUTION_RECEIPT`. The consumer retries
+only transient timeout/rate-limit/unavailable/reset failures, with at most two
+retries; authorization, permission, invalid-input and boundary failures are
+terminal.
+
+The site currently offers bounded actions for GRID runtime inspection, CURATOR
+library/download inspection, HEARTH channel readiness, KEEPER memory hygiene,
+AUREUS quotes, PULSE wellbeing/environment inspection and ENVOY private
+relationship research preparation. These actions are read-only or preparation
+only. They do not grant a new tool, connector or write permission.
+
+KEEPER must not receive unrestricted `postgres__execute_sql` as a substitute
+for a memory API. Until a schema-specific connector with proposal/approval
+controls exists, keep KEEPER on read-only PostgreSQL and workspace-memory
+surfaces. Microsoft Graph agent tools, financial account connectors,
+wearables/Google Health and repository-driven Scout execution remain
+unverified integrations rather than advertised capabilities.
+
+## AUREUS stock tracker
+
+`snfx-market-data/` registers the read-only `stock_quote` tool. The matching
+`skills/stock-tracker/SKILL.md` teaches AUREUS to report a quote with currency,
+daily change, ranges, source timestamp, and explicit unavailable states. It has
+no order or portfolio mutation capability.
+
+Install the plugin in the persistent extensions directory, copy the skill to
+the shared workspace skills directory, enable `snfx-market-data`, add
+`stock_quote` to AUREUS's tool allowlist, and add `stock-tracker` to AUREUS's
+skills list. The tool accepts only a bounded ticker symbol and caches provider
+responses for one minute.
 
 ## Browser OpenClaw Talk
 

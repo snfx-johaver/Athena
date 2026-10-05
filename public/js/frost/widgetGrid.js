@@ -33,7 +33,7 @@ export function createWidgetGrid() {
       frame = null;
       for (const [rail, { count, items }] of rails) {
         if (!rail.classList.contains('is-spanning')) continue;
-        const measured = items.map(item => ({ ...item, height: Math.ceil(item.panel.getBoundingClientRect().height) }));
+        const measured = items.map(item => ({ ...item, height: Math.ceil(item.panel.offsetHeight) }));
         for (const item of packWidgetColumns(measured, count)) {
           item.panel.style.gridRow = `${item.top + 1} / span ${Math.max(1, item.height)}`;
         }

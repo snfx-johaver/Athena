@@ -13,6 +13,9 @@ html {
   font-size: 16px;
   color-scheme: dark;
   overflow-x: hidden;
+  /* Match the calmer information density of 80% browser zoom site-wide while
+     preserving each viewport's existing responsive layout and breakpoints. */
+  zoom: 0.8;
 }
 
 html[data-theme="light"],

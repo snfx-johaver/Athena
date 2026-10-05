@@ -6,12 +6,16 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const base = read('public/ui/styles/base.css');
 const site = read('public/css/style.css');
 const index = read('public/index.html');
+const adminIndex = read('public/admin/index.html');
 const admin = read('public/css/admin.css');
 const frost = read('public/ui/styles/frost-command-center.css');
 const architecture = read('public/apps/architecture/architecture.css');
+const tubeqrIndex = read('public/apps/tubeqr/index.html');
 const tubeqr = read('public/apps/tubeqr/tubeqr.css');
+const scene = read('public/js/scene.js');
 
 let checks = 0;
 function check(label, fn) {
@@ -24,6 +28,65 @@ console.log('\nmobile compatibility');
 
 check('the root clips accidental horizontal overflow', () => {
   assert.match(site, /html\s*\{[^}]*overflow-x:\s*clip/);
+});
+
+check('all site pages share 80% density at desktop and mobile widths', () => {
+  assert.match(base, /html\s*\{[^}]*zoom:\s*0\.8/);
+  assert.doesNotMatch(base, /@media [^{]+\{[^]*?zoom:\s*0\.8/);
+  for (const page of [index, adminIndex, tubeqrIndex]) {
+    assert.match(page, /\/ui\/styles\/base\.css\?v=3/);
+  }
+});
+
+check('viewport surfaces and pointer coordinates compensate for global density', () => {
+  assert.match(site, /#webgl\s*\{[^}]*width:\s*100vw\s*!important[^}]*height:\s*100vh\s*!important[^}]*transform:\s*scale\(1\.25\)[^}]*transform-origin:\s*0 0/);
+  assert.match(admin, /#webgl\s*\{[^}]*width:\s*100vw\s*!important[^}]*height:\s*100vh\s*!important[^}]*transform:\s*scale\(1\.25\)[^}]*transform-origin:\s*0 0/);
+  assert.doesNotMatch(site, /#webgl\s*\{[^}]*zoom:/);
+  assert.doesNotMatch(admin, /#webgl\s*\{[^}]*zoom:/);
+  assert.doesNotMatch(site, /#webgl\s*\{[^}]*contain:\s*strict/);
+  assert.match(site, /\.section\s*\{[^}]*min-height:\s*125vh/);
+  assert.match(site, /@media \(max-width: 768px\)[^]*?\.section\s*\{[^}]*min-height:\s*125dvh/);
+  const app = read('public/js/app.js');
+  assert.match(app, /e\.clientX\s*\/\s*pageZoom/);
+  assert.match(app, /e\.clientY\s*\/\s*pageZoom/);
+  assert.match(scene, /function renderViewportSize\(\)/);
+  assert.match(scene, /new DOMMatrixReadOnly\(transform\)/);
+  assert.match(scene, /window\.innerWidth\s*\/\s*\(rootScale \* transformScaleX\)/);
+  assert.match(scene, /window\.innerHeight\s*\/\s*\(rootScale \* transformScaleY\)/);
+  assert.match(scene, /renderer\.setSize\(initialRenderViewport\.width, initialRenderViewport\.height, false\)/);
+  assert.match(scene, /renderer\.setSize\(w, h, false\)/);
+});
+
+check('background effects and infrastructure carousel hide finite geometry edges', () => {
+  const app = read('public/js/app.js');
+  assert.match(scene, /new THREE\.PlaneGeometry\(2, 2, 1, 1\)/);
+  assert.doesNotMatch(scene, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
+  assert.match(scene, /gl_Position = vec4\(position\.xy, 0\.0, 1\.0\)/);
+  assert.doesNotMatch(scene, /pos \+= displacement/);
+  assert.match(scene, /float verticalEdge = smoothstep\(0\.0, 0\.22, vUv\.y\) \* smoothstep\(1\.0, 0\.72, vUv\.y\)/);
+  assert.match(scene, /float geometryEdgeFade = 1\.0 - smoothstep\(0\.76, 0\.98, dist\)/);
+  assert.match(scene, /float intensity = \(core \+ corona \+ flares\) \* geometryEdgeFade/);
+  assert.match(site, /\.section-infra \.section-content\s*\{[^}]*height:\s*125vh/);
+  assert.match(site, /\.infra-spine-wrapper\s*\{[^}]*overflow:\s*visible[^}]*height:\s*81\.25vh/);
+  assert.match(site, /\.infra-cylinder\s*\{[^}]*left:\s*50%[^}]*width:\s*var\(--infra-card-width/);
+  assert.match(site, /\.infra-card-face\s*\{[^}]*width:\s*var\(--infra-card-width/);
+  assert.match(site, /\.fcc-board-summary,\s*\.fcc-board-body\s*\{\s*font-size:\s*0\.85rem/);
+  assert.match(site, /\.kmt-hint,\s*\.kmt-notice,[\s\S]*?font-size:\s*0\.82rem/);
+  assert.match(app, /const layoutWidth = container\.getBoundingClientRect\(\)\.width \/ rootZoom/);
+  assert.match(app, /trigger\.pin\.style\.setProperty\('width', layoutWidth \+ 'px', 'important'\)/);
+  assert.match(app, /onToggle:\s*keepInfraPinCentered/);
+  assert.match(app, /onUpdate:\s*function\(self\)\s*\{\s*keepInfraPinCentered\(self\)/);
+  assert.match(app, /if \(!running && frameId\)\s*\{\s*cancelAnimationFrame\(frameId\)/);
+  assert.match(app, /if \(!running \|\| document\.hidden\) return/);
+  assert.doesNotMatch(app, /if \(!running\) \{ requestAnimationFrame\(draw\); return; \}/);
+  assert.match(app, /const idealRadius = cardWidth \/ \(2 \* Math\.tan\(Math\.PI \/ Math\.max\(n, 3\)\)\) \* 1\.08/);
+});
+
+check('top navigation and hero scroll hint retain readable type at 80% density', () => {
+  const navigation = read('public/ui/styles/navigation.css');
+  assert.match(navigation, /\.snfx-nav-links > a\s*\{[^}]*font-size:\s*13px/);
+  assert.match(navigation, /@media \(min-width: 1181px\)[^]*?#nav \.snfx-nav-links\s*\{[^}]*left:\s*50%[^}]*transform:\s*translateX\(-50%\)/);
+  assert.match(site, /\.scroll-indicator span\s*\{[^}]*font-size:\s*10px/);
 });
 
 check('mobile sections use the dynamic viewport and safe areas', () => {

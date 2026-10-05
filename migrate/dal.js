@@ -440,7 +440,9 @@ const frost = {
     // into one bogus shared group -- a wrong answer dressed as a confident one.
     const { rows } = await getPool().query(
       `SELECT key, name, tagline, accent_color, image_url, sort_order, visible,
-              COALESCE(role_key, key) AS role_key
+              COALESCE(role_key, key) AS role_key,
+              COALESCE(runtimes, '[]'::jsonb) AS runtimes,
+              COALESCE(tools, '[]'::jsonb) AS tools
        FROM frost_agents ${where} ORDER BY sort_order ASC, key ASC`
     );
     return rows;

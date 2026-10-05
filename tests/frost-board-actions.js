@@ -6,6 +6,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const actions = require('../lib/frostActions');
+const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const clientSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
@@ -62,6 +63,63 @@ check('normalises bounded producer action items without dropping the scheduler c
   assert.strictEqual(result.items[0].target.mode, 'draft');
 });
 
+check('catalogue adds only bounded OpenClaw actions for measured board capabilities', () => {
+  const items = catalogActionItems({
+    slug: 'openclaw-grid-runtime',
+    metadata: { action_runtime: 'openclaw' },
+  });
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].target.operation, 'infrastructure.inspect');
+  assert.strictEqual(items[0].immediate, true);
+  assert.deepStrictEqual(catalogActionItems({
+    slug: 'openclaw-grid-runtime',
+    metadata: { action_runtime: 'scout' },
+  }), []);
+});
+
+check('catalogue read actions can execute immediately within their exact contract', () => {
+  const actionItem = catalogActionItems({
+    slug: 'pulse-mandate',
+    metadata: { action_runtime: 'openclaw' },
+  })[0];
+  const prepared = actions.prepareActionRequest({
+    board: board({
+      slug: 'pulse-mandate',
+      agent_key: 'pulse',
+      metadata: { action_runtime: 'openclaw' },
+    }),
+    item: actionItem,
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+  });
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.capability, 'health.read');
+  assert.strictEqual(prepared.action.authorizationMode, 'execute');
+});
+
+check('an action cannot substitute another operation that shares its broad capability', () => {
+  const actionItem = {
+    ...catalogActionItems({
+      slug: 'openclaw-hearth-channels',
+      metadata: { action_runtime: 'openclaw' },
+    })[0],
+    target: { type: 'agent-operation', operation: 'home.control' },
+  };
+  const prepared = actions.prepareActionRequest({
+    board: board({
+      slug: 'openclaw-hearth-channels',
+      agent_key: 'hearth',
+      metadata: { action_runtime: 'openclaw' },
+    }),
+    item: actionItem,
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abd',
+  });
+  assert.match(prepared.error, /not owned/);
+});
+
 check('rejects duplicate stable item IDs', () => {
   const result = actions.normaliseActionItems([item(), item()]);
   assert.match(result.error, /Duplicate action item id/);
@@ -82,7 +140,11 @@ check('routes boards by explicit producer-owned runtime metadata', () => {
 
 check('Do it now freezes exact scope and preserves the user comment', () => {
   const prepared = actions.prepareActionRequest({
-    board: board(),
+    board: board({
+      slug: 'openclaw-envoy-activity',
+      agent_key: 'envoy',
+      metadata: { action_runtime: 'openclaw' },
+    }),
     item: item({ capability: 'message.send', immediate: true }),
     actionType: 'do_now',
     owner: 'joris@example.com',
@@ -108,6 +170,17 @@ check('immediate execution is refused when producer or capability did not allow 
   assert.match(actions.prepareActionRequest({
     ...base, item: item({ immediate: true, capability: 'system.delete' }),
   }).error, /not allowed/);
+});
+
+check('agent contracts reject capabilities owned by another specialist', () => {
+  const prepared = actions.prepareActionRequest({
+    board: board(),
+    item: item({ capability: 'message.send' }),
+    actionType: 'send',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+  });
+  assert.match(prepared.error, /not owned by this agent/);
 });
 
 check('Send to Scout remains preparation, not execution authorization', () => {
@@ -153,6 +226,11 @@ check('browser create is session authenticated and CSRF protected', () => {
   assert.match(serverSource,
     /app\.post\('\/api\/frost\/actions', requireAuth, verifyCsrf,/);
   assert.match(serverSource, /Board item is stale or no longer exists/);
+});
+
+check('board ingestion attaches site-owned action catalogue only when the producer omitted actions', () => {
+  assert.match(serverSource, /catalogActionItems/);
+  assert.match(serverSource, /!Object\.prototype\.hasOwnProperty\.call\(metadata, 'action_items'\)/);
 });
 
 check('Scout and OpenClaw use separate runtime credentials', () => {

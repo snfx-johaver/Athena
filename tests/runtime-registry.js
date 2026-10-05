@@ -3,6 +3,7 @@
 const assert = require('assert');
 const {
   createRuntimeRegistry,
+  executionVisibility,
   publicRegistry,
 } = require('../lib/runtimeRegistry');
 const {
@@ -59,6 +60,24 @@ check('public registry separates direct, agent, work, voice, STT, TTS and tools'
   assert.strictEqual(registry.find((r) => r.id === 'copilot').canStartTasks, false);
   assert.strictEqual(registry.find((r) => r.id === 'openclaw-talk').canStartTasks, false);
   assert.strictEqual(registry.find((r) => r.id === 'openclaw-talk').supportsStreaming, false);
+  assert.strictEqual(registry.find((r) => r.id === 'local').dataBoundary, 'local');
+  assert.strictEqual(registry.find((r) => r.id === 'openai').dataBoundary, 'cloud');
+  assert.strictEqual(registry.find((r) => r.id === 'anthropic').privacyLabel, 'Cloud');
+  assert.strictEqual(registry.find((r) => r.id === 'hermes').dataBoundary, 'configured');
+  assert.strictEqual(openclaw.dataBoundary, 'runtime');
+  assert.strictEqual(registry.find((r) => r.id === 'copilot').privacyLabel, 'Cloud work agent');
+});
+
+check('execution visibility preserves the actual route without guessing deployment topology', () => {
+  assert.deepStrictEqual(executionVisibility('local', 'explicit-provider'), {
+    runtimeId: 'local',
+    executionClass: 'direct-provider',
+    dataBoundary: 'local',
+    privacyLabel: 'Local',
+    routingReason: 'explicit-provider',
+  });
+  assert.strictEqual(executionVisibility('hermes', 'admin-default').dataBoundary, 'configured');
+  assert.strictEqual(executionVisibility('unknown-runtime').dataBoundary, 'unknown');
 });
 
 check('OpenClaw approvals are advertised only when gateway approval events are enabled', () => {
