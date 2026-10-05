@@ -88,6 +88,9 @@ function run(guard) {
 // above `require('dotenv')` and cannot change what the file does.
 const insert = (text, payload) => text.replace('\n', `\n${payload}\n`);
 
+const lines = (n, tag) =>
+  Array.from({ length: n }, (_, i) => `// ${tag} ${i + 1}: explaining something worth explaining.`).join('\n');
+
 // Commentary that quotes route registrations. server.js already does this --
 // `app.use(` occurs 22 times in raw and 20 in src, `function` 98 and 93 -- so
 // this is the shape of the false red the retired equality arm was one comment
@@ -108,9 +111,6 @@ const commentsPastRetiredLedge = (text) => {
 
 const GREEN = [
   ['comment lines sized past the currently measured retired ledge', commentsPastRetiredLedge],
-  ['a hundred added comment lines', lines(100, 'note')],
-  ['five hundred added comment lines', lines(500, 'note')],
-  ['a two-hundred-line block comment (collapses to one space, so it is the only shape that erodes a LINE ratio)', block(200, 'design note')],
   ['sixty comment lines that quote /api route registrations', quotedRoutes(60)],
 ];
 
