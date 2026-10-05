@@ -1,10 +1,10 @@
-import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=3';
+import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=2';
 import { contextualWidgetIds, isExplicitWidgetRequest } from './widgetContext.js?v=2';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=63';
+import { VoiceController } from './VoiceController.js?v=64';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -1843,6 +1843,27 @@ async function setupVoice() {
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
       if (event.cancelable && isExplicitWidgetRequest(event.detail?.text)) event.preventDefault();
     });
+    window.addEventListener('frost:request-path', () => {
+      if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      const panel = widgetRegistry.get('routing-flow');
+      if (!panel || !enabledWidgetIds.has('routing-flow') || panel.dataset.widgetReady === 'false') return;
+      savedWidgetLayout['routing-flow'] = {
+        ...(savedWidgetLayout['routing-flow'] || {}),
+        removed: false,
+      };
+      setWidgetMinimized(panel, false);
+      placeWidget(panel);
+      clearTimeout(contextTimers.get('routing-flow'));
+      panel.classList.add('is-context-widget');
+      contextTimers.set('routing-flow',
+        setTimeout(() => panel.classList.remove('is-context-widget'), 4000));
+      persistWidgetLayout();
+      panel.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      });
+    });
 
     const catalogBackdrop = document.createElement('div');
     catalogBackdrop.className = 'frost-cc-catalog-backdrop';
@@ -2180,6 +2201,7 @@ async function setupVoice() {
     });
 
     let draggedWidget = null;
+    let pointerDrag = null;
 
     function clearWidgetDrop() {
       for (const element of surface.querySelectorAll('.is-drop-target, .is-drop-before, .is-drop-after')) {
@@ -2217,6 +2239,68 @@ async function setupVoice() {
       return { column, before };
     }
 
+    function showWidgetDrop(event) {
+      clearWidgetDrop();
+      const target = widgetDropTarget(event);
+      if (!target) return null;
+      target.column.classList.add('is-drop-target');
+      if (target.before) target.before.classList.add('is-drop-before');
+      else {
+        const last = Array.from(target.column.children).filter(panel => panel !== draggedWidget).at(-1);
+        if (last) last.classList.add('is-drop-after');
+      }
+      return target;
+    }
+
+    function finishWidgetDrag() {
+      if (draggedWidget) draggedWidget.classList.remove('is-dragging');
+      surface.classList.remove('is-widget-dragging');
+      clearWidgetDrop();
+      refreshWidgetColumns();
+      draggedWidget = null;
+      pointerDrag = null;
+    }
+
+    surface.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !widgetPreferencesReady
+        || event.target.closest('button, a, input, select, textarea')) return;
+      const heading = event.target.closest('.frost-cc-widget-heading');
+      const panel = heading && heading.closest('.frost-cc-widget');
+      if (!panel) return;
+      pointerDrag = { id: event.pointerId, heading, panel, x: event.clientX, y: event.clientY, active: false };
+      heading.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    surface.addEventListener('pointermove', (event) => {
+      if (!pointerDrag || pointerDrag.id !== event.pointerId) return;
+      if (!pointerDrag.active
+        && Math.abs(event.clientX - pointerDrag.x) + Math.abs(event.clientY - pointerDrag.y) < 5) return;
+      if (!pointerDrag.active) {
+        pointerDrag.active = true;
+        draggedWidget = pointerDrag.panel;
+        surface.classList.add('is-widget-dragging');
+        draggedWidget.classList.add('is-dragging');
+      }
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      if (target) showWidgetDrop({ target, clientX: event.clientX, clientY: event.clientY });
+      event.preventDefault();
+    });
+
+    const releasePointerDrag = (event) => {
+      if (!pointerDrag || pointerDrag.id !== event.pointerId) return;
+      const current = pointerDrag;
+      if (current.heading.hasPointerCapture(event.pointerId)) current.heading.releasePointerCapture(event.pointerId);
+      if (current.active && event.type === 'pointerup') {
+        const element = document.elementFromPoint(event.clientX, event.clientY);
+        const target = element && widgetDropTarget({ target: element, clientX: event.clientX, clientY: event.clientY });
+        if (target) moveWidget(current.panel, target.column, target.before);
+      }
+      finishWidgetDrag();
+    };
+    surface.addEventListener('pointerup', releasePointerDrag);
+    surface.addEventListener('pointercancel', releasePointerDrag);
+
     surface.addEventListener('dragstart', (event) => {
       const heading = event.target.closest('.frost-cc-widget-heading');
       const panel = heading && heading.closest('.frost-cc-widget');
@@ -2233,17 +2317,10 @@ async function setupVoice() {
 
     surface.addEventListener('dragover', (event) => {
       if (!draggedWidget) return;
-      clearWidgetDrop();
-      const target = widgetDropTarget(event);
+      const target = showWidgetDrop(event);
       if (!target) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-      target.column.classList.add('is-drop-target');
-      if (target.before) target.before.classList.add('is-drop-before');
-      else {
-        const last = Array.from(target.column.children).filter(panel => panel !== draggedWidget).at(-1);
-        if (last) last.classList.add('is-drop-after');
-      }
     });
 
     surface.addEventListener('drop', (event) => {
@@ -2257,11 +2334,7 @@ async function setupVoice() {
 
     surface.addEventListener('dragend', () => {
       if (!draggedWidget) return;
-      draggedWidget.classList.remove('is-dragging');
-      surface.classList.remove('is-widget-dragging');
-      clearWidgetDrop();
-      refreshWidgetColumns();
-      draggedWidget = null;
+      finishWidgetDrag();
     });
 
     surface.appendChild(railLeft);
@@ -3194,6 +3267,10 @@ async function setupVoice() {
     },
 
     tryBrowserTask: (text) => window._frostTryBrowserTask ? window._frostTryBrowserTask(text) : null,
+    tryAgentTask: (text) => window._frostTryAgentTask ? window._frostTryAgentTask(text) : null,
+    onRequestPath: (route, text) => {
+      if (window.SNFXPublishRequestPath) window.SNFXPublishRequestPath(route, text, 'voice');
+    },
 
     onTranscript: (text) => {
       if (!text || text === '[BLANK_AUDIO]') {

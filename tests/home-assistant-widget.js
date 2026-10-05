@@ -279,10 +279,11 @@ async function main() {
     const client = source('public/js/frost/homeAssistantWidget.js');
     const frost = source('public/js/frost/Frost.js');
     assert.match(client, /header\.className = 'frost-cc-ha-header'/);
-    assert.match(client, /header\.append\(title, status\)/);
+    assert.match(client, /header\.append\(title\)/);
+    assert.match(client, /footer\.append\(status, updated, link\)/);
     assert.match(frost, /matches\('\.frost-cc-weather-head, \.frost-cc-ha-header, \.frost-cc-browser-heading'\)/);
     assert.match(css, /\.frost-cc-home-assistant \.frost-cc-ha-header,[^{]+\{[^}]*justify-content:\s*space-between/);
-    assert.match(css, /\.frost-cc-home-assistant > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/);
+    assert.doesNotMatch(css, /\.frost-cc-home-assistant > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/);
     assert.match(css, /\.frost-cc-ha-badges\s*\{[^}]*gap:\s*4px/);
     assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*36px;[^}]*padding:\s*2px 6px/);
     assert.match(css, /@media \(max-width: 560px\)\s*\{\s*\.frost-cc-ha-badge \{ height: 44px; \}/);

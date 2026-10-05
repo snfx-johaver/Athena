@@ -251,16 +251,33 @@ transcript/assistant text use the same history contract. Existing Agent Fabric
 tasks are not backfilled into invented dialogue; they remain discoverable in
 the Command Centre Agent Tasks widget.
 
-## Voice ownership
+## Request routing and voice ownership
 
-Voice remains independent from chat/runtime selection. OpenClaw browser Talk
-uses the shared AudioHub microphone, local Whisper streaming, the paired
-OpenClaw `main` agent, and local XTTS over the authenticated SNFX WebSocket
-relay. Playback remains in the visible Frost chat. Sustained speech during
-playback cancels the active agent/TTS generation, immediately stops scheduled
-audio, and commits the interruption as the next turn on the same session.
-Echo cancellation is requested by AudioHub; its acoustic effectiveness still
-requires verification on the production microphone and speakers.
+Text and voice use the same deterministic route precedence:
+
+1. An explicit browser action or follow-up goes to the isolated browser worker.
+2. An informational request in Agent mode, including agent status, overview and
+   progress questions, remains a conversation turn so current board and
+   owner-visible Agent Task context can ground the answer.
+3. Other requests in Agent mode become durable Agent Fabric tasks.
+4. Direct mode uses the selected model, optional search and explicitly enabled
+   MCP capability profiles.
+
+The Activity rail records Browser task, Agent task or agent-status grounding so
+the chosen route is visible rather than inferred from the assistant's wording.
+The selected agent runtime and the spoken transport remain separate facts:
+OpenClaw Talk is the interruptible voice transport for conversational turns,
+while executable Agent-mode actions are persisted and dispatched through Agent
+Fabric.
+
+OpenClaw browser Talk uses the shared AudioHub microphone, local Whisper
+streaming, the paired OpenClaw `main` agent, and local XTTS over the
+authenticated SNFX WebSocket relay. Playback remains in the visible Frost
+chat. Sustained speech during playback cancels the active agent/TTS generation,
+immediately stops scheduled audio, and commits the interruption as the next
+turn on the same session. Echo cancellation is requested by AudioHub; its
+acoustic effectiveness still requires verification on the production
+microphone and speakers.
 
 ## Operations
 

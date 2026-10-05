@@ -599,7 +599,7 @@
     const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
     signal.throwIfAborted();
     const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
-    model.routing.scope = 'routing';
+    Object.assign(model.routing, { scope: 'routing', mode: 'flat', angle: 0, tilt: 24, zoom: 1, fit: true });
     const graph = currentGraph(model);
     if (!graph?.nodes?.length || !Array.isArray(graph.edges) || !Array.isArray(graph.layers)) {
       throw new Error('Routing map has no usable graph.');
@@ -607,9 +607,42 @@
     if (!window.ArchitectureUniverse) throw new Error('Routing renderer is unavailable.');
     const container = document.createElement('div');
     container.className = 'frost-cc-routing-view';
-    container.innerHTML = '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
+    container.innerHTML = '<section class="frost-routing-live" aria-live="polite" aria-label="Latest request path">'
+      + '<div class="frost-routing-live-head"><strong>Live request path</strong><span>Waiting for a request</span></div>'
+      + '<div class="frost-routing-live-track"></div><p class="frost-routing-live-request"></p></section>'
+      + '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
     host.replaceChildren(container);
+    const showRequestPath = event => {
+      const detail = event && event.detail;
+      if (!detail || !Array.isArray(detail.path) || !detail.path.length) return;
+      const track = container.querySelector('.frost-routing-live-track');
+      const heading = container.querySelector('.frost-routing-live-head span');
+      const request = container.querySelector('.frost-routing-live-request');
+      track.replaceChildren();
+      detail.path.forEach((step, index) => {
+        if (index) {
+          const connector = document.createElement('span');
+          connector.className = 'frost-routing-live-connector';
+          connector.setAttribute('aria-hidden', 'true');
+          connector.style.setProperty('--route-step', String(index));
+          track.appendChild(connector);
+        }
+        const node = document.createElement('span');
+        node.className = 'frost-routing-live-node';
+        node.dataset.component = String(step.id || '');
+        node.style.setProperty('--route-step', String(index));
+        node.textContent = String(step.label || step.id || 'Route step');
+        track.appendChild(node);
+      });
+      heading.textContent = String(detail.route || 'request').replace(/-/g, ' ')
+        + ' · ' + String(detail.surface || 'text');
+      request.textContent = detail.request ? '“' + detail.request + '”' : '';
+    };
+    window.addEventListener('frost:request-path', showRequestPath, { signal });
+    if (window.SNFXLastRequestPath) showRequestPath({ detail: window.SNFXLastRequestPath });
     Object.assign(model, { signal, read, repaint: () => paintRouting(container, model) });
+    await readOperationalData(model);
+    signal.throwIfAborted();
     model.refresh = async button => {
       if (model.busy) return;
       model.busy = true;
@@ -621,6 +654,9 @@
         const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
         signal.throwIfAborted();
         Object.assign(model, { topology, status });
+        await readOperationalData(model);
+        signal.throwIfAborted();
+        model.routing.fit = model.routing.mode === 'flat';
         paintRouting(container, model);
         note.textContent = 'Routing map refreshed.';
       } catch (error) {
@@ -632,7 +668,16 @@
     };
     wire(container, model);
     paintRouting(container, model);
-    return { destroy() { clearUniverses(container); container.remove(); } };
+    let width = container.getBoundingClientRect().width;
+    const resize = new ResizeObserver(entries => {
+      const next = entries[0]?.contentRect?.width || 0;
+      if (next <= 0 || Math.abs(next - width) < 8) return;
+      width = next;
+      if (model.routing.mode === 'flat') model.routing.fit = true;
+      paintRouting(container, model);
+    });
+    resize.observe(container);
+    return { destroy() { resize.disconnect(); clearUniverses(container); container.remove(); } };
   };
 
   function routingSubtitle(node, evidence) {

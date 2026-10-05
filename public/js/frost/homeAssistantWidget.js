@@ -27,7 +27,7 @@ export function createHomeAssistantWidget() {
   const status = document.createElement('span');
   status.className = 'frost-cc-ha-status';
   status.setAttribute('role', 'status');
-  header.append(title, status);
+  header.append(title);
   const greeting = document.createElement('p');
   greeting.className = 'frost-cc-ha-greeting';
   const badges = document.createElement('div');
@@ -45,7 +45,7 @@ export function createHomeAssistantWidget() {
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.hidden = true;
-  footer.append(updated, link);
+  footer.append(status, updated, link);
   element.append(header, greeting, badges, summary, footer);
   const badgeNodes = new Map();
   let active = false;

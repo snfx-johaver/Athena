@@ -8817,10 +8817,99 @@
         if (/^\/browse(?:\s|$)/i.test(value) || /^browser\s*:/i.test(value)) return true;
         value = value.replace(/^(?:(?:hey\s+)?frost[,:\s]+|(?:now|please)[,\s]+|(?:can|could|would|will)\s+you\s+|i(?:'d|\s+would)\s+like\s+you\s+to\s+|i\s+want\s+you\s+to\s+)*/i, '');
         value = value.replace(/^(?:(?:actually|really|just|directly)\s+)*/i, '');
+        if (/^(?:the|a)\s+browser\s+(?:to|on)\s+/i.test(value)
+            && /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value)) {
+          return true;
+        }
         if (!/^(?:use|open(?:\s+up)?|start|launch|browse|visit|navigate\s+to|go\s+to|click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)) return false;
         return /\b(?:browser(?:\s*task)?|web|website|site|page)\b/i.test(value)
           || /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value);
       }
+
+      function isAgentInformationRequest(text) {
+        var value = String(text || '').trim();
+        return /^(?:what|who|when|where|why|how)\b/i.test(value)
+          || /^(?:tell|show|give)\s+me\b/i.test(value)
+          || /^(?:list|summari[sz]e|describe|explain|report)\b/i.test(value)
+          || /^(?:status|overview|latest|progress|update)\b/i.test(value);
+      }
+
+      function resolveAgentTaskOwner(text) {
+        var value = String(text || '').trim();
+        var aliases = { heart: 'hearth' };
+        var tabs = frostAgentTabs((frostState && frostState.data) || { tabs: [] });
+        var compatible = tabs.filter(function(tab) {
+          var runtimes = Array.isArray(tab.runtimes) ? tab.runtimes : [];
+          var runtime = currentProvider === 'copilot' ? 'scout' : currentProvider;
+          return !runtimes.length || runtimes.indexOf(runtime) !== -1;
+        });
+        for (var alias in aliases) {
+          if (Object.prototype.hasOwnProperty.call(aliases, alias)
+              && new RegExp('\\b' + alias + '\\b', 'i').test(value)) {
+            var aliased = compatible.find(function(tab) { return frostRoleOf(tab) === aliases[alias]; });
+            if (aliased) return { id: frostRoleOf(aliased), name: aliased.name || aliases[alias] };
+          }
+        }
+        var matched = compatible.find(function(tab) {
+          var key = frostRoleOf(tab);
+          var name = String(tab.name || '');
+          return new RegExp('\\b' + key + '\\b', 'i').test(value)
+            || (name && new RegExp('\\b' + name + '\\b', 'i').test(value));
+        });
+        if (matched) return { id: frostRoleOf(matched), name: matched.name || frostRoleOf(matched) };
+        return {
+          id: currentProvider === 'openclaw' ? 'main' : 'copilot',
+          name: currentProvider === 'openclaw' ? 'Frost' : 'Copilot',
+        };
+      }
+
+      function publishRequestPath(route, text, surface, options) {
+        var detail = options || {};
+        var providerLabel = PROVIDER_LABELS[currentProvider] || currentProvider || 'Selected model';
+        var paths = {
+          'browser-task': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX request router'],
+            ['worker', 'Isolated browser worker'],
+          ],
+          'agent-task': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX request router'],
+            ['postgres', 'Durable Agent task'],
+            ['redis', 'Dispatch queue'],
+            ['gateway', detail.agentName || 'OpenClaw agent'],
+          ],
+          'agent-status': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX status classifier'],
+            ['postgres', 'Boards + Agent tasks'],
+            ['gateway', 'Grounded OpenClaw answer'],
+          ],
+          search: [
+            ['frost', 'Text input'],
+            ['direct', 'SNFX request router'],
+            ['search', 'SearXNG'],
+            [currentProvider || 'ollama', providerLabel],
+          ],
+          'direct-chat': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX request router'],
+            [currentProvider === 'openclaw' ? 'gateway' : currentProvider || 'ollama', providerLabel],
+          ],
+        };
+        var requestPath = {
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          route: route,
+          surface: surface || 'text',
+          request: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+          path: (paths[route] || paths['direct-chat']).map(function(item) {
+            return { id: item[0], label: item[1] };
+          }),
+        };
+        window.SNFXLastRequestPath = requestPath;
+        window.dispatchEvent(new CustomEvent('frost:request-path', { detail: requestPath }));
+      }
+      window.SNFXPublishRequestPath = publishRequestPath;
 
       function browserTaskHeaders() {
         return {
@@ -8868,25 +8957,36 @@
 
         var controls = document.createElement('div');
         controls.className = 'frost-browser-console-controls';
-        function control(label, action) {
+        function control(label, action, accessibleLabel) {
           var button = document.createElement('button');
           button.type = 'button';
           button.textContent = label;
           button.dataset.browserAction = action;
-          button.setAttribute('aria-label', label + ' browser task');
+          button.setAttribute('aria-label', accessibleLabel || label + ' browser task');
+          button.title = accessibleLabel || label + ' browser task';
           return button;
         }
-        controls.append(
+        var taskControls = document.createElement('div');
+        taskControls.className = 'frost-browser-console-task-controls';
+        taskControls.append(
           control('Pause', 'pause'),
           control('Take over', 'takeover'),
-          control('Minimize', 'minimize'),
-          control('Stop', 'stop'),
-          control('Close', 'close')
+          control('Stop', 'stop')
         );
-        header.append(heading, controls);
+        controls.append(
+          control('⛶', 'expand', 'Enlarge browser task'),
+          control('−', 'minimize', 'Minimize browser task'),
+          control('×', 'close', 'Close browser task')
+        );
+        header.append(heading, taskControls, controls);
 
         browserTaskBody = document.createElement('div');
         browserTaskBody.className = 'frost-browser-console-body';
+        var address = document.createElement('form');
+        address.className = 'frost-browser-console-address';
+        address.innerHTML =
+          '<label><span>Address</span><input type="text" name="browser-url" maxlength="2048" inputmode="url" autocomplete="url" placeholder="Enter a web address"></label>' +
+          '<button type="submit">Go</button>';
         var viewport = document.createElement('div');
         viewport.className = 'frost-browser-console-viewport';
         browserTaskImage = document.createElement('img');
@@ -8916,7 +9016,7 @@
         browserTaskLog = document.createElement('ol');
         browserTaskLog.className = 'frost-browser-console-log';
         browserTaskLog.setAttribute('aria-live', 'polite');
-        browserTaskBody.append(viewport, browserTaskApproval, browserTaskTakeover, browserTaskLog);
+        browserTaskBody.append(address, viewport, browserTaskApproval, browserTaskTakeover, browserTaskLog);
         browserTaskPanel.append(header, browserTaskBody);
         document.body.appendChild(browserTaskPanel);
 
@@ -8971,8 +9071,36 @@
             var minimized = browserTaskBody.hidden;
             browserTaskBody.hidden = !minimized;
             browserTaskPanel.classList.toggle('is-minimized', !minimized);
-            button.textContent = minimized ? 'Minimize' : 'Expand';
+            button.textContent = minimized ? '−' : '+';
             button.setAttribute('aria-label', (minimized ? 'Minimize' : 'Expand') + ' browser task');
+            button.title = button.getAttribute('aria-label');
+            return;
+          }
+          if (action === 'expand') {
+            var expanded = browserTaskPanel.classList.toggle('is-expanded');
+            if (expanded) {
+              browserTaskPanel.dataset.restorePosition = JSON.stringify({
+                left: browserTaskPanel.style.left,
+                top: browserTaskPanel.style.top,
+                right: browserTaskPanel.style.right,
+                bottom: browserTaskPanel.style.bottom,
+              });
+              browserTaskPanel.style.left = '';
+              browserTaskPanel.style.top = '';
+              browserTaskPanel.style.right = '';
+              browserTaskPanel.style.bottom = '';
+            } else {
+              var restorePosition = {};
+              try { restorePosition = JSON.parse(browserTaskPanel.dataset.restorePosition || '{}'); } catch (e) {}
+              browserTaskPanel.style.left = restorePosition.left || '';
+              browserTaskPanel.style.top = restorePosition.top || '';
+              browserTaskPanel.style.right = restorePosition.right || '';
+              browserTaskPanel.style.bottom = restorePosition.bottom || '';
+              delete browserTaskPanel.dataset.restorePosition;
+            }
+            button.textContent = expanded ? '↙' : '⛶';
+            button.setAttribute('aria-label', (expanded ? 'Restore' : 'Enlarge') + ' browser task');
+            button.title = button.getAttribute('aria-label');
             return;
           }
           if (action === 'close') {
@@ -9016,6 +9144,21 @@
           });
         });
 
+        address.addEventListener('submit', function(event) {
+          event.preventDefault();
+          var field = address.querySelector('input');
+          var url = String(field.value || '').trim();
+          if (!url || !activeBrowserTask) return;
+          if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+          var navigate = function() {
+            return browserTaskCommand('manual', { type: 'navigate', url: url });
+          };
+          if (activeBrowserTask.takeover) navigate();
+          else browserTaskCommand('takeover', { active: true }).then(function(task) {
+            if (task && task.takeover) navigate();
+          });
+        });
+
         browserTaskTakeover.addEventListener('submit', function(event) {
           event.preventDefault();
           var field = browserTaskTakeover.querySelector('input');
@@ -9050,6 +9193,10 @@
           browserTaskImage.hidden = false;
           var empty = browserTaskPanel.querySelector('.frost-browser-console-empty');
           if (empty) empty.hidden = true;
+        }
+        var addressField = browserTaskPanel.querySelector('[name="browser-url"]');
+        if (addressField && document.activeElement !== addressField && task && task.url) {
+          addressField.value = task.url;
         }
         browserTaskLog.replaceChildren();
         (task && Array.isArray(task.events) ? task.events.slice(-8) : []).forEach(function(item) {
@@ -9131,13 +9278,15 @@
           });
       }
 
-      function startBrowserTask(text) {
+      function startBrowserTask(text, surface) {
+        publishRequestPath('browser-task', text, surface || 'text');
         ensureBrowserTaskPanel();
         browserTaskBody.hidden = false;
         browserTaskPanel.classList.remove('is-minimized');
         var minimize = browserTaskPanel.querySelector('[data-browser-action="minimize"]');
-        minimize.textContent = 'Minimize';
+        minimize.textContent = '−';
         minimize.setAttribute('aria-label', 'Minimize browser task');
+        minimize.title = 'Minimize browser task';
         browserTaskPanel.querySelector('.frost-browser-console-header').focus();
         browserTaskResultReported = false;
         browserTaskStatus.textContent = 'Starting';
@@ -9149,7 +9298,13 @@
           return response.json().then(function(body) {
             if (!response.ok) throw new Error(body.error || 'Browser task could not start');
             renderBrowserTask(body);
-            appendMessage('assistant', 'I have opened the isolated browser, Sir.');
+            appendMessage('assistant', 'I have opened the isolated browser, Sir.', {
+              runtimeId: 'browser-worker',
+              executionClass: 'browser-automation',
+              dataBoundary: 'local',
+              privacyLabel: 'Isolated browser worker',
+              routingReason: 'browser-task',
+            });
             chatHistory.push({ role: 'assistant', content: 'I have opened the isolated browser, Sir.' });
             if (browserTaskPoll) clearInterval(browserTaskPoll);
             browserTaskPoll = setInterval(pollBrowserTask, 1500);
@@ -9161,8 +9316,9 @@
         });
       }
 
-      function continueBrowserTask(text) {
+      function continueBrowserTask(text, surface) {
         if (!canContinueBrowserTask()) return Promise.resolve(null);
+        publishRequestPath('browser-task', text, surface || 'text');
         return fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -9184,8 +9340,17 @@
       }
 
       window._frostTryBrowserTask = function(text) {
-        if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text);
-        return isExplicitBrowserTask(text) ? startBrowserTask(text) : null;
+        if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text, 'voice');
+        return isExplicitBrowserTask(text) ? startBrowserTask(text, 'voice') : null;
+      };
+
+      window._frostTryAgentTask = function(text) {
+        if (interactionMode !== 'agent' || isAgentInformationRequest(text)) return null;
+        var last = chatHistory[chatHistory.length - 1];
+        if (!last || last.role !== 'user' || last.content !== text) {
+          chatHistory.push({ role: 'user', content: text });
+        }
+        return doAgentTask(text, 'voice');
       };
 
       window.addEventListener('frost:browser-task-launch', function() {
@@ -9193,8 +9358,9 @@
         browserTaskBody.hidden = false;
         browserTaskPanel.classList.remove('is-minimized');
         var minimize = browserTaskPanel.querySelector('[data-browser-action="minimize"]');
-        minimize.textContent = 'Minimize';
+        minimize.textContent = '−';
         minimize.setAttribute('aria-label', 'Minimize browser task');
+        minimize.title = 'Minimize browser task';
         inputEl.focus();
         if (!inputEl.value) {
           inputEl.value = 'Browser: ';
@@ -9249,14 +9415,16 @@
         boundSearchContext();
 
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
-          continueBrowserTask(text);
+          continueBrowserTask(text, 'text');
         } else if (isExplicitBrowserTask(text)) {
-          startBrowserTask(text);
-        } else if (interactionMode === 'agent') {
-          doAgentTask(text);
+          startBrowserTask(text, 'text');
+        } else if (interactionMode === 'agent' && !isAgentInformationRequest(text)) {
+          doAgentTask(text, 'text');
         } else if (isSearchEnabled) {
+          publishRequestPath('search', text, 'text');
           doSearchThenChat(text);
         } else {
+          publishRequestPath(interactionMode === 'agent' ? 'agent-status' : 'direct-chat', text, 'text');
           doChat();
         }
       }
@@ -9281,17 +9449,22 @@
         return div;
       }
 
-      function doAgentTask(objective) {
+      function doAgentTask(objective, surface) {
         if (chatInFlight) {
-          return;
+          appendMessage('assistant', 'An agent task is already active in this conversation.');
+          return Promise.resolve(null);
         }
         chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
         showTyping();
+        var requestedAgent = resolveAgentTaskOwner(objective);
+        publishRequestPath('agent-task', objective, surface || 'text', {
+          agentName: requestedAgent.name,
+        });
         var contextualObjective = window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
-        Promise.resolve(historyWriteChain).then(function() {
+        return Promise.resolve(historyWriteChain).then(function() {
           return ensureConversation(objective);
         }).then(function(conversationId) {
           return fetch('/api/frost/tasks', {
@@ -9301,10 +9474,13 @@
               'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
             },
             body: JSON.stringify({
-              title: objective.slice(0, 120),
+              title: (requestedAgent.id === 'main' || requestedAgent.id === 'copilot'
+                ? objective
+                : requestedAgent.name + ': ' + objective).slice(0, 120),
               objective: contextualObjective,
               correlationId: conversationId,
               runtimeId: currentProvider,
+              agentId: requestedAgent.id,
               allowedCapabilityProfiles: currentProvider === 'copilot'
                 ? ['conversation-basic', 'web-research', 'coding']
                 : ['conversation-basic', 'web-research'],
@@ -9321,6 +9497,9 @@
           });
         }).then(function(task) {
           hideTyping();
+          var agentLabel = task.agent_id && task.agent_id !== 'main'
+            ? String(task.agent_id).toUpperCase()
+            : requestedAgent.name;
           var taskExecution = {
             runtimeId: task.runtime_id || currentProvider,
             executionClass: 'agent-runtime',
@@ -9357,8 +9536,7 @@
               appendExecutionVisibility(taskMessage, taskExecution);
             },
             onTerminal: function(latest) {
-              var body = '**' + (latest.title || task.title || 'Agent task')
-                + '**\n\nStatus: ' + latest.status;
+              var body = '**' + agentLabel + ' ' + latest.status + '**';
               if (latest.result_summary) body += '\n\n' + latest.result_summary;
               if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
               taskMessage.innerHTML = formatMarkdown(body);
@@ -9583,6 +9761,7 @@
           'live-clock': 'Live site data',
           'live-weather': 'Live site data',
           'agent-task': 'Delegated task',
+          'browser-task': 'Browser automation',
         }[reason] || 'Runtime route';
       }
 

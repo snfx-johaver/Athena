@@ -196,6 +196,7 @@ function converse(turns, searchEveryNth) {
     isExplicitBrowserTask() { return false; },
     startBrowserTask() {},
     doAgentTask() {},
+    publishRequestPath() {},
     chatFailureMessage() { return 'GENERIC FAILURE BUBBLE'; },
     renderSearchResults() { return '<ol>results</ol>'; },
     fetch() {

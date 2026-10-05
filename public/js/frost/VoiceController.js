@@ -436,6 +436,8 @@ export class VoiceController {
     this.onStateChange = callbacks.onStateChange || (() => {});
     this.onTranscript = callbacks.onTranscript || (() => {});
     this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
+    this.tryAgentTask = callbacks.tryAgentTask || (() => null);
+    this.onRequestPath = callbacks.onRequestPath || (() => {});
     // Provisional text while the user is still speaking. Distinct from
     // onTranscript because it is NOT a user turn: it is revised repeatedly,
     // can disappear, and is superseded by the batch transcript. A caller that
@@ -2539,6 +2541,7 @@ export class VoiceController {
   async _doChat(userText) {
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
+    let routeDetail = '';
     let tokenCount = 0;
     let speech = null;
     const chatAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -2549,9 +2552,33 @@ export class VoiceController {
         this._setState('isProcessing', true);
         await browserTask;
         this._setState('isProcessing', false);
+        recordVoiceActivity(
+          'browser',
+          'Browser task',
+          userText,
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+          true,
+        );
         this.resumeListening();
         return;
       }
+      const agentTask = this.tryAgentTask(userText);
+      if (agentTask) {
+        this._setState('isProcessing', true);
+        await agentTask;
+        this._setState('isProcessing', false);
+        recordVoiceActivity(
+          'agent',
+          'Agent task',
+          userText,
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+          true,
+        );
+        this.resumeListening();
+        return;
+      }
+      const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;
+      this.onRequestPath(route && route.mode === 'agent' ? 'agent-status' : 'direct-chat', userText);
       this._setStates({ isProcessing: true, isStreaming: true });
 
       this.chatHistory.push({ role: 'user', content: userText });
@@ -2583,6 +2610,12 @@ export class VoiceController {
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
+      if (
+        res.headers?.get?.('X-SNFX-Agent-Task-Context') === 'ready'
+        || res.headers?.get?.('X-SNFX-Board-Context') === 'ready'
+      ) {
+        routeDetail = 'agent status grounding';
+      }
 
       if (!res.ok) {
         // The server sends `provider` and `reason` on a 424 and a bare 401 on
@@ -2639,7 +2672,8 @@ export class VoiceController {
       recordVoiceActivity(
         'model',
         activityLabel,
-        tokenCount + (tokenCount === 1 ? ' token' : ' tokens'),
+        (routeDetail ? `${routeDetail} · ` : '')
+          + tokenCount + (tokenCount === 1 ? ' token' : ' tokens'),
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
         true,
       );

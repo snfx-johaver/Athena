@@ -5404,13 +5404,15 @@ async function withSiteRag(messages, req, res) {
   }
 }
 
-async function withAgentBoardContext(messages, res) {
+async function withAgentBoardContext(messages, req, res) {
   const query = [...messages].reverse().find(message => message.role === 'user')?.content || '';
   const intent = agentBoardContext.detectAgentBoardRequest(query);
   if (!intent) {
     res.setHeader('X-SNFX-Board-Context', 'not_requested');
+    res.setHeader('X-SNFX-Agent-Task-Context', 'not_requested');
     return messages;
   }
+  const contexts = [];
   try {
     const boards = await dal.frost.listBoards({ limit: 200 });
     const context = agentBoardContext.buildAgentBoardContext(boards, intent);
@@ -5418,16 +5420,29 @@ async function withAgentBoardContext(messages, res) {
     if (context.sources.length) {
       res.setHeader('X-SNFX-Board-Sources', encodeURIComponent(JSON.stringify(context.sources)));
     }
-    if (!context.message) return messages;
-    const lastUser = messages.map(message => message.role).lastIndexOf('user');
-    const enhanced = messages.slice();
-    enhanced.splice(lastUser < 0 ? enhanced.length : lastUser, 0, context.message);
-    return enhanced;
+    if (context.message) contexts.push(context.message);
   } catch (err) {
     console.error('[Boards] Agent dashboard context unavailable:', err.message);
     res.setHeader('X-SNFX-Board-Context', 'error');
-    return messages;
   }
+  try {
+    const owner = String(req.session && req.session.username || '');
+    const tasks = await agentFabricRepository.listTasks(owner, { limit: 20 });
+    const context = agentBoardContext.buildAgentTaskContext(tasks, intent);
+    res.setHeader('X-SNFX-Agent-Task-Context', context.message ? 'ready' : 'no_results');
+    if (context.sources.length) {
+      res.setHeader('X-SNFX-Agent-Task-Sources', encodeURIComponent(JSON.stringify(context.sources)));
+    }
+    if (context.message) contexts.push(context.message);
+  } catch (err) {
+    console.error('[Agent Tasks] Dashboard context unavailable:', err.message);
+    res.setHeader('X-SNFX-Agent-Task-Context', 'error');
+  }
+  if (!contexts.length) return messages;
+  const lastUser = messages.map(message => message.role).lastIndexOf('user');
+  const enhanced = messages.slice();
+  enhanced.splice(lastUser < 0 ? enhanced.length : lastUser, 0, ...contexts);
+  return enhanced;
 }
 
 function describeAiProxyFailure(status) {
@@ -6143,7 +6158,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
-  const boardMessages = await withAgentBoardContext(clean, res);
+  const boardMessages = await withAgentBoardContext(clean, req, res);
   const modelMessages = await withSiteRag(boardMessages, req, res);
 
   // ---- MCP TOOL PATH ----

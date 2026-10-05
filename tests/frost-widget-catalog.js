@@ -216,12 +216,12 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=42/);
-  assert.match(index, /Frost\.js\?v=114/);
+  assert.match(index, /frost-command-center\.css\?v=43/);
+  assert.match(index, /Frost\.js\?v=116/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
-  assert.match(index, /style\.css\?v=68/);
-  assert.match(index, /app\.js\?v=118/);
-  assert.match(index, /architecture\.js\?v=16/);
+  assert.match(index, /style\.css\?v=69/);
+  assert.match(index, /app\.js\?v=120/);
+  assert.match(index, /architecture\.js\?v=18/);
   assert.match(adminHtml, /admin\.js\?v=83/);
 });
 
@@ -312,7 +312,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
      return { placeWidget, removeWidget, persistWidgetLayout, moveWidget, widgetColumns, reflowWidgetColumns, widgetDropTarget,
        drag(panel) { draggedWidget = panel; } };`
   )(widgetRegistry, railLeft, railRight,
-    { classList: { toggle() {} } },
+    { classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {} },
     { setItem(_key, value) { stored = JSON.parse(value); } },
     { addEventListener(name, handler) { if (name === 'click') click = handler; } }, saved, preferences,
     { createElement: makeRail },
@@ -564,7 +564,11 @@ check('wide screens populate both rail columns even for an existing one-column l
       assert.doesNotMatch(frost, new RegExp(`\\['${action}'`));
     }
     assert.match(frost, /heading\.draggable = widgetPreferencesReady/);
+    assert.match(frost, /surface\.addEventListener\('pointerdown'[^]*heading\.setPointerCapture\(event\.pointerId\)/);
+    assert.match(frost, /document\.elementFromPoint\(event\.clientX, event\.clientY\)[^]*moveWidget\(current\.panel/);
     assert.match(css, /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:not\(\.is-spanning\) > \.frost-cc-widget-column:not\(\[hidden\]\)/);
+    assert.match(css, /\.frost-cc-widget-heading\s*\{[^}]*touch-action:\s*none/);
+    assert.match(css, /\.frost-cc-surface\.is-widget-dragging,[^{]*\{[^}]*user-select:\s*none/);
   });
 
   check('narrow agent cards keep titles and inline metrics legible', () => {

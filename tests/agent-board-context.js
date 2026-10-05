@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   buildAgentBoardContext,
+  buildAgentTaskContext,
   detectAgentBoardRequest,
   selectBoards,
 } = require('../lib/agentBoardContext');
@@ -26,6 +27,14 @@ check('explicit agent status requests select the canonical agent', () => {
   assert.deepStrictEqual(
     detectAgentBoardRequest('Give me an overview of all my agents.'),
     { agentKeys: [], allAgents: true }
+  );
+  assert.deepStrictEqual(
+    detectAgentBoardRequest('Give me status update on agents.'),
+    { agentKeys: [], allAgents: true }
+  );
+  assert.deepStrictEqual(
+    detectAgentBoardRequest('Okay tell me about my heart agent.'),
+    { agentKeys: ['hearth'], allAgents: false }
   );
   assert.strictEqual(detectAgentBoardRequest('Open Google.com in a browser.'), null);
   assert.strictEqual(detectAgentBoardRequest('What does nexus mean?'), null);
@@ -85,11 +94,81 @@ check('all-agent overviews stay bounded to the newest board per agent', () => {
   ]);
 });
 
-check('server injects board context before RAG and shares it with both OpenClaw modes', () => {
+check('agent status includes the same owner-visible task groups as the dashboard', () => {
+  const context = buildAgentTaskContext([
+    {
+      id: 'task-active',
+      title: 'NEXUS: Prepare review',
+      agent_id: 'nexus',
+      runtime_id: 'copilot',
+      status: 'running',
+      progress: 40,
+      current_activity: 'Collecting evidence',
+      updated_at: '2026-10-05T20:00:00.000Z',
+    },
+    {
+      id: 'task-complete',
+      title: 'Main: Show the time',
+      agent_id: 'main',
+      runtime_id: 'openclaw',
+      status: 'completed',
+      result_summary: 'Displayed the clock widget.',
+      artifact_count: 1,
+      updated_at: '2026-10-05T19:00:00.000Z',
+    },
+    {
+      id: 'task-approval',
+      title: 'KEEPER: Publish protected update',
+      agent_id: 'keeper',
+      runtime_id: 'openclaw',
+      status: 'waiting_for_approval',
+      pending_approval_count: 1,
+      pending_approval_summary: 'Approve publishing the update.',
+      updated_at: '2026-10-05T21:00:00.000Z',
+    },
+  ], detectAgentBoardRequest('Give me a status update on my agents.'));
+
+  assert.strictEqual(context.sources.length, 3);
+  assert.match(context.message.content, /need_attention=1/);
+  assert.match(context.message.content, /active=1/);
+  assert.match(context.message.content, /recent=1/);
+  assert.match(context.message.content, /current_activity=Collecting evidence/);
+  assert.match(context.message.content, /result_summary=Displayed the clock widget/);
+  assert.match(context.message.content, /pending_approvals=1/);
+});
+
+check('specific agent status excludes unrelated task details', () => {
+  const context = buildAgentTaskContext([
+    {
+      id: 'nexus-task',
+      title: 'NEXUS: Prepare review',
+      agent_id: 'nexus',
+      status: 'running',
+    },
+    {
+      id: 'keeper-task',
+      title: 'KEEPER: Govern memory',
+      agent_id: 'keeper',
+      status: 'completed',
+    },
+  ], detectAgentBoardRequest('What is the Nexus agent status?'));
+
+  assert.deepStrictEqual(context.sources.map((source) => source.id), ['nexus-task']);
+  assert.match(context.message.content, /NEXUS: Prepare review/);
+  assert.doesNotMatch(context.message.content, /KEEPER: Govern memory/);
+});
+
+check('server injects board and live task context before RAG for both OpenClaw modes', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.match(server, /const boardMessages = await withAgentBoardContext\(clean, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\);/);
+  assert.match(server, /agentFabricRepository\.listTasks\(owner, \{ limit: 20 \}\)/);
+  assert.match(server, /const boardMessages = await withAgentBoardContext\(clean, req, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\);/);
   assert.match(server, /runOpenclawTalkTurn\(\{[\s\S]*?messages: modelMessages,/);
   assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
+});
+
+check('OpenClaw receives task grounding inside its dispatched user turn', () => {
+  const openclaw = fs.readFileSync(path.join(__dirname, '..', 'lib', 'openclawAgent.js'), 'utf8');
+  assert.match(openclaw, /content\.startsWith\('The following CURRENT FROST AGENT TASKS'\)/);
 });
 
 console.log(`\n${checks} agent board context checks passed.\n`);
