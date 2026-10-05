@@ -1080,6 +1080,7 @@ snfx-online/
       knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
   config/
+    openclaw-searxng.patch.json5 Official SearXNG provider patch with env SecretRef
     kometa-manager-manifest.json Exact nine-file YAML edit allowlist
 
   browser-worker/
@@ -1284,6 +1285,7 @@ snfx-online/
       modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
+    configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -1306,6 +1308,7 @@ snfx-online/
   docs/
     agent-fabric.md           Direct/Agent modes, APIs, persistence and operations
     openclaw-gateway.md       Measured gateway protocol and agent integration
+    openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
     frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
     releases/

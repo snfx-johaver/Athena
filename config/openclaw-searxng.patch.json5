@@ -1,0 +1,26 @@
+{
+  tools: {
+    web: {
+      search: {
+        provider: "searxng",
+      },
+    },
+  },
+  plugins: {
+    entries: {
+      searxng: {
+        enabled: true,
+        config: {
+          webSearch: {
+            baseUrl: {
+              source: "env",
+              id: "SEARXNG_BASE_URL",
+            },
+            categories: "general",
+            language: "en",
+          },
+        },
+      },
+    },
+  },
+}

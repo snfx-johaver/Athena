@@ -1,0 +1,63 @@
+# OpenClaw SearXNG plugin
+
+OpenClaw web search uses the official `@openclaw/searxng-plugin` package
+(plugin id `searxng`). This is the package behind the OpenClaw card labelled
+“OpenClaw SearXNG plugin”; similarly named community repositories are not used.
+
+Authoritative references:
+
+- <https://docs.openclaw.ai/tools/searxng-search>
+- <https://docs.openclaw.ai/plugins/plugin-inventory>
+- `extensions/searxng/package.json` and `extensions/searxng/openclaw.plugin.json`
+  in <https://github.com/openclaw/openclaw>
+
+The plugin requires OpenClaw `2026.6.9` or later. Installation is deliberately
+unpinned: the OpenClaw installer selects the newest stable official package
+compatible with the gateway's plugin API. Pinning the newest package version
+can reject an otherwise supported older gateway.
+
+## Repository-managed configuration
+
+`config/openclaw-searxng.patch.json5` selects `searxng` as OpenClaw's
+`web_search` provider and enables the plugin. The SearXNG endpoint is a
+`SecretRef` to `SEARXNG_BASE_URL`, so no private endpoint or credential is
+stored in git.
+
+The gateway host must export the existing SearXNG service URL:
+
+```sh
+export SEARXNG_BASE_URL='http://your-searxng-host:port'
+node scripts/configure-openclaw-searxng.js
+```
+
+The script:
+
+1. refuses an unsupported OpenClaw version or malformed URL;
+2. installs only the official package if plugin id `searxng` is absent;
+3. dry-runs and applies the checked-in config patch;
+4. validates config and performs runtime plugin inspection;
+5. verifies the gateway RPC is reachable;
+6. removes `mcp.servers.searxng` only after the plugin runtime is confirmed.
+
+If the legacy MCP entry has another id, set
+`OPENCLAW_SEARXNG_MCP_SERVER_ID` to that exact key. The script never searches
+and deletes a server by a guessed URL.
+
+## What remains intentionally unchanged
+
+- `mcp-proxy-searxng` remains available to mcp-hub, mcpo/Open WebUI, and the
+  SNFX MCP client. Removing that shared proxy would break consumers the plugin
+  does not replace.
+- SNFX's direct `POST /api/ai/search` route remains. It is the browser's
+  opt-in search path and has its own bounded request/context contract.
+- OpenClaw's other eight direct MCP servers remain, including their per-agent
+  allow/deny policy. Only the duplicate OpenClaw-to-SearXNG MCP route is
+  removed.
+
+## Live verification
+
+`plugins inspect --runtime` proves registration in an OpenClaw runtime, not
+that an already-running agent actually selected the provider. After running
+the script on the gateway host, issue an agent request that requires current
+web results and confirm a query appears in SearXNG. Do not infer success from
+an HTTP 200 on the OpenClaw port; that surface has a catch-all.

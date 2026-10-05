@@ -1,0 +1,157 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const script = require('../scripts/configure-openclaw-searxng');
+
+let checks = 0;
+function check(label, fn) {
+  fn();
+  checks += 1;
+  console.log('  ok  ' + label);
+}
+
+function mustThrow(label, fn, pattern) {
+  assert.throws(fn, pattern);
+  checks += 1;
+  console.log('  ok  control: ' + label);
+}
+
+console.log('openclaw-searxng-plugin');
+
+check('the official package is exact and deliberately unpinned', () => {
+  assert.strictEqual(script.OFFICIAL_PACKAGE, '@openclaw/searxng-plugin');
+  assert.ok(!script.OFFICIAL_PACKAGE.includes('@2026.'));
+});
+
+check('calendar versions compare numerically', () => {
+  assert.deepStrictEqual(script.parseVersion('OpenClaw 2026.7.1'), [2026, 7, 1]);
+  assert.strictEqual(script.compareVersions('2026.7.1', script.MIN_HOST_VERSION), 1);
+  assert.strictEqual(script.compareVersions('2026.6.9', script.MIN_HOST_VERSION), 0);
+  assert.strictEqual(script.compareVersions('2026.6.8', script.MIN_HOST_VERSION), -1);
+});
+
+mustThrow(
+  'an unparsable version cannot pass compatibility',
+  () => script.compareVersions('latest', script.MIN_HOST_VERSION),
+  /invalid OpenClaw version/
+);
+
+check('the endpoint validator accepts a secret-supplied private base URL', () => {
+  assert.strictEqual(script.validateBaseUrl('http://searxng:8080/'), 'http://searxng:8080');
+});
+
+mustThrow(
+  'embedded credentials are rejected',
+  () => script.validateBaseUrl('http://user:secret@searxng:8080'),
+  /must not embed credentials/
+);
+
+check('the redundant MCP route is addressed by exact key', () => {
+  assert.strictEqual(script.configPathForMcpServer('searxng'), 'mcp.servers.searxng');
+});
+
+mustThrow(
+  'an unsafe MCP key cannot become a config path',
+  () => script.configPathForMcpServer('searxng.other'),
+  /unsupported characters/
+);
+
+check('plugin inspection recognises only the official identity', () => {
+  assert.strictEqual(
+    script.jsonContainsOfficialPlugin({
+      plugin: { id: 'searxng', packageName: '@openclaw/searxng-plugin' },
+    }),
+    true
+  );
+  assert.strictEqual(
+    script.jsonContainsOfficialPlugin({
+      plugin: { id: 'searxng', packageName: 'community-plugin' },
+    }),
+    false
+  );
+});
+
+check('the config patch uses an env SecretRef and selects web_search', () => {
+  const patch = fs.readFileSync(script.PATCH_FILE, 'utf8');
+  assert.match(patch, /provider:\s*"searxng"/);
+  assert.match(patch, /source:\s*"env"/);
+  assert.match(patch, /id:\s*"SEARXNG_BASE_URL"/);
+  assert.doesNotMatch(patch, /192\.168\.|localhost|127\.0\.0\.1/);
+});
+
+check('architecture keeps the shared proxy but removes OpenClaw duplication', () => {
+  const now = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'tabs', 'now.html'), 'utf8');
+  assert.match(now, /official SearXNG plugin/);
+  assert.match(now, /eight MCP proxies/);
+  assert.doesNotMatch(now, /all nine proxies by IP and port/);
+  const topology = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'topology.js'), 'utf8');
+  assert.match(topology, /mcp-proxy-searxng/);
+});
+
+check('activation removes MCP only after official runtime inspection succeeds', () => {
+  const calls = [];
+  const official = JSON.stringify({
+    plugin: { id: 'searxng', packageName: '@openclaw/searxng-plugin' },
+  });
+  const fakeRun = (_command, args) => {
+    calls.push(args);
+    if (args.length === 1 && args[0] === '--version') {
+      return { status: 0, stdout: 'OpenClaw 2026.7.1\n', stderr: '' };
+    }
+    if (args.join(' ') === 'plugins inspect searxng --json') {
+      return { status: 1, stdout: '', stderr: 'not installed' };
+    }
+    if (args.join(' ') === 'plugins inspect searxng --runtime --json') {
+      return { status: 0, stdout: official, stderr: '' };
+    }
+    if (args.join(' ') === 'config get mcp.servers.searxng --json') {
+      return { status: 0, stdout: '{"url":"http://proxy.invalid/mcp"}', stderr: '' };
+    }
+    return { status: 0, stdout: '{}', stderr: '' };
+  };
+
+  script.main({ SEARXNG_BASE_URL: 'http://searxng:8080' }, fakeRun);
+
+  const labels = calls.map((args) => args.join(' '));
+  assert.ok(labels.includes('plugins install @openclaw/searxng-plugin'));
+  assert.ok(!labels.some((label) => /@openclaw\/searxng-plugin@/.test(label)));
+  assert.ok(
+    labels.indexOf('plugins inspect searxng --runtime --json') <
+      labels.indexOf('config unset mcp.servers.searxng')
+  );
+  assert.ok(labels.includes('gateway status --deep --require-rpc'));
+});
+
+mustThrow(
+  'a community package cannot authorize deletion of the MCP route',
+  () => {
+    const calls = [];
+    const fakeRun = (_command, args) => {
+      calls.push(args.join(' '));
+      if (args.length === 1 && args[0] === '--version') {
+        return { status: 0, stdout: 'OpenClaw 2026.7.1\n', stderr: '' };
+      }
+      if (args.join(' ') === 'plugins inspect searxng --json') {
+        return {
+          status: 0,
+          stdout: '{"plugin":{"id":"searxng","packageName":"community-plugin"}}',
+          stderr: '',
+        };
+      }
+      return { status: 0, stdout: '{}', stderr: '' };
+    };
+    assert.throws(
+      () => script.main({ SEARXNG_BASE_URL: 'http://searxng:8080' }, fakeRun),
+      /unexpected package/
+    );
+    assert.ok(!calls.includes('config unset mcp.servers.searxng'));
+    throw new Error('control');
+  },
+  /control/
+);
+
+console.log(`openclaw-searxng-plugin: ${checks} checks passed`);

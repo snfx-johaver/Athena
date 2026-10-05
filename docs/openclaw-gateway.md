@@ -165,6 +165,7 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | `server.js` | `GET /api/frost/gateway/status` and guarded chat provider routing |
 | `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
 | `tests/openclaw-agent-chat.js` | paired-agent, terminal-result, and activity-label regression suite |
+| `docs/openclaw-searxng-plugin.md` | official SearXNG provider install/config contract and runtime verification |
 
 Agent Fabric runs persist completed OpenClaw text as result artifacts. When
 `OPENCLAW_AGENT_APPROVAL_EVENTS=true`, the task connection also requests
