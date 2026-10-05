@@ -1,0 +1,22 @@
+{
+  "name": "@snfx/openclaw-agntdata-lead",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bounded agntdata Lead enrichment tools for ENVOY.",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "files": [
+    "index.js",
+    "openclaw.plugin.json"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.3.24-beta.2",
+      "minGatewayVersion": "2026.3.24-beta.2"
+    }
+  }
+}

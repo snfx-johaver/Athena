@@ -1,94 +1,123 @@
-# ENVOY LinkedIn API integration
+# ENVOY optional agntdata research integration
 
-This bundle installs the official `@agntdata/openclaw-linkedin` plugin and
-grants a bounded set of public-data enrichment tools to ENVOY. It does not add
-LinkedIn publishing. Publishing stays with the existing SNFX social scheduler.
+This bundle extends the original LinkedIn integration with bounded Instagram,
+YouTube, Reddit, and Lead enrichment for ENVOY. agntdata remains an opt-in paid
+accelerator: ENVOY keeps free/local research paths and operates without it.
+LinkedIn publishing stays with the existing SNFX OAuth scheduler.
 
-## Verified package contract
+## Reviewed package and API contracts
 
-The screenshot identifies version `1.0.15`, but the public npm registry exposed
-`1.0.14` as `latest` when this integration was prepared. The activation script
-therefore pins the artifact that was available and inspected:
+The installer pins four narrow official plugins instead of the official unified
+plugin. The unified `@agntdata/openclaw-agnt-data@1.0.14` artifact registers 233
+tools across seven social networks plus webhook creation, deletion, polling,
+and acknowledgement. Installing only source-specific packages materially
+reduces the registered surface.
 
-- package: `@agntdata/openclaw-linkedin@1.0.14`
-- reviewed integrity:
-  `sha512-xSYDt1Ga5ljGLfjk8CZw32Y33GpWXNbipCCEKW5Ys5IxokROg46MbXvTwGj3Ng5iIhzRKaiiBwK5r8jyoutBxg==`
-- plugin id: `agntdata-linkedin`
-- OpenClaw compatibility: plugin API and gateway `>=2026.3.24-beta.2`
-- network destination: `https://api.agntdata.dev`
-- credential: one agntdata bearer key, referenced as
-  `${AGNTDATA_API_KEY}` from OpenClaw configuration
-- registered surface: 52 LinkedIn data tools; ENVOY receives only the 22
-  explicit tools in `config.patch.json`
+| Package | Plugin id | Tools registered | Reviewed integrity |
+|---|---|---:|---|
+| `@agntdata/openclaw-linkedin@1.0.14` | `agntdata-linkedin` | 52 | `sha512-xSYDt1Ga5ljGLfjk8CZw32Y33GpWXNbipCCEKW5Ys5IxokROg46MbXvTwGj3Ng5iIhzRKaiiBwK5r8jyoutBxg==` |
+| `@agntdata/openclaw-instagram@1.0.14` | `agntdata-instagram` | 22 | `sha512-hJ4K0cZPCR6tCSJ6Oo++jJ4fCx1w7tYdtgtN4ClLyHgSRjJt99zN9ov5ygkYU5OKGH9pegrwV7UqWHCHfbY/PQ==` |
+| `@agntdata/openclaw-youtube@1.0.14` | `agntdata-youtube` | 24 | `sha512-VYvADpkKmJLtQK43tx2RxQXKNQK6obJDYn7jPScAuQj7Y4HAiSZrL7E2CF1phZWSe2Azp7oXScyAl7dYxkasbA==` |
+| `@agntdata/openclaw-reddit@1.0.14` | `agntdata-reddit` | 29 | `sha512-K5KBG0vz5U8gEjbjP7AO0AccVSHavX/LyOcgy7AYMuRC0wFp+px1E5A2Gg4lWflYl/g5qor1ZoTae0jLlSH4Ow==` |
 
-The package sends the configured bearer key to `api.agntdata.dev` and can read
-`~/.agntdata/config.json`. This integration does not use that secondary file:
-the key belongs in `/home/node/.openclaw/.env`, and the config stores only the
-environment reference.
+Each official package requires OpenClaw plugin API/gateway
+`>=2026.3.24-beta.2`, sends its configured bearer key only to
+`api.agntdata.dev`, and can also read `~/.agntdata/config.json`. This
+integration does not use that secondary credential file.
 
-The reviewed tool implementation contains only agntdata data-retrieval calls.
-Some searches use HTTP `POST`, but none publishes, messages, follows, connects,
-or mutates a LinkedIn account. The allowed subset excludes broad interest and
-recommendation graph endpoints and the premium company-insights endpoint.
+No published source-specific Lead plugin was found. `lead-plugin/` is a small
+tracked OpenClaw wrapper around the official documented endpoints:
 
-## Credential boundary
+- `POST /v1/data/agnt/companies/enrich`
+- `POST /v1/data/agnt/people/enrich`
 
-`LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, and the scheduler's user OAuth
-token authenticate SNFX to LinkedIn for posting. They are not agntdata API keys
-and cannot be reused. Create a dedicated production key in the agntdata
-dashboard and write it only to:
+It exposes only company firmographics and public professional person fields,
+requires a LinkedIn URL for person enrichment, excludes email and mobile
+fields, rejects costs above 25 cents per call, performs no automatic retry, and
+rejects success-shaped null data.
+
+The official `@superagnt/web-scraping@2.0.6` package was also reviewed
+(`sha512-EIyCQI/YToWnWYH4FdzXygU7mG0fpAZlmfSxZvDjfdQqoBCqXt4IQGczxPXGN0yjYLl5kPeHCn5kCmGReH1MMA==`).
+It registers scrape, search, and site-map tools, calls `api.superagnt.com`, and
+requires the semantically distinct `SUPERAGNT_API_KEY`. It is intentionally not
+installed: existing SearXNG plus isolated public-page retrieval provide the
+free general-web path without another paid credential, duplicate search, or a
+bulk mapping tool.
+
+## ENVOY allowlist
+
+`config.patch.json` grants exactly 43 agntdata tools:
+
+- 22 LinkedIn company/profile/job/post/location/health reads;
+- 2 bounded Lead enrichment tools;
+- 5 Instagram public profile/post/hashtag reads;
+- 7 YouTube channel/video/comment/subtitle/search reads; and
+- 7 Reddit subreddit/thread/comment reads.
+
+The allowlist excludes publishing, messaging, following, liking, commenting,
+account management, webhooks, media download, restricted Instagram media,
+YouTube email discovery, user profiling on Reddit, bulk export, premium
+LinkedIn insights, continuation pagination, and other unrelated platform
+tools. Tests assert the count and names so documentation cannot silently grant
+permissions.
+
+## Optional-provider behavior
+
+`envoy-mandate.md` makes free/local evidence the default:
+
+- general web uses the existing SearXNG service and isolated public-page
+  retrieval;
+- YouTube and Reddit use ordinary public pages/JSON/transcripts when available;
+- LinkedIn and Instagram use public or user-provided evidence only when
+  ordinary access permits it, without bypassing controls.
+
+Before any paid call, ENVOY states that shared organization credits may be
+consumed and requires current user intent. It never schedules or polls
+agntdata, never silently falls back from free retrieval to a paid provider, and
+never automatically retries a paid failure. Defaults are five results and two
+paid calls per source per request. Broader research requires explicit approval.
+If the free trial expires or the account is never funded, ENVOY labels the
+coverage degradation and continues with safe free sources where possible.
+
+## Credential boundary and activation
+
+The LinkedIn scheduler's client id, client secret, and user OAuth token cannot
+authenticate agntdata. Store a dedicated key only in:
 
 ```text
 /home/node/.openclaw/.env
 ```
 
-Use `openclaw.env.example` as the name-only template. Never put the value in
-`openclaw.json`, this repository, a shell history command, or an agent contract.
+Use `openclaw.env.example` as the name-only template. Never put a value in the
+repository, OpenClaw JSON, shell history, or an agent contract.
 
-## Activation
-
-Run from the OpenClaw container or an equivalent host namespace where the
-persistent config is `/home/node/.openclaw/openclaw.json`:
+Activation is deliberately blocked until the key is securely present:
 
 ```bash
 chmod 0750 integrations/openclaw/linkedin/install.sh
 integrations/openclaw/linkedin/install.sh
 ```
 
-The script refuses to change anything unless the CLI, live config, ENVOY
-contract, existing non-empty ENVOY allowlist, authenticated agntdata key, and
-reviewed npm artifact are present. It then:
+The installer verifies the canonical top-level
+`plugins: { "$include": "./plugins.json5" }` ownership boundary, authenticates
+without printing the key, verifies all four npm integrities, preserves ENVOY's
+existing allowlist, backs up `openclaw.json`, `plugins.json5`, and ENVOY's
+`AGENTS.md`, installs the pinned packages and local Lead wrapper, merges only
+the reviewed tools, replaces the managed mandate block, and runs:
 
-1. authenticates against agntdata without printing the key;
-2. verifies npm's package integrity against the reviewed artifact;
-3. reads and preserves ENVOY's current tool allowlist;
-4. backs up `openclaw.json` and ENVOY's `AGENTS.md`;
-5. installs the pinned package;
-6. stores only `${AGNTDATA_API_KEY}` in plugin config;
-7. merges the 22 reviewed tool names without replacing existing tools;
-8. installs the managed ENVOY mandate block;
-9. runs `openclaw config validate`, `openclaw mcp doctor`,
-   `openclaw mcp status`, and a bounded authenticated request to the agntdata
-   platforms endpoint; and
-10. restores both backed-up files if any activation or validation step fails.
+```text
+openclaw config validate
+openclaw mcp doctor
+openclaw mcp status
+```
 
-The package's `openclaw agntdata doctor` command reads only
-`~/.agntdata/config.json`; it does not read the plugin-config environment
-reference used here. The script deliberately does not treat that command's
-clean "authenticated: skipped" result as proof that activation works.
-`validate-agntdata.mjs` reads only `AGNTDATA_API_KEY` from the process or the
-OpenClaw `.env`, never prints it, and rejects a non-2xx, failed, malformed, or
-empty authenticated response.
-
-The existing `hub` MCP server is never edited. Keeper remains the approval
-owner for downstream writes and outreach. `envoy-mandate.md` defines the
-structured input/output, validation, failure, audit, privacy, and handoff
-contract.
+It then repeats a bounded authenticated platforms request. Any failure restores
+all three configuration/contract backups. The existing `hub` MCP configuration
+is not edited.
 
 ## Upgrade review
 
-Do not replace the pinned version with an unreviewed `latest`. For each update,
-download the npm artifact, compare its manifest, network hosts, credential
-sources, registered tool names, and request methods, then update the allowlist
-only for capabilities ENVOY should actually receive. A new package version must
-not silently expand ENVOY's permissions.
+Never replace a pin with unreviewed `latest`. Download each artifact and compare
+its manifest, network hosts, credential sources, registered tool names,
+schemas, and request methods. New tools remain unavailable until explicitly
+added to ENVOY's allowlist and policy.

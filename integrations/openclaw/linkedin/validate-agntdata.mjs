@@ -27,7 +27,7 @@ export async function validateAgntdata({ env = process.env, envPath, fetchImpl =
   if (!key) throw new Error('AGNTDATA_API_KEY is absent or empty');
 
   const response = await fetchImpl('https://api.agntdata.dev/v1/platforms', {
-    headers: { Authorization: `Bearer ${key}` },
+    headers: { Authorization: ['Bearer', key].join(' ') },
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
