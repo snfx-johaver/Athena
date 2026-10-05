@@ -182,6 +182,7 @@ async function main() {
       assert.strictEqual(agentId, 'envoy');
       assert.match(message, /Operation: message\.send/);
       assert.match(message, /Authorization mode: execute/);
+      assert.match(message, /Contract tools: \["searxng__search","ollama__\*"\]/);
       return {
         text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',
       };

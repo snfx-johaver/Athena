@@ -132,6 +132,8 @@ function actionPrompt(action, permission = executionPermission(action)) {
     `Authorization mode: ${action.authorization_mode}`,
     `Action type: ${action.action_type}`,
     `Capability: ${action.capability}`,
+    `Contract tools: ${JSON.stringify(permission.contract?.tools?.openclaw || [])}`,
+    `Contract skills: ${JSON.stringify(permission.contract?.skills?.openclaw || [])}`,
     `Board: ${action.board_slug}`,
     `Item: ${action.item_label}`,
     `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
