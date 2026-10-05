@@ -55,6 +55,19 @@ test('supports array-form agents without changing their model defaults', () => {
   assert.strictEqual(result.agents.entries[1].models['github-copilot/auto'].agentRuntime.id, 'copilot');
 });
 
+test('preserves a supported top-level plugins include for the official installer', () => {
+  const source = {
+    agents: { entries: [{ id: 'forge' }] },
+    plugins: { $include: './plugins.json5' },
+  };
+  const result = patchConfig(source, {
+    agents: ['forge'],
+    model: 'github-copilot/auto',
+  });
+  assert.deepStrictEqual(result.plugins, { $include: './plugins.json5' });
+  assert.strictEqual(result.agents.entries[0].models['github-copilot/auto'].agentRuntime.id, 'copilot');
+});
+
 test('fails instead of creating a misspelled or absent agent', () => {
   assert.throws(
     () => patchConfig({ agents: { entries: { FORGE: {} } } }, {

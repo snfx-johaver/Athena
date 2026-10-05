@@ -63,20 +63,26 @@ function patchConfig(config, { agents, model }) {
     agent.models[model].agentRuntime = { id: 'copilot' };
   }
 
-  config.plugins = config.plugins && typeof config.plugins === 'object' ? config.plugins : {};
-  config.plugins.entries = config.plugins.entries && typeof config.plugins.entries === 'object'
-    ? config.plugins.entries
-    : {};
-  config.plugins.entries.copilot = {
-    ...(config.plugins.entries.copilot || {}),
-    enabled: true,
-  };
+  const pluginInclude = config.plugins
+    && typeof config.plugins === 'object'
+    && Object.keys(config.plugins).length === 1
+    && typeof config.plugins.$include === 'string';
+  if (!pluginInclude) {
+    config.plugins = config.plugins && typeof config.plugins === 'object' ? config.plugins : {};
+    config.plugins.entries = config.plugins.entries && typeof config.plugins.entries === 'object'
+      ? config.plugins.entries
+      : {};
+    config.plugins.entries.copilot = {
+      ...(config.plugins.entries.copilot || {}),
+      enabled: true,
+    };
 
-  if (Array.isArray(config.plugins.allow) && !config.plugins.allow.includes('copilot')) {
-    config.plugins.allow.push('copilot');
-  }
-  if (Array.isArray(config.plugins.deny)) {
-    config.plugins.deny = config.plugins.deny.filter(id => id !== 'copilot');
+    if (Array.isArray(config.plugins.allow) && !config.plugins.allow.includes('copilot')) {
+      config.plugins.allow.push('copilot');
+    }
+    if (Array.isArray(config.plugins.deny)) {
+      config.plugins.deny = config.plugins.deny.filter(id => id !== 'copilot');
+    }
   }
 
   return config;
