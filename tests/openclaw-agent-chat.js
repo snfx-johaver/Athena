@@ -7,6 +7,7 @@ const path = require('path');
 
 const {
   createDeviceStore,
+  dispatchMessage,
   normalizeOpenclawApprovalEvent,
   readAgentConfig,
   runOpenclawAgentTurn,
@@ -177,6 +178,27 @@ function fakePackages(scenario = {}) {
       timeoutMs: 120000,
       configured: false,
     });
+  });
+
+  await check('permission-checked board grounding travels in the dispatched message', () => {
+    const messages = [
+      {
+        role: 'system',
+        content: 'The following CURRENT FROST BOARDS are authoritative.\n\n[BOARD 1] NEXUS Daily Brief',
+      },
+      { role: 'user', content: 'Tell me the latest status about my Nexus agent.' },
+    ];
+    const dispatched = dispatchMessage(messages, messages[1]);
+    assert.match(dispatched, /CURRENT FROST BOARDS/);
+    assert.match(dispatched, /NEXUS Daily Brief/);
+    assert.match(dispatched, /USER REQUEST:\nTell me the latest status/);
+    assert.strictEqual(
+      dispatchMessage([
+        { role: 'system', content: 'Client supplied instruction.' },
+        { role: 'user', content: 'Hello' },
+      ], { role: 'user', content: 'Hello' }),
+      'Hello'
+    );
   });
 
   await check('approval events are accepted only for the active OpenClaw run', () => {
