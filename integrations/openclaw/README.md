@@ -163,3 +163,143 @@ This is an SNFX-owned OpenClaw WebSocket relay, not a claim that a cloud
 WebRTC provider is configured. No Gateway password, device token, private
 service URL, or long-lived provider credential reaches the browser. Failure
 events are explicit and the existing HTTP voice pipeline remains the fallback.
+
+
+---
+
+# OpenClaw GitHub Copilot agent runtime
+
+This integration installs the verified OpenClaw plugin `@openclaw/copilot`,
+which registers the opt-in `copilot` `AgentHarness` backed by
+`@github/copilot-sdk` over JSON-RPC to the GitHub Copilot CLI.
+
+## Verified upstream contract
+
+Verified 2026-10-06 against OpenClaw's official `main` sources and package
+metadata:
+
+- package/version: `@openclaw/copilot@2026.9.8`;
+- plugin id: `copilot`;
+- minimum host: OpenClaw `>=2026.5.28`;
+- plugin API compatibility: `>=2026.9.8`;
+- SDK dependency: `@github/copilot-sdk@1.0.14`, including its platform runtime
+  optional dependency;
+- manifest configuration is limited to
+  `plugins.entries.copilot.config.pool.idleTtlMs`, a positive millisecond value
+  defaulting to `300000`; the upstream manifest currently reports version
+  `2026.6.2` while the published package reports `2026.9.8`, so package metadata
+  and runtime inspection are the release authority;
+- install: `openclaw plugins install @openclaw/copilot`;
+- selection: explicit model/provider `agentRuntime.id: "copilot"` only; `auto`
+  never selects it and OpenClaw remains the default embedded runtime;
+- portable starting model: `github-copilot/auto`; named models depend on the
+  authenticated account and organization policy;
+- auth: per-agent Copilot CLI login under `copilotHome`, a resolved
+  `github-copilot` auth profile, or a supported token environment reference.
+  No token belongs in this repository or `openclaw.json`;
+- supported providers: canonical `github-copilot`, plus distinct custom public
+  HTTPS BYOK providers using supported OpenAI/Anthropic/Azure/Ollama-compatible
+  API shapes. Native provider ids and LAN/local endpoints stay on their native
+  OpenClaw runtimes;
+- permissions: bridged tools pass through OpenClaw policy/hooks/approvals.
+  Native SDK permission requests fail closed. Copilot CLI owns its session,
+  native loop, and compaction; OpenClaw owns channels, visible transcript,
+  dynamic-tool policy, approvals, and delivery.
+
+Authoritative sources:
+
+- <https://github.com/openclaw/openclaw/tree/main/extensions/copilot>
+- <https://github.com/openclaw/openclaw/blob/main/docs/plugins/copilot.md>
+- <https://github.com/openclaw/openclaw/blob/main/docs/concepts/agent-runtimes.md>
+- <https://github.com/openclaw/openclaw/blob/main/docs/providers/github-copilot.md>
+
+## SNFX routing policy
+
+The runtime is not a replacement for the SNFX Agent Fabric. Frost/OpenClaw
+should select it only when an already-authorized agent needs a repository-aware
+implementation loop:
+
+| Agent | Use Copilot harness for | Keep ordinary OpenClaw for |
+| --- | --- | --- |
+| FORGE | coding, tests, refactoring, PR-ready implementation | planning, conversation, routing, approvals |
+| GRID | bounded IaC/config implementation when repository context matters | live operations, diagnosis, routine configuration |
+| KEEPER | never delegated as execution capability | approval of write, destructive, privileged, deploy, commit/push/PR actions |
+| Other agents | no route | all work unless separately justified and approved |
+
+The patcher adds a model-scoped route to only the named agents. It never writes
+`agents.defaults.*.agentRuntime`, provider-wide runtime policy, or a global
+default model. Selecting `github-copilot/auto` is therefore an explicit
+delegation decision.
+
+## Files and live paths
+
+- host config: `/mnt/user/appdata/openclaw/.openclaw/openclaw.json`
+- container config: `/home/node/.openclaw/openclaw.json`
+- main contract: `/home/node/.openclaw/workspace/AGENTS.md`
+- per-agent contracts:
+  `/home/node/.openclaw/workspaces/<agent>/AGENTS.md` and `IDENTITY.md`
+
+The installer merges `contracts/FORGE.md` into FORGE's live `AGENTS.md` inside
+managed markers. It merges `contracts/GRID.md` only if GRID is intentionally
+enabled with `OPENCLAW_COPILOT_AGENTS=FORGE,GRID`. Each write creates a
+timestamped backup and preserves existing identity and policy text.
+
+## Activation
+
+Run on the OpenClaw Docker host from a trusted checkout:
+
+```sh
+OPENCLAW_CONTAINER=openclaw \
+OPENCLAW_COPILOT_AGENTS=FORGE \
+bash integrations/openclaw/install-copilot-runtime.sh
+```
+
+The script:
+
+1. verifies the container, config, and minimum host version;
+2. installs the exact official `2026.9.8` package;
+3. copies the patcher temporarily into the container;
+4. creates timestamped backups, atomically patches only named, already-existing
+   agents, and idempotently merges their bounded AGENTS.md contracts;
+5. runs `openclaw doctor`, restarts the Gateway, waits for `openclaw status`,
+   and inspects runtime registration;
+6. reports whether a usable authenticated `github-copilot` model catalog is
+   visible without printing credentials.
+
+If authentication is not usable, run this interactively in the container:
+
+```sh
+openclaw models auth login-github-copilot
+```
+
+The device flow stores a protected-store token reference in the auth profile.
+The protected store relies on state-directory permissions and is not encrypted
+at rest. For headless operation, use OpenClaw's documented secret-reference
+flow with `COPILOT_GITHUB_TOKEN`; never write a token into git or config.
+
+## Harmless smoke test
+
+After auth, start one FORGE turn explicitly pinned to
+`github-copilot/auto` and ask it to read its workspace contract and return:
+
+```text
+SMOKE_OK runtime=copilot writes=0
+```
+
+Do not grant tools beyond FORGE's existing policy. Confirm the completed turn
+records runtime `copilot`, no changed paths, a terminal success, and a mirrored
+transcript. An HTTP 200, plugin manifest inspection, or model-list result alone
+is not proof that the harness executed.
+
+## Failure and rollback
+
+- Missing SDK fails with `COPILOT_SDK_MISSING`; reinstall the plugin with
+  optional dependencies enabled.
+- Explicit runtime selection fails closed if the harness, route, or auth is
+  unavailable. Do not replay the attempt through embedded OpenClaw.
+- Retry once only for a clearly transient CLI/transport failure; preserve the
+  first receipt and use a new task id.
+- Restore the timestamped `openclaw.json.pre-copilot-*.bak`, restart the
+  Gateway, and verify `openclaw status` to roll back configuration.
+- Disable/remove the plugin only after no active session depends on its
+  per-agent `copilotHome`.

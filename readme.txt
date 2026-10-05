@@ -1065,7 +1065,13 @@ snfx-online/
   integrations/
     openclaw/
       README.md               Persistent OpenClaw Talk deployment configuration
+      configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
+      configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
+      install-copilot-runtime.sh    Host installer, validation, restart and receipts
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
+      contracts/
+        FORGE.md              Bounded repository implementation contract
+        GRID.md               Bounded infrastructure-as-code contract
       snfx-board-publisher/
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
@@ -1368,6 +1374,8 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    openclaw-copilot-runtime.js
+                              Copilot harness routing, installer and contract checks
     openclaw-local-voice.js   Local XTTS adapter output and failure contract
     openclaw-barge-in.js      Sustained-speech interruption and microphone frame forwarding
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
