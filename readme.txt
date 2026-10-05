@@ -1070,8 +1070,14 @@ snfx-online/
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
         payload.mjs           Stable bounded *-life Command Centre payload builder
+        knowledge-sync.mjs    Allowlisted knowledge projection and read-only retrieval tools
+        knowledge-manifest.json Shared execution-contract projection manifest
+        agent-execution-contracts.json Machine-readable mandates, tools, approvals and handoffs
         openclaw.plugin.json  Plugin identity, activation and configuration schema
         package.json          OpenClaw extension package entry
+    scout/
+      snfx-knowledge-publisher.mjs One-shot Work/Shared selective knowledge publisher
+      knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
   config/
     kometa-manager-manifest.json Exact nine-file YAML edit allowlist
@@ -1118,7 +1124,8 @@ snfx-online/
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
-    siteKnowledgeSources.js   Permission-aware blog, site, board, Grid and approved Markdown source adapters
+    siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
+    sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     aiProvider.js             Resolves the configured AI provider display name
@@ -1318,6 +1325,7 @@ snfx-online/
   tests/
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
+    shared-knowledge.js      Knowledge manifests, trust isolation and retrieval wiring
     agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback

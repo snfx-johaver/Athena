@@ -58,9 +58,27 @@ openclaw config set \
 | `SNFX_FROST_INGEST_TOKEN` | Existing board-ingest bearer token, at least 32 characters |
 | plugin `actionEndpoint` or `SNFX_FROST_ACTION_URL` | Full HTTPS URL ending in `/api/frost/actions` |
 | `SNFX_FROST_ACTION_TOKEN` | OpenClaw-only action bearer token, at least 32 characters |
+| plugin `knowledgeEndpoint` or `SNFX_KNOWLEDGE_URL` | Base HTTPS URL ending in `/api/frost/knowledge` |
+| `SNFX_KNOWLEDGE_READ_TOKEN` | OpenClaw read token; it can retrieve only `private` and `shared` records |
+| `SNFX_KNOWLEDGE_WRITE_TOKEN` | OpenClaw publisher token; separate from read and action credentials |
+| plugin `knowledgeManifestPath` or `SNFX_KNOWLEDGE_MANIFEST` | Absolute path to the selective knowledge allowlist |
 
 The hook treats an HTTP error, malformed response, or an upsert count other
 than exactly one as a publish failure and writes an OpenClaw error log.
+
+The same plugin registers the read-only `knowledge_search` and
+`knowledge_get_document` tools. Its startup service publishes only documents
+named by the manifest. Markdown entries must name exact headings; complete
+workspaces, credentials, runtime state and logs are never crawled implicitly.
+The bundled manifest publishes the execution-contract catalogue as one shared
+record per agent plus the shared validation/retry defaults.
+
+Scout uses `integrations/scout/snfx-knowledge-publisher.mjs` with its own read
+and write tokens. Scout tokens are restricted to `work` and `shared`; OpenClaw
+tokens are restricted to `private` and `shared`. Every projected record retains
+its source system, source key/path, hash, timestamp, agent key, type and trust
+domain. A complete successful manifest push removes stale records from that
+publisher; a partial or rejected push never performs stale deletion.
 Successful runs with no user-facing text, or only the exact `NO_REPLY` /
 `HEARTBEAT_OK` control marker, are logged as skipped and do not overwrite the
 last substantive activity board. Failed runs still publish a failure. Activity

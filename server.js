@@ -21,6 +21,7 @@ const social = require('./social');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const siteEmbeddings = require('./social/embeddings');
 const agentBoardContext = require('./lib/agentBoardContext');
+const sharedKnowledge = require('./lib/sharedKnowledge');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
@@ -1109,6 +1110,9 @@ function frostInteractiveAuth(req, res, next) {
   // through browser session/CSRF middleware before their own guards run.
   const machineRoute = req.method === 'POST' && (
     req.path === '/boards'
+    || req.path === '/knowledge/documents'
+    || req.path === '/knowledge/search'
+    || req.path === '/knowledge/get'
     || req.path === '/actions/claim'
     || /^\/actions\/[^/]+\/ack$/.test(req.path)
   );
@@ -1259,8 +1263,42 @@ function requireFrostActionRuntime(req, res, next) {
     logger.security('warn', 'Frost action runtime rejected: bad token', { ip: req.ip }, req.ip);
     return res.status(401).json({ error: 'Unauthorized' });
   }
+
   req.frostActionRuntime = runtime;
   next();
+}
+
+function frostKnowledgeToken(runtime, access) {
+  const prefix = runtime === 'scout'
+    ? 'FROST_SCOUT_KNOWLEDGE'
+    : runtime === 'openclaw' ? 'FROST_OPENCLAW_KNOWLEDGE' : '';
+  const variable = prefix && access === 'write'
+    ? `${prefix}_WRITE_TOKEN`
+    : prefix && access === 'read' ? `${prefix}_READ_TOKEN` : '';
+  const token = variable ? String(process.env[variable] || '').trim() : '';
+  return token.length >= 32 ? token : '';
+}
+
+function requireFrostKnowledgeAccess(access) {
+  return function frostKnowledgeAccess(req, res, next) {
+    const header = String(req.headers.authorization || '');
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    if (!match) return res.status(401).json({ error: 'Unauthorized' });
+    const provided = Buffer.from(match[1].trim());
+    const runtime = ['scout', 'openclaw'].find(candidate => {
+      const token = frostKnowledgeToken(candidate, access);
+      if (!token) return false;
+      const expected = Buffer.from(token);
+      return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+    });
+    if (!runtime) {
+      logger.security('warn', `Frost knowledge ${access} rejected`, { ip: req.ip }, req.ip);
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    req.frostKnowledgeRuntime = runtime;
+    req.frostKnowledgeDomains = sharedKnowledge.trustDomainsFor(runtime);
+    return next();
+  };
 }
 
 function frostSlug(value) {
@@ -1459,6 +1497,172 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
     res.status(500).json({ error: 'Ingest failed' });
   }
 });
+
+app.post(
+  '/api/frost/knowledge/documents',
+  frostIngestLimiter,
+  requireFrostKnowledgeAccess('write'),
+  async (req, res) => {
+    try {
+      const payload = req.body || {};
+      const incoming = Array.isArray(payload.documents) ? payload.documents : [];
+      if (!incoming.length) return res.status(400).json({ error: 'No knowledge documents supplied' });
+      if (incoming.length > 100) {
+        return res.status(413).json({ error: 'Too many knowledge documents in one push (max 100)' });
+      }
+
+      const accepted = [];
+      const errors = [];
+      for (const raw of incoming) {
+        const normalized = sharedKnowledge.normaliseKnowledgeDocument(
+          raw,
+          req.frostKnowledgeRuntime
+        );
+        if (normalized.error) {
+          errors.push({ source_key: normalized.sourceKey || raw?.source_key, error: normalized.error });
+          continue;
+        }
+        const saved = await dal.knowledge.upsert(normalized.document);
+        try {
+          await syncKnowledgeDocumentEmbedding(saved.id);
+        } catch (embeddingErr) {
+          logger.warn('app', 'Knowledge indexing failed', {
+            sourceKey: saved.source_key,
+            message: embeddingErr.message,
+          }, req.ip);
+        }
+        accepted.push({
+          id: saved.id,
+          source_key: saved.source_key,
+          trust_domain: saved.trust_domain,
+          action: saved.inserted ? 'created' : 'updated',
+        });
+      }
+
+      let removed = [];
+      if (payload.replace === true && errors.length === 0) {
+        removed = await dal.knowledge.deleteMissing(
+          req.frostKnowledgeRuntime,
+          accepted.map(item => item.source_key)
+        );
+        for (const item of removed) {
+          await siteEmbeddings.deleteEmbeddings(
+            siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+            item.id,
+            getSiteRagConfig()
+          );
+        }
+      }
+
+      dal.audit.log(req.frostKnowledgeRuntime, 'knowledge.publish', {
+        accepted: accepted.length,
+        rejected: errors.length,
+        removed: removed.length,
+      }, req.ip);
+      res.set('Cache-Control', 'no-store');
+      return res.status(errors.length ? 207 : 200).json({
+        success: errors.length === 0,
+        accepted,
+        errors,
+        removed: removed.map(item => item.source_key),
+      });
+    } catch (err) {
+      logger.error('app', 'Knowledge ingest failed', { message: err.message }, req.ip);
+      return res.status(500).json({ error: 'Knowledge ingest failed' });
+    }
+  }
+);
+
+app.post(
+  '/api/frost/knowledge/search',
+  frostIngestLimiter,
+  requireFrostKnowledgeAccess('read'),
+  async (req, res) => {
+    const query = String(req.body?.query || '').trim().slice(0, 500);
+    if (!query) return res.status(400).json({ error: 'query is required' });
+    const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 6, 1), 12);
+    let mode = 'keyword';
+    let rows = [];
+    try {
+      const settings = loadSocialSettings();
+      if (settings.embeddings?.enabled) {
+        try {
+          const sourceTypes = req.frostKnowledgeRuntime === 'openclaw'
+            ? [
+              siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+              siteEmbeddings.SOURCE_FROST_BOARD,
+              siteEmbeddings.SOURCE_SITE_CONTENT,
+              siteEmbeddings.SOURCE_GRID,
+              siteEmbeddings.SOURCE_MARKDOWN,
+            ]
+            : [
+              siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+              siteEmbeddings.SOURCE_FROST_BOARD,
+            ];
+          rows = await siteEmbeddings.search(query, getSiteRagConfig(settings), {
+            sourceTypes,
+            trustDomains: req.frostKnowledgeDomains,
+            isAdmin: true,
+            limit,
+          });
+          mode = 'semantic';
+        } catch (embeddingErr) {
+          logger.warn('app', 'Knowledge semantic search unavailable', {
+            runtime: req.frostKnowledgeRuntime,
+            message: embeddingErr.message,
+          }, req.ip);
+        }
+      }
+      if (!rows.length) {
+        rows = await dal.knowledge.keywordSearch(
+          query,
+          req.frostKnowledgeDomains,
+          limit,
+          true
+        );
+        mode = 'keyword';
+      }
+      res.set('Cache-Control', 'no-store');
+      return res.json({
+        query,
+        mode,
+        results: rows.map(sharedKnowledge.publicKnowledgeResult),
+      });
+    } catch (err) {
+      logger.error('app', 'Knowledge search failed', { message: err.message }, req.ip);
+      return res.status(500).json({ error: 'Knowledge search failed' });
+    }
+  }
+);
+
+app.post(
+  '/api/frost/knowledge/get',
+  frostIngestLimiter,
+  requireFrostKnowledgeAccess('read'),
+  async (req, res) => {
+    try {
+      const sourceSystem = String(req.body?.source_system || '').trim().toLowerCase();
+      const sourceKey = String(req.body?.source_key || '').trim().slice(0, 240);
+      if (!['scout', 'openclaw'].includes(sourceSystem) || !sourceKey) {
+        return res.status(400).json({ error: 'source_system and source_key are required' });
+      }
+      const row = await dal.knowledge.getBySource(
+        sourceSystem,
+        sourceKey,
+        req.frostKnowledgeDomains
+      );
+      res.set('Cache-Control', 'no-store');
+      if (!row) return res.status(404).json({ error: 'Knowledge document not found' });
+      return res.json({
+        ...sharedKnowledge.publicKnowledgeResult(row),
+        content: row.content,
+      });
+    } catch (err) {
+      logger.error('app', 'Knowledge document read failed', { message: err.message }, req.ip);
+      return res.status(500).json({ error: 'Knowledge document read failed' });
+    }
+  }
+);
 
 // Read — private cockpit, so session-authenticated only.
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
@@ -5119,6 +5323,24 @@ async function syncFrostBoardEmbedding(slug) {
     return;
   }
   await siteEmbeddings.replaceSourceEmbeddings(siteEmbeddings.frostBoardSource(board), config);
+}
+
+async function syncKnowledgeDocumentEmbedding(id) {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  const document = await dal.knowledge.get(id);
+  if (!document || !settings.embeddings?.enabled) {
+    await siteEmbeddings.deleteEmbeddings(
+      siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+      id,
+      config
+    );
+    return;
+  }
+  await siteEmbeddings.replaceSourceEmbeddings(
+    siteEmbeddings.knowledgeDocumentSource(document),
+    config
+  );
 }
 
 async function syncSiteContentEmbeddings() {

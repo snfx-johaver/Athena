@@ -13,6 +13,7 @@ const {
   SOURCE_FROST_BOARD,
   SOURCE_MARKDOWN,
   SOURCE_GRID,
+  SOURCE_KNOWLEDGE_DOCUMENT,
   SUPPORTED_SOURCE_TYPES,
 } = siteKnowledge;
 const DEFAULT_MODEL = DEFAULT_EMBEDDING_MODEL;
@@ -204,6 +205,9 @@ async function search(queryText, config, opts = {}) {
   if (!sourceTypes.length) return [];
   const username = String(opts.username || '').slice(0, 255);
   const isAdmin = opts.isAdmin === true;
+  const trustDomains = Array.isArray(opts.trustDomains) && opts.trustDomains.length
+    ? opts.trustDomains.map(value => String(value).slice(0, 20))
+    : null;
 
   const result = await resolved.db.query(
     `WITH authorized AS (
@@ -219,6 +223,11 @@ async function search(queryText, config, opts = {}) {
             OR $5::boolean = true
             OR (owner_username IS NOT NULL AND owner_username = $6)
           )
+          AND (
+            $8::text[] IS NULL
+            OR source_type NOT IN ('knowledge_document', 'frost_board')
+            OR metadata->>'trust_domain' = ANY($8::text[])
+          )
      ), best_source_chunk AS (
        SELECT DISTINCT ON (source_type, source_id) *
          FROM authorized
@@ -228,7 +237,7 @@ async function search(queryText, config, opts = {}) {
        FROM best_source_chunk
       ORDER BY distance
       LIMIT $7`,
-    [vectorLiteral(embedding), sourceTypes, resolved.model, resolved.dimensions, isAdmin, username, limit]
+    [vectorLiteral(embedding), sourceTypes, resolved.model, resolved.dimensions, isAdmin, username, limit, trustDomains]
   );
   return result.rows;
 }
@@ -362,6 +371,7 @@ module.exports = {
   SOURCE_FROST_BOARD,
   SOURCE_MARKDOWN,
   SOURCE_GRID,
+  SOURCE_KNOWLEDGE_DOCUMENT,
   SUPPORTED_SOURCE_TYPES,
   assertEmbedding,
   buildContext,
@@ -377,4 +387,5 @@ module.exports = {
   search,
   collectSiteSources: siteKnowledge.collectSiteSources,
   frostBoardSource: siteKnowledge.frostBoardSource,
+  knowledgeDocumentSource: siteKnowledge.knowledgeDocumentSource,
 };

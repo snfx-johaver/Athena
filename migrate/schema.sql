@@ -243,6 +243,35 @@ CREATE TABLE IF NOT EXISTS frost_boards (
   metadata     JSONB DEFAULT '{}'
 );
 
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+  id                UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  source_system     VARCHAR(40) NOT NULL,
+  source_key        VARCHAR(240) NOT NULL,
+  document_type     VARCHAR(80) NOT NULL DEFAULT 'document',
+  agent_key         VARCHAR(40),
+  title             VARCHAR(500) NOT NULL DEFAULT '',
+  content           TEXT NOT NULL DEFAULT '',
+  visibility        VARCHAR(20) NOT NULL DEFAULT 'private',
+  trust_domain      VARCHAR(20) NOT NULL,
+  source_path       VARCHAR(500) NOT NULL DEFAULT '',
+  source_hash       VARCHAR(64) NOT NULL DEFAULT '',
+  source_updated_at TIMESTAMPTZ,
+  metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source_system, source_key),
+  CHECK (source_system IN ('scout', 'openclaw')),
+  CHECK (trust_domain IN ('work', 'private', 'shared')),
+  CHECK (visibility IN ('private', 'public'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_domain
+  ON knowledge_documents (trust_domain, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_agent
+  ON knowledge_documents (agent_key, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_type
+  ON knowledge_documents (document_type, updated_at DESC);
+
 -- Board organisation. Added after the initial ship, so these are ALTERs rather
 -- than columns in the CREATE above — an existing deployment must pick them up.
 ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS category   VARCHAR(80) DEFAULT '';

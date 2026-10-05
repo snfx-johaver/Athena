@@ -1,4 +1,5 @@
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+import { fileURLToPath } from "node:url";
 import {
   boardPayload,
   latestMessage,
@@ -6,6 +7,7 @@ import {
   resolveAgentId,
 } from "./payload.mjs";
 import { createActionConsumer } from "./action-consumer.mjs";
+import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 
 const DEFAULT_AGENTS = [
   "nexus", "sentinel", "forge", "keeper", "curator",
@@ -35,6 +37,33 @@ export default definePluginEntry({
       || endpoint.replace(/\/boards\/?$/, "/actions"),
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
+    const knowledgeEndpoint = String(
+      config.knowledgeEndpoint
+      || process.env.SNFX_KNOWLEDGE_URL
+      || endpoint.replace(/\/boards\/?$/, "/knowledge"),
+    ).trim().replace(/\/+$/, "");
+    const knowledgeReadToken = String(process.env.SNFX_KNOWLEDGE_READ_TOKEN || "").trim();
+    const knowledgeWriteToken = String(process.env.SNFX_KNOWLEDGE_WRITE_TOKEN || "").trim();
+    const knowledgeManifestPath = String(
+      config.knowledgeManifestPath
+      || process.env.SNFX_KNOWLEDGE_MANIFEST
+      || fileURLToPath(new URL("./knowledge-manifest.json", import.meta.url)),
+    ).trim();
+
+    registerKnowledgeTools(api, {
+      endpoint: knowledgeEndpoint,
+      token: knowledgeReadToken,
+      timeoutMs,
+    });
+
+    api.registerService(createKnowledgeSyncService({
+      endpoint: `${knowledgeEndpoint}/documents`,
+      token: knowledgeWriteToken,
+      manifestPath: knowledgeManifestPath,
+      intervalMs: config.knowledgeSyncMs,
+      timeoutMs,
+      logger: api.logger,
+    }));
 
     api.registerService(createActionConsumer({
       endpoint: actionEndpoint,
@@ -103,4 +132,6 @@ export const testing = {
   messageText,
   resolveAgentId,
   createActionConsumer,
+  createKnowledgeSyncService,
+  registerKnowledgeTools,
 };

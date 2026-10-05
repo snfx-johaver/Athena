@@ -52,6 +52,19 @@
           "pattern": "^[a-z][a-z0-9_.-]{1,79}$"
         },
         "maxItems": 32
+      },
+      "knowledgeEndpoint": {
+        "type": "string",
+        "minLength": 1
+      },
+      "knowledgeManifestPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "knowledgeSyncMs": {
+        "type": "integer",
+        "minimum": 60000,
+        "maximum": 86400000
       }
     }
   },
@@ -87,6 +100,18 @@
     "actionCapabilities": {
       "label": "Allowed action capabilities",
       "help": "Exact capabilities this OpenClaw runtime may execute."
+    },
+    "knowledgeEndpoint": {
+      "label": "SNFX knowledge endpoint",
+      "help": "Base URL ending in /api/frost/knowledge for read-only tools and selective publishing."
+    },
+    "knowledgeManifestPath": {
+      "label": "Knowledge manifest",
+      "help": "Absolute path to the allowlist manifest. Markdown entries must name exact headings."
+    },
+    "knowledgeSyncMs": {
+      "label": "Knowledge sync interval",
+      "help": "How often allowlisted OpenClaw knowledge is projected to SNFX."
     }
   }
 }

@@ -250,7 +250,7 @@ async function withFetch(fake, fn) {
   assert.match(captured.sql, /embedding_model = \$3/);
   assert.match(captured.sql, /embedding_dimensions = \$4/);
   assert.deepStrictEqual(captured.params.slice(1), [
-    rag.SUPPORTED_SOURCE_TYPES, 'model-a', 3, false, 'reader@example.com', rag.MAX_RESULTS,
+    rag.SUPPORTED_SOURCE_TYPES, 'model-a', 3, false, 'reader@example.com', rag.MAX_RESULTS, null,
   ]);
 
   const framed = rag.buildContext([{
@@ -301,6 +301,24 @@ async function withFetch(fake, fn) {
             summary: 'Board summary',
             body_md: 'Board body',
             visibility: 'private',
+            updated_at: new Date(),
+          }] };
+        }
+        if (/FROM knowledge_documents/.test(sql)) {
+          return { rows: [{
+            id: '00000000-0000-0000-0000-000000000012',
+            source_system: 'openclaw',
+            source_key: 'agent-fabric/agent/nexus',
+            document_type: 'agent-execution-contract',
+            agent_key: 'nexus',
+            title: 'NEXUS execution contract',
+            content: 'Shared agent knowledge',
+            visibility: 'private',
+            trust_domain: 'shared',
+            source_path: 'contracts.json',
+            source_hash: 'a'.repeat(64),
+            source_updated_at: new Date(),
+            metadata: {},
             updated_at: new Date(),
           }] };
         }
@@ -379,6 +397,17 @@ async function withFetch(fake, fn) {
   assert.match(embeddingStatusSource, /embedding\.state === 'disabled'/);
   assert.match(adminSource, /SNFXEmbeddingStatus\.format\(status\.embeddings\)/);
   assert.match(adminSource, /site knowledge rebuild started|db-emb-rebuild-btn/);
+  const rebuildHandler = adminSource.slice(
+    adminSource.indexOf("document.getElementById('db-emb-rebuild-btn').addEventListener"),
+    adminSource.indexOf('// A Link button', adminSource.indexOf("document.getElementById('db-emb-rebuild-btn').addEventListener"))
+  );
+  assert.match(rebuildHandler, /\/social\/api\/admin\/settings/);
+  assert.match(rebuildHandler, /JSON\.stringify\(\{ embeddings: embeddingSettings \}\)/);
+  assert(
+    rebuildHandler.indexOf('/social/api/admin/settings')
+      < rebuildHandler.indexOf('/social/api/admin/embeddings/rebuild'),
+    'rebuild must save visible embedding settings before reading persisted state'
+  );
   assert.match(serverSource, /syncFrostBoardEmbedding\(saved\.slug\)/);
   assert.match(serverSource, /syncSiteContentEmbeddings\(\)/);
   assert.doesNotMatch(ragHelper, /sourceType:\s*siteEmbeddings\.SOURCE_BLOG_POST/);

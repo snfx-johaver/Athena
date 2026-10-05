@@ -60,6 +60,30 @@ OpenClaw is instructed to treat those boards as dashboard authority, distinguish
 them from live process/session activity, and never infer inactivity solely from
 an empty runtime list.
 
+## Shared knowledge projection
+
+Operational Markdown and JSON remain authoritative in Scout and OpenClaw.
+Selected durable sections are projected into PostgreSQL
+`knowledge_documents`; pgvector indexes that projection alongside current
+Frost boards, site content, Grid documentation and approved repository
+Markdown. The projection is not an editable prompt store.
+
+Publishers use explicit manifests. Markdown files require an allowlist of exact
+headings, while the execution-contract catalogue is expanded into one
+structured record per agent. Secrets, credentials, transient runtime state,
+logs and unlisted instructions are not crawled. Each record preserves producer,
+source key/path, document type, agent key, hash, source timestamp, metadata and
+trust domain.
+
+Read and write credentials are separate. Scout can publish and retrieve only
+`work` and `shared`; OpenClaw can publish and retrieve only `private` and
+`shared`. The OpenClaw plugin exposes bounded read-only
+`knowledge_search`/`knowledge_get_document` tools. Search applies the trust
+filter in SQL before vector ranking for knowledge documents and Frost boards,
+then returns bounded excerpts. If embeddings are unavailable, the API falls
+back explicitly to permission-filtered PostgreSQL keyword search instead of
+returning a success-shaped empty semantic result.
+
 Explicit browser instructions are routed before provider chat to the isolated
 browser-task API. The client recognizes direct navigation wording such as
 "open up a browser to example.com"; the main container reaches the worker only

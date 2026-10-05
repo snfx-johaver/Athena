@@ -25,6 +25,14 @@ async function main() {
     'action-consumer.mjs'
   ));
   const { createActionConsumer, testing: actionTesting } = await import(actionModuleUrl.href);
+  const knowledgeModuleUrl = pathToFileURL(path.join(
+    __dirname,
+    '..',
+    'integrations',
+    'openclaw',
+    'snfx-board-publisher',
+    'knowledge-sync.mjs'
+  ));
 
   assert.strictEqual(resolveAgentId({ agentId: 'forge' }), 'forge');
   assert.strictEqual(
@@ -86,18 +94,30 @@ async function main() {
   const loaded = await import('data:text/javascript,' + encodeURIComponent(source
     .replace(dependency, 'const definePluginEntry = (entry) => entry;')
     .replace('"./payload.mjs"', JSON.stringify(moduleUrl.href))
-    .replace('"./action-consumer.mjs"', JSON.stringify(actionModuleUrl.href))));
+    .replace('"./action-consumer.mjs"', JSON.stringify(actionModuleUrl.href))
+    .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))));
   let handler;
-  let service;
+  const services = [];
+  const tools = [];
   const logs = [];
   loaded.default.register({
-    pluginConfig: { endpoint: 'https://example.test/api/frost/boards' },
+    pluginConfig: {
+      endpoint: 'https://example.test/api/frost/boards',
+      knowledgeEndpoint: 'https://example.test/api/frost/knowledge',
+      knowledgeManifestPath: path.join(path.dirname(pluginPath), 'knowledge-manifest.json'),
+    },
     on: (event, callback) => { assert.strictEqual(event, 'agent_end'); handler = callback; },
-    registerService: (value) => { service = value; },
+    registerService: (value) => { services.push(value); },
+    registerTool: (value) => { tools.push(value); },
     runtime: { subagent: { complete: async () => ({ text: '{}' }) } },
     logger: { info: (text) => logs.push(text), error: (text) => logs.push(text) },
   });
-  assert.strictEqual(service.id, 'snfx-board-action-consumer');
+  assert(services.some(service => service.id === 'snfx-board-action-consumer'));
+  assert(services.some(service => service.id === 'snfx-knowledge-sync'));
+  assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
+    'knowledge_get_document',
+    'knowledge_search',
+  ]);
   const originalFetch = global.fetch;
   let calls = 0;
   global.fetch = async () => { calls++; throw new Error('must not publish control text'); };
@@ -182,7 +202,10 @@ async function main() {
       assert.strictEqual(agentId, 'envoy');
       assert.match(message, /Operation: message\.send/);
       assert.match(message, /Authorization mode: execute/);
-      assert.match(message, /Contract tools: \["searxng__search","ollama__\*"\]/);
+      assert.match(
+        message,
+        /Contract tools: \["searxng__search","ollama__\*","knowledge_search","knowledge_get_document"\]/
+      );
       return {
         text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',
       };

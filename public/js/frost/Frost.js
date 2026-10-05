@@ -4,9 +4,9 @@ import { createVisualWidgets } from './visualWidgets.js?v=2';
 import { contextualWidgetIds, isExplicitWidgetRequest } from './widgetContext.js?v=2';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=60';
+import { VoiceController } from './VoiceController.js?v=62';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
-import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=2';
+import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -442,7 +442,7 @@ async function setupVoice() {
     }
     const toolbarStart = panel?.querySelector('.frost-chat-toolbar-start');
     if (toolbarStart) {
-      toolbarStart.insertBefore(catalogButton, toolbarStart.firstChild);
+      toolbarStart.appendChild(catalogButton);
     } else {
       headerActions.appendChild(catalogButton);
     }
@@ -2302,7 +2302,7 @@ async function setupVoice() {
         layoutRetry.hidden = !['error', 'signed-out'].includes(state);
         layoutReload.hidden = state !== 'conflict';
         catalogButton.title = message;
-        const label = { loading: 'Loading', saving: 'Saving', saved: 'Saved', error: 'Not saved', conflict: 'Not saved', 'signed-out': 'Sign in' }[state];
+        const label = { loading: 'Loading', saving: 'Saving', error: 'Not saved', conflict: 'Not saved', 'signed-out': 'Sign in' }[state];
         setCatalogButtonLabel(label ? `Widgets - ${label}` : 'Widgets');
         catalogButton.setAttribute('aria-label', `Widget catalogue. ${message}`);
         if (state === 'conflict') setWidgetEditing(false);

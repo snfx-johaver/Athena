@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "documents": [
+    {
+      "type": "json-agents",
+      "path": "agent-execution-contracts.json",
+      "sourcePath": "extensions/snfx-board-publisher/agent-execution-contracts.json",
+      "keyPrefix": "agent-fabric",
+      "trustDomain": "shared"
+    }
+  ]
+}

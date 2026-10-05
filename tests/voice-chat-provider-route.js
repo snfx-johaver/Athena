@@ -75,6 +75,15 @@ const selectedVoiceProvider = (() => {
   const source = VC_JS.slice(start, end + 2).replace('export function', 'function');
   return vm.runInNewContext(source + '\nselectedVoiceChatProvider;');
 })();
+const explicitVoiceProvider = (() => {
+  const selectedStart = VC_JS.indexOf('export function selectedVoiceChatProvider');
+  const explicitStart = VC_JS.indexOf('export function explicitVoiceChatProvider');
+  if (selectedStart < 0 || explicitStart < 0) return () => '';
+  const explicitEnd = VC_JS.indexOf('\n}\n', explicitStart);
+  const source = VC_JS.slice(selectedStart, explicitEnd + 2)
+    .replaceAll('export function', 'function');
+  return vm.runInNewContext(source + '\nexplicitVoiceChatProvider;');
+})();
 
 let checks = 0;
 let failed = 0;
@@ -480,10 +489,10 @@ ok(/surface: 'voice'/.test(VC_JS),
   'VoiceController declares surface: "voice" on its chat request',
   'without this the server cannot route the turn and the change is inert');
 
-ok(/selectedVoiceChatProvider\(window\)/.test(VC_JS)
-  && /\.\.\.\(selectedProvider \? \{ provider: selectedProvider \} : \{\}\)/.test(VC_JS),
-  'VoiceController sends the live picker provider on the next spoken request',
-  'an explicit request provider wins over the independent Admin voice default');
+ok(/explicitVoiceChatProvider\(window\)/.test(VC_JS)
+  && /\.\.\.\(explicitProvider \? \{ provider: explicitProvider \} : \{\}\)/.test(VC_JS),
+  'VoiceController preserves explicit non-OpenClaw picker providers',
+  'OpenClaw must defer to the independent Talk route while Local/OpenAI remain explicit');
 
 ok(/activityLabel = res\.headers\?\.get\?\.\('X-SNFX-AI-Label'\) \|\| activityLabel/.test(VC_JS)
   && /recordVoiceActivity\([^]*?'model',\s*activityLabel/.test(VC_JS),
@@ -517,17 +526,23 @@ ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
 ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
   'the shared persona preserves truth and capability boundaries');
 ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=117')
-    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=110'),
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=113'),
   'the shared persona loads before typed and spoken Frost consumers');
 
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
   'Direct / Local routes spoken chat to Local immediately');
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' } }), 'openclaw',
-  'Agent / OpenClaw routes spoken chat to OpenClaw immediately');
+  'Agent / OpenClaw remains the selected assistant');
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: '  OPENAI  ' } }), 'openai',
   'the published provider is normalized before transport');
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'invalid', provider: 'openclaw' } }), '',
   'invalid published state cannot override the Admin voice route');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' } }), '',
+  'Agent / OpenClaw defers voice transport to the configured OpenClaw Talk route');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
+  'Direct / Local remains an explicit spoken provider');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'openai' } }), 'openai',
+  'Direct / OpenAI remains an explicit spoken provider');
 
 {
   const i = VC_JS.indexOf('if (!res.ok) {');

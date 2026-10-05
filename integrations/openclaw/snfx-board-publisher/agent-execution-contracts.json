@@ -62,7 +62,7 @@
         "task.route": { "capability": "task.update", "approval": "prepare" },
         "result.summarize": { "capability": "draft.create", "approval": "observe" }
       },
-      "tools": { "openclaw": [] },
+      "tools": { "openclaw": ["knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["execution-contract", "weather"] },
       "handoffs": [
         { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
@@ -81,7 +81,7 @@
       },
       "tools": {
         "scout": ["workiq.outlook", "workiq.calendar", "workiq.teams", "microsoft.todo"],
-        "openclaw": []
+        "openclaw": ["knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["my-expense", "qualification-call-handoff", "execution-contract"],
@@ -146,7 +146,7 @@
       },
       "tools": {
         "scout": ["m365.permissions", "github.exposure", "automation.inventory"],
-        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "searxng__search"]
+        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "searxng__search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["execution-contract"],
@@ -170,7 +170,7 @@
       },
       "tools": {
         "scout": ["github", "coding", "microsoft365.files", "searxng.search"],
-        "openclaw": ["github", "postgres.read", "searxng__search", "ollama__*"]
+        "openclaw": ["github", "postgres.read", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["pptx", "docx", "web-artifacts-builder", "execution-contract"],
@@ -194,7 +194,7 @@
       },
       "tools": {
         "scout": ["vault.read", "vault.write", "microsoft365.files"],
-        "openclaw": ["postgres.read", "workspace.memory", "skill_workshop"]
+        "openclaw": ["postgres.read", "workspace.memory", "skill_workshop", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["execution-contract"],
@@ -216,7 +216,7 @@
         "download.inspect": { "capability": "investigation.run", "approval": "observe" }
       },
       "tools": {
-        "openclaw": ["media__*", "searxng__search", "ollama__ask_model", "ollama__list_models"]
+        "openclaw": ["media__*", "searxng__search", "ollama__ask_model", "ollama__list_models", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["summarize", "execution-contract"] },
       "handoffs": [
@@ -234,7 +234,7 @@
         "service.change": { "capability": "infrastructure.write", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["postgres.read", "media.status", "network.read", "ollama__*", "searxng__search"]
+        "openclaw": ["postgres.read", "media.status", "network.read", "ollama__*", "searxng__search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
       "handoffs": [
@@ -255,7 +255,7 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp"]
+        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [
@@ -273,7 +273,7 @@
         "risk.analyze": { "capability": "investigation.run", "approval": "observe" },
         "decision.model": { "capability": "draft.create", "approval": "prepare" }
       },
-      "tools": { "openclaw": ["stock_quote", "searxng__search", "ollama__*"] },
+      "tools": { "openclaw": ["stock_quote", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["stock-tracker", "summarize", "execution-contract"] },
       "handoffs": [
         { "to": "sentinel", "when": "a connector, credential, account permission, or financial data export is involved" },
@@ -289,7 +289,7 @@
         "trend.analyze": { "capability": "investigation.run", "approval": "observe" },
         "habit.plan": { "capability": "draft.create", "approval": "prepare" }
       },
-      "tools": { "openclaw": ["homeassistant.read", "searxng__search", "ollama__*"] },
+      "tools": { "openclaw": ["homeassistant.read", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["summarize", "execution-contract"] },
       "handoffs": [
         { "to": "hearth", "when": "a safe household automation could support an approved habit" },
@@ -309,7 +309,7 @@
       },
       "tools": {
         "scout": ["microsoft365.people", "workiq.outlook", "workiq.calendar", "workiq.teams", "public.web"],
-        "openclaw": ["searxng__search", "ollama__*"]
+        "openclaw": ["searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["execution-contract"],

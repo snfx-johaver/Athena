@@ -89,12 +89,38 @@ try {
     frame(0.2);
     assert.strictEqual(sent[0].type, 'response.cancel');
     assert(states.some((state) => state.isRecording && !state.isSpeaking));
+
+    const httpVoice = new VoiceController({}, { onStateChange() {} });
+    let speechStops = 0;
+    let audioStops = 0;
+    let pauses = 0;
+    let aborts = 0;
+    httpVoice._httpBargeInDetected = true;
+    httpVoice._activeSpeech = { stop() { speechStops += 1; } };
+    httpVoice._stopAudioPlayback = () => { audioStops += 1; };
+    httpVoice.currentAudio = { currentTime: 8, pause() { pauses += 1; } };
+    httpVoice._activeChatAbort = { abort() { aborts += 1; } };
+    httpVoice._interruptHttpSpeech();
+    assert.strictEqual(speechStops, 1, 'HTTP barge-in abandons queued speech');
+    assert.strictEqual(audioStops, 1, 'HTTP barge-in stops scheduled audio');
+    assert.strictEqual(pauses, 1, 'HTTP barge-in pauses current audio');
+    assert.strictEqual(aborts, 1, 'HTTP barge-in aborts active generation');
+    assert.strictEqual(httpVoice.isSpeaking, false);
+
+    let armedWith = null;
+    httpVoice.startRecording = async (options) => { armedWith = options; };
+    httpVoice.conversationActive = true;
+    httpVoice.isRecording = false;
+    httpVoice.config.OPENCLAW_BROWSER_TALK = false;
+    httpVoice._armHttpBargeIn();
+    await Promise.resolve();
+    assert.deepStrictEqual(armedWith, { bargeIn: true });
   `);
   execFileSync(process.execPath, [path.join(tempDir, 'run.mjs')], {
     cwd: tempDir,
     stdio: 'pipe',
   });
-  console.log('OpenClaw barge-in: 10 behavioral checks passed');
+  console.log('OpenClaw barge-in: realtime and HTTP interruption checks passed');
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

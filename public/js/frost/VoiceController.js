@@ -1,7 +1,7 @@
 import { VOICE_CONFIG } from './config.js?v=11';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=6';
-import { fetchWithDeadline, isTimeoutError } from './errors.js?v=2';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=7';
+import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
 
 // Consumer names for the shared AudioHub. Each path must release under the
@@ -52,6 +52,14 @@ export function selectedVoiceChatProvider(root) {
   const route = scope && scope.SNFXFrostChatRouteSelection;
   if (!route || (route.mode !== 'direct' && route.mode !== 'agent')) return '';
   return typeof route.provider === 'string' ? route.provider.trim().toLowerCase() : '';
+}
+
+export function explicitVoiceChatProvider(root) {
+  const selected = selectedVoiceChatProvider(root);
+  // The OpenClaw picker selects the assistant, not the transport. Let the
+  // independently configured voice route choose OpenClaw Talk instead of
+  // forcing the slower completed-turn OpenClaw path.
+  return selected === 'openclaw' ? '' : selected;
 }
 
 /**
@@ -229,6 +237,7 @@ const SPEECH_LEVEL_THRESHOLD = 10;
 // sustained speech for that bounded window lets the shared stream keep
 // measuring during playback without treating a single echo-canceller leak,
 // click or plosive as an interruption.
+const BARGE_IN_LEVEL_THRESHOLD = SPEECH_LEVEL_THRESHOLD;
 const BARGE_IN_ONSET_FRAMES = 3;
 
 /**
@@ -1802,8 +1811,9 @@ export class VoiceController {
 
   // ---- HTTP Fallback: Record + Transcribe ----
 
-  async startRecording() {
+  async startRecording(options = {}) {
     if (this.isRecording) return;
+    const bargeInMode = options.bargeIn === true;
 
     try {
       this._pauseTriggerSources();
@@ -1836,13 +1846,29 @@ export class VoiceController {
       const mediaRecorder = new MediaRecorder(this.mediaStream);
       this.mediaRecorder = mediaRecorder;
       const chunks = [];
+      const preRoll = [];
+      let bargeInDetected = !bargeInMode;
+      let bargeInOnsetFrames = 0;
+      if (bargeInMode) {
+        this._httpBargeInMonitor = true;
+        this._httpBargeInDetected = false;
+      }
 
       mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
+        if (e.data.size <= 0) return;
+        if (!bargeInMode || bargeInDetected) {
+          chunks.push(e.data);
+          return;
+        }
+        preRoll.push(e.data);
+        if (preRoll.length > BARGE_IN_ONSET_FRAMES + 1) preRoll.shift();
       };
 
       mediaRecorder.onstop = async () => {
         this._cleanupRecording();
+        if (bargeInMode) this._httpBargeInMonitor = false;
+
+        if (bargeInMode && !bargeInDetected) return;
 
         if (chunks.length === 0) {
           this.resumeListening();
@@ -1929,14 +1955,14 @@ export class VoiceController {
         await this._transcribeAudio(wavBlob);
       };
 
-      mediaRecorder.start();
+      mediaRecorder.start(bargeInMode ? 100 : undefined);
       const recordingStartTime = Date.now();
 
       // Deliberately not awaited. Streaming transcription is a display
       // improvement layered on top of a recording that is already running; if
       // opening it were allowed to delay or fail this function, an optional
       // feature would have become load-bearing for the mandatory one.
-      this._startSttStream(claim);
+      if (!bargeInMode) this._startSttStream(claim);
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       const freqArray = new Uint8Array(analyser.frequencyBinCount);
@@ -2047,6 +2073,29 @@ export class VoiceController {
         }
         if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
+        if (bargeInMode && !bargeInDetected) {
+          if (!this.isSpeaking) {
+            this._stopRecorder('bargeMonitorEnded');
+            return;
+          }
+          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) bargeInOnsetFrames += 1;
+          else bargeInOnsetFrames = 0;
+          if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) {
+            bargeInDetected = true;
+            this._httpBargeInDetected = true;
+            chunks.push(...preRoll);
+            preRoll.length = 0;
+            heardSound = true;
+            lastSoundTime = Date.now();
+            this._lastSoundAt = lastSoundTime;
+            if (this.maxTimer) clearTimeout(this.maxTimer);
+            this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 10000);
+            this._startSttStream(claim);
+            this._interruptHttpSpeech();
+          }
+          return;
+        }
+
         // Read per poll, not hoisted. See the SILENCE_BEFORE_SPEECH_MS comment:
         // VOICE_CONFIG is populated asynchronously, so hoisting this would pin
         // the default and make the setting inert.
@@ -2067,7 +2116,10 @@ export class VoiceController {
       };
       this.silenceTimer = setInterval(checkSilence, SILENCE_POLL_MS);
 
-      this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 10000);
+      this.maxTimer = setTimeout(
+        () => this._stopRecorder(bargeInMode ? 'bargeMonitorTimeout' : 'maxTimer'),
+        bargeInMode ? 120000 : 10000
+      );
     } catch (err) {
       console.error('[Frost] Mic error:', err.name, err.message);
       // Record WHY, not just that we stopped.
@@ -2090,6 +2142,37 @@ export class VoiceController {
       this._cleanupRecording();
       this.resumeListening();
     }
+  }
+
+  _armHttpBargeIn() {
+    if (!this.conversationActive || this.config.OPENCLAW_BROWSER_TALK || this.isRecording) return;
+    this.startRecording({ bargeIn: true }).catch((err) => {
+      console.warn('[Frost] HTTP barge-in monitor unavailable:', err && err.message);
+    });
+  }
+
+  _cancelHttpBargeInMonitor() {
+    if (!this._httpBargeInMonitor || this._httpBargeInDetected) return;
+    this._stopRecorder('bargeMonitorEnded');
+  }
+
+  _interruptHttpSpeech() {
+    const activeSpeech = this._activeSpeech;
+    this._activeSpeech = null;
+    if (activeSpeech) activeSpeech.stop();
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause();
+        this.currentAudio.currentTime = 0;
+      } catch (_) { /* already ended */ }
+    }
+    this._stopAudioPlayback();
+    if (this._activeChatAbort) {
+      this._interruptedChatAbort = this._activeChatAbort;
+      this._activeChatAbort.abort();
+    }
+    this._setStates({ isSpeaking: false, isProcessing: false, isStreaming: false });
+    if (window._frostSetListening) window._frostSetListening(true);
   }
 
   stopRecording() {
@@ -2458,6 +2541,8 @@ export class VoiceController {
     let activityLabel = this.config.CHAT_MODEL;
     let tokenCount = 0;
     let speech = null;
+    const chatAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this._activeChatAbort = chatAbort;
     try {
       const browserTask = this.tryBrowserTask(userText);
       if (browserTask) {
@@ -2477,20 +2562,21 @@ export class VoiceController {
         messages.push({ role: 'system', content: this.config.SYSTEM_PROMPT });
       }
       messages.push(...this.chatHistory);
-      const selectedProvider = typeof window !== 'undefined'
-        ? selectedVoiceChatProvider(window)
+      const explicitProvider = typeof window !== 'undefined'
+        ? explicitVoiceChatProvider(window)
         : '';
 
       const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        ...(chatAbort ? { signal: chatAbort.signal } : {}),
         body: JSON.stringify({
           model: this.config.CHAT_MODEL,
           messages,
           // Keep the voice surface as the fallback when no live picker route
           // is available, while an explicit picker provider wins immediately.
           surface: 'voice',
-          ...(selectedProvider ? { provider: selectedProvider } : {}),
+          ...(explicitProvider ? { provider: explicitProvider } : {}),
           mcp: this.isMcpEnabled() === true,
           webSearch: typeof window !== 'undefined' && window.SNFXFrostSearchEnabled === true,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -2562,6 +2648,11 @@ export class VoiceController {
       // returning to listening.
       await speech.finish();
     } catch (err) {
+      if (chatAbort && this._interruptedChatAbort === chatAbort) {
+        this._interruptedChatAbort = null;
+        this._setStates({ isProcessing: false, isStreaming: false, isSpeaking: false });
+        return;
+      }
       console.error('[Frost] Chat error:', err.message);
       // No vendor name, and no instruction. This said "check LocalAI
       // connection" -- a service that is not on this network -- and it fires on
@@ -2584,6 +2675,8 @@ export class VoiceController {
       });
       this._activeSpeech = null;
       this.resumeListening();
+    } finally {
+      if (this._activeChatAbort === chatAbort) this._activeChatAbort = null;
     }
   }
 
@@ -2670,6 +2763,7 @@ export class VoiceController {
     this._pauseTriggerSources();
     this._setState('isSpeaking', true);
     this._activeSpeech = pipeline;
+    this._armHttpBargeIn();
 
     const enqueue = (raw) => {
       const clean = this._cleanForSpeech(raw);
@@ -2684,10 +2778,15 @@ export class VoiceController {
         pipeline.end();
         await pipeline.done;
         this._activeSpeech = null;
+        this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
         this._afterSpeaking();
       },
-      stop: () => { chunker.reset(); pipeline.stop(); },
+      stop: () => {
+        chunker.reset();
+        pipeline.stop();
+        this._cancelHttpBargeInMonitor();
+      },
     };
   }
 

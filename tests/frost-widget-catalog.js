@@ -33,8 +33,9 @@ console.log('\nfrost widget catalogue');
 check('the command-center has one accessible catalogue launcher and dialog', () => {
   assert.match(frost, /className = 'frost-cc-catalog-button'/);
   assert.match(frost, /className = 'frost-cc-catalog-button-icon'/);
-  assert.match(frost, /toolbarStart\.insertBefore\(catalogButton, toolbarStart\.firstChild\)/);
+  assert.match(frost, /toolbarStart\.appendChild\(catalogButton\)/);
   assert.match(frost, /setCatalogButtonLabel\(label \? `Widgets - \$\{label\}` : 'Widgets'\)/);
+  assert.doesNotMatch(frost, /saved:\s*'Saved'/);
   assert.match(frost, /setAttribute\('aria-haspopup', 'dialog'\)/);
   assert.match(frost, /setAttribute\('aria-modal', 'true'\)/);
   assert.match(frost, /setAttribute\('aria-labelledby', 'frost-widget-catalog-title'\)/);
@@ -216,12 +217,12 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=42/);
-  assert.match(index, /Frost\.js\?v=110/);
+  assert.match(index, /Frost\.js\?v=113/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=68/);
   assert.match(index, /app\.js\?v=117/);
   assert.match(index, /architecture\.js\?v=16/);
-  assert.match(adminHtml, /admin\.js\?v=82/);
+  assert.match(adminHtml, /admin\.js\?v=83/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {

@@ -41,7 +41,7 @@
  */
 
 import { VOICE_CONFIG } from './config.js?v=11';
-import { fetchWithDeadline } from './errors.js?v=2';
+import { fetchWithDeadline } from './errors.js?v=3';
 
 /**
  * Our AudioHub identity.

@@ -4395,17 +4395,38 @@
     document.getElementById('db-emb-rebuild-btn').addEventListener('click', async () => {
       const button = document.getElementById('db-emb-rebuild-btn');
       const statusEl = document.getElementById('db-emb-status');
+      const embeddingSettings = {
+        enabled: document.getElementById('db-emb-enabled').checked,
+        model: document.getElementById('db-emb-model').value,
+        dimensions: parseInt(document.getElementById('db-emb-dimensions').value, 10),
+      };
+      if (!embeddingSettings.enabled) {
+        statusEl.textContent = 'Error — enable embeddings before rebuilding';
+        statusEl.className = 'integration-status error';
+        return;
+      }
       button.disabled = true;
-      statusEl.textContent = 'Indexing — rebuilding up to 500 site knowledge sources...';
+      statusEl.textContent = 'Validating settings and starting the site knowledge rebuild...';
       statusEl.className = 'integration-status warning';
       try {
-        const res = await fetch('/social/api/admin/embeddings/rebuild', {
-          method: 'POST',
+        const saveRes = await fetch('/social/api/admin/settings', {
+          method: 'PUT',
           headers: headers(),
-          body: JSON.stringify({ limit: 500 }),
+          body: JSON.stringify({ embeddings: embeddingSettings }),
         });
-        const result = await res.json();
-        if (!res.ok) throw new Error(result.error || 'Rebuild failed');
+        const saveResult = await saveRes.json();
+        if (!saveRes.ok) throw new Error(saveResult.error || 'Embedding settings could not be saved');
+
+        if (!saveResult.embeddingsRebuildStarted) {
+          const rebuildRes = await fetch('/social/api/admin/embeddings/rebuild', {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify({ limit: 500 }),
+          });
+          const rebuildResult = await rebuildRes.json();
+          if (!rebuildRes.ok) throw new Error(rebuildResult.error || 'Rebuild failed');
+        }
+
         statusEl.textContent = 'Indexing — rebuild started in the background';
         statusEl.className = 'integration-status warning';
         await checkDbStatus();
