@@ -50,6 +50,22 @@ direct tool set is read-oriented; Home Assistant mutation tools are excluded.
 OpenClaw remains responsible for enforcing its own per-agent tool allow/deny
 policy because Frost does not own that runtime's tool execution.
 
+## Dashboard grounding and browser execution
+
+Explicit agent-status questions are resolved against the current pushed Frost
+boards by canonical agent key before generic embedding retrieval. The bounded
+context includes the newest board content, producer timestamp, runtime and trust
+domain, and is delivered in the actual OpenClaw turn for both Chat and Talk.
+OpenClaw is instructed to treat those boards as dashboard authority, distinguish
+them from live process/session activity, and never infer inactivity solely from
+an empty runtime list.
+
+Explicit browser instructions are routed before provider chat to the isolated
+browser-task API. The client recognizes direct navigation wording such as
+"open up a browser to example.com"; the main container reaches the worker only
+through `BROWSER_WORKER_URL` on the private Compose network. Browser tasks retain
+their separate approval, pause, takeover and audit boundaries.
+
 ## Durable task model
 
 PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in
