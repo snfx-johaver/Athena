@@ -1136,6 +1136,7 @@ snfx-online/
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     aiProvider.js             Resolves the configured AI provider display name
+    globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
     frostActions.js           Validates and authorizes actionable board items
@@ -1381,6 +1382,7 @@ snfx-online/
     openclaw-barge-in.js      Sustained-speech interruption and microphone frame forwarding
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
     openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
+    openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
     agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring
