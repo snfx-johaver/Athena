@@ -397,6 +397,12 @@ services:
     mem_limit: 2g
     mem_reservation: 512m
     stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     logging:
