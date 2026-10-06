@@ -243,7 +243,29 @@ check('browser routes are separate from chat and preserve request-scoped provide
   const fakeFetch = async (url, init = {}) => {
     requested.push(url);
     requestHeaders.push({ url, headers: init.headers || {} });
-    const data = url === 'https://metrics.example.com' ? { cpuPercent: 9, memoryPercent: 21, diskPercent: 42, uptimeSeconds: 60 }
+    const data = url === 'https://api.github.com/graphql' ? {
+      data: {
+        viewer: {
+          login: 'owner',
+          url: 'https://github.com/owner',
+          followers: { totalCount: 17 },
+          following: { totalCount: 3 },
+          repositories: {
+            nodes: [
+              {
+                name: 'repo',
+                nameWithOwner: 'owner/repo',
+                url: 'https://github.com/owner/repo',
+                stargazerCount: 17,
+                issues: { totalCount: 4 },
+                pullRequests: { totalCount: 2 },
+              },
+            ],
+          },
+        },
+      },
+    }
+      : url === 'https://metrics.example.com' ? { cpuPercent: 9, memoryPercent: 21, diskPercent: 42, uptimeSeconds: 60 }
       : url.includes('/search/issues?') ? { total_count: url.includes('is%3Apr') ? 123 : 456, incomplete_results: !complete }
         : url.includes('/repos/') ? { full_name: 'owner/repo', workflow_runs: [{ conclusion: 'success' }] }
           : { status: { description: 'Operational' } };
@@ -282,6 +304,26 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.ok(requested.some(url => url.includes('is%3Aissue')));
     assert.ok(requested.some(url => url.includes('is%3Apr')));
   });
+  check('GitHub profile and repository rows include exact linked metric counts', () => {
+    assert.deepStrictEqual(second.github.profile, {
+      login: 'owner',
+      url: 'https://github.com/owner',
+      followers: 17,
+      following: 3,
+    });
+    assert.deepStrictEqual(second.github.repositories, [{
+      name: 'repo',
+      fullName: 'owner/repo',
+      url: 'https://github.com/owner/repo',
+      openIssues: 4,
+      openPullRequests: 2,
+      stars: 17,
+    }]);
+    assert.ok(requested.includes('https://api.github.com/graphql'));
+    assert.ok(requestHeaders.some(request =>
+      request.url === 'https://api.github.com/graphql'
+      && request.headers.Authorization === 'Bearer test-token'));
+  });
   const savedGithub = await isolated.exports.buildWidgetData({
     ...options,
     github: {
@@ -309,6 +351,8 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.strictEqual(withoutGithubToken.github.repository, null);
     assert.strictEqual(withoutGithubToken.github.openPullRequests, null);
     assert.strictEqual(withoutGithubToken.github.openIssues, null);
+    assert.strictEqual(withoutGithubToken.github.profile, null);
+    assert.strictEqual(withoutGithubToken.github.repositories, null);
     assert.strictEqual(
       requested.filter(url => url.includes('api.github.com')).length,
       githubRequestCount

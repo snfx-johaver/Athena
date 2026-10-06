@@ -303,6 +303,10 @@ check('every routed request publishes an animated path to its dedicated request 
   assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
   assert.match(requestFlow, /if \(window\.SNFXLastRequestPath\) render/);
   assert.match(requestFlow, /label\.textContent = String\(step\.label/);
+  assert.match(requestFlow, /durationLabel\(detail\.timings && detail\.timings\[step\.id\]\)/);
+  assert.match(requestFlow, /statusLabel\(detail\) \+ \(total \? ` · \$\{total\}` : ''\)/);
+  assert.match(app, /X-SNFX-Request-Timings/);
+  assert.match(app, /measuredTimings\.openclaw = timingHeader\.agentMs/);
   assert.doesNotMatch(architecture, /frost:request-path/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /window\.addEventListener\('frost:request-path'/);
@@ -311,6 +315,8 @@ check('every routed request publishes an animated path to its dedicated request 
   const frostCss = fs.readFileSync(path.join(root, 'public/ui/styles/frost-command-center.css'), 'utf8');
   assert.match(frostCss, /@keyframes frost-request-node/);
   assert.match(frostCss, /@keyframes frost-request-connector/);
+  assert.match(frostCss, /\.frost-request-flow-track\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(frostCss, /@container \(max-width:\s*460px\)[^]*?\.frost-request-flow-track\s*\{[^}]*flex-wrap:\s*wrap/);
   assert.match(frostCss, /prefers-reduced-motion:[\s\S]*?\.frost-request-flow-node/);
   assert.doesNotMatch(architectureCss, /frost-routing-live/);
 });

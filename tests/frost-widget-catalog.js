@@ -36,7 +36,8 @@ check('the command-center has one accessible catalogue launcher and dialog', () 
   assert.match(frost, /className = 'frost-cc-catalog-button'/);
   assert.match(frost, /className = 'frost-cc-catalog-button-icon'/);
   assert.match(frost, /toolbarStart\.appendChild\(catalogButton\)/);
-  assert.match(frost, /setCatalogButtonLabel\(label \? `Widgets - \$\{label\}` : 'Widgets'\)/);
+  assert.match(frost, /setCatalogButtonLabel\('Widgets'\)/);
+  assert.doesNotMatch(frost, /Widgets - (?:Loading|Saving|Not saved|Sign in)/);
   assert.doesNotMatch(frost, /saved:\s*'Saved'/);
   assert.match(frost, /setAttribute\('aria-haspopup', 'dialog'\)/);
   assert.match(frost, /setAttribute\('aria-modal', 'true'\)/);
@@ -180,6 +181,14 @@ check('widget data uses authenticated aggregate and Home Assistant refresh endpo
   assert.match(frost, /fetch\('\/api\/frost\/widgets\/data', \{ cache: 'no-store' \}\)/);
   assert.match(frost, /data\.infrastructure/);
   assert.match(frost, /data\.github/);
+  assert.match(frost, /renderGithub\(github\)/);
+  assert.match(frost, /frost-cc-github-repos/);
+  assert.match(frost, /frost-cc-github-metric/);
+  assert.match(frost, /\?tab=followers/);
+  assert.match(frost, /\?tab=following/);
+  assert.match(frost, /githubMetric\(repoUrl, 'issues'/);
+  assert.match(frost, /githubMetric\(repoUrl, 'pulls'/);
+  assert.match(frost, /githubMetric\(repoUrl, 'stargazers'/);
   assert.match(homeWidget, /fetch\('\/api\/frost\/widgets\/home-assistant'/);
   assert.match(frost, /data\.sections/);
   assert.match(frost, /valueOrUnavailable/);
@@ -284,12 +293,12 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=52/);
-  assert.match(index, /Frost\.js\?v=130/);
+  assert.match(index, /frost-command-center\.css\?v=53/);
+  assert.match(index, /Frost\.js\?v=131/);
   assert.match(frost, /widgetContext\.js\?v=7/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
-  assert.match(index, /style\.css\?v=72/);
-  assert.match(index, /app\.js\?v=132/);
+  assert.match(index, /style\.css\?v=73/);
+  assert.match(index, /app\.js\?v=134/);
   assert.match(index, /architecture\.js\?v=24/);
   assert.match(adminHtml, /admin\.js\?v=88/);
 });
@@ -664,6 +673,12 @@ check('wide screens populate both rail columns even for an existing one-column l
     assert.match(css, /\.frost-cc-widget-heading\s*\{[^}]*touch-action:\s*none/);
     assert.match(css, /\.frost-cc-surface\.is-widget-dragging,[^{]*\{[^}]*user-select:\s*none/);
     assert.match(css, /\.frost-cc-widget\.is-dragging\s*\{[^}]*pointer-events:\s*none/);
+  });
+
+  check('widget minimize and remove controls stay pinned to the top right at every width', () => {
+    assert.match(css, /\.frost-cc-widget-controls\s*\{[^}]*position:\s*absolute;[^}]*top:\s*9px;[^}]*right:\s*9px;/);
+    assert.doesNotMatch(css, /\.frost-cc-widget\s*>\s*\.frost-cc-widget-controls\s*\{[^}]*position:\s*static/);
+    assert.doesNotMatch(css, /@media \(max-width:\s*560px\)[^]*?\.frost-cc-widget-controls\s*\{[^}]*top:\s*68px/);
   });
 
   check('narrow agent cards keep titles and inline metrics legible', () => {

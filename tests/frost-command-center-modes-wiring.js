@@ -135,27 +135,46 @@ check(
 );
 
 check(
-  'the standalone page contains no site navigation or 3D scene',
+  'the standalone page excludes homepage chrome but loads widget visualization dependencies',
   /data-frost-standalone=['"]true['"]/.test(frostPage)
     && !/\bid=['"]nav['"]/.test(frostPage)
     && !/scene\.js/.test(frostPage)
-    && !/\bthree\b/i.test(frostPage)
+    && /type=["']importmap["'][\s\S]*?["']three["']/.test(frostPage)
+    && /\/apps\/architecture\/universe\.js\?v=4/.test(frostPage)
+    && /\/apps\/architecture\/architecture\.js\?v=24/.test(frostPage)
 );
 
 check(
   'the standalone page loads the Frost application and hides launcher chrome',
-  /\/js\/app\.js\?v=132/.test(frostPage)
-    && /\/js\/frost\/Frost\.js\?v=130/.test(frostPage)
-    && /\/frost\/page\.css\?v=2/.test(frostPage)
+  /\/js\/app\.js\?v=134/.test(frostPage)
+    && /\/js\/frost\/Frost\.js\?v=131/.test(frostPage)
+    && /\/frost\/page\.css\?v=3/.test(frostPage)
     && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
     && /\.frost-mute-btn[\s\S]{0,80}?display:\s*none\s*!important/.test(frostPageCss)
+    && /cursor:\s*default/.test(frostPageCss)
 );
 
 check(
   'the standalone chat restores the animated snowflake at compact size',
-  /\.frost-panel-top\s*\{[^}]*display:\s*flex;[^}]*height:\s*72px;/.test(frostPageCss)
-    && /\.frost-panel-canvas\s*\{[^}]*width:\s*104px;[^}]*height:\s*104px;/.test(frostPageCss)
-    && /\.frost-panel-icon\s*\{[^}]*font-size:\s*30px;/.test(frostPageCss)
+  /\.frost-panel-top\s*\{[^}]*display:\s*flex;[^}]*height:\s*64px;/.test(frostPageCss)
+    && /\.frost-panel-canvas\s*\{[^}]*width:\s*92px;[^}]*height:\s*92px;/.test(frostPageCss)
+    && /\.frost-panel-icon\s*\{[^}]*font-size:\s*28px;/.test(frostPageCss)
+);
+
+check(
+  'the microphone sits immediately left of the text box inside the input row',
+  app.indexOf('<div class="frost-input-row">') >= 0
+    && app.indexOf('<div class="frost-search-wrap">') > app.indexOf('<div class="frost-input-row">')
+    && app.indexOf('<div class="frost-mic-row">') > app.indexOf('<div class="frost-search-wrap">')
+    && app.indexOf('<div class="frost-input-box">') > app.indexOf('<div class="frost-mic-row">')
+    && /\.frost-mic-row\s*\{[^}]*flex:\s*0 0 auto;/.test(frostPageCss)
+);
+
+check(
+  'mobile keeps compact chat controls on one row above the smaller snowflake',
+  /@media \(max-width:\s*760px\)[^]*?\.frost-chat-toolbar\s*\{[^}]*grid-template-columns:\s*max-content minmax\(0,\s*1fr\) var\(--frost-toolbar-height\)/.test(frostPageCss)
+    && /@media \(max-width:\s*760px\)[^]*?\.frost-chat-modes\s*\{[^}]*grid-column:\s*auto;[^}]*grid-row:\s*auto;/.test(frostPageCss)
+    && /@media \(max-width:\s*760px\)[^]*?\.frost-panel-top\s*\{[^}]*height:\s*52px;/.test(frostPageCss)
 );
 
 check(

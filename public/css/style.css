@@ -3208,6 +3208,10 @@ body.cursor-hover .cursor-ring {
   object-fit: cover;
   box-shadow: 0 0 10px color-mix(in srgb, currentColor 16%, transparent);
 }
+.frost-msg-execution-agent {
+  color: var(--text-primary, #f4f4f5);
+  font-weight: 700;
+}
 .frost-msg-execution[data-boundary="local"] .frost-msg-execution-marker {
   color: var(--success, #4ade80);
 }

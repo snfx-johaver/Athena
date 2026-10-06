@@ -26,6 +26,13 @@ function statusLabel(detail) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+function durationLabel(value) {
+  const milliseconds = Number(value);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return '';
+  if (milliseconds < 1000) return `${Math.round(milliseconds)} ms`;
+  return `${(milliseconds / 1000).toFixed(milliseconds >= 10000 ? 1 : 2)} s`;
+}
+
 export function mountFrostRequestFlowWidget(host, signal) {
   const root = document.createElement('section');
   root.className = 'frost-request-flow';
@@ -57,7 +64,8 @@ export function mountFrostRequestFlowWidget(host, signal) {
     const state = String(detail.status || 'routing').toLowerCase();
     root.dataset.status = state;
     route.textContent = String(detail.route || 'AI request').replace(/[-_]+/g, ' ');
-    status.textContent = statusLabel(detail);
+    const total = durationLabel(detail.totalMs);
+    status.textContent = statusLabel(detail) + (total ? ` · ${total}` : '');
     request.textContent = detail.request ? '\u201c' + detail.request + '\u201d' : 'Request text unavailable.';
     track.replaceChildren();
 
@@ -80,7 +88,15 @@ export function mountFrostRequestFlowWidget(host, signal) {
       const label = document.createElement('span');
       label.className = 'frost-request-flow-label';
       label.textContent = String(step.label || step.id || 'Route step');
-      node.append(icon, label);
+      const copy = document.createElement('span');
+      copy.className = 'frost-request-flow-copy';
+      const timing = document.createElement('span');
+      timing.className = 'frost-request-flow-time';
+      const measured = durationLabel(detail.timings && detail.timings[step.id]);
+      timing.textContent = measured || '\u2014';
+      timing.title = measured ? `Measured hop time: ${measured}` : 'Hop timing is not available.';
+      copy.append(label, timing);
+      node.append(icon, copy);
       track.appendChild(node);
     });
   };

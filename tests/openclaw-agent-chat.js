@@ -368,6 +368,10 @@ function fakePackages(scenario = {}) {
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.text, 'OPENCLAW_CHAT_OK');
     assert.strictEqual(result.agentName, 'Frost');
+    assert.ok(result.timings);
+    for (const key of ['connectMs', 'historyMs', 'dispatchMs', 'agentRunMs', 'resultReadMs', 'totalMs']) {
+      assert.ok(Number.isFinite(result.timings[key]) && result.timings[key] >= 0, key);
+    }
     const client = scenario.clients[0];
     assert.deepStrictEqual(client.options.scopes, ['operator.read', 'operator.write']);
     assert.strictEqual(client.options.mode, 'backend');
@@ -599,6 +603,7 @@ function fakePackages(scenario = {}) {
     ]) {
       assert.match(appJs, new RegExp(`response\\.headers\\.get\\('${header}'\\)`));
     }
+    assert.match(appJs, /response\.headers\.get\('X-SNFX-Request-Timings'\)/);
     assert.match(appJs, /appendExecutionVisibility\(msgDiv, executionVisibility\)/);
     assert.match(appJs, /privacyLabel:\s*executionVisibility && executionVisibility\.privacyLabel/);
   });

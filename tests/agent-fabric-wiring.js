@@ -104,6 +104,8 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("agentId: task.agent_id || requestedAgent.id"));
   assert.ok(app.includes("'/images/agents/' + id + '.png'"));
   assert.ok(app.includes("portrait.className = 'frost-msg-execution-avatar'"));
+  assert.ok(app.includes("routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : ''"));
+  assert.ok(app.includes("label.className = 'frost-msg-execution-agent'"));
   assert.ok(!/source\.onerror\s*=\s*function\(\)\s*\{\s*source\.close\(\);\s*finishTask\(\)/.test(app));
 });
 

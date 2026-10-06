@@ -7756,12 +7756,6 @@
           '</div>' +
         '</div>' +
         '<div class="frost-panel-bottom">' +
-          '<div class="frost-mic-row">' +
-            '<button class="frost-mic-btn" title="Voice input">' +
-              '<span class="frost-mic-icon">🎙️</span>' +
-              '<div class="frost-mic-particles"></div>' +
-            '</button>' +
-          '</div>' +
           '<div class="frost-input-row">' +
             '<div class="frost-search-wrap">' +
               // FOUR INDEPENDENT CUES, because colour alone was carrying it.
@@ -7809,6 +7803,12 @@
                 '<span class="frost-mcp-text">Tools</span>' +
                 '<span class="frost-mcp-switch" aria-hidden="true"><span class="frost-mcp-knob"></span></span>' +
                 '<span class="frost-mcp-state">Off</span>' +
+              '</button>' +
+            '</div>' +
+            '<div class="frost-mic-row">' +
+              '<button class="frost-mic-btn" title="Voice input">' +
+                '<span class="frost-mic-icon">🎙️</span>' +
+                '<div class="frost-mic-particles"></div>' +
               '</button>' +
             '</div>' +
             '<div class="frost-input-box">' +
@@ -9008,6 +9008,8 @@
           route: route,
           surface: surface || 'text',
           request: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+          startedAtMs: Date.now(),
+          timings: {},
           path: (paths[route] || paths['direct-chat']).map(function(item) {
             return { id: item[0], label: item[1] };
           }),
@@ -9022,6 +9024,13 @@
         if (!window.SNFXLastRequestPath) return;
         if (requestId && window.SNFXLastRequestPath.id !== requestId) return;
         var next = Object.assign({}, window.SNFXLastRequestPath, detail || {}, { status: status });
+        if (detail && detail.timings) {
+          next.timings = Object.assign({}, window.SNFXLastRequestPath.timings || {}, detail.timings);
+        }
+        if (['completed', 'failed', 'interrupted'].indexOf(status) !== -1
+            && Number.isFinite(next.startedAtMs)) {
+          next.totalMs = Math.max(0, Date.now() - next.startedAtMs);
+        }
         window.SNFXLastRequestPath = next;
         window.dispatchEvent(new CustomEvent('frost:request-path', { detail: next }));
       }
@@ -10040,11 +10049,22 @@
       function agentPortraitUrl(agentId) {
         var id = String(agentId || '').trim().toLowerCase();
         if (id === 'heart') id = 'hearth';
+        if (id.indexOf('agent-') === 0) id = id.slice(6);
+        if (id.endsWith('-life')) id = id.slice(0, -5);
         var portraits = [
           'atlas', 'aureus', 'curator', 'envoy', 'forge', 'grid',
           'hearth', 'hub', 'keeper', 'nexus', 'pulse', 'sentinel',
         ];
         return portraits.indexOf(id) !== -1 ? '/images/agents/' + id + '.png' : '';
+      }
+
+      function delegatedAgentLabel(metadata) {
+        var name = String(metadata.agentName || '').trim();
+        if (name) return name;
+        var id = String(metadata.agentId || '').trim()
+          .replace(/^agent-/i, '')
+          .replace(/-life$/i, '');
+        return id ? id.charAt(0).toUpperCase() + id.slice(1) : '';
       }
 
       function appendExecutionVisibility(messageEl, metadata) {
@@ -10080,7 +10100,9 @@
           wrap.appendChild(portrait);
         }
         var label = document.createElement('span');
-        label.textContent = privacyLabel || runtimeId;
+        var agentLabel = routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : '';
+        label.textContent = agentLabel || privacyLabel || runtimeId;
+        if (agentLabel) label.className = 'frost-msg-execution-agent';
         var reason = document.createElement('span');
         reason.className = 'frost-msg-execution-reason';
         reason.textContent = executionReasonLabel(routingReason);
@@ -10497,6 +10519,14 @@
         var chatModel = currentModel;
 
         var chatStarted = performance.now();
+        var activeRequestPath = window.SNFXLastRequestPath;
+        if (activeRequestPath && Number.isFinite(activeRequestPath.startedAtMs)) {
+          updateRequestPath('routing', {
+            timings: {
+              frost: Math.max(0, Date.now() - activeRequestPath.startedAtMs),
+            },
+          }, activeRequestPath.id);
+        }
         var activityLabel = chatModel;
         var executionVisibility = null;
         var latestUserMessage = '';
@@ -10551,8 +10581,18 @@
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
           executionVisibility = readExecutionVisibility(response);
+          var measuredTimings = {};
+          try {
+            var timingHeader = JSON.parse(response.headers.get('X-SNFX-Request-Timings') || 'null');
+            if (timingHeader && typeof timingHeader === 'object') {
+              if (Number.isFinite(timingHeader.routerMs)) measuredTimings.direct = timingHeader.routerMs;
+              if (Number.isFinite(timingHeader.agentMs)) measuredTimings.openclaw = timingHeader.agentMs;
+              if (Number.isFinite(timingHeader.gatewayMs)) measuredTimings.gateway = timingHeader.gatewayMs;
+            }
+          } catch (_) {}
           updateRequestPath(response.ok ? 'responding' : 'failed', {
             runtimeId: executionVisibility && executionVisibility.runtimeId,
+            timings: measuredTimings,
           });
           var ragSources = readRagSources(response);
           if (!response.ok) {

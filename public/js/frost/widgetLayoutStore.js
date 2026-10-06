@@ -199,7 +199,7 @@ export function createWidgetLayoutStore({
         pending = null;
         notify('saving', 'Saving widget settings to your account...');
         try {
-          const csrf = csrfToken();
+          const csrf = await Promise.resolve(csrfToken());
           if (!csrf) throw new Error('The session security token is unavailable. Refresh or sign in again before saving.');
           const result = await request(endpoint, {
             method: 'PUT', keepalive: true,

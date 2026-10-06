@@ -5,6 +5,16 @@ body[data-frost-standalone="true"] {
   margin: 0;
   overflow: hidden;
   background: var(--bg);
+  cursor: default;
+}
+
+body[data-frost-standalone="true"] a,
+body[data-frost-standalone="true"] button,
+body[data-frost-standalone="true"] input,
+body[data-frost-standalone="true"] select,
+body[data-frost-standalone="true"] textarea,
+body[data-frost-standalone="true"] [role="button"] {
+  cursor: pointer;
 }
 
 body[data-frost-standalone="true"] .frost-orb,
@@ -12,31 +22,59 @@ body[data-frost-standalone="true"] .frost-mute-btn {
   display: none !important;
 }
 
+body[data-frost-standalone="true"] .frost-panel.frost-has-mode-bar {
+  padding-top: max(72px, calc(62px + env(safe-area-inset-top, 0px)));
+}
+
+body[data-frost-standalone="true"] .frost-chat-toolbar {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+}
+
 body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-panel-top {
   display: flex;
-  flex: 0 0 72px;
-  height: 72px;
+  flex: 0 0 64px;
+  height: 64px;
   margin: 0;
   pointer-events: none;
 }
 
 body[data-frost-standalone="true"] .frost-panel-orb {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
 }
 
 body[data-frost-standalone="true"] .frost-panel-canvas {
-  top: -16px;
-  left: -16px;
-  width: 104px;
-  height: 104px;
+  top: -14px;
+  left: -14px;
+  width: 92px;
+  height: 92px;
 }
 
 body[data-frost-standalone="true"] .frost-panel-icon {
-  font-size: 30px;
+  font-size: 28px;
   filter:
     drop-shadow(0 0 10px rgba(140, 180, 255, 0.9))
     drop-shadow(0 0 20px rgba(108, 99, 255, 0.5));
+}
+
+body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-panel-bottom {
+  padding-block: 8px 20px;
+}
+
+body[data-frost-standalone="true"] .frost-mic-row {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+}
+
+body[data-frost-standalone="true"] .frost-mic-btn {
+  width: 48px;
+  height: 48px;
+}
+
+body[data-frost-standalone="true"] .frost-input-row {
+  align-items: center;
+  gap: 8px;
 }
 
 .frost-page-loading {
@@ -52,4 +90,121 @@ body[data-frost-standalone="true"] .frost-panel-icon {
 
 .frost-cc-active .frost-page-loading {
   display: none;
+}
+
+@media (max-width: 760px) {
+  body[data-frost-standalone="true"] .frost-panel.frost-has-mode-bar {
+    --frost-toolbar-height: 36px;
+    padding-top: max(58px, calc(50px + env(safe-area-inset-top, 0px)));
+  }
+
+  body[data-frost-standalone="true"] .frost-chat-toolbar {
+    top: calc(6px + env(safe-area-inset-top, 0px));
+    right: 8px;
+    left: 8px;
+    grid-template-columns: max-content minmax(0, 1fr) var(--frost-toolbar-height);
+    gap: 6px;
+  }
+
+  body[data-frost-standalone="true"] .frost-chat-toolbar-start {
+    gap: 4px;
+    overflow: visible;
+  }
+
+  body[data-frost-standalone="true"] .frost-chat-toolbar .frost-history-toggle,
+  body[data-frost-standalone="true"] .frost-chat-toolbar .frost-cc-catalog-button {
+    gap: 4px;
+    padding-inline: 7px;
+    font-size: 10px;
+  }
+
+  body[data-frost-standalone="true"] .frost-cc-catalog-button-icon,
+  body[data-frost-standalone="true"] .frost-chat-toolbar .frost-history-toggle > [aria-hidden="true"] {
+    font-size: 12px;
+  }
+
+  body[data-frost-standalone="true"] .frost-chat-modes {
+    grid-column: auto;
+    grid-row: auto;
+    width: 100%;
+    min-width: 0;
+    padding: 3px;
+    border-radius: 12px;
+  }
+
+  body[data-frost-standalone="true"] .frost-chat-mode {
+    gap: 3px;
+    padding-inline: 3px;
+    font-size: 10px;
+  }
+
+  body[data-frost-standalone="true"] .frost-chat-mode-icon {
+    font-size: 12px;
+  }
+
+  body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-panel-top {
+    flex-basis: 52px;
+    height: 52px;
+  }
+
+  body[data-frost-standalone="true"] .frost-panel-orb {
+    width: 52px;
+    height: 52px;
+  }
+
+  body[data-frost-standalone="true"] .frost-panel-canvas {
+    top: -12px;
+    left: -12px;
+    width: 76px;
+    height: 76px;
+  }
+
+  body[data-frost-standalone="true"] .frost-panel-icon {
+    font-size: 24px;
+  }
+
+  body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-panel-bottom {
+    padding: 6px 8px max(10px, env(safe-area-inset-bottom, 0px));
+  }
+
+  body[data-frost-standalone="true"] .frost-mic-btn {
+    width: 42px;
+    height: 42px;
+    font-size: 18px;
+  }
+
+  body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-input-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+  }
+
+  body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-search-wrap,
+  body[data-frost-standalone="true"] .frost-cc-main > .frost-panel .frost-input-box {
+    width: auto;
+  }
+
+  body[data-frost-standalone="true"] .frost-search-toggle,
+  body[data-frost-standalone="true"] .frost-mcp-toggle {
+    width: 36px;
+    min-width: 36px;
+    min-height: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  body[data-frost-standalone="true"] .frost-search-text,
+  body[data-frost-standalone="true"] .frost-search-state,
+  body[data-frost-standalone="true"] .frost-search-switch,
+  body[data-frost-standalone="true"] .frost-mcp-text,
+  body[data-frost-standalone="true"] .frost-mcp-state,
+  body[data-frost-standalone="true"] .frost-mcp-switch {
+    display: none;
+  }
+
+  body[data-frost-standalone="true"] .frost-input-box {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-left: 10px;
+  }
 }

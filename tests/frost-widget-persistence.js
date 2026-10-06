@@ -442,7 +442,13 @@ async function main() {
       assert.match(c.latest().message, /security token/);
       const bad = client({ transport: (url, options, live) => url.endsWith('/layout')
         ? Promise.resolve({ ok: true, json: async () => ({ accountScope: 'bad', revision: 0, layout: null }) })
-        : live(url, options) });
+        : live(url, options)         });
+        await check('an asynchronously refreshed CSRF token can save a widget change', async () => {
+          const c = client({ csrfToken: async () => 'fixture-token' });
+          await c.store.load();
+          assert.equal(await c.store.save(layout(2)), true);
+          assert.equal(c.latest().state, 'saved');
+        });
       assert.equal((await bad.store.load()).unavailable, true);
       assert.equal(bad.latest().state, 'error');
     });
@@ -458,7 +464,7 @@ async function main() {
       assert.match(frost, /detail\.accountScope !== layoutStore\.accountScope/);
       assert.doesNotMatch(frost, /detail\.accountScope && layoutStore\.accountScope/);
       assert.match(frost, /layoutReload\.addEventListener\('click', \(\) => restoreWidgetPreferences\(true\)\)/);
-      assert.match(frost, /error: 'Not saved', conflict: 'Not saved'/);
+      assert.doesNotMatch(frost, /Widgets - Not saved/);
       assert.match(read('public/js/app.js'), /authenticated: authed, accountScope/);
     });
     await check('actual UI clears rendered A layout and queued saves before authenticated B restore completes', async () => {

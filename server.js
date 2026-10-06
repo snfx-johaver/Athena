@@ -6045,6 +6045,7 @@ async function mcpUpstreamRequest(provider, options) {
 
 // Chat completions — streaming proxy (multi-provider)
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
+  const chatRequestStartedAt = Date.now();
   const messages = req.body.messages;
   const model = String(req.body.model || '').slice(0, 200);
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -6605,6 +6606,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
+      const openclawStartedAt = Date.now();
       const openclawAbort = new AbortController();
       // IncomingMessage "close" also fires after a normal request body has
       // completed, so it is not evidence that the browser left. Abort only on
@@ -6622,6 +6624,20 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         });
       } finally {
         unbindClientAbandonment();
+      }
+      if (result && result.timings) {
+        const gatewayMs = [
+          result.timings.connectMs,
+          result.timings.historyMs,
+          result.timings.dispatchMs,
+          result.timings.resultReadMs,
+        ].reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
+        res.setHeader('X-SNFX-Request-Timings', JSON.stringify({
+          routerMs: Math.max(0, openclawStartedAt - chatRequestStartedAt),
+          gatewayMs,
+          agentMs: Number.isFinite(result.timings.agentRunMs) ? result.timings.agentRunMs : null,
+          totalMs: Math.max(0, Date.now() - chatRequestStartedAt),
+        }));
       }
       // The caller is gone. Writing a response to a closed socket would throw,
       // and there is nobody to tell about it either way.

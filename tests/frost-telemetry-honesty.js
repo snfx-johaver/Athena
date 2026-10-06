@@ -384,8 +384,9 @@ async function run() {
       'mobile still removes the widgets instead of placing them below chat');
     assert.ok(/\.frost-cc-widget-heading\s*\{[^}]*cursor:\s*grab/.test(css),
       'the draggable header has no visual affordance');
-    assert.ok(/@container \(max-width: 280px\)[^]*?\.frost-cc-widget > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/.test(css),
-      'compact widget controls can still overlap their headings');
+    assert.ok(/@container \(max-width: 280px\)[^]*?\.frost-cc-widget \.frost-cc-widget-heading,[^]*?padding-right:\s*62px/.test(css)
+      && !/@container \(max-width: 280px\)[^]*?\.frost-cc-widget > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/.test(css),
+    'compact widget controls are not reserved at the top right');
     assert.ok(/\.frost-cc-active\.frost-cc-mode-command-center #nav\s*\{[^}]*z-index:\s*9002/.test(css),
       'the command-centre surface still intercepts the navigation controls');
   });

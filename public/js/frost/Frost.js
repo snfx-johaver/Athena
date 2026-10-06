@@ -1,6 +1,6 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=4';
-import { createVisualWidgets } from './visualWidgets.js?v=4';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
+import { createVisualWidgets } from './visualWidgets.js?v=5';
 import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=7';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
@@ -1442,6 +1442,124 @@ async function setupVoice() {
       }
     }
 
+    function safeGithubUrl(value) {
+      try {
+        const parsed = new URL(String(value || ''));
+        return parsed.protocol === 'https:' && parsed.hostname === 'github.com'
+          ? parsed.href.replace(/\/$/, '')
+          : '';
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function githubLink(href, label, className) {
+      const link = document.createElement('a');
+      link.className = className;
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = label;
+      return link;
+    }
+
+    function githubMetric(repoUrl, section, icon, count, label) {
+      const metric = githubLink(`${repoUrl}/${section}`, '', 'frost-cc-github-metric');
+      metric.setAttribute('aria-label', `${count} ${label}`);
+      metric.title = `${count} ${label}`;
+      const glyph = document.createElement('span');
+      glyph.className = 'frost-cc-github-metric-icon';
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = icon;
+      const value = document.createElement('span');
+      value.textContent = String(count);
+      metric.append(glyph, value);
+      return metric;
+    }
+
+    function renderGithub(github) {
+      const data = github || {};
+      const profile = data.profile || {};
+      const profileUrl = safeGithubUrl(profile.url);
+      const repositories = Array.isArray(data.repositories) ? data.repositories : null;
+      if (!profileUrl || !repositories) {
+        githubBody.className = 'frost-cc-summary';
+        summaryRows(githubBody, [
+          ['Status', data.status],
+          ['Repository', data.repository],
+          ['Pull requests', valueOrUnavailable(data.openPullRequests)],
+          ['Issues', valueOrUnavailable(data.openIssues)],
+          ['Workflow', data.workflowStatus],
+        ]);
+        return;
+      }
+
+      githubBody.replaceChildren();
+      githubBody.className = 'frost-cc-github';
+
+      const profileRow = document.createElement('div');
+      profileRow.className = 'frost-cc-github-profile';
+      const profileLink = githubLink(
+        profileUrl,
+        profile.login ? `@${profile.login}` : 'GitHub profile',
+        'frost-cc-github-profile-link'
+      );
+      const social = document.createElement('div');
+      social.className = 'frost-cc-github-social';
+      social.append(
+        githubLink(
+          `${profileUrl}?tab=followers`,
+          `${valueOrUnavailable(profile.followers)} followers`,
+          'frost-cc-github-social-link'
+        ),
+        githubLink(
+          `${profileUrl}?tab=following`,
+          `${valueOrUnavailable(profile.following)} following`,
+          'frost-cc-github-social-link'
+        )
+      );
+      profileRow.append(profileLink, social);
+
+      const status = document.createElement('div');
+      status.className = 'frost-cc-github-status';
+      status.append(statusDot(statusTone(data.status), `GitHub status: ${data.status || 'Unavailable'}`));
+      const statusText = document.createElement('span');
+      statusText.textContent = data.status || 'Status unavailable';
+      status.append(statusText);
+
+      const list = document.createElement('ul');
+      list.className = 'frost-cc-github-repos';
+      if (!repositories.length) {
+        const empty = document.createElement('li');
+        empty.className = 'frost-cc-github-empty';
+        empty.textContent = 'No repositories are available to this token.';
+        list.appendChild(empty);
+      }
+      repositories.forEach((repo) => {
+        const repoUrl = safeGithubUrl(repo.url);
+        if (!repoUrl) return;
+        const item = document.createElement('li');
+        item.className = 'frost-cc-github-repo';
+        const repoLink = githubLink(
+          repoUrl,
+          repo.name || repo.fullName || 'Repository',
+          'frost-cc-github-repo-link'
+        );
+        repoLink.title = repo.fullName || repo.name || 'Repository';
+        const metrics = document.createElement('div');
+        metrics.className = 'frost-cc-github-metrics';
+        metrics.append(
+          githubMetric(repoUrl, 'issues', '◉', valueOrUnavailable(repo.openIssues), 'open issues'),
+          githubMetric(repoUrl, 'pulls', '⑂', valueOrUnavailable(repo.openPullRequests), 'open pull requests'),
+          githubMetric(repoUrl, 'stargazers', '★', valueOrUnavailable(repo.stars), 'stars')
+        );
+        item.append(repoLink, metrics);
+        list.appendChild(item);
+      });
+
+      githubBody.append(profileRow, status, list);
+    }
+
     function renderInfrastructure(infrastructure) {
       infrastructureBody.replaceChildren();
       for (const [key, label] of [['unraid', 'Unraid'], ['synology', 'Synology']]) {
@@ -1523,13 +1641,7 @@ async function setupVoice() {
         : 'Checked: unavailable';
       const github = data.github || {};
       agentWidgets.setGithub(github);
-      summaryRows(githubBody, [
-        ['Status', github.status],
-        ['Repository', github.repository],
-        ['Pull requests', valueOrUnavailable(github.openPullRequests)],
-        ['Issues', valueOrUnavailable(github.openIssues)],
-        ['Workflow', github.workflowStatus],
-      ]);
+      renderGithub(github);
     }
 
     homeAssistantWidget.onSnapshot = home => {
@@ -2459,16 +2571,25 @@ async function setupVoice() {
         getItem: key => localStorage.getItem(key),
         setItem: (key, value) => localStorage.setItem(key, value),
       },
-      csrfToken: () => window.snfxCsrfToken?.() || '',
+      csrfToken: async () => {
+        const current = window.snfxCsrfToken?.() || '';
+        if (current) return current;
+        const response = await fetch('/api/csrf', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return '';
+        const body = await response.json();
+        return typeof body.token === 'string' ? body.token : '';
+      },
       onStatus({ state, message }) {
         layoutState = state;
         columnStatus.textContent = message;
         layoutRetry.hidden = !['error', 'signed-out'].includes(state);
         layoutReload.hidden = state !== 'conflict';
-        catalogButton.title = message;
-        const label = { loading: 'Loading', saving: 'Saving', error: 'Not saved', conflict: 'Not saved', 'signed-out': 'Sign in' }[state];
-        setCatalogButtonLabel(label ? `Widgets - ${label}` : 'Widgets');
-        catalogButton.setAttribute('aria-label', `Widget catalogue. ${message}`);
+        catalogButton.title = 'Open widget catalogue';
+        setCatalogButtonLabel('Widgets');
+        catalogButton.setAttribute('aria-label', 'Widget catalogue');
         if (state === 'conflict') setWidgetEditing(false);
         if (state === 'signed-out' || state === 'account-changed') clearAccountWidgets();
       },
@@ -2534,7 +2655,6 @@ async function setupVoice() {
           if (token !== restoreGeneration) return;
           if (!catalogLoaded) {
             columnStatus.textContent = 'Widget defaults could not be loaded. Retry before saving your layout.';
-            setCatalogButtonLabel('Widgets - Not saved');
             layoutRetry.hidden = false;
             return;
           }
@@ -2561,9 +2681,9 @@ async function setupVoice() {
         clearAccountWidgets();
         layoutState = 'signed-out';
         columnStatus.textContent = 'Sign in to load and save widget settings.';
-        setCatalogButtonLabel('Widgets - Sign in');
-        catalogButton.title = columnStatus.textContent;
-        catalogButton.setAttribute('aria-label', `Widget catalogue. ${columnStatus.textContent}`);
+        setCatalogButtonLabel('Widgets');
+        catalogButton.title = 'Open widget catalogue';
+        catalogButton.setAttribute('aria-label', 'Widget catalogue');
         layoutRetry.hidden = false;
         layoutReload.hidden = true;
       }
