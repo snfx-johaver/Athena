@@ -227,6 +227,12 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
       'fresh private-tool requests stay on the local MCP route');
     eq(context.classify('What is the current Plex server version?'), false,
       'named private services are not replaced by public web search');
+    eq(context.classify('Give me the latest status of my Heart agent.'), false,
+      'named private agent status is not replaced by public web search');
+    eq(context.classify('Give me a status update on all my agents.'), false,
+      'all-agent status stays on the private agent route');
+    eq(context.classify('Search online for HEARTH agent documentation.'), true,
+      'an explicit online agent research request still invokes SearXNG');
   }
 }
 

@@ -94,6 +94,38 @@ check('all-agent overviews stay bounded to the newest board per agent', () => {
   ]);
 });
 
+check('agent context stays compact enough for the direct local model', () => {
+  const manyBoards = Array.from({ length: 20 }, (_, index) => ({
+    id: index + 1,
+    slug: `board-${index + 1}`,
+    agent_key: index % 2 ? 'nexus' : 'keeper',
+    title: `Board ${index + 1}`,
+    summary: 'S'.repeat(800),
+    body_md: 'B'.repeat(3000),
+    updated_at: new Date(Date.UTC(2026, 9, 1, 0, index)).toISOString(),
+  }));
+  const boardContext = buildAgentBoardContext(
+    manyBoards,
+    detectAgentBoardRequest('Give me a status update on all my agents.')
+  );
+  assert(boardContext.message.content.length < 7000);
+
+  const manyTasks = Array.from({ length: 30 }, (_, index) => ({
+    id: `task-${index + 1}`,
+    title: `Task ${index + 1}`,
+    agent_id: index % 2 ? 'nexus' : 'keeper',
+    runtime_id: 'openclaw',
+    status: index % 3 ? 'completed' : 'running',
+    current_activity: 'A'.repeat(1000),
+    result_summary: 'R'.repeat(1000),
+  }));
+  const taskContext = buildAgentTaskContext(
+    manyTasks,
+    detectAgentBoardRequest('Give me a status update on all my agents.')
+  );
+  assert(taskContext.message.content.length < 6000);
+});
+
 check('agent status includes the same owner-visible task groups as the dashboard', () => {
   const context = buildAgentTaskContext([
     {

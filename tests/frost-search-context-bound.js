@@ -111,6 +111,8 @@ const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
 const SRC_SHOULD_SEARCH = lift('shouldUseWebSearch', 'shouldUseWebSearch(text)');
+const SRC_AGENT_INFORMATION = lift('isAgentInformationRequest', 'isAgentInformationRequest(text)');
+const SRC_AGENT_STATUS = lift('isAgentStatusRequest', 'isAgentStatusRequest(text)');
 
 const SRC_DEADLINE = liftSig('searchJsonWithDeadline(url, options, timeoutMs)')
   || liftSig('searchFetchWithDeadline(url, options, timeoutMs)')
@@ -222,6 +224,7 @@ function converse(turns, searchEveryNth) {
     + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
     + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
     + SRC_SHOULD_SEARCH + '\n'
+    + SRC_AGENT_INFORMATION + '\n' + SRC_AGENT_STATUS + '\n'
     + SRC_COMPACT_REF + '\n' + SRC_REMEMBER + '\n' + SRC_BOUND + '\n'
     + SRC_SEARCH + '\n' + SRC_SEND + '\n', sandbox);
 

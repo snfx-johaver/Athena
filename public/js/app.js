@@ -8892,6 +8892,13 @@
           || /^(?:status|overview|latest|progress|update)\b/i.test(value);
       }
 
+      function isAgentStatusRequest(text) {
+        var value = String(text || '').trim();
+        if (!isAgentInformationRequest(value)) return false;
+        return /\bagents?\b/i.test(value)
+          || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\b/i.test(value);
+      }
+
       function resolveAgentTaskOwner(text) {
         var value = String(text || '').trim();
         var aliases = { heart: 'hearth' };
@@ -9030,7 +9037,11 @@
         var value = String(text || '').trim();
         if (!value) return false;
         if (/\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)) return true;
-        if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)) return false;
+        if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)
+            || /\b(?:my|our|the|all)\s+agents?\b/i.test(value)
+            || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\s+agent\b/i.test(value)) {
+          return false;
+        }
         return /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
       }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
@@ -9588,6 +9599,10 @@
             && (currentProvider !== 'openclaw' || !isAgentInformationRequest(text))) {
           userHistoryEntry.channel = 'agent';
           doAgentTask(text, 'text');
+        } else if (isAgentStatusRequest(text)) {
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath('agent-status', text, 'text', { mcp: false });
+          doChat();
         } else if (isSearchEnabled || shouldUseWebSearch(text)) {
           userHistoryEntry.channel = 'direct';
           publishRequestPath('search', text, 'text', { mcp: isMcpEnabled });

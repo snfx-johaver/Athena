@@ -55,6 +55,7 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
 check('actual typed dispatcher chooses exactly one browser, search, or chat route', () => {
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
+  const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   for (const search of [false, true]) {
     for (const [text, browser] of [
@@ -65,7 +66,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       ['What is the weather tomorrow?', false],
     ]) {
       const calls = [];
-      vm.runInNewContext(`${detect}\n${send}\nsendMessage();`, {
+      vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
@@ -88,7 +89,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     ['Turn off the office lights.', ['agent', 'Turn off the office lights.']],
   ]) {
     const calls = [];
-    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
       inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
       currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
@@ -108,7 +109,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   {
     const calls = [];
     const replies = [];
-    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
@@ -134,7 +135,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   {
     const calls = [];
     const replies = [];
-    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
@@ -174,7 +175,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   }
   {
     const calls = [];
-    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
       currentProvider: 'copilot', interactionMode: 'agent',
@@ -193,7 +194,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*isMcpEnabled/);
 });
 
