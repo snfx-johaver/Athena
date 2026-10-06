@@ -103,6 +103,8 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'request-flow', 'curator-galaxy', 'browser-tasks']) {
     assert.match(widgetContext, new RegExp(`\\['${id}',`));
   }
+  assert.match(widgetContext, /system security\|security status/);
+  assert.match(widgetContext, /widget\|panel\|card\|tijdwidget/);
   assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
   assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
   assert.match(frost, /const handleWidgetCommand = text =>/);
@@ -238,7 +240,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=52/);
-  assert.match(index, /Frost\.js\?v=126/);
+  assert.match(index, /Frost\.js\?v=127/);
+  assert.match(frost, /widgetContext\.js\?v=6/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=71/);
   assert.match(index, /app\.js\?v=128/);

@@ -1,7 +1,7 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=4';
 import { createVisualWidgets } from './visualWidgets.js?v=4';
-import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=5';
+import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=6';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';

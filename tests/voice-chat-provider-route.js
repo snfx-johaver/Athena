@@ -535,7 +535,7 @@ ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
 ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
   'the shared persona preserves truth and capability boundaries');
 ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=128')
-    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=126'),
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=127'),
   'the shared persona loads before typed and spoken Frost consumers');
 
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',

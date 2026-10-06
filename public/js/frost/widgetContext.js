@@ -4,7 +4,7 @@ export function contextualWidgetIds(text) {
     ['weather', /\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i],
     ['clock', /\b(what time|current time|time widget|widget (?:for |of )?time|clock|hoe laat|tijdwidget|widget (?:voor |van )?tijd|tijd)\b/i],
     ['home-assistant', /\b(home assistant|home automation|lights?|thermostat|lampen|verlichting)\b/i],
-    ['system-security', /\b(security status|alarm|door|lock|beveiliging)\b/i],
+    ['system-security', /\b(system security|security status|alarm|door|lock|beveiliging)\b/i],
     ['request-flow', /\b(ai request flow|request flow|tool flow|live route)\b/i],
     ['routing-flow', /\b(system routing|routing map|architecture|architectuur)\b/i],
     ['browser-tasks', /\b(browser (?:tasks?|widget|panel|card)|browser automation)\b/i],
@@ -19,14 +19,14 @@ export function contextualWidgetIds(text) {
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
-  if (!/\b(widget|panel|card)\b/i.test(input)) return false;
+  if (!/\b(widget|panel|card|tijdwidget)\b/i.test(input)) return false;
   return /\b(show|open|display|reveal|bring up|pull up|toon|open|laat zien)\b/i.test(input);
 }
 
 export function parseWidgetCommand(text) {
   if (typeof text !== 'string') return null;
   const input = text.trim().slice(0, 10000);
-  if (!/\b(widget|panel|card)\b/i.test(input)) return null;
+  if (!/\b(widget|panel|card|tijdwidget)\b/i.test(input)) return null;
   const ids = (typeof contextualWidgetIds === 'function'
     ? contextualWidgetIds
     : exports.contextualWidgetIds)(input);
