@@ -9045,6 +9045,16 @@
         }
         return /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
       }
+
+      function isExplicitHomeAssistantControlRequest(text) {
+        var value = String(text || '').trim();
+        if (!value) return false;
+        var action = /\b(?:turn|switch)\s+(?:on|off)\b|\b(?:turn|switch)\b[\s\S]{0,80}\b(?:on|off)\b/i.test(value)
+          || /\b(?:zet|schakel|doe)\b[\s\S]{0,80}\b(?:aan|uit)\b/i.test(value);
+        var target = /\b(?:home assistant|lights?|lamps?|switch(?:es)?|fans?)\b/i.test(value)
+          || /\b(?:light|switch|fan|input_boolean)\.[a-z0-9_]+\b/i.test(value);
+        return action && target;
+      }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
 
       function ensureBrowserTaskPanel() {
@@ -10428,6 +10438,24 @@
         var chatStarted = performance.now();
         var activityLabel = chatModel;
         var executionVisibility = null;
+        var latestUserMessage = '';
+        for (var messageIndex = chatHistory.length - 1; messageIndex >= 0; messageIndex -= 1) {
+          if (chatHistory[messageIndex] && chatHistory[messageIndex].role === 'user') {
+            latestUserMessage = chatHistory[messageIndex].content || '';
+            break;
+          }
+        }
+        var turnCapabilityProfiles;
+        if (isMcpEnabled && directCapabilityDefaults.length) {
+          turnCapabilityProfiles = selectedCapabilityProfile === '__all'
+            ? directCapabilityDefaults.slice()
+            : [selectedCapabilityProfile];
+          if (selectedCapabilityProfile === '__all'
+              && isExplicitHomeAssistantControlRequest(latestUserMessage)
+              && turnCapabilityProfiles.indexOf('home-control') === -1) {
+            turnCapabilityProfiles.push('home-control');
+          }
+        }
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -10447,11 +10475,7 @@
             provider: currentProvider,
             mcp: isMcpEnabled,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-            capabilityProfiles: isMcpEnabled && directCapabilityDefaults.length
-              ? (selectedCapabilityProfile === '__all'
-                ? directCapabilityDefaults
-                : [selectedCapabilityProfile])
-              : undefined,
+            capabilityProfiles: turnCapabilityProfiles,
           }),
         })
         .then(function(response) {

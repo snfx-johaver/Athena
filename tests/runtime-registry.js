@@ -172,6 +172,13 @@ check('direct capability profiles filter the MCP catalogue and remove HA writes'
     'searxng__search',
     'homeassistant__get_state',
   ]);
+
+  const controlled = filterMcpCatalogue(catalogue, ['home-read', 'home-control']);
+  assert.deepStrictEqual(controlled.tools.map((tool) => tool.name), [
+    'homeassistant__get_state',
+    'homeassistant__call_service_tool',
+  ]);
+  assert.ok(controlled.grantedProfiles.includes('home-control'));
 });
 
 if (failed) {

@@ -350,6 +350,28 @@ function harness(responses, options = {}) {
   }
 
   {
+    let executed = false;
+    const unsafe = await executeToolCalls([
+      {
+        id: 'unsafe',
+        name: 'homeassistant__call_service_tool',
+        arguments: '{"domain":"lock","service":"unlock","entity_id":"lock.front_door"}',
+      },
+    ], {
+      routes: { homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => {
+        executed = true;
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+      logger: silent,
+      knownEntityIds: new Set(['lock.front_door']),
+    });
+    ok(executed === false, 'unsafe Home Assistant domains are refused before the MCP call');
+    ok(/not an approved on\/off service|not approved for direct control/.test(unsafe[0].content),
+      'the unsafe action refusal names the policy boundary');
+  }
+
+  {
     const knownEntityIds = new Set();
     await executeToolCalls([
       { id: 'search', name: 'homeassistant__search_entities_tool', arguments: '{"query":"office joris"}' },

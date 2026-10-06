@@ -93,8 +93,10 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("interactionMode === 'agent'"));
   assert.ok(app.includes("fetch('/api/frost/capabilities'"));
   assert.ok(app.includes('class="frost-capability-select"'));
-  assert.ok(app.includes('capabilityProfiles: isMcpEnabled'));
-  assert.ok(router.includes('directSelectable: DIRECT_TOOL_DEFAULTS'));
+  assert.ok(app.includes('capabilityProfiles: turnCapabilityProfiles'));
+  assert.ok(router.includes('directSelectable: DIRECT_TOOL_SELECTABLE'));
+  assert.ok(app.includes('isExplicitHomeAssistantControlRequest'));
+  assert.ok(app.includes("turnCapabilityProfiles.push('home-control')"));
   assert.ok(app.includes('Live updates interrupted; reconnecting.'));
   assert.ok(app.includes("agentId: task.agent_id || requestedAgent.id"));
   assert.ok(app.includes("'/images/agents/' + id + '.png'"));

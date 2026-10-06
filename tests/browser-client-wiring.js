@@ -195,7 +195,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
   assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
-  assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*isMcpEnabled/);
+  assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
 });
 
 check('voice bridge shares browser and durable agent task routing with typed chat', () => {

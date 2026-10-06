@@ -254,7 +254,8 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
     'the chat request sends the TOGGLE, not a constant',
     'mcp: true would arm tools on every turn regardless of the switch, and\n      '
     + 'would still be gated server-side -- so it would look like it worked');
-  ok(/capabilityProfiles:\s*isMcpEnabled/.test(BODY),
+  ok(/capabilityProfiles:\s*turnCapabilityProfiles/.test(BODY)
+      && /if \(isMcpEnabled && directCapabilityDefaults\.length\)/.test(APP_JS),
     'the selected bounded capability profile is sent only with enabled tools');
 }
 
