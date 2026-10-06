@@ -87,7 +87,12 @@ check('explicit time-widget commands open the Clock locally instead of reaching 
     ))(module, module.exports);
   assert.deepStrictEqual(module.exports.contextualWidgetIds('Show me the widget of time'), ['clock']);
   assert.strictEqual(module.exports.isExplicitWidgetRequest('Show me the widget of time'), true);
+  assert.strictEqual(module.exports.isExplicitWidgetRequest('Show me the time'), true);
   assert.strictEqual(module.exports.isExplicitWidgetRequest('What time is it?'), false);
+  assert.deepStrictEqual(module.exports.parseWidgetCommand('Show me the time'), {
+    action: 'open',
+    ids: ['clock'],
+  });
   assert.deepStrictEqual(module.exports.parseWidgetCommand('Minimize the time widget'), {
     action: 'minimize',
     ids: ['clock'],

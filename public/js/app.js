@@ -9055,6 +9055,19 @@
           || /\b(?:light|switch|fan|input_boolean)\.[a-z0-9_]+\b/i.test(value);
         return action && target;
       }
+
+      function resolveHomeAssistantControlProvider() {
+        if (interactionMode === 'direct'
+            && configuredDirectProviders.indexOf(currentProvider) !== -1
+            && mcpProviderGrants[currentProvider] === true) {
+          return currentProvider;
+        }
+        for (var i = 0; i < configuredDirectProviders.length; i += 1) {
+          var provider = configuredDirectProviders[i];
+          if (mcpProviderGrants[provider] === true) return provider;
+        }
+        return '';
+      }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
 
       function ensureBrowserTaskPanel() {
@@ -9520,6 +9533,7 @@
 
       window._frostTryAgentTask = function(text) {
         if (interactionMode !== 'agent'
+            || isExplicitHomeAssistantControlRequest(text)
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         var last = chatHistory[chatHistory.length - 1];
         if (!last || last.role !== 'user' || last.content !== text) {
@@ -9606,6 +9620,24 @@
         } else if (isExplicitBrowserTask(text)) {
           userHistoryEntry.channel = 'browser';
           startBrowserTask(text, 'text');
+        } else if (isExplicitHomeAssistantControlRequest(text)) {
+          userHistoryEntry.channel = 'direct';
+          var homeControlProvider = resolveHomeAssistantControlProvider();
+          if (!homeControlProvider) {
+            var unavailable = 'Home Assistant control is unavailable because no direct provider currently has MCP access.';
+            appendMessage('assistant', unavailable);
+            chatHistory.push({ role: 'assistant', content: unavailable });
+            persistDurableMessage('assistant', unavailable, {
+              mode: 'direct',
+              provider: 'home-assistant-control',
+            });
+            return;
+          }
+          publishRequestPath('direct-chat', text, 'text', {
+            mcp: true,
+            runtimeId: homeControlProvider,
+          });
+          doChat();
         } else if (interactionMode === 'agent'
             && (currentProvider !== 'openclaw' || !isAgentInformationRequest(text))) {
           userHistoryEntry.channel = 'agent';
@@ -10445,13 +10477,21 @@
             break;
           }
         }
+        var isHomeControlRequest = isExplicitHomeAssistantControlRequest(latestUserMessage);
+        var homeControlProvider = isHomeControlRequest
+          ? resolveHomeAssistantControlProvider()
+          : '';
+        var requestProvider = homeControlProvider || currentProvider;
+        var requestMcpEnabled = homeControlProvider ? true : isMcpEnabled;
         var turnCapabilityProfiles;
-        if (isMcpEnabled && directCapabilityDefaults.length) {
-          turnCapabilityProfiles = selectedCapabilityProfile === '__all'
+        if (requestMcpEnabled && directCapabilityDefaults.length) {
+          var useDefaultProfiles = selectedCapabilityProfile === '__all'
+            || (isHomeControlRequest && requestProvider !== currentProvider);
+          turnCapabilityProfiles = useDefaultProfiles
             ? directCapabilityDefaults.slice()
             : [selectedCapabilityProfile];
-          if (selectedCapabilityProfile === '__all'
-              && isExplicitHomeAssistantControlRequest(latestUserMessage)
+          if (useDefaultProfiles
+              && isHomeControlRequest
               && turnCapabilityProfiles.indexOf('home-control') === -1) {
             turnCapabilityProfiles.push('home-control');
           }
@@ -10472,8 +10512,8 @@
             }).map(function(message) {
               return { role: message.role, content: message.content };
             }),
-            provider: currentProvider,
-            mcp: isMcpEnabled,
+            provider: requestProvider,
+            mcp: requestMcpEnabled,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
             capabilityProfiles: turnCapabilityProfiles,
           }),

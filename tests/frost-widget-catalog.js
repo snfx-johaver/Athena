@@ -21,6 +21,7 @@ const adminHtml = read('public/admin/index.html');
 const adminJs = read('public/js/admin.js');
 const index = read('public/index.html');
 const server = read('server.js');
+const { CATALOG } = require('../lib/widgetCatalog');
 
 let checks = 0;
 function check(label, fn) {
@@ -100,11 +101,11 @@ check('system routing, request flow and Curator are independent visual widgets',
 });
 
 check('chat context reveals relevant widgets without replacing normal chat', () => {
-  for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'request-flow', 'curator-galaxy', 'browser-tasks']) {
+  for (const id of CATALOG.map(item => item.id)) {
     assert.match(widgetContext, new RegExp(`\\['${id}',`));
   }
   assert.match(widgetContext, /system security\|security status/);
-  assert.match(widgetContext, /widget\|panel\|card\|tijdwidget/);
+  assert.match(widgetContext, /if \(!ids\.length\) return false/);
   assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
   assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
   assert.match(frost, /const handleWidgetCommand = text =>/);
@@ -122,6 +123,50 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
   assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
+});
+
+check('every catalogue widget has an executable natural-language context', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContext.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  const samples = {
+    'routing-flow': 'show the system routing map',
+    'request-flow': 'show the AI request flow',
+    'curator-galaxy': 'show the Plex movie galaxy',
+    clock: 'show me the time',
+    weather: 'show the weather forecast',
+    site: 'show the website status',
+    service: 'show agent services',
+    pulse: 'show the stack pulse',
+    activity: 'show recent Frost activity',
+    'section-metrics': 'show website sections',
+    infrastructure: 'show infrastructure CPU and storage',
+    github: 'show GitHub activity',
+    'home-assistant': 'show Home Assistant',
+    'browser-tasks': 'show browser tasks',
+    'agent-tasks': 'show delegated agent tasks',
+    'system-security': 'show home security status',
+    'agent-nexus': 'show the Nexus agent',
+    'agent-hub': 'show the Hub agent',
+    'agent-atlas': 'show the Atlas agent',
+    'agent-sentinel': 'show the Sentinel agent',
+    'agent-forge': 'show the Forge agent',
+    'agent-keeper': 'show the Keeper agent',
+    'agent-curator': 'show the Curator agent',
+    'agent-grid': 'show the Grid agent',
+    'agent-hearth': 'show the Hearth agent',
+    'agent-aureus': 'show the Aureus agent',
+    'agent-pulse': 'show the Pulse agent',
+    'agent-envoy': 'show the Envoy agent',
+  };
+  assert.deepStrictEqual(Object.keys(samples).sort(), CATALOG.map(item => item.id).sort());
+  for (const [id, text] of Object.entries(samples)) {
+    assert.ok(module.exports.contextualWidgetIds(text).includes(id), `${id}: ${text}`);
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: [id] });
+  }
 });
 
 check('widgets use one pointer drag path plus compact keyboard movement without visible ordering buttons', () => {
@@ -240,11 +285,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=52/);
-  assert.match(index, /Frost\.js\?v=127/);
-  assert.match(frost, /widgetContext\.js\?v=6/);
+  assert.match(index, /Frost\.js\?v=128/);
+  assert.match(frost, /widgetContext\.js\?v=7/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=71/);
-  assert.match(index, /app\.js\?v=130/);
+  assert.match(index, /app\.js\?v=131/);
   assert.match(index, /architecture\.js\?v=23/);
   assert.match(adminHtml, /admin\.js\?v=88/);
 });

@@ -250,12 +250,13 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   const body = /fetch\('\/api\/ai\/chat'[\s\S]*?body:\s*JSON\.stringify\(\{([\s\S]*?)\}\),\s*\n\s*\}\)/.exec(APP_JS);
   ok(body !== null, 'found the chat request body');
   const BODY = body ? body[1] : '';
-  ok(/mcp: isMcpEnabled/.test(BODY),
-    'the chat request sends the TOGGLE, not a constant',
-    'mcp: true would arm tools on every turn regardless of the switch, and\n      '
-    + 'would still be gated server-side -- so it would look like it worked');
+  ok(/mcp: requestMcpEnabled/.test(BODY)
+      && /var requestMcpEnabled = homeControlProvider \? true : isMcpEnabled/.test(APP_JS),
+    'the chat request sends the effective per-turn MCP state, not a constant',
+    'ordinary turns must still follow the visible toggle; only a validated\n      '
+    + 'Home Assistant control route may arm MCP for that explicit command');
   ok(/capabilityProfiles:\s*turnCapabilityProfiles/.test(BODY)
-      && /if \(isMcpEnabled && directCapabilityDefaults\.length\)/.test(APP_JS),
+      && /if \(requestMcpEnabled && directCapabilityDefaults\.length\)/.test(APP_JS),
     'the selected bounded capability profile is sent only with enabled tools');
 }
 

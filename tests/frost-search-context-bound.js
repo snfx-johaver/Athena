@@ -198,6 +198,7 @@ function converse(turns, searchEveryNth) {
     isBrowserFollowUp() { return false; },
     continueBrowserTask() {},
     isExplicitBrowserTask() { return false; },
+    isExplicitHomeAssistantControlRequest() { return false; },
     startBrowserTask() {},
     doAgentTask() {},
     publishRequestPath() {},

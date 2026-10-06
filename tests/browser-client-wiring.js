@@ -73,6 +73,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         persistDurableMessage() {},
         publishRequestPath() {},
         shouldUseWebSearch: () => false,
+        isExplicitHomeAssistantControlRequest: () => false,
         canContinueBrowserTask: () => false,
         isBrowserFollowUp: () => false,
         continueBrowserTask: value => calls.push(['follow-up', value]),
@@ -86,7 +87,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   }
   for (const [text, expected] of [
     ['Give me the latest status of my heart agent.', ['chat']],
-    ['Turn off the office lights.', ['agent', 'Turn off the office lights.']],
+    ['Turn off the office lights.', ['chat']],
   ]) {
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
@@ -98,6 +99,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       shouldUseWebSearch: () => false,
       canContinueBrowserTask: () => false,
       isBrowserFollowUp: () => false,
+      isExplicitHomeAssistantControlRequest: value => /office lights/i.test(value),
+      resolveHomeAssistantControlProvider: () => 'local',
       continueBrowserTask: value => calls.push('follow-up', value),
       doAgentTask: value => calls.push('agent', value),
       startBrowserTask: value => calls.push('browser', value),
@@ -116,6 +119,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       appendMessage: (role, text) => replies.push([role, text]),
       chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
       publishRequestPath() {}, shouldUseWebSearch: () => false,
+      isExplicitHomeAssistantControlRequest: () => false,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -142,6 +146,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       appendMessage: (role, text) => replies.push([role, text]),
       chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
       publishRequestPath() {}, shouldUseWebSearch: () => false,
+      isExplicitHomeAssistantControlRequest: () => false,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -181,6 +186,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       currentProvider: 'copilot', interactionMode: 'agent',
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
+      isExplicitHomeAssistantControlRequest: () => false,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -194,8 +200,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
-  assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
 });
 
 check('voice bridge shares browser and durable agent task routing with typed chat', () => {
@@ -233,6 +239,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
     interactionMode: 'agent',
     currentProvider: 'openclaw',
     chatHistory: [],
+    isExplicitHomeAssistantControlRequest: () => false,
     doAgentTask: text => {
       agentCalls.push(text);
       return Promise.resolve();
@@ -240,11 +247,13 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   };
   vm.runInNewContext(`${information[0]}\n${agentBridge[0]}`, agentContext);
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
-  assert.ok(agentContext.window._frostTryAgentTask('Turn off the office lights') instanceof Promise);
-  assert.deepStrictEqual(agentCalls, ['Turn off the office lights']);
+  agentContext.isExplicitHomeAssistantControlRequest = () => true;
+  assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);
+  assert.deepStrictEqual(agentCalls, []);
+  agentContext.isExplicitHomeAssistantControlRequest = () => false;
   agentContext.currentProvider = 'copilot';
   assert.ok(agentContext.window._frostTryAgentTask('Give me the latest agent status') instanceof Promise);
-  assert.deepStrictEqual(agentCalls, ['Turn off the office lights', 'Give me the latest agent status']);
+  assert.deepStrictEqual(agentCalls, ['Give me the latest agent status']);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
   assert.match(frost, /tryAgentTask: \(text\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text\) : null/);
