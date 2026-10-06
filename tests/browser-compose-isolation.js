@@ -24,7 +24,7 @@ assert.match(worker, /BROWSER_MAX_STEPS=/);
 assert.match(worker, /BROWSER_TASK_DEADLINE_MS=/);
 assert.match(worker, /BROWSER_WORKER_TOKEN=\$\{BROWSER_WORKER_TOKEN:\?/);
 assert.match(worker, /cap_drop:\s*\n\s+- ALL/);
-assert.match(worker, /cap_add:\s*\n\s+- NET_ADMIN\s*\n\s+- SETGID\s*\n\s+- SETUID/);
+assert.match(worker, /cap_add:\s*\n\s+- NET_ADMIN[\s\S]*?\n\s+- SETPCAP\s*\n\s+- SETGID\s*\n\s+- SETUID/);
 assert.match(compose, /BROWSER_WORKER_URL=http:\/\/browser-worker:3210/);
 assert.match(dockerfile, /apt-get install -y --no-install-recommends iptables/);
 assert.match(dockerfile, /ENTRYPOINT \["\/app\/entrypoint\.sh"\]/);

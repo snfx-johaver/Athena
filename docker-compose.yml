@@ -401,6 +401,9 @@ services:
       - ALL
     cap_add:
       - NET_ADMIN
+      # Required only while the root entrypoint removes the entire capability
+      # bounding set before exec'ing the unprivileged Node process.
+      - SETPCAP
       - SETGID
       - SETUID
     security_opt:
