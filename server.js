@@ -5461,9 +5461,7 @@ async function withAgentBoardContext(messages, req, res) {
     const boards = await dal.frost.listBoards({ limit: 200 });
     const context = agentBoardContext.buildAgentBoardContext(boards, intent);
     res.setHeader('X-SNFX-Board-Context', context.sources.length ? 'ready' : 'no_results');
-    if (context.sources.length) {
-      res.setHeader('X-SNFX-Board-Sources', encodeURIComponent(JSON.stringify(context.sources)));
-    }
+    res.setHeader('X-SNFX-Board-Source-Count', String(context.sources.length));
     if (context.message) contexts.push(context.message);
   } catch (err) {
     console.error('[Boards] Agent dashboard context unavailable:', err.message);
@@ -5474,9 +5472,7 @@ async function withAgentBoardContext(messages, req, res) {
     const tasks = await agentFabricRepository.listTasks(owner, { limit: 20 });
     const context = agentBoardContext.buildAgentTaskContext(tasks, intent);
     res.setHeader('X-SNFX-Agent-Task-Context', context.message ? 'ready' : 'no_results');
-    if (context.sources.length) {
-      res.setHeader('X-SNFX-Agent-Task-Sources', encodeURIComponent(JSON.stringify(context.sources)));
-    }
+    res.setHeader('X-SNFX-Agent-Task-Source-Count', String(context.sources.length));
     if (context.message) contexts.push(context.message);
   } catch (err) {
     console.error('[Agent Tasks] Dashboard context unavailable:', err.message);

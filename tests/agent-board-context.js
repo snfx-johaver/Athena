@@ -197,6 +197,10 @@ check('server injects board and live task context before RAG for both OpenClaw m
     server,
     /if \(agentBoardContext\.detectAgentBoardRequest\(query\)\) \{\s*setSiteRagHeaders\(res, 'agent_context'\);\s*return messages;\s*\}/
   );
+  assert.match(server, /X-SNFX-Board-Source-Count/);
+  assert.match(server, /X-SNFX-Agent-Task-Source-Count/);
+  assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
+  assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
   assert.match(server, /const boardMessages = await withAgentBoardContext\(clean, req, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\);/);
   assert.match(server, /runOpenclawTalkTurn\(\{[\s\S]*?messages: modelMessages,/);
   assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
