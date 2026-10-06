@@ -48,6 +48,9 @@ check('structured execution rejects foreign operations and missing approval', ()
   assert.match(normaliseExecutionRequest('envoy', 'openclaw', {
     operation: 'message.send', approvalMode: 'execute',
   }).error, /Explicit approval/);
+  assert.match(normaliseExecutionRequest('envoy', 'openclaw', {
+    operation: 'message.send', approvalMode: 'execute', approved: true,
+  }).error, /exact approved target and content/);
 });
 
 check('structured execution freezes bounded context and approval', () => {
@@ -55,12 +58,17 @@ check('structured execution freezes bounded context and approval', () => {
     operation: 'message.send',
     approvalMode: 'execute',
     approved: true,
+    approval: { target: 'signal:recipient', content: 'Reviewed message' },
     contextRefs: ['contact:friend'],
     constraints: ['Send only the reviewed text'],
   });
   assert.ifError(result.error);
   assert.strictEqual(result.execution.capability, 'message.send');
   assert.strictEqual(result.execution.requireReceipt, true);
+  assert.strictEqual(result.execution.messageApproval.target, 'signal:recipient');
+  assert.strictEqual(result.execution.messageApproval.content, 'Reviewed message');
+  assert.strictEqual(result.execution.messageApproval.contentLength, 16);
+  assert.match(result.execution.messageApproval.contentSha256, /^[a-f0-9]{64}$/);
   assert.deepStrictEqual(result.execution.contextRefs, ['contact:friend']);
 });
 

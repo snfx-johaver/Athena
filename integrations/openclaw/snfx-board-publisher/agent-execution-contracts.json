@@ -65,6 +65,7 @@
       "tools": { "openclaw": ["knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["execution-contract", "weather"] },
       "handoffs": [
+        { "to": "hearth", "when": "a Signal conversation requires private household state, family coordination, Home Assistant, or private messaging action" },
         { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
         { "to": "keeper", "when": "a result should become durable governed memory" }
       ]

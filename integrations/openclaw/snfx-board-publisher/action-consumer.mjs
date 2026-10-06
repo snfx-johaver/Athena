@@ -1,5 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import os from "node:os";
 
 const require = createRequire(import.meta.url);
@@ -58,6 +59,38 @@ function executionPermission(action) {
     return { ok: false, summary: `Capability ${action.capability} requires ${expected} authorization.` };
   }
   return { ok: true, operation: operation[0], contract, policy: operation[1] };
+}
+
+function messageApprovalBinding(action) {
+  if (action.capability !== "message.send") return null;
+  const target = action.action_payload?.target || {};
+  const payload = action.action_payload?.payload || {};
+  const approvedTarget = String(
+    target.recipient || target.address || target.id || target.target || ""
+  ).trim();
+  const content = [payload.text, payload.content, payload.message]
+    .find((value) => typeof value === "string");
+  if (!approvedTarget || !content) return null;
+  return {
+    target: approvedTarget.slice(0, 500),
+    content_sha256: createHash("sha256").update(content, "utf8").digest("hex"),
+    content_bytes: Buffer.byteLength(content, "utf8"),
+  };
+}
+
+function exactMessageApproval(action) {
+  if (action.capability !== "message.send") return { ok: true };
+  const expected = messageApprovalBinding(action);
+  const stored = action.action_payload?.message_approval;
+  if (!expected || !stored || stored.target !== expected.target
+      || stored.content_sha256 !== expected.content_sha256
+      || stored.content_bytes !== expected.content_bytes) {
+    return {
+      ok: false,
+      summary: "Outbound message target or content does not match the exact approval binding.",
+    };
+  }
+  return { ok: true, binding: expected };
 }
 
 async function requestJson(url, { token, timeoutMs, body }) {
@@ -123,6 +156,7 @@ function parseAgentResult(text, expectedOperation) {
 }
 
 function actionPrompt(action, permission = executionPermission(action)) {
+  const messageApproval = exactMessageApproval(action);
   return [
     "You are processing an exact SNFX board action authorized by the owner.",
     "Do not broaden, reinterpret, or add targets. If any scope differs or a required tool is unavailable, return blocked.",
@@ -137,6 +171,12 @@ function actionPrompt(action, permission = executionPermission(action)) {
     `Board: ${action.board_slug}`,
     `Item: ${action.item_label}`,
     `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
+    ...(messageApproval.binding ? [
+      `Approved message target: ${messageApproval.binding.target}`,
+      `Approved message content SHA-256: ${messageApproval.binding.content_sha256}`,
+      `Approved message content bytes: ${messageApproval.binding.content_bytes}`,
+      "Send only that exact target and content. Any difference requires needs_approval without sending.",
+    ] : []),
     "",
     "Perform the exact action only when authorized. Return JSON only:",
     `{"schemaVersion":${contractCatalog.receiptSchemaVersion},"operation":"${permission.operation || ""}","status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":[],"changes":[],"validation":[],"handoffs":[],"errors":[]}`,
@@ -262,7 +302,10 @@ export function createActionConsumer({
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
     } else {
       const permission = executionPermission(action);
-      if (!permission.ok) {
+      const messageApproval = exactMessageApproval(action);
+      if (!messageApproval.ok) {
+        result = { status: "blocked", summary: messageApproval.summary };
+      } else if (!permission.ok) {
         result = { status: "blocked", summary: permission.summary };
       } else {
         const execution = await executeWithRetry(execute, {
@@ -327,6 +370,7 @@ export const testing = {
   actionPrompt,
   executeWithRetry,
   executionPermission,
+  exactMessageApproval,
   loadSpool,
   parseAgentResult,
   safeAction,

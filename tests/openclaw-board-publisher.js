@@ -171,6 +171,11 @@ async function main() {
       preview: 'Send the agreed reminder to Joris.',
       target: { type: 'message', recipient: 'Joris' },
       payload: { text: 'Reminder' },
+      message_approval: {
+        target: 'Joris',
+        content_sha256: '31757bbfa17e6e3d1550ca435f418c0a14be83151541246516cc14ce89867a19',
+        content_bytes: 8,
+      },
       feedback: {},
       user_comment: 'Keep it short.',
     },
@@ -210,6 +215,7 @@ async function main() {
       assert.strictEqual(agentId, 'envoy');
       assert.match(message, /Operation: message\.send/);
       assert.match(message, /Authorization mode: execute/);
+      assert.match(message, /Approved message target: Joris/);
       assert.match(
         message,
         /Contract tools: \["searxng__search","ollama__\*","knowledge_search","knowledge_get_document"\]/
@@ -236,6 +242,10 @@ async function main() {
     global.fetch = originalFetch;
     fs.rmSync(spoolPath, { force: true });
   }
+
+  const changedMessage = structuredClone(claimed);
+  changedMessage.action_payload.payload.text = 'Different';
+  assert.strictEqual(actionTesting.exactMessageApproval(changedMessage).ok, false);
 
   console.log('OpenClaw board publisher: 33 checks passed');
 }

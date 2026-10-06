@@ -145,7 +145,12 @@ check('Do it now freezes exact scope and preserves the user comment', () => {
       agent_key: 'envoy',
       metadata: { action_runtime: 'openclaw' },
     }),
-    item: item({ capability: 'message.send', immediate: true }),
+    item: item({
+      capability: 'message.send',
+      immediate: true,
+      target: { type: 'signal', recipient: 'signal:recipient' },
+      payload: { text: 'Reviewed message' },
+    }),
     actionType: 'do_now',
     owner: 'joris@example.com',
     idempotencyKey: '12345678-1234-4234-9234-123456789abc',
@@ -156,6 +161,30 @@ check('Do it now freezes exact scope and preserves the user comment', () => {
   assert.strictEqual(prepared.action.authorizationMode, 'execute');
   assert.strictEqual(prepared.action.actionPayload.user_comment, 'Keep it direct.');
   assert.strictEqual(prepared.action.actionPayload.fingerprint.length, 64);
+  assert.strictEqual(
+    prepared.action.actionPayload.message_approval.target,
+    'signal:recipient',
+  );
+  assert.match(
+    prepared.action.actionPayload.message_approval.content_sha256,
+    /^[a-f0-9]{64}$/,
+  );
+});
+
+check('message.send refuses approval without exact target and content', () => {
+  const prepared = actions.prepareActionRequest({
+    board: board({
+      slug: 'openclaw-hearth-messages',
+      agent_key: 'hearth',
+      metadata: { action_runtime: 'openclaw' },
+    }),
+    item: item({ capability: 'message.send', immediate: true }),
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abf',
+    env: {},
+  });
+  assert.match(prepared.error, /exact target and message content/);
 });
 
 check('immediate execution is refused when producer or capability did not allow it', () => {

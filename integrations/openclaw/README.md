@@ -1,5 +1,68 @@
 # OpenClaw deployment integration
 
+## Signal channel with Home Assistant coexistence
+
+Use `install-signal-channel.sh` only with an already-linked
+`signal-cli-rest-api` endpoint that Home Assistant already uses. The installer
+never registers, verifies, links, unlinks, or removes a Signal device. It
+requires the existing container to use `MODE=json-rpc`, proves both `/v1/about`
+and the receive WebSocket before and after the OpenClaw change, creates a
+timestamped `openclaw.json` backup, and configures the official
+`@openclaw/signal` plugin with:
+
+```json5
+{
+  channels: {
+    signal: {
+      enabled: true,
+      account: "<existing E.164 account>",
+      transport: {
+        kind: "container",
+        url: "<existing signal-cli-rest-api base URL>",
+      },
+      dmPolicy: "pairing",
+      groupPolicy: "disabled",
+      configWrites: false,
+    },
+  },
+  bindings: [
+    { agentId: "main", match: { channel: "signal" } },
+  ],
+}
+```
+
+The endpoint and account are deployment values and must not be committed. Run
+from a trusted checkout on the Docker host:
+
+```bash
+OPENCLAW_SIGNAL_REST_URL=http://signal-cli:8080 \
+OPENCLAW_SIGNAL_ACCOUNT=+<existing-account> \
+bash integrations/openclaw/install-signal-channel.sh
+```
+
+Signal DMs enter the `main` Frost conversation. Frost keeps the human-facing
+conversation and delegates household state, family coordination, Home
+Assistant, and private household messaging to HEARTH. Pairing remains the
+default sender gate; approve only the intended human sender with OpenClaw's
+pairing command.
+
+This channel configuration does not remove or replace any `mcp.servers.signal`
+entry. HEARTH retains the existing Signal MCP tool/action path. Every
+`message.send` execution additionally requires an exact target and exact
+content approval binding; changed target or content is blocked before the
+OpenClaw agent runs.
+
+The installer takes its first config backup before plugin installation. Any
+later failed probe, validation, restart, or runtime inspection restores that
+backup and restarts OpenClaw. The installed package may remain on disk after a
+rollback, but restored config does not activate it.
+
+Do not use this shared endpoint if its receive WebSocket cannot be opened while
+Home Assistant remains healthy. In that case, link a **separate device** to the
+same account in a separate `signal-cli-rest-api` data volume, then point
+OpenClaw at that endpoint. Linking is a user-only Signal mobile-app action and
+must never be automated by this repository.
+
 `snfx-xtts.mjs` is the bounded stdin-to-audio adapter used by OpenClaw's bundled
 `tts-local-cli` speech provider. It forwards text to the existing
 OpenAI-compatible XTTS adapter and writes verified audio bytes to stdout.
