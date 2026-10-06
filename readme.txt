@@ -1364,6 +1364,7 @@ snfx-online/
     websocket-session-store.js  HTTP and WebSocket auth share one session store
     social-ws-isolation.js    Canonical user targeting; no cross-account events
     social-auth-boundary.js   /social mount-level auth
+    social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
@@ -1549,6 +1550,7 @@ snfx-online/
     login-modal-accessibility.js Dialog semantics, focus trap, inert background and restoration
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
+    status-indicators.js      Shared truthful status semantics, configuration distinction and reduced motion
     architecture-status-honesty.js  Grid dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     speech-evidence.mutations.js  Breaks the decoder-loop rule six ways and names the
