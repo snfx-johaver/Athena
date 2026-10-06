@@ -227,7 +227,9 @@ async function main() {
   await check('client polling is bounded, abortable and visibly distinct from event-stream live data', () => {
     const client = source('public/js/frost/homeAssistantWidget.js');
     assert.match(client, /'Auto-refresh'/);
-    assert.match(client, /setTimeout\(refresh, 5000\)/);
+    assert.match(client, /let refreshDelay = 10000/);
+    assert.match(client, /refreshDelay = 30000/);
+    assert.match(client, /setTimeout\(refresh, refreshDelay\)/);
     assert.match(client, /setTimeout\(\(\) => request\.abort\(\), 25000\)/);
     assert.match(client, /current !== generation/);
     assert.match(client, /controller\.abort\(\)/);

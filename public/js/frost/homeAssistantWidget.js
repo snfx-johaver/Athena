@@ -135,6 +135,7 @@ export function createHomeAssistantWidget() {
         const request = new AbortController();
         controller = request;
         const deadline = setTimeout(() => request.abort(), 25000);
+        let refreshDelay = 10000;
         try {
           const response = await fetch('/api/frost/widgets/home-assistant', { cache: 'no-store', signal: request.signal });
           if (!response.ok) throw new Error('Home Assistant refresh failed');
@@ -143,13 +144,14 @@ export function createHomeAssistantWidget() {
           if (!active || current !== generation) return;
           render(home);
           widget.onSnapshot(home);
+          refreshDelay = 30000;
         } catch (error) {
           if (active && current === generation) unavailable('Home Assistant refresh failed. Retrying.');
         } finally {
           clearTimeout(deadline);
           if (active && current === generation) {
             controller = null;
-            timer = setTimeout(refresh, 5000);
+            timer = setTimeout(refresh, refreshDelay);
           }
         }
       }
