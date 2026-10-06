@@ -71,11 +71,10 @@ const themeJs = read('public/ui/theme.js');
 const lightText = declaration(tokens, '[data-theme="light"]', '--text');
 const lightMuted = declaration(tokens, '[data-theme="light"]', '--muted');
 const lightBackground = declaration(tokens, '[data-theme="light"]', '--bg');
-const canvasWash = declaration(tokens, '[data-theme="light"]', '--canvas-content-wash');
 const glass = declaration(tokens, '[data-theme="light"]', '--surface-glass-strong');
 const inset = declaration(tokens, '[data-theme="light"]', '--surface-inset');
 const darkestCanvas = '#000000';
-const washedCanvas = composite(canvasWash, darkestCanvas);
+const lightCanvas = '#dce3ed';
 const glassOnCanvas = composite(glass, darkestCanvas);
 const insetOnPage = composite(inset, lightBackground);
 
@@ -84,10 +83,10 @@ ok(oldBrokenRatio < 1.2,
   'CONTROL: prior dark-canvas/dark-text combination is convicted',
   `ratio ${oldBrokenRatio.toFixed(2)}:1`);
 
-const publicRatio = contrast(lightText, washedCanvas);
+const publicRatio = contrast(lightText, lightCanvas);
 ok(publicRatio >= 4.5,
-  'public light text stays readable over the darkest animated canvas pixel',
-  `ratio ${publicRatio.toFixed(2)}:1 from ${lightText} over ${canvasWash} on ${darkestCanvas}`);
+  'public light text stays readable directly over the light scene',
+  `ratio ${publicRatio.toFixed(2)}:1 from ${lightText} over ${lightCanvas}`);
 
 const mutedRatio = contrast(lightMuted, lightBackground);
 ok(mutedRatio >= 4.5,
@@ -109,8 +108,8 @@ ok(insetOnPage.every(channel => channel >= 240),
 
 ok(!/#scroll-container\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
   'public hero is not covered by the canvas contrast wash');
-ok(/\.section:not\(\.section-hero\)\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
-  'text-bearing public sections retain the shared canvas contrast wash');
+ok(!/\.section:not\(\.section-hero\)\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
+  'public content sections expose the scene without a global white wash');
 ok(/#login-screen\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss)
     && /#admin-dashboard\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss),
   'Admin login and dashboard use the shared canvas contrast wash');

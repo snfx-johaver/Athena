@@ -863,10 +863,6 @@ body.cursor-hover .cursor-ring {
   z-index: 1;
 }
 
-.section:not(.section-hero) {
-  background: var(--canvas-content-wash);
-}
-
 /* ---- SECTIONS ---- */
 .section {
   min-height: 125vh;

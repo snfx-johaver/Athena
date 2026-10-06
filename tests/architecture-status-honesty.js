@@ -153,22 +153,17 @@ function assertExpandedRenderer(mutate) {
   zone.classList.add('zone');
   zone.querySelector = () => heading;
   zone.childNodes = [heading, element('body')];
-  const row = element('row');
-  const label = element('label');
-  label.querySelector = () => heading;
-  const body = element('body');
-  row.querySelector = selector => selector.includes('fwlbl') ? label : body;
   const panel = {
     querySelectorAll(selector) {
       return {
-        '.call': [call], '.zone': [zone], '.fwrow': [row],
+        '.call': [call], '.zone': [zone],
         details: created.filter(el => el.tag === 'details'),
       }[selector] || [];
     },
   };
   api.compactArchitecturePanel(panel);
   const details = created.filter(el => el.tag === 'details');
-  assert.strictEqual(details.length, 3, 'exercise notes, ordinary sections and framework layers');
+  assert.strictEqual(details.length, 2, 'exercise notes and ordinary sections');
   assert.ok(details.every(el => el.open), 'all generated disclosures must start open');
   assert.match(api.shell({ tabs: [] }), /<details class="arch-inventory" open>/);
   const button = element('button');
@@ -597,9 +592,9 @@ async function main() {
     assertExpandedRenderer(source => source.replace(/\.open = true/g, '.open = false'));
   });
 
-  check('routing is second with all compatible tab IDs preserved', () => {
+  check('routing is second without a redundant framework tab', () => {
     assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
-      ['now', 'flow', 'agent-fabric', 'framework', 'proposed', 'evidence']);
+      ['now', 'flow', 'agent-fabric', 'proposed', 'evidence']);
   });
 
   check('the authenticated routing model has valid endpoints and scoped tool connections', () => {
@@ -885,11 +880,20 @@ async function main() {
     assert.ok(universe.indexOf('<div class="au-stage">') < universe.indexOf('<header class="au-header">'));
     assert.match(universe, /<details class="au-menu"><summary>Domains/);
   });
+  check('component cards align status and heading while the universe follows light mode', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(css, /\.arch-root \.node\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*16px minmax\(0,\s*1fr\)/s);
+    assert.match(css, /\.arch-root \.dot\s*\{[^}]*position:\s*static[^}]*grid-column:\s*1[^}]*grid-row:\s*1/s);
+    assert.match(css, /\.arch-root \.node \.t\s*\{[^}]*grid-column:\s*2/s);
+    assert.match(css, /\[data-theme="light"\] \.arch-universe \.au-stage[^]*?background:[^;]*var\(--f-deep\)/);
+    assert.match(css, /\[data-theme="light"\] \.arch-universe \.au-node text[^]*?fill:\s*var\(--f-ink\)/);
+    assert.match(css, /\[data-theme="light"\] \.arch-universe \.au-hud[^]*?background:\s*color-mix/);
+  });
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=23'));
-    assert.match(index, /architecture\.css\?v=21/);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=24'));
+    assert.match(index, /architecture\.css\?v=22/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
     assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);
@@ -1225,14 +1229,14 @@ async function main() {
       'the tab row is not exposed as a named navigation menu');
     assert.ok(/class="arch-tab-icon"/.test(renderer),
       'the menu items do not render their icons');
-    assert.ok((topology.match(/icon:\s*'/g) || []).length === 6,
+    assert.ok((topology.match(/icon:\s*'/g) || []).length === 5,
       'not every architecture view declares an icon');
     assert.ok(/class="arch-expand-all"/.test(renderer)
       && /function toggleAllSections\(host\)/.test(renderer),
     'the menu has no shared expand/collapse control');
     assert.ok(/Collapse all sections/.test(renderer) && /Expand all sections/.test(renderer),
       'the icon control does not expose its changing action accessibly');
-    assert.ok(/grid-template-columns:\s*repeat\(6/.test(styles),
+    assert.ok(/grid-template-columns:\s*repeat\(5/.test(styles),
       'the architecture menu is not visually grouped into equal menu choices');
   });
 
@@ -1252,8 +1256,8 @@ async function main() {
       'the shared tab compactor is missing');
     assert.ok(/panel\.querySelectorAll\('\.zone'\)/.test(src),
       'ordinary architecture sections are not compacted');
-    assert.ok(/panel\.querySelectorAll\('\.fwrow'\)/.test(src),
-      'framework layers are not compacted');
+    assert.ok(!/panel\.querySelectorAll\('\.fwrow'\)/.test(src),
+      'removed framework-only compaction remains in the renderer');
     assert.ok(/panel\.querySelectorAll\('\.call'\)/.test(src),
       'secondary explanatory blocks are not moved behind disclosures');
     assert.ok(/compactArchitecturePanel\(panel\)/.test(src),

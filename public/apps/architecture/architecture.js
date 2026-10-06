@@ -351,22 +351,6 @@
       zone.replaceWith(details);
     });
 
-    panel.querySelectorAll('.fwrow').forEach(row => {
-      const label = row.querySelector(':scope > .fwlbl');
-      const body = row.querySelector(':scope > .fwbody');
-      if (!label || !body) return;
-      const details = document.createElement('details');
-      details.open = true;
-      details.className = 'arch-section arch-framework-section';
-      const summary = document.createElement('summary');
-      const title = label.querySelector('b');
-      const count = label.querySelector('.cnt');
-      summary.textContent = (title ? title.textContent.trim() : 'Framework layer') +
-        (count ? ' · ' + count.textContent.trim() : '');
-      body.classList.add('arch-section-body');
-      details.append(summary, body);
-      row.replaceWith(details);
-    });
     panel.querySelectorAll('details').forEach(details => { details.open = true; });
   }
 
