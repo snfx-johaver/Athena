@@ -2326,6 +2326,7 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
   const settings = readJSON('settings.json');
   const int = settings.integrations || {};
   const endpoints = architecture.getEndpoints();
+  const endpointEvidence = architecture.describeEndpoints();
   const gateway = getGatewayEnv();
   const origin = architectureTopology.endpointOrigin;
   const provider = (id, model) => ({
@@ -2362,6 +2363,16 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
         radarr: origin(curatorServices.resolveServiceConfig('radarr', int).url),
         sonarr: origin(curatorServices.resolveServiceConfig('sonarr', int).url),
         homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
+      },
+      endpointSources: {
+        ollama: endpointEvidence.ollamaUrl.source,
+        search: endpointEvidence.searxngUrl.source,
+        whisper: endpointEvidence.sttUrl.source,
+        xtts: endpointEvidence.xttsUrl.source,
+        loki: endpointEvidence.lokiUrl.source,
+        grafana: endpointEvidence.grafanaUrl.source,
+        alloy: endpointEvidence.alloyUrl.source,
+        hub: endpointEvidence.mcpHub.source,
       },
       mcp: resolveMcpServers(int).map(server => ({
         name: server.name,
@@ -4904,6 +4915,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   Object.assign(masked, curatorServices.maskSecrets(integrations));
   Object.assign(masked, maskGatewaySecrets(integrations));
   Object.assign(masked, maskCopilotSecrets(integrations));
+  masked.architectureEndpoints = architecture.describeEndpoints();
   // Which providers CANNOT carry MCP tools, and why, served from the one place
   // that knows. The admin UI renders these reasons rather than holding its own
   // copy -- a hard-coded duplicate in the browser is how a checkbox ends up

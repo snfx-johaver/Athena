@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
-const { getPool, migrate, testConnection } = require('./db');
+const { getPool, migrate, testConnection, getOrCreateSocialUser } = require('./db');
 const { schedulePost, cancelPost, getQueueStats } = require('./queue');
 const sessionGuard = require('../lib/sessionGuard');
 const {
@@ -78,21 +78,7 @@ router.use(sessionGuard.requireAuthOrRedirect);
 
 // ---- Helper: get or create social user from session ----
 async function getOrCreateUser(session) {
-  const db = getPool();
-  const username = session.username;
-
-  let result = await db.query(
-    `SELECT * FROM social_users WHERE session_username = $1`, [username]
-  );
-
-  if (result.rows.length === 0) {
-    result = await db.query(
-      `INSERT INTO social_users (session_username, display_name) VALUES ($1, $2) RETURNING *`,
-      [username, username]
-    );
-  }
-
-  return result.rows[0];
+  return getOrCreateSocialUser(session && session.username);
 }
 
 // ---- Helper: get provider instances from settings ----
@@ -608,7 +594,8 @@ router.get('/api/accounts', async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Social] Failed to load accounts:', err.message);
+    res.status(500).json({ error: 'Accounts are temporarily unavailable' });
   }
 });
 
@@ -622,7 +609,8 @@ router.delete('/api/accounts/:id', async (req, res) => {
     );
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Social] Failed to disconnect account:', err.message);
+    res.status(500).json({ error: 'The account could not be disconnected' });
   }
 });
 
@@ -648,7 +636,8 @@ router.get('/api/posts', async (req, res) => {
     const result = await db.query(sql, params);
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Social] Failed to load posts:', err.message);
+    res.status(500).json({ error: 'Posts are temporarily unavailable' });
   }
 });
 
@@ -1253,7 +1242,7 @@ router.post('/api/search', async (req, res) => {
 router.get('/api/status', async (req, res) => {
   const status = {
     postgres: false, redis: false, redisError: '', redisConfig: null,
-    tables: false, counts: {},
+    tables: false, counts: {}, countsError: false,
     linkedin: summariseOAuthAccount(null),
     linkedinScheduledAtRisk: null,
     embeddings: {
@@ -1291,7 +1280,10 @@ router.get('/api/status', async (req, res) => {
           posts: parseInt(posts.rows[0].count, 10),
           accounts: parseInt(accounts.rows[0].count, 10),
         };
-      } catch {}
+      } catch (err) {
+        status.countsError = true;
+        console.error('[Social] Failed to load status counts:', err.message);
+      }
 
       // LinkedIn OAuth, for the badge in the admin Database panel.
       //

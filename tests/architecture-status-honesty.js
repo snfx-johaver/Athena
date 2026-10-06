@@ -888,7 +888,7 @@ async function main() {
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=20'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=21'));
     assert.match(index, /architecture\.css\?v=18/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
@@ -1108,7 +1108,19 @@ async function main() {
       } },
       requireAuth: auth,
       readJSON: () => ({ integrations: { openaiApiKey: 'SECRET', localaiChatModel: 'model-test' } }),
-      architecture: { getEndpoints: () => ({ ollamaUrl: secretUrl }) },
+      architecture: {
+        getEndpoints: () => ({ ollamaUrl: secretUrl }),
+        describeEndpoints: () => ({
+          ollamaUrl: { origin: 'http://example.test', source: 'application runtime' },
+          searxngUrl: { origin: null, source: 'application runtime' },
+          sttUrl: { origin: null, source: 'application runtime' },
+          xttsUrl: { origin: null, source: 'application runtime' },
+          lokiUrl: { origin: null, source: 'measured default' },
+          grafanaUrl: { origin: null, source: 'measured default' },
+          alloyUrl: { origin: null, source: 'measured default' },
+          mcpHub: { origins: [], source: 'MCP server settings' },
+        }),
+      },
       getGatewayEnv: () => ({ OPENCLAW_GATEWAY_URL: secretUrl, OPENCLAW_GATEWAY_PASSWORD: 'SECRET' }),
       plex: { plexStatus: () => ({ baseUrl: secretUrl }) },
       curatorServices: { resolveServiceConfig: () => ({ url: secretUrl, apiKey: 'SECRET' }) },

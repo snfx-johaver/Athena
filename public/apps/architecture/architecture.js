@@ -42,7 +42,7 @@
     down: 'is-down',
     unknown: 'is-unknown',
     stale: 'is-stale',
-    implemented: 'is-implemented',
+    implemented: 'is-configured',
     standby: 'is-standby',
     disabled: 'is-disabled',
     degraded: 'is-degraded',
@@ -261,7 +261,7 @@
       const st = (n && STATE_CLASS[n.state]) ? n.state : 'unknown';
       dot.classList.remove(
         'is-live', 'is-down', 'is-unknown', 'is-stale',
-        'is-implemented', 'is-standby', 'is-disabled', 'is-weak'
+        'is-configured', 'is-standby', 'is-disabled', 'is-weak'
       );
       dot.classList.add(STATE_CLASS[st]);
       if (n && n.weak) dot.classList.add('is-weak');
@@ -304,10 +304,11 @@
     const el = host.querySelector('.arch-counts');
     if (!el) return;
     const nodes = (state.status?.system || state.topology?.system)?.nodes || [];
-    const tally = { live: 0, logging: 0, down: 0, unknown: 0, stale: 0, implemented: 0, standby: 0, disabled: 0, degraded: 0 };
+    const tally = { live: 0, logging: 0, down: 0, unknown: 0, stale: 0, configured: 0, standby: 0, disabled: 0, degraded: 0 };
     nodes.forEach(node => {
       const evidence = routingEvidence(node);
       const key = evidence.state === 'live' && evidence.source === 'loki' ? 'logging'
+        : evidence.state === 'implemented' ? 'configured'
         : STATE_CLASS[evidence.state] ? evidence.state : 'unknown';
       tally[key]++;
     });
@@ -432,6 +433,7 @@
     }
     add('Endpoint origin', config?.origins?.[node.id]);
     if (config?.origins?.[node.id]) add('Configured protocol', new URL(config.origins[node.id]).protocol.replace(':', '').toUpperCase());
+    add('Endpoint source', config?.endpointSources?.[node.id]);
     if (provider || config?.origins?.[node.id]) {
       add('Configuration source', config.source);
       add('Configuration read', config.checkedAt && new Date(config.checkedAt).toISOString());

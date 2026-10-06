@@ -6355,7 +6355,7 @@
                 '<div class="infra-card-depth-back"></div>' +
                 '<div class="infra-card-preview">' +
                   '<canvas data-idx="' + i + '" data-c1="' + pal[0] + '" data-c2="' + pal[1] + '" data-c3="' + pal[2] + '"></canvas>' +
-                  '<div class="infra-card-status"><span class="infra-card-status-dot"></span>System</div>' +
+                  '<div class="infra-card-status">Configured link</div>' +
                   '<div class="infra-card-index">' + String(i + 1).padStart(2, '0') + '</div>' +
                 '</div>' +
                 // Floating 3D title
@@ -6971,8 +6971,29 @@
 
     // Load stats
     function loadStats() {
-      fetch('/social/api/posts').then(function(r) { return r.json(); }).then(function(posts) {
-        if (!Array.isArray(posts)) return;
+      var statIds = ['sstat-scheduled', 'sstat-published', 'sstat-failed'];
+      var ringIds = ['sring-scheduled', 'sring-published', 'sring-failed'];
+
+      function showStatsUnavailable() {
+        statIds.forEach(function(id) {
+          var stat = document.getElementById(id);
+          if (stat) stat.textContent = '—';
+        });
+        ringIds.forEach(function(id) {
+          var ring = document.getElementById(id);
+          if (ring) ring.style.strokeDashoffset = 106.8;
+        });
+        var list = document.getElementById('socialRecentList');
+        if (list) {
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="unknown" aria-hidden="true"></span> Post data unavailable</div>';
+        }
+      }
+
+      fetch('/social/api/posts').then(function(r) {
+        if (!r.ok) throw new Error('Post data unavailable');
+        return r.json();
+      }).then(function(posts) {
+        if (!Array.isArray(posts)) throw new Error('Invalid posts response');
         var scheduled = 0, published = 0, failed = 0;
         posts.forEach(function(p) {
           if (p.status === 'scheduled') scheduled++;
@@ -7021,7 +7042,7 @@
             item.tabIndex = 0;
           });
         }
-      }).catch(function() {});
+      }).catch(showStatsUnavailable);
     }
 
     // Calendar
@@ -7117,31 +7138,38 @@
     // Connected accounts
     function loadAccounts() {
       // First check DB status, then load accounts
-      fetch('/social/api/status').then(function(r) { return r.json(); }).then(function(status) {
+      fetch('/social/api/status').then(function(r) {
+        if (!r.ok) throw new Error('Social status unavailable');
+        return r.json();
+      }).then(function(status) {
         var list = document.getElementById('socialAccountsList');
         if (!status.postgres) {
-          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot red"></span> PostgreSQL not connected</div>';
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="down" aria-hidden="true"></span> PostgreSQL not connected</div>';
           return;
         }
         if (!status.tables) {
-          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot yellow"></span> Connected — run migration in Admin</div>';
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="degraded" aria-hidden="true"></span> Connected — run migration in Admin</div>';
           return;
         }
         // DB is good — fetch actual accounts
-        fetch('/social/api/accounts').then(function(r) { return r.json(); }).then(function(accounts) {
+        fetch('/social/api/accounts').then(function(r) {
+          if (!r.ok) throw new Error('Account data unavailable');
+          return r.json();
+        }).then(function(accounts) {
+          if (!Array.isArray(accounts)) throw new Error('Invalid accounts response');
           if (!accounts || accounts.length === 0) {
-            list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot green"></span> DB connected. No accounts linked yet.</div>';
+            list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="live" aria-hidden="true"></span> DB connected. No accounts linked yet.</div>';
             return;
           }
           list.innerHTML = accounts.map(function(a) {
             var icon = a.provider === 'linkedin' ? '💼' : '📸';
-            return '<div class="social-account-item"><span class="account-dot"></span>' + icon + ' ' + escapeHtml(a.account_name || a.provider) + '</div>';
+            return '<div class="social-account-item"><span class="account-dot" data-status-state="live" aria-hidden="true"></span>' + icon + ' ' + escapeHtml(a.account_name || a.provider) + '</div>';
           }).join('');
         }).catch(function() {
-          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot yellow"></span> DB connected but query failed</div>';
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="unknown" aria-hidden="true"></span> DB connected; account data unavailable</div>';
         });
       }).catch(function() {
-        document.getElementById('socialAccountsList').innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot red"></span> Unable to reach server</div>';
+        document.getElementById('socialAccountsList').innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="unknown" aria-hidden="true"></span> Social status unavailable</div>';
       });
     }
 

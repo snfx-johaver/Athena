@@ -2868,6 +2868,37 @@ input:checked + .toggle-slider--auth {
   border: 1px solid rgba(239, 68, 68, 0.2);
 }
 
+.arch-endpoint-evidence {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 18px;
+}
+.arch-endpoint-evidence > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.45fr) minmax(180px, 1fr) auto;
+  gap: 8px 14px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg3) 78%, transparent);
+}
+.arch-endpoint-evidence dt {
+  color: var(--text);
+  font-weight: 600;
+}
+.arch-endpoint-evidence dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.arch-endpoint-evidence .arch-endpoint-source {
+  color: var(--status-configured, var(--accent));
+  font-size: 11px;
+  text-align: right;
+}
+
 .input-secret-wrap {
   display: flex;
   gap: 8px;

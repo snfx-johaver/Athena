@@ -40,11 +40,13 @@ check('both Admin doughnuts use the shared glow plugin and motion preference', (
   assert.doesNotMatch(adminJs, /borderColor: 'rgba\(12, 12, 20/);
 });
 
-check('Admin rings, charts, and bars share glow and restrained animation', () => {
-  assert.match(adminCss, /\.dash-ring-fill[\s\S]*animation: metricGlow/);
+check('Admin charts and measured bars share glow and restrained animation', () => {
   assert.match(adminCss, /\.dash-chart-wrap::before[\s\S]*animation: chartAura/);
   assert.match(adminCss, /\.dash-bar-fill[\s\S]*box-shadow:/);
   assert.match(adminCss, /\.dash-bar-fill::after[\s\S]*animation: barShimmer/);
+  assert.doesNotMatch(adminJs, /generateSparkData|drawSparkline|setRing\(/);
+  assert.doesNotMatch(adminHtml, /dash-stat-spark|dash-stat-ring/);
+  assert.doesNotMatch(adminJs, /memRss\s*\/\s*512/);
 });
 
 check('public rings and progress bars use the same visual language', () => {

@@ -535,25 +535,17 @@
   async function loadDashboard() {
     try {
       const data = await (await fetch('/api/admin/dashboard', { headers: headers() })).json();
+      const processDot = document.querySelector('#dash-server-badge .dash-dot');
+      if (processDot) {
+        processDot.dataset.statusState = 'live';
+        processDot.setAttribute('aria-label', 'This app process served the dashboard response');
+      }
 
       // ---- Animated counters ----
       animateCounter('ds-posts', data.posts.total);
       animateCounter('ds-published', data.posts.published);
       animateCounter('ds-drafts', data.posts.drafts);
       animateCounter('ds-pages', data.pages.total);
-
-      // ---- Ring progress (fraction of max for visual) ----
-      const maxPosts = Math.max(data.posts.total, 1);
-      setRing('ring-posts', 1); // full ring
-      setRing('ring-published', data.posts.published / maxPosts);
-      setRing('ring-drafts', data.posts.drafts / maxPosts);
-      setRing('ring-pages', data.pages.visible / Math.max(data.pages.total, 1));
-
-      // ---- Sparklines ----
-      drawSparkline('spark-posts', generateSparkData(data.posts.total, 8), '#6c63ff');
-      drawSparkline('spark-published', generateSparkData(data.posts.published, 8), '#4ade80');
-      drawSparkline('spark-drafts', generateSparkData(data.posts.drafts, 8), '#f59e0b');
-      drawSparkline('spark-pages', generateSparkData(data.pages.total, 8), '#38bdf8');
 
       // ---- Uptime ----
       const sec = Math.floor(data.server.uptime);
@@ -570,10 +562,8 @@
 
       // ---- Resource bars ----
       const heapPct = Math.min((data.server.memHeapUsed / data.server.memHeapTotal) * 100, 100);
-      const rssPct = Math.min((data.server.memRss / 512) * 100, 100); // 512MB scale
       const infraPct = (data.infra.configured / data.infra.total) * 100;
       animateBar('bar-heap', heapPct);
-      animateBar('bar-rss', rssPct);
       animateBar('bar-infra', infraPct);
       document.getElementById('bar-heap-label').textContent = `${data.server.memHeapUsed} / ${data.server.memHeapTotal} MB`;
       document.getElementById('bar-rss-label').textContent = `${data.server.memRss} MB`;
@@ -630,7 +620,8 @@
       } else {
         listEl.innerHTML = data.posts.latest.map((p, i) => `
           <div class="dash-recent-item" style="animation-delay: ${i * 80}ms">
-            <span class="dash-recent-dot ${p.published ? 'live' : 'draft'}"></span>
+            <span class="dash-recent-dot" data-status-state="${p.published ? 'configured' : 'standby'}"
+              role="img" aria-label="${p.published ? 'Published' : 'Draft'}"></span>
             <span class="dash-recent-title">${escapeHtml(p.title)}</span>
             <span class="dash-recent-date">${p.date || '—'}</span>
           </div>
@@ -650,6 +641,11 @@
       loadDashboardDbStorage();
 
     } catch (e) {
+      const processDot = document.querySelector('#dash-server-badge .dash-dot');
+      if (processDot) {
+        processDot.dataset.statusState = 'unknown';
+        processDot.setAttribute('aria-label', 'App process status could not be measured');
+      }
       console.error('Dashboard load error:', e);
     }
   }
@@ -670,21 +666,21 @@
 
       if (status.postgres && status.tables) {
         pgEl.textContent = 'Connected & migrated';
-        pgDot.className = 'dash-db-dot green';
+        setStatusIndicator(pgDot, 'live', 'PostgreSQL connected and migrated');
       } else if (status.postgres) {
         pgEl.textContent = 'Connected — needs migration';
-        pgDot.className = 'dash-db-dot yellow';
+        setStatusIndicator(pgDot, 'degraded', 'PostgreSQL connected but migrations are incomplete');
       } else {
         pgEl.textContent = 'Not connected';
-        pgDot.className = 'dash-db-dot red';
+        setStatusIndicator(pgDot, 'down', 'PostgreSQL connection check failed');
       }
 
       if (status.redis) {
         redisEl.textContent = 'Connected';
-        redisDot.className = 'dash-db-dot green';
+        setStatusIndicator(redisDot, 'live', 'Redis connection check passed');
       } else {
         redisEl.textContent = 'Not running';
-        redisDot.className = 'dash-db-dot yellow';
+        setStatusIndicator(redisDot, 'standby', 'Redis is not running');
       }
 
       if (status.counts) {
@@ -696,11 +692,18 @@
       }
     } catch {
       pgEl.textContent = 'Unable to check';
-      pgDot.className = 'dash-db-dot red';
+      setStatusIndicator(pgDot, 'unknown', 'PostgreSQL status could not be measured');
       redisEl.textContent = 'Unable to check';
-      redisDot.className = 'dash-db-dot red';
+      setStatusIndicator(redisDot, 'unknown', 'Redis status could not be measured');
       postsEl.textContent = '—';
       accountsEl.textContent = '—';
+    }
+
+    function setStatusIndicator(element, state, label) {
+      if (!element) return;
+      element.dataset.statusState = state;
+      element.setAttribute('aria-label', label);
+      element.setAttribute('title', label);
     }
   }
 
@@ -718,68 +721,6 @@
       if (t < 1) requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
-  }
-
-  // SVG ring animation
-  function setRing(id, fraction) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const circumference = 2 * Math.PI * 17; // r=17
-    const offset = circumference * (1 - Math.max(0, Math.min(1, fraction)));
-    el.style.strokeDasharray = circumference;
-    el.style.strokeDashoffset = circumference; // start empty
-    requestAnimationFrame(() => {
-      el.style.transition = 'stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1)';
-      el.style.strokeDashoffset = offset;
-    });
-  }
-
-  // Mini sparkline canvas
-  function drawSparkline(canvasId, data, color) {
-    const canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    const max = Math.max(...data, 1);
-    const step = w / (data.length - 1);
-    // Gradient fill
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, color + '40');
-    grad.addColorStop(1, color + '00');
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    data.forEach((v, i) => {
-      const x = i * step;
-      const y = h - (v / max) * (h - 4) - 2;
-      if (i === 0) ctx.lineTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-    // Line
-    ctx.beginPath();
-    data.forEach((v, i) => {
-      const x = i * step;
-      const y = h - (v / max) * (h - 4) - 2;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
-
-  function generateSparkData(current, count) {
-    const data = [];
-    for (let i = 0; i < count - 1; i++) {
-      data.push(Math.max(0, current - Math.floor(Math.random() * 3)));
-    }
-    data.push(current);
-    return data;
   }
 
   // Animated progress bar
@@ -879,6 +820,9 @@
     btn.addEventListener('click', () => {
       const panel = btn.dataset.goto;
       activateAdminPanel(panel);
+      if (panel === 'integrations' && btn.dataset.integrationGroup) {
+        activateIntegrationGroup(btn.dataset.integrationGroup);
+      }
       if (panel === 'blog') {
         document.getElementById('new-post-btn').click();
       }
@@ -3540,11 +3484,11 @@
       document.getElementById('int-arch-openclaw').value = data.openclawHttpUrl || '';
 
       // Status badges
-      updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+      updateSearchIntegrationStatus(data);
       updateArchIntegrationStatus(data);
       const microsoftConfigured = data.msClientId && data.msAllowedEmail;
       updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
-      updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
+      updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'standby', data.gaId ? 'Tracking ID configured' : 'Not configured');
       updateCuratorIntegrationStatus(data);
       updateRedisIntegrationStatus(data.redis);
 
@@ -3560,11 +3504,37 @@
   // the only honest thing they can report is how many of them are set. Whether
   // the endpoints actually answer is what the Architecture page itself measures.
   function updateArchIntegrationStatus(data) {
-    const set = ['lokiUrl', 'grafanaUrl', 'alloyUrl', 'openclawHttpUrl'].filter(k => data[k]).length;
+    const evidence = data.architectureEndpoints || {};
+    const entries = Object.entries(evidence);
+    const effective = entries.filter(([, item]) => item?.origin || item?.origins?.length).length;
+    const overrides = ['lokiUrl', 'grafanaUrl', 'alloyUrl', 'openclawHttpUrl']
+      .filter(key => evidence[key]?.source === 'stored setting').length;
     updateIntegrationStatus(
       'int-arch-status',
-      set ? 'configured' : 'not-configured',
-      set ? `${set} of 4 overridden here, the rest from .env` : 'All four using .env defaults'
+      effective ? 'configured' : 'unknown',
+      effective ? `${effective} effective endpoint groups; ${overrides} stored probe override${overrides === 1 ? '' : 's'}`
+        : 'No effective Grid endpoint origins'
+    );
+    const list = document.getElementById('int-arch-effective');
+    if (!list) return;
+    const labels = {
+      ollamaUrl: 'Ollama', searxngUrl: 'SearXNG', sttUrl: 'Whisper', xttsUrl: 'XTTS',
+      lokiUrl: 'Loki', grafanaUrl: 'Grafana', alloyUrl: 'Alloy', openclawHttpUrl: 'OpenClaw HTTP',
+      mcpHub: 'MCP hub candidates',
+    };
+    list.innerHTML = entries.map(([key, item]) => {
+      const value = item?.origin || (item?.origins || []).join(', ') || 'not configured';
+      return `<div><dt>${escapeHtml(labels[key] || key)}</dt><dd>${escapeHtml(value)}</dd>`
+        + `<dd class="arch-endpoint-source">${escapeHtml(item?.source || 'unknown source')}</dd></div>`;
+    }).join('');
+  }
+
+  function updateSearchIntegrationStatus(data) {
+    const endpoint = data.architectureEndpoints?.searxngUrl;
+    updateIntegrationStatus(
+      'int-searxng-status',
+      endpoint?.origin ? 'configured' : 'unknown',
+      endpoint?.origin ? `Effective origin: ${endpoint.origin} (${endpoint.source})` : 'No effective search origin'
     );
   }
 
@@ -3767,21 +3737,21 @@
 
   async function connectLocalAI(savedData) {
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">Connecting to model service...</span>';
+    statusEl.innerHTML = integrationBadge('testing', 'Connecting to model service...');
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok && data.models) {
         cachedModels = data.models;
-        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">Connected — ${data.models.length} model(s) available</span>`;
+        statusEl.innerHTML = integrationBadge('live', `Connected — ${data.models.length} model(s) available`);
         populateModelDropdowns(data.models, savedData);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
+        statusEl.innerHTML = integrationBadge('down', data.error || 'Cannot reach the model service');
         // Still set saved values even if not connected
         setModelDropdownValues(savedData);
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">Connection error</span>';
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
       setModelDropdownValues(savedData);
     }
   }
@@ -3840,7 +3810,15 @@
   function updateIntegrationStatus(elementId, state, label) {
     const el = document.getElementById(elementId);
     if (!el) return;
-    el.innerHTML = `<span class="int-status-badge int-status-${state}">${escapeHtml(label)}</span>`;
+    el.innerHTML = integrationBadge(state, label);
+  }
+
+  function integrationBadge(state, label) {
+    const normalized = {
+      'not-configured': 'standby',
+      error: 'down',
+    }[state] || state;
+    return `<span class="int-status-badge" data-status-state="${escapeHtml(normalized)}">${escapeHtml(label)}</span>`;
   }
 
   function updateRedisIntegrationStatus(redis) {
@@ -3855,9 +3833,9 @@
     const host = redis?.host || '';
     const port = redis?.port || 6379;
     if (redis?.connected) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-configured">Connected</span>';
+      statusEl.innerHTML = integrationBadge('live', 'Connected');
     } else {
-      statusEl.innerHTML = `<span class="int-status-badge int-status-error">${escapeHtml(redis?.error || 'Not connected')}</span>`;
+      statusEl.innerHTML = integrationBadge(redis?.error ? 'down' : 'standby', redis?.error || 'Not connected');
     }
     if (configEl) configEl.textContent = host ? `${host}:${port}` : 'not configured';
   }
@@ -3952,10 +3930,10 @@
         saveBtn.classList.add('btn-saved');
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
-        updateIntegrationStatus('int-searxng-status', refreshed.searxngUrl ? 'configured' : 'not-configured', refreshed.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+        updateSearchIntegrationStatus(refreshed);
         const microsoftConfigured = refreshed.msClientId && refreshed.msAllowedEmail;
         updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
-        updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
+        updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');
         updateCuratorIntegrationStatus(refreshed);
         updateRedisIntegrationStatus(refreshed.redis);
         updateArchIntegrationStatus(refreshed);
@@ -3987,20 +3965,20 @@
     // Preserve current dropdown selections before re-populating
     const currentSelections = getCurrentModelSelections();
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">Connecting to model service...</span>';
+    statusEl.innerHTML = integrationBadge('testing', 'Connecting to model service...');
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok && data.models) {
         cachedModels = data.models;
-        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">Connected — ${data.models.length} model(s) available</span>`;
+        statusEl.innerHTML = integrationBadge('live', `Connected — ${data.models.length} model(s) available`);
         // Re-populate dropdowns but keep current selections
         populateModelDropdowns(data.models, currentSelections);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
+        statusEl.innerHTML = integrationBadge('down', data.error || 'Cannot reach the model service');
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">Connection error</span>';
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
     }
   });
 
@@ -4044,17 +4022,17 @@
   // Test SearXNG
   document.getElementById('test-searxng-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('int-searxng-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">Testing...</span>';
+    statusEl.innerHTML = integrationBadge('testing', 'Testing...');
     try {
       const res = await fetch('/api/admin/integrations/test-searxng', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok) {
-        statusEl.innerHTML = '<span class="int-status-badge int-status-configured">Connected — search working</span>';
+        statusEl.innerHTML = integrationBadge('live', 'Connected — search working');
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">Failed: ${escapeHtml(data.error)}</span>`;
+        statusEl.innerHTML = integrationBadge('down', `Failed: ${data.error}`);
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">Connection error</span>';
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
     }
   });
 

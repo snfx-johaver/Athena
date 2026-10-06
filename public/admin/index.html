@@ -20,9 +20,10 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=36" />
+  <link rel="stylesheet" href="/css/admin.css?v=37" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=3" />
+  <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -254,8 +255,8 @@
           </div>
           <div class="dash-hero-right">
             <div class="dash-server-badge" id="dash-server-badge">
-              <span class="dash-dot pulse"></span>
-              <span>Online</span>
+              <span class="dash-dot" data-status-state="unknown" role="img" aria-label="App process status unknown"></span>
+              <span id="dash-process-label">App process</span>
               <span class="dash-uptime" id="dash-uptime"></span>
             </div>
           </div>
@@ -269,8 +270,8 @@
           <button class="dash-quick-btn" data-goto="content">
             <span>📝</span> Edit Content
           </button>
-          <button class="dash-quick-btn" data-goto="infra">
-            <span>🖥️</span> Systems
+          <button class="dash-quick-btn" data-goto="integrations" data-integration-group="tools">
+            <span>🏗️</span> Grid probes
           </button>
           <button class="dash-quick-btn" data-goto="settings">
             <span>⚙️</span> Settings
@@ -283,40 +284,24 @@
         <!-- Glass stat cards -->
         <div class="dash-stats-grid">
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-posts" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-accent">
-              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-posts"/></svg>
-            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-posts">0</span>
               <span class="dash-stat-label">Total Posts</span>
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-published" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-green">
-              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-published"/></svg>
-            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-published">0</span>
               <span class="dash-stat-label">Published</span>
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-drafts" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-amber">
-              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-drafts"/></svg>
-            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-drafts">0</span>
               <span class="dash-stat-label">Drafts</span>
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-pages" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-blue">
-              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-pages"/></svg>
-            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-pages">0</span>
               <span class="dash-stat-label">Pages</span>
@@ -347,11 +332,10 @@
                   <span>RSS Memory</span>
                   <span class="dash-bar-value" id="bar-rss-label">0 MB</span>
                 </div>
-                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-alt" id="bar-rss"></div></div>
               </div>
               <div class="dash-bar-item">
                 <div class="dash-bar-header">
-                  <span>Infrastructure</span>
+                  <span>Configured links</span>
                   <span class="dash-bar-value" id="bar-infra-label">0 / 6</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-green" id="bar-infra"></div></div>
@@ -361,7 +345,7 @@
               <div class="dash-info-chip"><span class="dash-info-key">Node</span><span id="ds-node" class="dash-info-val"></span></div>
               <div class="dash-info-chip"><span class="dash-info-key">Platform</span><span id="ds-platform" class="dash-info-val"></span></div>
               <div class="dash-info-chip"><span class="dash-info-key">Arch</span><span id="ds-arch" class="dash-info-val"></span></div>
-              <div class="dash-info-chip"><span class="dash-info-key">Systems</span><span id="ds-infra" class="dash-info-val">0</span></div>
+              <div class="dash-info-chip"><span class="dash-info-key">Configured links</span><span id="ds-infra" class="dash-info-val">0</span></div>
             </div>
           </div>
         </div>
@@ -383,7 +367,7 @@
                   <span class="dash-db-name">PostgreSQL</span>
                   <span class="dash-db-state" id="dash-db-pg">Checking...</span>
                 </div>
-                <span class="dash-db-dot" id="dash-db-pg-dot"></span>
+                <span class="dash-db-dot" id="dash-db-pg-dot" data-status-state="unknown" role="img" aria-label="PostgreSQL status unknown"></span>
               </div>
               <div class="dash-db-item">
                 <span class="dash-db-icon">🔴</span>
@@ -391,7 +375,7 @@
                   <span class="dash-db-name">Redis</span>
                   <span class="dash-db-state" id="dash-db-redis">Checking...</span>
                 </div>
-                <span class="dash-db-dot" id="dash-db-redis-dot"></span>
+                <span class="dash-db-dot" id="dash-db-redis-dot" data-status-state="unknown" role="img" aria-label="Redis status unknown"></span>
               </div>
               <div class="dash-db-item">
                 <span class="dash-db-icon">📊</span>
@@ -952,7 +936,7 @@
             <h3>🧊 Agent runtimes and Hermes</h3>
             <p class="block-desc">OpenClaw is the home/private agent runtime. Copilot is the work-agent identity replacing the Scout display name while retaining existing Scout URLs, tokens, keys, and board records as compatibility aliases. Hermes remains an optional direct model endpoint. Secrets are never returned after saving.</p>
             <div class="form-group">
-              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw status</label>
+              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw runtime</label>
             </div>
             <div class="form-group">
               <label for="int-openclaw-url">OpenClaw WebSocket endpoint</label>
@@ -985,7 +969,7 @@
               </div>
             </div>
             <div class="form-group">
-              <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes status</label>
+              <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes runtime</label>
             </div>
             <div class="form-group">
               <label for="int-hermes-url">Hermes API endpoint</label>
@@ -1097,6 +1081,7 @@
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
             <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
             <div class="integration-status" id="int-arch-status"></div>
+            <dl class="arch-endpoint-evidence" id="int-arch-effective"></dl>
             <div class="form-group">
               <label for="int-arch-loki">Loki base URL</label>
               <input type="text" id="int-arch-loki" class="input" placeholder="http://server-host:7010" />
@@ -1746,7 +1731,7 @@
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
-  <script src="/js/admin.js?v=84"></script>
+  <script src="/js/admin.js?v=85"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
