@@ -150,7 +150,10 @@ function harness(responses, options = {}) {
     upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
     upstreamOk(textStream('You are running Home Assistant 2026.9.2.')),
   ]);
-  const result = await h.run();
+  const observedToolCalls = [];
+  const result = await h.run({
+    onToolCalls: calls => observedToolCalls.push(...calls),
+  });
   ok(result.ok, 'a tool-using turn completes', JSON.stringify(result));
   ok(h.upstreamCalls() === 2, 'one tool round trip costs exactly two upstream requests', String(h.upstreamCalls()));
   ok(h.text().includes('2026.9.2'), 'the final answer reaches the client', h.text());
@@ -168,6 +171,9 @@ function harness(responses, options = {}) {
   ok(toolMsg && assistant && toolMsg.tool_call_id === assistant.tool_calls[0].id,
     'the tool result is correlated to its call by id');
   ok(h.sentMessages[0].length === 1, 'the first request carries only the original conversation');
+  ok(observedToolCalls.length === 1
+    && observedToolCalls[0].name === 'homeassistant__get_version',
+  'the live routing observer receives the tool namespace actually selected by the model');
 
   // ---------------------------------------------------------------------------
   // A turn that needs no tools is not slowed down or altered

@@ -616,7 +616,7 @@
     }
     if (!window.ArchitectureUniverse) throw new Error('Routing renderer is unavailable.');
     const container = document.createElement('div');
-    container.className = 'frost-cc-routing-view';
+    container.className = 'arch-root frost-cc-routing-view';
     container.innerHTML = '<section class="frost-routing-live" aria-live="polite" aria-label="Latest request path">'
       + '<div class="frost-routing-live-head"><strong>Live request path</strong><span>Waiting for a request</span></div>'
       + '<div class="frost-routing-live-track"></div><p class="frost-routing-live-request"></p></section>'
@@ -627,8 +627,8 @@
     const clearRouteAnimation = () => {
       routeTimers.forEach(timer => clearTimeout(timer));
       routeTimers = [];
-      container.querySelectorAll('.is-live-route, .is-live-current, .is-live-failed').forEach(element => {
-        element.classList.remove('is-live-route', 'is-live-current', 'is-live-failed');
+      container.querySelectorAll('.is-live-route, .is-live-current, .is-live-failed, .is-live-completed, .is-live-interrupted').forEach(element => {
+        element.classList.remove('is-live-route', 'is-live-current', 'is-live-failed', 'is-live-completed', 'is-live-interrupted');
       });
     };
     const animateRequestPath = detail => {
@@ -648,6 +648,10 @@
           }
           if (detail.status === 'failed' && index === steps.length - 1 && node) {
             node.classList.add('is-live-failed');
+          } else if (detail.status === 'completed' && index === steps.length - 1 && node) {
+            node.classList.add('is-live-completed');
+          } else if (detail.status === 'interrupted' && index === steps.length - 1 && node) {
+            node.classList.add('is-live-interrupted');
           }
         }, index * 420));
       });

@@ -88,8 +88,16 @@ check('explicit time-widget commands open the Clock locally instead of reaching 
   assert.deepStrictEqual(module.exports.contextualWidgetIds('Show me the widget of time'), ['clock']);
   assert.strictEqual(module.exports.isExplicitWidgetRequest('Show me the widget of time'), true);
   assert.strictEqual(module.exports.isExplicitWidgetRequest('What time is it?'), false);
-  assert.match(app, /cancelable:\s*true/);
-  assert.match(app, /if \(widgetHandled\) \{[\s\S]*?Opened the requested widget\./);
+  assert.deepStrictEqual(module.exports.parseWidgetCommand('Minimize the time widget'), {
+    action: 'minimize',
+    ids: ['clock'],
+  });
+  assert.deepStrictEqual(module.exports.parseWidgetCommand('Close the browser tasks panel'), {
+    action: 'close',
+    ids: ['browser-tasks'],
+  });
+  assert.match(app, /window\.SNFXHandleWidgetCommand/);
+  assert.match(app, /if \(widgetHandled\) \{[\s\S]*?widgetResult\.message/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
@@ -99,8 +107,7 @@ check('voice search and live weather use the same server-side evidence path', ()
 });
 check('explicit browser work wins over Agent routing instead of becoming an ordinary prompt', () => {
   const browser = app.indexOf('} else if (isExplicitBrowserTask(text)) {', app.indexOf('function sendMessage()'));
-  const agent = app.indexOf("} else if (interactionMode === 'agent' && !isAgentInformationRequest(text)) {",
-    app.indexOf('function sendMessage()'));
+  const agent = app.indexOf("doAgentTask(text, 'text');", browser);
   assert.ok(browser >= 0 && agent > browser);
 });
 console.log(`\n${checks} clock checks passed`);

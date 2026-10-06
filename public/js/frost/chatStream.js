@@ -17,6 +17,7 @@ function createChatStreamParser(options) {
   const decoder = new TextDecoder();
   let pending = '';
   let done = false;
+  let sawContent = false;
 
   function consumeLine(rawLine) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
@@ -46,13 +47,20 @@ function createChatStreamParser(options) {
         provider: event.provider || event.error.provider,
       });
     }
+    if (event && event.snfx && typeof opts.onMetadata === 'function') {
+      opts.onMetadata(event.snfx);
+      return;
+    }
 
     const content = event
       && event.choices
       && event.choices[0]
       && event.choices[0].delta
       && event.choices[0].delta.content;
-    if (typeof content === 'string' && content) opts.onDelta(content);
+    if (typeof content === 'string' && content) {
+      if (content.trim()) sawContent = true;
+      opts.onDelta(content);
+    }
   }
 
   function drainCompleteLines() {
@@ -75,14 +83,22 @@ function createChatStreamParser(options) {
     },
 
     finish() {
-      if (done) return;
-      pending += decoder.decode();
-      drainCompleteLines();
-      if (pending) consumeLine(pending);
-      pending = '';
+      if (!done) {
+        pending += decoder.decode();
+        drainCompleteLines();
+        if (pending) consumeLine(pending);
+        pending = '';
+      }
       if (!done) {
         throw streamError('Chat stream ended before completion', {
           reason: 'incomplete_stream',
+          provider: opts.provider,
+        });
+      }
+      if (!sawContent) {
+        throw streamError('Chat returned an empty response', {
+          reason: 'empty_response',
+          provider: opts.provider,
         });
       }
     },

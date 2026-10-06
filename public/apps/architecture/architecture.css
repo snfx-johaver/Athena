@@ -893,6 +893,15 @@
   stroke: var(--f-down);
   filter: drop-shadow(0 0 18px var(--f-down));
 }
+.arch-routing-node.is-live-completed rect {
+  stroke: var(--f-live);
+  filter: drop-shadow(0 0 18px var(--f-live));
+}
+.arch-routing-node.is-live-interrupted rect {
+  stroke: var(--f-amber);
+  stroke-dasharray: 8 5;
+  filter: drop-shadow(0 0 18px var(--f-amber));
+}
 .arch-routing-edge.is-live-route {
   opacity: 1;
 }

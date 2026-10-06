@@ -437,6 +437,7 @@ export class VoiceController {
     this.onTranscript = callbacks.onTranscript || (() => {});
     this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
     this.tryAgentTask = callbacks.tryAgentTask || (() => null);
+    this.tryWidgetTask = callbacks.tryWidgetTask || (() => null);
     this.onRequestPath = callbacks.onRequestPath || (() => {});
     // Provisional text while the user is still speaking. Distinct from
     // onTranscript because it is NOT a user turn: it is revised repeatedly,
@@ -2550,6 +2551,19 @@ export class VoiceController {
     const chatAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this._activeChatAbort = chatAbort;
     try {
+      const widgetTask = this.tryWidgetTask(userText);
+      if (widgetTask) {
+        await widgetTask;
+        recordVoiceActivity(
+          'widget',
+          'Widget command',
+          userText,
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+          true,
+        );
+        this.resumeListening();
+        return;
+      }
       const browserTask = this.tryBrowserTask(userText);
       if (browserTask) {
         this._setState('isProcessing', true);
@@ -2581,7 +2595,12 @@ export class VoiceController {
         return;
       }
       const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;
-      this.onRequestPath(route && route.mode === 'agent' ? 'agent-status' : 'direct-chat', userText);
+      const shouldSearch = route && route.mode !== 'agent'
+        && typeof window !== 'undefined'
+        && typeof window.SNFXShouldUseWebSearch === 'function'
+        && window.SNFXShouldUseWebSearch(userText);
+      this.onRequestPath(shouldSearch ? 'search'
+        : route && route.mode === 'agent' ? 'agent-status' : 'direct-chat', userText);
       this._setStates({ isProcessing: true, isStreaming: true });
 
       this.chatHistory.push({ role: 'user', content: userText });
@@ -2608,7 +2627,10 @@ export class VoiceController {
           surface: 'voice',
           ...(explicitProvider ? { provider: explicitProvider } : {}),
           mcp: this.isMcpEnabled() === true,
-          webSearch: typeof window !== 'undefined' && window.SNFXFrostSearchEnabled === true,
+          webSearch: typeof window !== 'undefined'
+            && (window.SNFXFrostSearchEnabled === true
+              || (typeof window.SNFXShouldUseWebSearch === 'function'
+                && window.SNFXShouldUseWebSearch(userText))),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
@@ -2635,6 +2657,9 @@ export class VoiceController {
         }
         throw err;
       }
+      if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
+        window.SNFXUpdateRequestPath('responding');
+      }
 
       const streamApi = typeof window !== 'undefined' ? window.FrostChatStream : null;
       if (!streamApi || typeof streamApi.createChatStreamParser !== 'function') {
@@ -2649,6 +2674,12 @@ export class VoiceController {
       // silence in which Frost looked dead.
       speech = this._createStreamingSpeech({ syncText: this.conversationActive });
       const parser = streamApi.createChatStreamParser({
+        provider: explicitProvider || (route && route.provider) || '',
+        onMetadata: (metadata) => {
+          if (typeof window !== 'undefined' && window.SNFXApplyRequestPathSignal) {
+            window.SNFXApplyRequestPathSignal(metadata);
+          }
+        },
         onDelta: (content) => {
           assistantText += content;
           tokenCount++;
@@ -2689,6 +2720,12 @@ export class VoiceController {
         this._interruptedChatAbort = null;
         this._setStates({ isProcessing: false, isStreaming: false, isSpeaking: false });
         return;
+      }
+      if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
+        window.SNFXUpdateRequestPath('failed', {
+          failureStatus: err && err.status,
+          failureReason: err && err.reason,
+        });
       }
       console.error('[Frost] Chat error:', err.message);
       // No vendor name, and no instruction. This said "check LocalAI

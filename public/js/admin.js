@@ -3440,7 +3440,7 @@
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
-      document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled !== false;
+      document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled === true;
 
       // Microsoft Auth
       document.getElementById('int-ms-client-id').value = data.msClientId || '';

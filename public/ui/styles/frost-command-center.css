@@ -334,9 +334,8 @@
 .frost-cc-rail.is-spanning .frost-cc-widget { align-self: start; min-width: 0; }
 .frost-cc-visual-widget { min-width: 0; container-type: inline-size; }
 .frost-cc-visual-widget:not(.is-minimized) { display: flex; flex-direction: column; }
-/* 75% of the previous expanded card, including its title, status and footer. */
 .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) {
-  height: calc(clamp(360px, 57vh, 615px) + 91.5px);
+  min-height: 150px;
 }
 .frost-cc-visual-widget[data-widget-id="curator-galaxy"]:not(.is-minimized) { height: 465px; }
 .frost-cc-visual-widget.is-visual-loaded > .frost-cc-empty-state,
@@ -379,8 +378,49 @@
 .frost-cc-visual-widget .kmt-movie-copy { overflow: visible; }
 .frost-cc-visual-body input { width: 100%; min-width: 0; min-height: 44px; }
 .frost-cc-visual-detail, .frost-cc-visual-note { font-size: .75rem; line-height: 1.5; }
+.frost-cc-routing-summary {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.frost-cc-visual-open { min-height: 44px; width: 100%; }
+.frost-cc-visual-dialog {
+  width: min(1200px, calc(100vw - 32px));
+  height: min(820px, calc(100vh - 32px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface-popover);
+  color: var(--text);
+  overflow: hidden;
+  z-index: 10020;
+}
+.frost-cc-visual-dialog::backdrop { background: rgb(3 8 18 / .76); backdrop-filter: blur(5px); }
+.frost-cc-visual-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.frost-cc-visual-dialog > header h2 { margin: 0; font-size: 1rem; }
+.frost-cc-visual-dialog > header button { min-width: 44px; min-height: 44px; }
+.frost-cc-visual-dialog-body {
+  height: calc(100% - 70px);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.frost-cc-visual-dialog-body > div { height: 100%; }
+.frost-cc-visual-dialog .frost-cc-routing-view { height: 100%; }
+@media (max-width: 700px) {
+  .frost-cc-visual-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; }
+}
 @media (max-width: 600px) {
-  .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { height: calc(max(375px, 54vh) + 147px); }
+  .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { min-height: 150px; }
   .frost-cc-visual-widget[data-widget-id="curator-galaxy"]:not(.is-minimized) { height: 547.5px; }
 }
 @container (max-width: 700px) {

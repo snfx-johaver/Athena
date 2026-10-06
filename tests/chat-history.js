@@ -163,6 +163,7 @@ async function main() {
   assert.deepStrictEqual(resumed.chatHistory.map((message) => message.role), [
     'system', 'assistant', 'user', 'assistant',
   ]);
+  assert.strictEqual(resumed.chatHistory[3].channel, 'agent');
   assert.strictEqual(resumed.messages[2].content, 'Interrupted answer text remains visible.');
   assert.strictEqual(modeLabel(agentRestored), 'Agent · openclaw');
 
@@ -173,9 +174,17 @@ async function main() {
     { role: 'user', content: 'yes set them up' },
   ], 'yes set them up');
   assert.match(contextualObjective, /Only main is configured/);
-  assert.match(contextualObjective, /Current request:\nUser: yes set them up$/);
+  assert.match(contextualObjective, /^CURRENT REQUEST [^]*?User: yes set them up/);
   assert(!contextualObjective.includes('private system prompt'),
     'agent task context must not copy the browser system prompt');
+  assert.strictEqual(
+    buildAgentTaskObjective([
+      { role: 'user', content: 'Turn off the kitchen lights.' },
+      { role: 'assistant', content: 'Done.' },
+    ], 'Reply with exactly AGENT_OK and nothing else.'),
+    'Reply with exactly AGENT_OK and nothing else.',
+    'self-contained agent objectives must not inherit an unrelated earlier request',
+  );
   assert.strictEqual(
     buildAgentTaskObjective([{ role: 'user', content: 'Inspect deployment' }], 'Inspect deployment'),
     'Inspect deployment',

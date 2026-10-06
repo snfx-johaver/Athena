@@ -244,8 +244,15 @@ async function search(queryText, config, opts = {}) {
 
 function buildContext(results) {
   const sources = [];
+  const seen = new Set();
   let body = '';
   for (const row of results.slice(0, MAX_RESULTS)) {
+    if (Number.isFinite(Number(row.similarity)) && Number(row.similarity) < 0.45) continue;
+    const sourceKey = [row.source_type, row.source_id, row.title, row.metadata?.url || row.slug || '']
+      .map(value => String(value || '').trim().toLowerCase())
+      .join('|');
+    if (seen.has(sourceKey)) continue;
+    seen.add(sourceKey);
     const number = sources.length + 1;
     const title = String(row.title || 'Untitled').slice(0, 200);
     const url = String(row.metadata?.url || row.slug || '').startsWith('/')

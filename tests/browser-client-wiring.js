@@ -66,10 +66,11 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       const calls = [];
       vm.runInNewContext(`${detect}\n${send}\nsendMessage();`, {
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
-        currentProvider: 'local', interactionMode: 'direct',
+        currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
         persistDurableMessage() {},
         publishRequestPath() {},
+        shouldUseWebSearch: () => false,
         canContinueBrowserTask: () => false,
         isBrowserFollowUp: () => false,
         continueBrowserTask: value => calls.push(['follow-up', value]),
@@ -88,10 +89,11 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
       inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
-      currentProvider: 'openclaw', interactionMode: 'agent',
+      currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {},
       publishRequestPath() {},
+      shouldUseWebSearch: () => false,
       canContinueBrowserTask: () => false,
       isBrowserFollowUp: () => false,
       continueBrowserTask: value => calls.push('follow-up', value),
@@ -102,10 +104,54 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     });
     assert.deepStrictEqual(calls, expected);
   }
+  {
+    const calls = [];
+    const replies = [];
+    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Show the weather widget.', style: {} },
+      isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
+      interactionMode: 'direct', isMcpEnabled: false,
+      appendMessage: (role, text) => replies.push([role, text]),
+      chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
+      publishRequestPath() {}, shouldUseWebSearch: () => false,
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+      window: {
+        SNFXHandleWidgetCommand: () => ({ handled: true, message: 'Opened Weather.' }),
+      },
+    });
+    assert.deepStrictEqual(calls, [], 'a local widget command must make zero model or browser calls');
+    assert.deepStrictEqual(replies, [
+      ['user', 'Show the weather widget.'],
+      ['assistant', 'Opened Weather.'],
+    ]);
+  }
+  {
+    const calls = [];
+    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
+      isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
+      currentProvider: 'copilot', interactionMode: 'agent',
+      appendMessage() {}, chatHistory: [], boundSearchContext() {},
+      persistDurableMessage() {}, publishRequestPath() {},
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+    });
+    assert.deepStrictEqual(calls, ['agent'],
+      'task-only Copilot runtime must not be sent to /api/ai/chat');
+  }
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{\s*continueBrowserTask\(text, 'text'\);\s*\} else if \(isExplicitBrowserTask\(text\)\) \{\s*startBrowserTask\(text, 'text'\);\s*\} else if \(interactionMode === 'agent' && !isAgentInformationRequest\(text\)\) \{\s*doAgentTask\(text, 'text'\);/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?mcp:\s*isMcpEnabled,[\s\S]*?capabilityProfiles:\s*isMcpEnabled/);
 });
 
@@ -141,6 +187,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const agentContext = {
     window: {},
     interactionMode: 'agent',
+    currentProvider: 'openclaw',
     chatHistory: [],
     doAgentTask: text => {
       agentCalls.push(text);
@@ -151,6 +198,9 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
   assert.ok(agentContext.window._frostTryAgentTask('Turn off the office lights') instanceof Promise);
   assert.deepStrictEqual(agentCalls, ['Turn off the office lights']);
+  agentContext.currentProvider = 'copilot';
+  assert.ok(agentContext.window._frostTryAgentTask('Give me the latest agent status') instanceof Promise);
+  assert.deepStrictEqual(agentCalls, ['Turn off the office lights', 'Give me the latest agent status']);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
   assert.match(frost, /tryAgentTask: \(text\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text\) : null/);
@@ -196,17 +246,73 @@ check('every routed request publishes an animated path to the routing widget', (
   for (const route of ['browser-task', 'agent-task', 'agent-status', 'search', 'direct-chat']) {
     assert.match(app, new RegExp(`'${route}'`));
   }
-  assert.match(voice, /this\.onRequestPath\(route && route\.mode === 'agent' \? 'agent-status' : 'direct-chat', userText\)/);
+  assert.match(voice, /this\.onRequestPath\(shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
   assert.match(architecture, /window\.addEventListener\('frost:request-path', showRequestPath, \{ signal \}\)/);
   assert.match(architecture, /if \(window\.SNFXLastRequestPath\) showRequestPath/);
   assert.match(architecture, /node\.textContent = String\(step\.label/);
+  assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
+  assert.match(architecture, /is-live-completed/);
+  assert.match(architecture, /is-live-interrupted/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /window\.addEventListener\('frost:request-path'/);
   assert.match(frost, /widgetRegistry\.get\('routing-flow'\)/);
   assert.match(frost, /panel\.scrollIntoView/);
   assert.match(architectureCss, /@keyframes frost-live-node/);
   assert.match(architectureCss, /@keyframes frost-live-connector/);
+  assert.match(architectureCss, /\.arch-routing-node\.is-live-completed rect/);
+  assert.match(architectureCss, /\.arch-routing-node\.is-live-interrupted rect/);
   assert.match(architectureCss, /prefers-reduced-motion:[\s\S]*?\.frost-routing-live-node/);
+});
+
+check('published request paths use real graph nodes and edges', () => {
+  const publish = app.match(/^      function publishRequestPath\(route, text, surface, options\) \{[^]*?^      \}/m);
+  assert.ok(publish, 'publishRequestPath was not found');
+  const graph = require('../lib/architecture/topology').getTopology().routing;
+  const nodeIds = new Set(graph.nodes.map(node => node.id));
+  const edgeIds = new Set(graph.edges.map(edge => edge.from + '>' + edge.to));
+  function route(provider, name, options) {
+    const events = [];
+    const context = {
+      currentProvider: provider,
+      PROVIDER_LABELS: {
+        local: 'Local', openai: 'OpenAI', anthropic: 'Anthropic',
+        hermes: 'Hermes', openclaw: 'OpenClaw', copilot: 'Copilot',
+      },
+      window: {
+        dispatchEvent(event) { events.push(event.detail); },
+      },
+      CustomEvent: class {
+        constructor(_name, init) { this.detail = init.detail; }
+      },
+    };
+    vm.runInNewContext(`${publish[0]}\nthis.result = publishRequestPath(${JSON.stringify(name)}, "test", "text", ${JSON.stringify(options || {})});`, context);
+    return JSON.parse(JSON.stringify(context.result));
+  }
+  for (const result of [
+    route('local', 'direct-chat'),
+    route('openai', 'direct-chat'),
+    route('anthropic', 'direct-chat'),
+    route('hermes', 'direct-chat'),
+    route('openclaw', 'agent-status'),
+    route('local', 'direct-chat', { mcp: true }),
+    route('openai', 'search'),
+    route('openclaw', 'agent-task'),
+    route('copilot', 'agent-task'),
+    route('local', 'browser-task'),
+  ]) {
+    const ids = result.path.map(step => step.id);
+    ids.forEach(id => assert.ok(nodeIds.has(id), `${result.route} references missing node ${id}`));
+    for (let index = 1; index < ids.length; index++) {
+      assert.ok(edgeIds.has(ids[index - 1] + '>' + ids[index]),
+        `${result.route} references missing edge ${ids[index - 1]}>${ids[index]}`);
+    }
+  }
+});
+
+check('live MCP tool metadata replaces the path suffix at the hub edge', () => {
+  assert.match(app, /hubIndex = path\.findIndex/);
+  assert.match(app, /path = path\.slice\(0, hubIndex \+ 1\)/);
+  assert.match(app, /path\.push\(\{ id: value/);
 });
 
 check('floating console provides manual navigation, expansion and standard window controls', () => {
@@ -238,7 +344,20 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(worker, /operation === 'follow-up'/);
   assert.match(worker, /job\.controlVersion \+= 1/);
   assert.match(app, /canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)[\s\S]*?continueBrowserTask\(text,\s*'(?:voice|text)'\)/);
+  assert.match(app, /body\.status === 'awaiting_followup' && body\.result/);
+  assert.match(app, /Browser result: /);
+  assert.match(app, /receipt !== browserFollowupReceipt/);
+  assert.match(app, /ensureBrowserTaskPolling\(body\)/);
+  assert.match(app, /status === 'awaiting_followup'[\s\S]*?clearInterval\(browserTaskPoll\)/);
   assert.match(worker, /job\.takeover \|\| job\.pendingApproval/);
+});
+
+check('all browser header controls share the live action handler', () => {
+  assert.match(app, /header\.append\(heading, taskControls, controls\)/);
+  assert.match(app, /header\.addEventListener\('click'[\s\S]*?action === 'pause'/);
+  assert.match(app, /browserTaskCommand\('pause', \{ paused:/);
+  assert.match(app, /browserTaskCommand\('takeover', \{ active:/);
+  assert.match(app, /browserTaskCommand\('stop', \{\}\)/);
 });
 
 check('browser console becomes a full-screen mobile surface', () => {
@@ -261,6 +380,18 @@ check('manual takeover invalidates model actions planned from stale snapshots', 
   assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
 });
 
+check('direct chat excludes task-only and stale search context', () => {
+  assert.match(app, /\['agent', 'browser', 'widget'\]\.indexOf\(message\.channel\) === -1/);
+  assert.match(app, /window\.SNFXLastRequestPath\.route === 'search'/);
+  assert.match(app, /message === latestSearch\.msg/);
+});
+
+check('direct chat cannot complete a role-only or truncated SSE stream', () => {
+  assert.match(app, /window\.FrostChatStream\.createChatStreamParser/);
+  assert.match(app, /streamParser\.finish\(\)/);
+  assert.match(app, /failureReason: reason \|\| 'stream_failed'/);
+});
+
 check('logout tears down the private Frost surface and releases voice resources', () => {
   assert.match(app, /function teardownFrostWidget\(\)/);
   assert.match(app, /window\.Frost\.voiceController\.dismiss\(\)/);
@@ -277,6 +408,7 @@ async function checkVoiceDispatch() {
     const controller = {
       tryBrowserTask: null,
       tryAgentTask: () => null,
+      tryWidgetTask: () => null,
       onRequestPath() {},
       config: {}, chatHistory: [], conversationActive: true,
       _setState() {}, _setStates() {}, resumeListening() { calls.push('listen'); },
@@ -306,6 +438,7 @@ async function checkVoiceDispatch() {
     const controller = {
       tryBrowserTask: () => null,
       tryAgentTask: async () => { calls.push('agent'); },
+      tryWidgetTask: () => null,
       onRequestPath() {},
       config: {}, chatHistory: [], conversationActive: true,
       _setState() {}, _setStates() {}, resumeListening() { calls.push('listen'); },

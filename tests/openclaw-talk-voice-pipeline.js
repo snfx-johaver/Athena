@@ -99,6 +99,16 @@ async function main() {
     'a transport close without [DONE] must not look like a completed answer'
   );
 
+  const empty = createChatStreamParser({ provider: 'hermes', onDelta: () => {} });
+  empty.push('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: [DONE]\n\n');
+  assert.throws(
+    () => empty.finish(),
+    error => error
+      && error.reason === 'empty_response'
+      && error.provider === 'hermes',
+    'a syntactically complete stream with no content must fail honestly',
+  );
+
   console.log('  ok  Gateway SSE reaches sentence TTS before final');
   console.log('  ok  split network frames are reassembled');
   console.log('  ok  streamed terminal failures remain explicit');

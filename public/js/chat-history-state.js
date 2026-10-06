@@ -20,7 +20,14 @@
     return {
       chatHistory: [{ role: 'system', content: systemPrompt }].concat(
         durable.map(function(message) {
-          return { role: message.role, content: message.content };
+          return {
+            role: message.role,
+            content: message.content,
+            metadata: message.metadata || {},
+            channel: (message.metadata && message.metadata.mode || conversation && conversation.mode) === 'agent'
+              ? 'agent'
+              : 'direct',
+          };
         })
       ),
       messages: durable,
@@ -50,6 +57,9 @@
   function buildAgentTaskObjective(history, currentObjective) {
     const objective = String(currentObjective || '').replace(/\s+/g, ' ').trim();
     if (!objective) return '';
+    const needsContext = /\b(it|its|that|this|them|they|those|these|same|previous|earlier|continue|again)\b/i.test(objective)
+      || /^(?:and|also|now|then|what about|how about)\b/i.test(objective);
+    if (!needsContext) return objective;
     const messages = Array.isArray(history) ? history : [];
     const turns = messages.filter(function(message) {
       return message
@@ -70,9 +80,9 @@
     });
     if (!recent.length) return objective;
     const context = recent.join('\n').slice(-6000);
-    return 'Continue the active conversation below. Resolve pronouns and short follow-ups from '
-      + 'that context; do not ask the user to repeat information already present.\n\n'
-      + 'Recent conversation:\n' + context + '\n\nCurrent request:\nUser: ' + objective;
+    return 'CURRENT REQUEST — execute this request, not an earlier one:\nUser: ' + objective
+      + '\n\nUse the recent conversation only to resolve pronouns or references in the current request. '
+      + 'Do not continue or answer an earlier request.\n\nRecent conversation:\n' + context;
   }
 
   function createActiveThreadStore(storage, key) {

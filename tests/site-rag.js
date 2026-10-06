@@ -385,7 +385,29 @@ async function withFetch(fake, fn) {
     serverSource.indexOf('function describeAiProxyFailure')
   );
   assert(ragHelper.indexOf('if (!settings.embeddings?.enabled)') < ragHelper.indexOf('siteEmbeddings.search('));
-  assert.match(serverSource, /const boardMessages = await withAgentBoardContext\(clean, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\)/);
+  const ragIntentMatch = serverSource.match(/function shouldUseSiteRag\(query\) \{[\s\S]*?\n\}/);
+  assert(ragIntentMatch, 'RAG intent classifier must be present');
+  const shouldUseSiteRag = new Function(`${ragIntentMatch[0]}; return shouldUseSiteRag;`)();
+  assert.strictEqual(shouldUseSiteRag('Reply with exactly RECOVERY_OK and nothing else.'), false);
+  assert.strictEqual(shouldUseSiteRag('What is in my latest Daily Brief?'), true);
+  assert.match(ragHelper, /if \(!shouldUseSiteRag\(query\)\)[\s\S]*?'not_requested'/);
+  const dedupedContext = rag.buildContext([
+    {
+      source_type: 'site_content', source_id: 'same', title: 'Daily Brief',
+      content: 'Relevant content', similarity: 0.8, metadata: { url: '/brief' },
+    },
+    {
+      source_type: 'site_content', source_id: 'same', title: 'Daily Brief',
+      content: 'Duplicate content', similarity: 0.79, metadata: { url: '/brief' },
+    },
+    {
+      source_type: 'site_content', source_id: 'weak', title: 'Unrelated',
+      content: 'Unrelated content', similarity: 0.1, metadata: { url: '/unrelated' },
+    },
+  ]);
+  assert.strictEqual(dedupedContext.sources.length, 1,
+    'duplicate and materially irrelevant sources must not reach citation headers');
+  assert.match(serverSource, /const boardMessages = await withAgentBoardContext\(clean, req, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\)/);
   assert.match(serverSource, /withMcpToolInstructions\(modelMessages/);
   assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: modelMessages/);
   assert.match(serverSource, /surface \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'voice'/);

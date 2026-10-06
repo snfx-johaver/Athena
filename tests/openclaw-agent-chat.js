@@ -434,6 +434,29 @@ function fakePackages(scenario = {}) {
         terminalReply: { disposition: 'suppressed', text: 'Hidden reply' },
       }), '');
     });
+    await check('a run receipt wins over delayed unrelated assistant history', async () => {
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Reply with exactly AGENT_OK.' }],
+        sessionId: 'shared-conversation',
+        clientPackages: fakePackages({
+          terminal: {
+            status: 'ok',
+            terminalReply: { disposition: 'visible', text: 'AGENT_OK' },
+          },
+          afterMessages: [
+            { role: 'assistant', content: 'AGENT_OK', __openclaw: { seq: 2 } },
+            { role: 'assistant', content: 'Stale Home Assistant result', __openclaw: { seq: 3 } },
+          ],
+        }),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-correlated-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.text, 'AGENT_OK');
+    });
     const result = await runOpenclawAgentTurn({
       env: {
         OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',

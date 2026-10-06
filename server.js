@@ -476,7 +476,8 @@ function defaultIntegrations(settings = {}) {
     weatherLongitude: '5.1625',
     weatherTimezone: 'Europe/Amsterdam',
     weatherRefreshMinutes: '30',
-    webSearchDefaultEnabled: true,
+    webSearchDefaultEnabled: false,
+    webSearchAutoDefaultMigrated: true,
     mcpDefaultEnabled: true,
     // MCP hub. Every flag off and no servers configured, so a deployment that
     // upgrades into this build behaves exactly as it did before -- the tool
@@ -502,6 +503,11 @@ function normalizeSettingsStore(settings) {
   let changed = false;
   if (!normalized.integrations) {
     normalized.integrations = defaultIntegrations(normalized);
+    changed = true;
+  }
+  if (normalized.integrations.webSearchAutoDefaultMigrated !== true) {
+    normalized.integrations.webSearchDefaultEnabled = false;
+    normalized.integrations.webSearchAutoDefaultMigrated = true;
     changed = true;
   }
   if (normalized.gaId && !normalized.integrations.gaId) {
@@ -5381,6 +5387,18 @@ function setSiteRagHeaders(res, state, sources = []) {
   }
 }
 
+function shouldUseSiteRag(query) {
+  const text = String(query || '').replace(/\s+/g, ' ').trim();
+  if (!text) return false;
+  if (/\b(?:reply|respond|say|output|write)\s+(?:with\s+)?exactly\b/i.test(text)
+      || /\band nothing else\b/i.test(text)
+      || /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no)[.!?]*$/i.test(text)) {
+    return false;
+  }
+  return /\?|^(?:what|who|when|where|why|how|which|tell|show|find|list|summari[sz]e|explain|describe|report)\b/i.test(text)
+    || /\b(?:my|our|site|website|board|brief|post|document|knowledge|history|latest|status)\b/i.test(text);
+}
+
 async function withSiteRag(messages, req, res) {
   const settings = loadSocialSettings();
   if (!settings.embeddings?.enabled) {
@@ -5390,6 +5408,10 @@ async function withSiteRag(messages, req, res) {
   const query = [...messages].reverse().find(message => message.role === 'user')?.content || '';
   if (!query.trim()) {
     setSiteRagHeaders(res, 'empty_query');
+    return messages;
+  }
+  if (!shouldUseSiteRag(query)) {
+    setSiteRagHeaders(res, 'not_requested');
     return messages;
   }
   try {
@@ -5831,7 +5853,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     mcpProviders: Object.fromEntries(
       CHAT_PROVIDERS.map((p) => [p, isMcpEnabledFor(p, int)]),
     ),
-    webSearchDefaultEnabled: int.webSearchDefaultEnabled !== false,
+    webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
   });
 });
@@ -5855,6 +5877,12 @@ app.post('/api/admin/writing/transform', writingLimiter, requireAuth, verifyCsrf
 });
 
 // List available models
+function isChatCapableModelId(modelId) {
+  const id = String(modelId || '').trim().toLowerCase();
+  if (!id) return false;
+  return !/(?:^|[-_.:/])(aipipeline|ai-pipeline|embed(?:ding)?|rerank|kokoro|whisper|silero(?:-vad)?|melspectrogram|tts|stt|vad|onnx)(?:$|[-_.:/])/i.test(id);
+}
+
 app.get('/api/ai/models', requireAuth, async (req, res) => {
   try {
     const LOCALAI_BASE = getLocalAIBase();
@@ -5867,7 +5895,12 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
       return res.status(failure.status).json({ error: `${getAiProviderName()}: ${failure.error}` });
     }
     const data = await resp.json();
-    res.json(data);
+    res.json({
+      ...data,
+      data: Array.isArray(data && data.data)
+        ? data.data.filter(model => isChatCapableModelId(model && model.id))
+        : [],
+    });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });
   }
@@ -6004,6 +6037,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const model = String(req.body.model || '').slice(0, 200);
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'Missing messages' });
+  }
+  if (model && !isChatCapableModelId(model)) {
+    return res.status(422).json({
+      error: 'The selected model does not support chat completions',
+      reason: 'model_not_chat_capable',
+      model,
+    });
   }
   // Sanitize messages — only allow role + content strings
   const clean = messages.slice(-30).map(m => ({
@@ -6254,6 +6294,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           requestUpstream,
           write,
           callTool: callMcpTool,
+          onToolCalls(calls) {
+            const nodes = [...new Set(calls.map(call => {
+              const namespace = String(call && call.name || '').split('__')[0].toLowerCase();
+              return ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect']
+                .includes(namespace)
+                ? namespace + '-tool'
+                : '';
+            }).filter(Boolean))];
+            if (nodes.length) {
+              write(`data: ${JSON.stringify({ snfx: { requestPath: { toolNodeIds: nodes.slice(0, 1) } } })}\n\n`);
+            }
+          },
           timeoutMs,
           maxIterations: MCP_MAX_TOOL_ITERATIONS,
         });

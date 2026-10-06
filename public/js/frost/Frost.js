@@ -1,10 +1,10 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=3';
-import { createVisualWidgets } from './visualWidgets.js?v=2';
-import { contextualWidgetIds, isExplicitWidgetRequest } from './widgetContext.js?v=2';
+import { createVisualWidgets } from './visualWidgets.js?v=3';
+import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=4';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=65';
+import { VoiceController } from './VoiceController.js?v=67';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -1848,10 +1848,9 @@ async function setupVoice() {
     contextNotice.setAttribute('role', 'status');
     surface.appendChild(contextNotice);
     const contextTimers = new Map();
-    window.addEventListener('frost:widget-context', event => {
-      if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+    function revealContextWidgets(ids) {
       const revealed = [];
-      for (const id of contextualWidgetIds(event.detail?.text)) {
+      for (const id of ids) {
         const panel = widgetRegistry.get(id);
         if (!panel || !enabledWidgetIds.has(id) || panel.dataset.widgetReady === 'false') continue;
         savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
@@ -1862,6 +1861,50 @@ async function setupVoice() {
         contextTimers.set(id, setTimeout(() => panel.classList.remove('is-context-widget'), 4000));
         revealed.push(panel);
       }
+      return revealed;
+    }
+    window.SNFXHandleWidgetCommand = text => {
+      if (!widgetPreferencesReady || modes.mode !== 'command-center') return null;
+      const command = parseWidgetCommand(text);
+      if (!command) return null;
+      const affected = [];
+      for (const id of command.ids) {
+        const panel = widgetRegistry.get(id);
+        if (!panel || !enabledWidgetIds.has(id) || panel.dataset.widgetReady === 'false') continue;
+        const label = panel.getAttribute('aria-label') || id;
+        if (command.action === 'close') {
+          affected.push(label);
+          removeWidget(panel);
+        } else {
+          savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+          setWidgetMinimized(panel, command.action === 'minimize');
+          placeWidget(panel);
+          if (id === 'routing-flow' && (command.action === 'open' || command.action === 'expand')) {
+            panel.querySelector('.frost-cc-visual-open')?.click();
+          }
+          affected.push(label);
+        }
+      }
+      if (!affected.length) return null;
+      persistWidgetLayout();
+      const verb = {
+        open: 'Opened',
+        close: 'Closed',
+        minimize: 'Minimized',
+        expand: 'Expanded',
+      }[command.action];
+      if (command.action === 'open' || command.action === 'expand') {
+        const panel = widgetRegistry.get(command.ids[0]);
+        if (panel && panel.isConnected) {
+          panel.scrollIntoView({ block: 'nearest', inline: 'nearest',
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        }
+      }
+      return { handled: true, message: verb + ' ' + affected.join(', ') + '.' };
+    };
+    window.addEventListener('frost:widget-context', event => {
+      if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      const revealed = revealContextWidgets(contextualWidgetIds(event.detail?.text));
       if (!revealed.length) return;
       persistWidgetLayout();
       contextNotice.textContent = 'Showing ' + revealed.map(panel => panel.getAttribute('aria-label')).join(', ') + ' alongside the chat.';
@@ -3264,6 +3307,12 @@ async function setupVoice() {
 
     tryBrowserTask: (text) => window._frostTryBrowserTask ? window._frostTryBrowserTask(text) : null,
     tryAgentTask: (text) => window._frostTryAgentTask ? window._frostTryAgentTask(text) : null,
+    tryWidgetTask: (text) => {
+      const result = window.SNFXHandleWidgetCommand ? window.SNFXHandleWidgetCommand(text) : null;
+      if (!result) return null;
+      appendMessageToChat(panel, 'assistant', result.message);
+      return Promise.resolve(result);
+    },
     onRequestPath: (route, text) => {
       if (window.SNFXPublishRequestPath) window.SNFXPublishRequestPath(route, text, 'voice');
     },
@@ -3274,7 +3323,9 @@ async function setupVoice() {
       }
       // Display user transcript in chat (for both realtime and HTTP fallback)
       appendMessageToChat(panel, 'user', text);
-      window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
+      if (!parseWidgetCommand(text)) {
+        window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
+      }
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('user', text, {
           surface: 'talk',
@@ -3289,6 +3340,7 @@ async function setupVoice() {
     },
 
     onResponseComplete: (text) => {
+      if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('completed');
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', text, {
           surface: 'talk',

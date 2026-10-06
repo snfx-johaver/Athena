@@ -7493,6 +7493,7 @@
 
       var chatHistory = [{ role: 'system', content: systemPrompt }];
       var currentModel = 'dolphin-2.6-mistral-7b';
+      var configuredChatModel = currentModel;
       var isSearchEnabled = false;
       var searchPreferenceTouched = false;
       // Per-turn tool grant. Admin chooses the default for providers without
@@ -7537,6 +7538,7 @@
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
       var configuredAgentRuntimes = [];
+      var agentRuntimesReady = false;
       var directCapabilityProfiles = [];
       var directCapabilityDefaults = [];
       var selectedCapabilityProfile = '__all';
@@ -7593,6 +7595,13 @@
             && runtime.configured === true
             && (interactionMode !== 'agent' || runtime.canStartTasks === true);
         });
+        if (!current && interactionMode === 'agent' && !agentRuntimesReady) {
+          providerSelect.disabled = true;
+          modeSelect.value = interactionMode;
+          modelSelect.hidden = true;
+          publishFrostChatRoute();
+          return;
+        }
         if (!current) {
           current = candidates.find(function(runtime) {
             return runtime.enabled !== false && runtime.configured === true
@@ -7634,7 +7643,10 @@
 
       // Load configured default chat model from integrations
       fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
-        if (cfg && cfg.chatModel) currentModel = cfg.chatModel;
+        if (cfg && cfg.chatModel) {
+          configuredChatModel = cfg.chatModel;
+          currentModel = cfg.chatModel;
+        }
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
@@ -7660,7 +7672,7 @@
         // rather than offering one that cannot work.
         mcpProviderGrants = (cfg && cfg.mcpProviders) || {};
         if (!searchPreferenceTouched) {
-          isSearchEnabled = !cfg || cfg.webSearchDefaultEnabled !== false;
+          isSearchEnabled = !!(cfg && cfg.webSearchDefaultEnabled === true);
         }
         mcpDefaultEnabled = !cfg || cfg.mcpDefaultEnabled !== false;
         if (frostRenderSearchToggle) frostRenderSearchToggle();
@@ -7670,11 +7682,13 @@
         if (!r.ok) throw new Error('Runtime registry unavailable');
         return r.json();
       }).then(function(payload) {
+        agentRuntimesReady = true;
         configuredAgentRuntimes = (payload.runtimes || []).filter(function(runtime) {
           return runtime.runtimeType === 'agent-runtime' || runtime.runtimeType === 'work-agent-runtime';
         });
         renderInteractionMode();
       }).catch(function() {
+        agentRuntimesReady = true;
         configuredAgentRuntimes = [];
         renderInteractionMode();
       });
@@ -7758,11 +7772,11 @@
               // The two are asserted to agree in tests/frost-search-toggle-state.js
               // by parsing BOTH out of this file, so flipping either alone
               // turns that suite red rather than shipping a control that lies.
-              '<button class="frost-search-toggle" type="button" role="switch" aria-checked="false" aria-label="Web search" title="Web search is off">' +
+              '<button class="frost-search-toggle" type="button" role="switch" aria-checked="false" aria-label="Always use web search" title="Web search is automatic">' +
                 '<span class="frost-search-icon" aria-hidden="true">🔍</span>' +
                 '<span class="frost-search-text">Web search</span>' +
                 '<span class="frost-search-switch" aria-hidden="true"><span class="frost-search-knob"></span></span>' +
-                '<span class="frost-search-state">Off</span>' +
+                '<span class="frost-search-state">Auto</span>' +
               '</button>' +
               // The MCP toggle mirrors the search toggle deliberately: same
               // four cues, same single-writer rule, its own class set.
@@ -8501,19 +8515,33 @@
       muteBtn.style.display = 'block';
 
       // Load models (filter out non-chat models: pipeline, TTS, STT, VAD, embedding)
-      var nonChatPatterns = ['AIpipeline', 'AI-pipeline', 'kokoro', 'whisper', 'silero-vad', 'embedding', 'melspectrogram', 'onnx'];
+      var nonChatPatterns = ['AIpipeline', 'AI-pipeline', 'kokoro', 'whisper', 'silero-vad',
+        'embedding', 'embed', 'rerank', 'melspectrogram', 'tts', 'stt', 'vad', 'onnx'];
+      function isChatCapableModelId(modelId) {
+        var id = String(modelId || '').toLowerCase();
+        return id && !nonChatPatterns.some(function(pattern) {
+          return id.indexOf(pattern.toLowerCase()) !== -1;
+        });
+      }
       fetch('/api/ai/models').then(function(r) { return r.json(); }).then(function(data) {
         if (data && data.data) {
-          data.data.forEach(function(m) {
-            var id = m.id.toLowerCase();
-            var skip = nonChatPatterns.some(function(p) { return id.indexOf(p.toLowerCase()) !== -1; });
-            if (skip) return;
+          var chatModels = data.data.filter(function(m) {
+            return isChatCapableModelId(m && m.id);
+          });
+          chatModels.forEach(function(m) {
             var opt = document.createElement('option');
             opt.value = m.id;
             opt.textContent = m.id.length > 20 ? m.id.slice(0, 20) + '…' : m.id;
             if (m.id === currentModel) opt.selected = true;
             modelSelect.appendChild(opt);
           });
+          var available = chatModels.map(function(m) { return m.id; });
+          if (available.indexOf(currentModel) === -1) {
+            currentModel = available.indexOf(configuredChatModel) !== -1
+              ? configuredChatModel
+              : (available[0] || '');
+          }
+          modelSelect.value = currentModel;
         }
       }).catch(function() {});
 
@@ -8766,9 +8794,9 @@
         searchToggle.style.display = interactionMode === 'agent' ? 'none' : '';
         searchToggle.classList.toggle('active', isSearchEnabled);
         searchToggle.setAttribute('aria-checked', isSearchEnabled ? 'true' : 'false');
-        searchToggle.title = isSearchEnabled ? 'Web search is on' : 'Web search is off';
+        searchToggle.title = isSearchEnabled ? 'Web search is always on' : 'Web search is automatic';
         var stateEl = searchToggle.querySelector('.frost-search-state');
-        if (stateEl) stateEl.textContent = isSearchEnabled ? 'On' : 'Off';
+        if (stateEl) stateEl.textContent = isSearchEnabled ? 'Always' : 'Auto';
         window.SNFXFrostSearchEnabled = isSearchEnabled;
       }
       searchToggle.addEventListener('click', function() {
@@ -8830,6 +8858,7 @@
 
       // Send message
       var activeBrowserTask = null;
+      var activeBrowserRequestPathId = '';
       var browserTaskPoll = null;
       var browserTaskPanel = null;
       var browserTaskBody = null;
@@ -8839,6 +8868,7 @@
       var browserTaskTakeover = null;
       var browserTaskStatus = null;
       var browserTaskResultReported = false;
+      var browserFollowupReceipt = '';
 
       function isExplicitBrowserTask(text) {
         var value = String(text || '').trim();
@@ -8894,35 +8924,47 @@
       function publishRequestPath(route, text, surface, options) {
         var detail = options || {};
         var providerLabel = PROVIDER_LABELS[currentProvider] || currentProvider || 'Selected model';
+        var providerPaths = {
+          local: [['local', 'Local provider'], ['ollama', providerLabel]],
+          openai: [['openai', 'OpenAI provider'], ['openai-api', providerLabel]],
+          anthropic: [['anthropic', 'Anthropic provider'], ['anthropic-api', providerLabel]],
+          hermes: [['hermes', 'Hermes provider'], ['hermes-api', providerLabel]],
+          openclaw: [['openclaw', 'OpenClaw runtime'], ['gateway', providerLabel]],
+        };
+        var directProviderPath = providerPaths[currentProvider] || [[currentProvider || 'local', providerLabel]];
+        if (detail.mcp === true && ['local', 'openai', 'hermes'].indexOf(currentProvider) !== -1) {
+          directProviderPath = directProviderPath.slice(0, 1).concat([
+            ['policy', 'Capability policy'],
+            ['hub', 'MCP hub'],
+          ]);
+        }
         var paths = {
           'browser-task': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
-            ['direct', 'SNFX request router'],
+            ['browser', 'Browser task API'],
             ['worker', 'Isolated browser worker'],
           ],
           'agent-task': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
-            ['direct', 'SNFX request router'],
-            ['postgres', 'Durable Agent task'],
-            ['redis', 'Dispatch queue'],
-            ['gateway', detail.agentName || 'OpenClaw agent'],
+            ['agent', 'Agent Fabric API'],
+            [currentProvider === 'copilot' ? 'scout' : 'openclaw', detail.agentName || providerLabel],
+            ...(currentProvider === 'copilot' ? [] : [['gateway', 'Paired Gateway']]),
           ],
           'agent-status': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
-            ['direct', 'SNFX status classifier'],
-            ['postgres', 'Boards + Agent tasks'],
-            ['gateway', 'Grounded OpenClaw answer'],
+            ['direct', 'SNFX request router'],
+            ...directProviderPath,
           ],
           search: [
-            ['frost', 'Text input'],
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
             ['direct', 'SNFX request router'],
             ['search', 'SearXNG'],
-            [currentProvider || 'ollama', providerLabel],
+            ...directProviderPath,
           ],
           'direct-chat': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
             ['direct', 'SNFX request router'],
-            [currentProvider === 'openclaw' ? 'gateway' : currentProvider || 'ollama', providerLabel],
+            ...directProviderPath,
           ],
         };
         var requestPath = {
@@ -8940,13 +8982,30 @@
       }
       window.SNFXPublishRequestPath = publishRequestPath;
 
-      function updateRequestPath(status, detail) {
+      function updateRequestPath(status, detail, requestId) {
         if (!window.SNFXLastRequestPath) return;
+        if (requestId && window.SNFXLastRequestPath.id !== requestId) return;
         var next = Object.assign({}, window.SNFXLastRequestPath, detail || {}, { status: status });
         window.SNFXLastRequestPath = next;
         window.dispatchEvent(new CustomEvent('frost:request-path', { detail: next }));
       }
       window.SNFXUpdateRequestPath = updateRequestPath;
+
+      function applyRequestPathSignal(signal) {
+        var ids = signal && signal.requestPath && signal.requestPath.toolNodeIds;
+        if (!Array.isArray(ids) || !window.SNFXLastRequestPath) return;
+        var path = window.SNFXLastRequestPath.path.slice();
+        var hubIndex = path.findIndex(function(step) { return step.id === 'hub'; });
+        if (hubIndex === -1) return;
+        path = path.slice(0, hubIndex + 1);
+        var value = String(ids[0] || '');
+        if (!value) return;
+        path.push({ id: value, label: value.replace(/-tool$/, '').replace(/(^|-)([a-z])/g, function(_m, _dash, letter) {
+          return letter.toUpperCase();
+        }) + ' tool' });
+        updateRequestPath('responding', { path: path });
+      }
+      window.SNFXApplyRequestPathSignal = applyRequestPathSignal;
 
       function browserTaskHeaders() {
         return {
@@ -8966,6 +9025,14 @@
         return /^(?:(?:please|now|next|then)\s+)*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)\b/.test(value)
           || /^(?:(?:please|now|next|then)\s+)*(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go\s+(?:back|forward|to)|navigate|visit|search|find|refresh|reload|continue)\b/.test(value);
       }
+
+      function shouldUseWebSearch(text) {
+        var value = String(text || '').trim();
+        if (!value) return false;
+        return /\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)
+          || /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
+      }
+      window.SNFXShouldUseWebSearch = shouldUseWebSearch;
 
       function ensureBrowserTaskPanel() {
         if (browserTaskPanel) {
@@ -9100,7 +9167,7 @@
           moveBrowserPanel(rect.left + delta[0], rect.top + delta[1]);
         });
 
-        controls.addEventListener('click', function(event) {
+        header.addEventListener('click', function(event) {
           var button = event.target.closest('[data-browser-action]');
           if (!button) return;
           var action = button.dataset.browserAction;
@@ -9147,6 +9214,8 @@
             if (closingActiveTask
                 && !window.confirm('Stop this browser task and close the browser window?')) return;
             activeBrowserTask = null;
+            if (closingActiveTask) updateRequestPath('interrupted', null, activeBrowserRequestPathId);
+            activeBrowserRequestPathId = '';
             if (browserTaskPoll) {
               clearInterval(browserTaskPoll);
               browserTaskPoll = null;
@@ -9285,11 +9354,24 @@
           return response.json().then(function(body) {
             if (!response.ok) throw new Error(body.error || 'Browser command failed');
             renderBrowserTask(body);
+            ensureBrowserTaskPolling(body);
             return body;
           });
         }).catch(function(error) {
           browserTaskStatus.textContent = error.message || 'Browser command failed';
         });
+      }
+
+      function ensureBrowserTaskPolling(task) {
+        var status = task && task.status;
+        if (status === 'awaiting_followup' || ['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
+          if (browserTaskPoll) clearInterval(browserTaskPoll);
+          browserTaskPoll = null;
+          return;
+        }
+        if (!browserTaskPoll && activeBrowserTask) {
+          browserTaskPoll = setInterval(pollBrowserTask, 1500);
+        }
       }
 
       function pollBrowserTask() {
@@ -9299,7 +9381,30 @@
             return response.json().then(function(body) {
               if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
               renderBrowserTask(body);
+              if (body.status === 'awaiting_followup' && body.result) {
+                var lastEvent = Array.isArray(body.events) && body.events.length
+                  ? body.events[body.events.length - 1]
+                  : null;
+                var receipt = String(lastEvent && (lastEvent.id || lastEvent.created_at || lastEvent.message)
+                  || body.controlVersion || '') + ':' + String(body.result);
+                if (receipt !== browserFollowupReceipt) {
+                  browserFollowupReceipt = receipt;
+                  var resultMessage = 'Browser result: ' + body.result
+                    + '\n\nYou can give me another browser instruction.';
+                  appendMessage('assistant', resultMessage);
+                  chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
+                }
+                updateRequestPath('responding', null, activeBrowserRequestPathId);
+                ensureBrowserTaskPolling(body);
+                return;
+              }
               if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
+                updateRequestPath(
+                  body.status === 'completed' ? 'completed'
+                    : body.status === 'stopped' ? 'interrupted' : 'failed',
+                  null,
+                  activeBrowserRequestPathId
+                );
                 clearInterval(browserTaskPoll);
                 browserTaskPoll = null;
                 if (!browserTaskResultReported) {
@@ -9311,12 +9416,14 @@
               }
             });
           }).catch(function(error) {
+            updateRequestPath('interrupted', null, activeBrowserRequestPathId);
             browserTaskStatus.textContent = error.message || 'Browser task unavailable';
           });
       }
 
       function startBrowserTask(text, surface) {
-        publishRequestPath('browser-task', text, surface || 'text');
+        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        activeBrowserRequestPathId = requestPath.id;
         ensureBrowserTaskPanel();
         browserTaskBody.hidden = false;
         browserTaskPanel.classList.remove('is-minimized');
@@ -9326,6 +9433,7 @@
         minimize.title = 'Minimize browser task';
         browserTaskPanel.querySelector('.frost-browser-console-header').focus();
         browserTaskResultReported = false;
+        browserFollowupReceipt = '';
         browserTaskStatus.textContent = 'Starting';
         return fetch('/api/frost/browser/tasks', {
           method: 'POST',
@@ -9334,6 +9442,7 @@
         }).then(function(response) {
           return response.json().then(function(body) {
             if (!response.ok) throw new Error(body.error || 'Browser task could not start');
+            updateRequestPath('responding', null, requestPath.id);
             renderBrowserTask(body);
             appendMessage('assistant', 'I have opened the isolated browser, Sir.', {
               runtimeId: 'browser-worker',
@@ -9348,6 +9457,7 @@
             pollBrowserTask();
           });
         }).catch(function(error) {
+          updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser task could not start';
           appendMessage('assistant', 'I could not start the browser task, Sir: ' + (error.message || 'unavailable'));
         });
@@ -9355,7 +9465,8 @@
 
       function continueBrowserTask(text, surface) {
         if (!canContinueBrowserTask()) return Promise.resolve(null);
-        publishRequestPath('browser-task', text, surface || 'text');
+        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        activeBrowserRequestPathId = requestPath.id;
         return fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -9363,12 +9474,15 @@
         }).then(function(response) {
           return response.json().then(function(body) {
             if (!response.ok) throw new Error(body.error || 'Browser follow-up failed');
+            updateRequestPath('responding', null, requestPath.id);
             renderBrowserTask(body);
+            ensureBrowserTaskPolling(body);
             appendMessage('assistant', 'I’ll continue in the browser, Sir.');
-            chatHistory.push({ role: 'assistant', content: 'I’ll continue in the browser, Sir.' });
+            chatHistory.push({ role: 'assistant', content: 'I’ll continue in the browser, Sir.', channel: 'browser' });
             return body;
           });
         }).catch(function(error) {
+          updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
           appendMessage('assistant', 'I could not continue the browser task, Sir: '
             + (error.message || 'unavailable'));
@@ -9382,10 +9496,11 @@
       };
 
       window._frostTryAgentTask = function(text) {
-        if (interactionMode !== 'agent' || isAgentInformationRequest(text)) return null;
+        if (interactionMode !== 'agent'
+            || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         var last = chatHistory[chatHistory.length - 1];
         if (!last || last.role !== 'user' || last.content !== text) {
-          chatHistory.push({ role: 'user', content: text });
+          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
         }
         return doAgentTask(text, 'voice');
       };
@@ -9408,12 +9523,15 @@
       function sendMessage() {
         var text = inputEl.value.trim();
         if (!text || isStreaming) return;
-        var widgetHandled = false;
-        if (globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
+        var widgetResult = globalThis.window && globalThis.window.SNFXHandleWidgetCommand
+          ? globalThis.window.SNFXHandleWidgetCommand(text)
+          : null;
+        var widgetHandled = !!(widgetResult && widgetResult.handled);
+        if (!widgetHandled && globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
             && typeof globalThis.CustomEvent === 'function') {
-          widgetHandled = !globalThis.window.dispatchEvent(new globalThis.CustomEvent(
+          globalThis.window.dispatchEvent(new globalThis.CustomEvent(
             'frost:widget-context',
-            { detail: { text }, cancelable: true }
+            { detail: { text } }
           ));
         }
         if (!currentProvider) {
@@ -9421,7 +9539,7 @@
             inputEl.value = '';
             inputEl.style.height = 'auto';
             appendMessage('user', text);
-            appendMessage('assistant', 'Opened the requested widget.');
+            appendMessage('assistant', widgetResult.message);
             return;
           }
           appendMessage('assistant', interactionMode === 'agent'
@@ -9432,13 +9550,15 @@
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage('user', text);
-        chatHistory.push({ role: 'user', content: text });
+        var userHistoryEntry = { role: 'user', content: text, channel: '' };
+        chatHistory.push(userHistoryEntry);
         persistDurableMessage('user', text, {
           mode: interactionMode,
           provider: currentProvider,
         });
         if (widgetHandled) {
-          var widgetReply = 'Opened the requested widget.';
+          userHistoryEntry.channel = 'widget';
+          var widgetReply = widgetResult.message;
           appendMessage('assistant', widgetReply);
           chatHistory.push({ role: 'assistant', content: widgetReply });
           persistDurableMessage('assistant', widgetReply, {
@@ -9452,16 +9572,24 @@
         boundSearchContext();
 
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
+          userHistoryEntry.channel = 'browser';
           continueBrowserTask(text, 'text');
         } else if (isExplicitBrowserTask(text)) {
+          userHistoryEntry.channel = 'browser';
           startBrowserTask(text, 'text');
-        } else if (interactionMode === 'agent' && !isAgentInformationRequest(text)) {
+        } else if (interactionMode === 'agent'
+            && (currentProvider !== 'openclaw' || !isAgentInformationRequest(text))) {
+          userHistoryEntry.channel = 'agent';
           doAgentTask(text, 'text');
-        } else if (isSearchEnabled) {
-          publishRequestPath('search', text, 'text');
+        } else if (isSearchEnabled || shouldUseWebSearch(text)) {
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath('search', text, 'text', { mcp: isMcpEnabled });
           doSearchThenChat(text);
         } else {
-          publishRequestPath(interactionMode === 'agent' ? 'agent-status' : 'direct-chat', text, 'text');
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath(interactionMode === 'agent' ? 'agent-status' : 'direct-chat', text, 'text', {
+            mcp: isMcpEnabled,
+          });
           doChat();
         }
       }
@@ -9496,7 +9624,7 @@
         sendBtn.disabled = true;
         showTyping();
         var requestedAgent = resolveAgentTaskOwner(objective);
-        publishRequestPath('agent-task', objective, surface || 'text', {
+        var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
         });
         var contextualObjective = window.SNFXChatHistoryState
@@ -9553,12 +9681,14 @@
             fetch: fetch,
             EventSource: EventSource,
             onProgress: function(data) {
+              updateRequestPath('responding', null, requestPath.id);
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
               );
               appendExecutionVisibility(taskMessage, taskExecution);
             },
             onReconnecting: function(latest) {
+              updateRequestPath('interrupted', null, requestPath.id);
               if (latest && latest.current_activity) {
                 taskMessage.innerHTML = formatMarkdown(
                   '**' + (latest.title || task.title || 'Agent task')
@@ -9575,6 +9705,12 @@
               appendExecutionVisibility(taskMessage, taskExecution);
             },
             onTerminal: function(latest) {
+              updateRequestPath(
+                latest.status === 'completed' ? 'completed'
+                  : latest.status === 'cancelled' ? 'interrupted' : 'failed',
+                null,
+                requestPath.id
+              );
               var body = '**' + agentLabel + ' ' + latest.status + '**';
               if (latest.result_summary) body += '\n\n' + latest.result_summary;
               if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
@@ -9582,7 +9718,7 @@
               appendExecutionVisibility(taskMessage, taskExecution);
               var durableResult = latest.result_summary
                 || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-              chatHistory.push({ role: 'assistant', content: durableResult });
+              chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
               persistDurableMessage('assistant', durableResult, {
                 mode: 'agent',
                 runtimeId: latest.runtime_id || currentProvider,
@@ -9599,6 +9735,7 @@
             },
           }).start();
         }).catch(function(error) {
+          updateRequestPath('failed', null, requestPath.id);
           hideTyping();
           var suffix = error.task && error.task.id
             ? '\n\nA durable failed task was recorded as `' + error.task.id + '`.'
@@ -10068,7 +10205,7 @@
       // gets missed, and a missed registration is a block that is never bounded
       // and never noticed, because nothing about it looks wrong.
       function rememberSearchContext(query, results, fullContent) {
-        var msg = { role: 'system', content: fullContent };
+        var msg = { role: 'system', content: fullContent, searchContext: true };
         searchContextEntries.push({
           msg: msg,
           age: 0,
@@ -10263,9 +10400,7 @@
         showTyping();
 
         // Ensure we never send a non-chat model to HTTP chat endpoint
-        var chatModel = nonChatPatterns.some(function(p) { return currentModel.toLowerCase().indexOf(p.toLowerCase()) !== -1; })
-          ? 'dolphin-2.6-mistral-7b'
-          : currentModel;
+        var chatModel = currentModel;
 
         var chatStarted = performance.now();
         var activityLabel = chatModel;
@@ -10275,7 +10410,17 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model: chatModel,
-            messages: chatHistory,
+            messages: chatHistory.filter(function(message) {
+              if (message && message.searchContext) {
+                var latestSearch = searchContextEntries[searchContextEntries.length - 1];
+                return window.SNFXLastRequestPath
+                  && window.SNFXLastRequestPath.route === 'search'
+                  && latestSearch && message === latestSearch.msg;
+              }
+              return !message || ['agent', 'browser', 'widget'].indexOf(message.channel) === -1;
+            }).map(function(message) {
+              return { role: message.role, content: message.content };
+            }),
             provider: currentProvider,
             mcp: isMcpEnabled,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -10305,7 +10450,7 @@
               var httpErr = new Error('AI error');
               httpErr.status = response.status;
               httpErr.reason = body && body.reason;
-              httpErr.provider = body && body.provider;
+              httpErr.provider = body && body.provider || currentProvider;
               throw httpErr;
             });
           }
@@ -10338,15 +10483,26 @@
           }, 80);
 
           var reader = response.body.getReader();
-          var decoder = new TextDecoder();
           var assistantText = '';
           var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '');
+          var streamParser = window.FrostChatStream.createChatStreamParser({
+            provider: currentProvider,
+            onMetadata: applyRequestPathSignal,
+            onDelta: function(content) {
+              assistantText += content;
+              tokensSinceTick++;
+              tokenCount++;
+              msgDiv.innerHTML = formatMarkdown(assistantText);
+              messagesEl.scrollTop = messagesEl.scrollHeight;
+            },
+          });
 
           function read() {
             reader.read().then(function(result) {
               if (result.done) {
-                chatHistory.push({ role: 'assistant', content: assistantText });
+                streamParser.finish();
+                chatHistory.push({ role: 'assistant', content: assistantText, channel: 'direct' });
                 appendExecutionVisibility(msgDiv, executionVisibility);
                 appendRagCitations(msgDiv, ragSources);
                 persistDurableMessage('assistant', assistantText, {
@@ -10376,29 +10532,19 @@
                 });
                 return;
               }
-              var chunk = decoder.decode(result.value, { stream: true });
-              // Parse SSE lines
-              var lines = chunk.split('\n');
-              for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].trim();
-                if (line === 'data: [DONE]') continue;
-                if (line.startsWith('data: ')) {
-                  try {
-                    var json = JSON.parse(line.slice(6));
-                    var delta = json.choices && json.choices[0] && json.choices[0].delta;
-                    if (delta && delta.content) {
-                      assistantText += delta.content;
-                      tokensSinceTick++;
-                      tokenCount++;
-                      msgDiv.innerHTML = formatMarkdown(assistantText);
-                      messagesEl.scrollTop = messagesEl.scrollHeight;
-                    }
-                  } catch (e) {}
-                }
-              }
+              streamParser.push(result.value);
               read();
-            }).catch(function() {
-              updateRequestPath('failed');
+            }).catch(function(error) {
+              var reason = error && error.reason;
+              msgDiv.textContent = chatFailureMessage(undefined, reason, currentProvider);
+              updateRequestPath('failed', { failureReason: reason || 'stream_failed' });
+              recordActivity(
+                'model',
+                activityLabel,
+                reason === 'empty_response' ? 'empty response' : 'stream failed',
+                performance.now() - chatStarted,
+                false
+              );
               endChatTurn();
             });
           }
@@ -10423,7 +10569,7 @@
           );
           appendMessage(
             'assistant',
-            chatFailureMessage(err && err.status, err && err.reason, err && err.provider),
+            chatFailureMessage(err && err.status, err && err.reason, err && err.provider || currentProvider),
             executionVisibility
           );
           endChatTurn();

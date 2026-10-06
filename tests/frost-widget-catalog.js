@@ -80,22 +80,33 @@ check('routing and Curator visualizations are bounded independent widgets', () =
   assert.match(visualWidgets, /new AbortController\(\)/);
   assert.match(visualWidgets, /setTimeout\(\(\) => controller\.abort/);
   assert.match(visualWidgets, /card\.view\?\.destroy\(\)/);
+  assert.match(visualWidgets, /dialog\.showModal\(\)/);
+  assert.match(visualWidgets, /frost-cc-routing-summary/);
+  assert.match(visualWidgets, /Open live routing flow/);
+  assert.match(css, /\.frost-cc-visual-dialog\s*\{[^}]*width:\s*min\(1200px/);
   assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
   assert.match(frost, /span: savedWidgetLayout\[id\]\?\.span === 2 \? 2 : 1/);
   assert.match(widgetLayout, /\['routing-flow', 'curator-galaxy'\]\.includes\(id\)/);
   assert.match(widgetLayoutStore, /\['routing-flow', 'curator-galaxy'\]\.includes\(id\)/);
   assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
+  assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
   assert.match(app, /window\.mountFrostGalaxyWidget = async function/);
   assert.match(app, /fetch\('\/api\/kometa\/plex\/library'/);
 });
 
 check('chat context reveals relevant widgets without replacing normal chat', () => {
-  for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'curator-galaxy']) {
+  for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'curator-galaxy', 'browser-tasks']) {
     assert.match(widgetContext, new RegExp(`\\['${id}',`));
   }
-  assert.match(app, /widgetHandled = !globalThis\.window\.dispatchEvent\(new globalThis\.CustomEvent\([^]*?'frost:widget-context'[^]*?appendMessage\('user', text\)/);
-  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);\s*window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
+  assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
+  assert.match(frost, /window\.SNFXHandleWidgetCommand = text =>/);
+  assert.match(frost, /removeWidget\(panel\)/);
+  assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
+  assert.match(frost, /id === 'routing-flow'[^]*?frost-cc-visual-open/);
+  assert.match(frost, /tryWidgetTask: \(text\)/);
+  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(!parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
   assert.match(frost, /modes\.mode !== 'command-center'/);
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
   assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
@@ -217,13 +228,13 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=46/);
-  assert.match(index, /Frost\.js\?v=119/);
+  assert.match(index, /frost-command-center\.css\?v=47/);
+  assert.match(index, /Frost\.js\?v=121/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=70/);
-  assert.match(index, /app\.js\?v=124/);
-  assert.match(index, /architecture\.js\?v=21/);
-  assert.match(adminHtml, /admin\.js\?v=85/);
+  assert.match(index, /app\.js\?v=125/);
+  assert.match(index, /architecture\.js\?v=22/);
+  assert.match(adminHtml, /admin\.js\?v=86/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {

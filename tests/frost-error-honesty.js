@@ -76,13 +76,29 @@ console.log('\nFrost error honesty (refusal is not an outage)\n');
 const probeSrc = extract(frostSrc, 'describeProbeFailure');
 const chatMsgSrc = extract(chatFailureSrc, 'chatFailureMessage');
 const aiProxyFailureSrc = extract(serverSrc, 'describeAiProxyFailure');
+const chatModelClassifierSrc = extract(serverSrc, 'isChatCapableModelId');
 
 check(
   'all failure classifiers were found in the shipped sources',
-  Boolean(probeSrc) && Boolean(chatMsgSrc) && Boolean(aiProxyFailureSrc),
+  Boolean(probeSrc) && Boolean(chatMsgSrc) && Boolean(aiProxyFailureSrc)
+    && Boolean(chatModelClassifierSrc),
   'the slice failed, so every assertion below would pass against nothing'
 );
-if (!probeSrc || !chatMsgSrc || !aiProxyFailureSrc) { process.exit(1); }
+if (!probeSrc || !chatMsgSrc || !aiProxyFailureSrc || !chatModelClassifierSrc) { process.exit(1); }
+
+const isChatCapableModelId = new Function(
+  `${chatModelClassifierSrc}; return isChatCapableModelId;`
+)();
+check('embedding-only LocalAI models are rejected before chat dispatch',
+  isChatCapableModelId('nomic-embed-text:latest') === false
+    && isChatCapableModelId('text-embedding-3-small') === false
+    && isChatCapableModelId('qwen3:8b') === true);
+check('the models endpoint filters by the same server-side capability classifier',
+  /data\.filter\(model => isChatCapableModelId\(model && model\.id\)\)/.test(serverSrc));
+check('chat rejects a non-chat model with an honest client error before upstream',
+  /!isChatCapableModelId\(model\)[^]*?status\(422\)[^]*?model_not_chat_capable/.test(serverSrc));
+check('the picker resets invalid selections to a real available chat model',
+  /available\.indexOf\(currentModel\) === -1[^]*?configuredChatModel[^]*?available\[0\]/.test(appSrc));
 
 // chatFailureMessage's two collaborators, lifted from the same shipped file.
 // Lifted rather than stubbed: a stub PROVIDER_LABELS would let the suite keep

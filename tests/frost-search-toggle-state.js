@@ -125,19 +125,19 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
 
   // The visible word is a third statement of the same fact, and it is written
   // into static markup, so it can drift from the other two independently.
-  const word = /<span class="frost-search-state">(On|Off)<\/span>/.exec(BUTTON);
+  const word = /<span class="frost-search-state">(Always|Auto)<\/span>/.exec(BUTTON);
   ok(word !== null, 'the initial markup spells the state out in words');
   if (word) {
-    eq(word[1] === 'On', flagOn,
-      'the initial On/Off word agrees with isSearchEnabled too',
+    eq(word[1] === 'Always', flagOn,
+      'the initial Always/Auto word agrees with isSearchEnabled too',
       'three statements of one fact, and all three are shipped literals');
   }
 
-  const title = /title="Web search is (on|off)"/.exec(BUTTON);
+  const title = /title="Web search is (always on|automatic)"/.exec(BUTTON);
   ok(title !== null, 'the initial title states the state, not just the name',
     'title="Web search" names the control and says nothing about its mode');
   if (title) {
-    eq(title[1] === 'on', flagOn, 'the initial title agrees with isSearchEnabled');
+    eq(title[1] === 'always on', flagOn, 'the initial title agrees with isSearchEnabled');
   }
 }
 
@@ -150,7 +150,7 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
     'role=switch is what makes aria-checked meaningful; without it the state\n      '
     + 'attribute is ignored');
 
-  ok(/aria-label="Web search"/.test(BUTTON),
+  ok(/aria-label="Always use web search"/.test(BUTTON),
     'the switch has an accessible name');
 
   ok(/type="button"/.test(BUTTON),
@@ -197,17 +197,33 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
     'found ' + renderCalls + ' occurrences; a renderer that is never invoked\n      '
     + 'leaves the cues frozen at their initial values');
 
-  ok(/webSearchDefaultEnabled !== false/.test(APP_JS),
+  ok(/webSearchDefaultEnabled === true/.test(APP_JS),
     'the initial session state follows the Admin web-search default');
   ok(/searchPreferenceTouched/.test(APP_JS),
     'a user click wins over a late Admin-config response');
-  ok(/webSearchDefaultEnabled:\s*true/.test(SERVER)
-    && /webSearchDefaultEnabled:\s*int\.webSearchDefaultEnabled !== false/.test(SERVER),
-  'the server defaults web-search sessions on and publishes the saved Admin choice');
+  ok(/webSearchDefaultEnabled:\s*false/.test(SERVER)
+    && /webSearchDefaultEnabled:\s*int\.webSearchDefaultEnabled === true/.test(SERVER),
+  'the server defaults web-search sessions to automatic and publishes an explicit always-on choice');
+  ok(/webSearchAutoDefaultMigrated:\s*true/.test(SERVER)
+    && /webSearchAutoDefaultMigrated !== true[^]*?webSearchDefaultEnabled = false[^]*?webSearchAutoDefaultMigrated = true/.test(SERVER),
+  'existing persisted always-search defaults migrate once to automatic/off before Admin reads them');
   ok(/id="int-web-search-default"/.test(ADMIN_HTML)
     && /webSearchDefaultEnabled:\s*document\.getElementById\('int-web-search-default'\)\.checked/.test(ADMIN_JS)
-    && /int-web-search-default'\)\.checked = data\.webSearchDefaultEnabled !== false/.test(ADMIN_JS),
+    && /int-web-search-default'\)\.checked = data\.webSearchDefaultEnabled === true/.test(ADMIN_JS),
   'the Admin web-search default is visible and round-trips');
+
+  const classifier = /function shouldUseWebSearch\(text\) \{[^]*?^      \}/m.exec(APP_JS);
+  ok(classifier !== null, 'the automatic web-search classifier is present');
+  if (classifier) {
+    const context = {};
+    require('vm').runInNewContext(classifier[0] + '\nthis.classify = shouldUseWebSearch;', context);
+    eq(context.classify('Explain dependency injection'), false,
+      'ordinary timeless questions do not invoke SearXNG');
+    eq(context.classify('What is the latest Node release?'), true,
+      'fresh-information questions invoke SearXNG automatically');
+    eq(context.classify('Search the web for SNFX'), true,
+      'explicit web-search requests invoke SearXNG automatically');
+  }
 }
 
 // ---------------------------------------------------------------------------

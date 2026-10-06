@@ -53,6 +53,12 @@
   // spoken turn, and telling someone to click something they cannot see is its
   // own small dishonesty. If that ever stops being true, delete the flag.
   function chatFailureMessage(status, reason, provider, spoken) {
+    if (reason === 'empty_response' || reason === 'incomplete_stream') {
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      return 'Sorry, ' + service + (reason === 'empty_response'
+        ? ' returned an empty response.'
+        : ' ended the response before it completed.') + ' Try again shortly.';
+    }
     if (status === 401 || status === 403) {
       return spoken
         ? 'Your session expired. Sign in again to keep talking.'

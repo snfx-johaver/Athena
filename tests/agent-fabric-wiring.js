@@ -57,6 +57,11 @@ check('agent API is authenticated, CSRF protected and rate limited on creation',
   assert.ok(router.includes("router.post('/tasks', writeLimiter"));
   assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));
   assert.ok(router.includes("Cache-Control', 'no-store"));
+  assert.ok(router.includes("res.on('close'"));
+  assert.ok(!router.includes("req.on('close'"));
+  assert.ok(router.includes("res.write(': connected\\n\\n')"));
+  assert.ok(router.includes("X-Accel-Buffering', 'no'"));
+  assert.ok(router.includes("typeof res.flush === 'function'"));
   assert.ok(
     router.indexOf('service.events.on(task.id, sendOrBuffer)')
       < router.indexOf('const history = await repository.listEvents(task.id)'),
