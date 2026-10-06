@@ -5410,6 +5410,10 @@ async function withSiteRag(messages, req, res) {
     setSiteRagHeaders(res, 'empty_query');
     return messages;
   }
+  if (agentBoardContext.detectAgentBoardRequest(query)) {
+    setSiteRagHeaders(res, 'agent_context');
+    return messages;
+  }
   if (!shouldUseSiteRag(query)) {
     setSiteRagHeaders(res, 'not_requested');
     return messages;

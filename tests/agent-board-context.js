@@ -193,6 +193,10 @@ check('specific agent status excludes unrelated task details', () => {
 check('server injects board and live task context before RAG for both OpenClaw modes', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(server, /agentFabricRepository\.listTasks\(owner, \{ limit: 20 \}\)/);
+  assert.match(
+    server,
+    /if \(agentBoardContext\.detectAgentBoardRequest\(query\)\) \{\s*setSiteRagHeaders\(res, 'agent_context'\);\s*return messages;\s*\}/
+  );
   assert.match(server, /const boardMessages = await withAgentBoardContext\(clean, req, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\);/);
   assert.match(server, /runOpenclawTalkTurn\(\{[\s\S]*?messages: modelMessages,/);
   assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
