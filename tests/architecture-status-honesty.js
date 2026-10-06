@@ -892,8 +892,8 @@ async function main() {
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=24'));
-    assert.match(index, /architecture\.css\?v=22/);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=25'));
+    assert.match(index, /architecture\.css\?v=23/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
     assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);
@@ -1032,12 +1032,22 @@ async function main() {
     }
   }
   check('hierarchy opens at viewport width for both graphs and retains zoom and Fit', () => assertHierarchyWidth());
+  check('embedded AI routing detail fits both axes and exposes universe-style zoom buttons', () => {
+    const architectureJs = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const architectureCss = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(architectureJs, /data-routing-zoom-in aria-label="Zoom in">\+<\/button>/);
+    assert.match(architectureJs, /data-routing-zoom-out aria-label="Zoom out">\\u2212<\/button>/);
+    assert.match(architectureJs, /availableHeight \/ naturalHeight/);
+    assert.match(architectureJs, /state\.routing\.zoom = Math\.min\(2\.5, state\.routing\.zoom \* 1\.2\)/);
+    assert.match(architectureJs, /state\.routing\.zoom = Math\.max\(\.25, state\.routing\.zoom \/ 1\.2\)/);
+    assert.doesNotMatch(architectureCss, /\.arch-routing\.is-embedded\.is-flat \.arch-routing-viewport\s*\{[^}]*overflow:\s*hidden/);
+  });
   control('a fixed-width hierarchy that clips on opening is rejected', () =>
     assertHierarchyWidth(source => source.replace("(view.zoom * 100) + '%'", "(view.zoom * baseWidth) + 'px'")));
   control('a flat hierarchy that is scaled a second time is rejected', () =>
     assertHierarchyWidth(source => source.replace(
-      "if (view.mode === 'flat') {\n        // The responsive SVG viewBox already fits the flat hierarchy.\n        view.zoom = 1;",
-      "if (view.mode === 'flat') {\n        view.zoom = .5;",
+      "          : 1;\n      } else {",
+      "          : .5;\n      } else {",
     )));
 
   check('graph bindings execute real probes and preserve absent, stale and upstream failures', () => {

@@ -5856,6 +5856,45 @@
     animateJellyfish();
   })();
 
+  // ---- SESSION CSRF RUNTIME ----
+  (function initCsrfRuntime() {
+    let csrfToken = '';
+
+    async function fetchCsrf() {
+      try {
+        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
+        if (!r.ok) return '';
+        const d = await r.json();
+        const nextToken = typeof d.token === 'string' ? d.token : '';
+        if (nextToken) csrfToken = nextToken;
+        return nextToken;
+      } catch {
+        return '';
+      }
+    }
+
+    window.snfxCsrfToken = function () { return csrfToken; };
+    window.snfxRefreshCsrfToken = fetchCsrf;
+    window.snfxCsrfFetch = async function (input, init) {
+      const options = Object.assign({}, init || {});
+      const send = function (token) {
+        const headers = new Headers(options.headers || {});
+        if (token) headers.set('X-CSRF-Token', token);
+        return fetch(input, Object.assign({}, options, {
+          credentials: options.credentials || 'same-origin',
+          headers: headers,
+        }));
+      };
+      let token = csrfToken || await fetchCsrf();
+      let response = await send(token);
+      if (response.status !== 403) return response;
+      const body = await response.clone().json().catch(function () { return null; });
+      if (!body || body.error !== 'Invalid CSRF token') return response;
+      token = await fetchCsrf();
+      return token ? send(token) : response;
+    };
+  })();
+
   // ---- LOGIN MODAL & AUTH ----
   (function initAuth() {
     const modal = document.getElementById('loginModal');
@@ -5906,21 +5945,7 @@
     }
 
     let isAuthenticated = false;
-    let csrfToken = '';
-
-    async function fetchCsrf() {
-      try {
-        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        csrfToken = d.token;
-      } catch {}
-    }
-
-    // --- SECURITY: The social scheduler lives in its own closure further down
-    // this file and cannot see csrfToken. Expose a reader (never a setter) so it
-    // sends the token on unsafe /social requests, which the server now requires.
-    // initAuth stays the single owner of the token's lifecycle. ---
-    window.snfxCsrfToken = function () { return csrfToken; };
+    const fetchCsrf = window.snfxRefreshCsrfToken;
 
     async function refreshAuthState() {
       try {
@@ -6103,7 +6128,7 @@
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
           body: JSON.stringify({ username, password }),
         });
         const data = await res.json();
@@ -6238,7 +6263,7 @@
               method: 'POST',
               credentials: 'same-origin',
               cache: 'no-store',
-              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
               body: JSON.stringify({ idToken: tokenData.id_token }),
             });
             const data = await res.json();
@@ -8429,7 +8454,7 @@
         if (currentConversationId) return Promise.resolve(currentConversationId);
         currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
           || 'New conversation';
-        return fetch('/api/frost/conversations', {
+        return window.snfxCsrfFetch('/api/frost/conversations', {
           method: 'POST',
           headers: historyHeaders(),
           credentials: 'same-origin',
@@ -8458,7 +8483,7 @@
         }).then(function() {
           return ensureConversation(role === 'user' ? clean : currentConversationTitle);
         }).then(function(id) {
-          return fetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
+          return window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
             method: 'POST',
             headers: historyHeaders(),
             credentials: 'same-origin',
@@ -8477,7 +8502,7 @@
 
       function updateConversationMetadata() {
         if (!currentConversationId) return;
-        fetch('/api/frost/conversations/' + encodeURIComponent(currentConversationId), {
+        window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(currentConversationId), {
           method: 'PATCH',
           headers: historyHeaders(),
           credentials: 'same-origin',
@@ -9296,7 +9321,7 @@
             }
             browserTaskPanel.hidden = true;
             if (closingActiveTask) {
-              fetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
+              window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
                 method: 'POST',
                 headers: browserTaskHeaders(),
                 body: '{}',
@@ -9420,7 +9445,7 @@
 
       function browserTaskCommand(operation, payload) {
         if (!activeBrowserTask) return Promise.resolve();
-        return fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
+        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
           method: 'POST',
           headers: browserTaskHeaders(),
           body: JSON.stringify(payload || {}),
@@ -9509,7 +9534,7 @@
         browserTaskResultReported = false;
         browserFollowupReceipt = '';
         browserTaskStatus.textContent = 'Starting';
-        return fetch('/api/frost/browser/tasks', {
+        return window.snfxCsrfFetch('/api/frost/browser/tasks', {
           method: 'POST',
           headers: browserTaskHeaders(),
           body: JSON.stringify({ prompt: text }),
@@ -9541,7 +9566,7 @@
         if (!canContinueBrowserTask()) return Promise.resolve(null);
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         activeBrowserRequestPathId = requestPath.id;
-        return fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
+        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
           method: 'POST',
           headers: browserTaskHeaders(),
           body: JSON.stringify({ prompt: text }),
@@ -9735,7 +9760,7 @@
         return Promise.resolve(historyWriteChain).then(function() {
           return ensureConversation(objective);
         }).then(function(conversationId) {
-          return fetch('/api/frost/tasks', {
+          return window.snfxCsrfFetch('/api/frost/tasks', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

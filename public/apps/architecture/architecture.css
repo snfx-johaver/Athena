@@ -1464,6 +1464,7 @@
 .arch-universe .au-toolbar { position: absolute; z-index: 5; margin: 0; padding: 0; }
 .arch-viewer-frame .arch-routing-toolbar { top: 10px; left: 10px; right: 10px; gap: 5px; }
 .arch-viewer-frame .arch-routing-toolbar > button,
+.arch-routing-zoom-controls > button,
 .arch-viewer-menu > summary,
 .arch-universe .au-menu > summary {
   box-sizing: border-box;
@@ -1472,6 +1473,7 @@
 }
 .arch-viewer-frame .arch-routing-toolbar > button:hover,
 .arch-viewer-frame .arch-routing-toolbar > button[aria-pressed="true"],
+.arch-routing-zoom-controls > button:hover,
 .arch-viewer-menu > summary:hover,
 .arch-viewer-menu[open] > summary {
   border-color: #60eaff;
@@ -1479,6 +1481,20 @@
   color: #91f4ff;
 }
 .arch-viewer-label { display: none; }
+.arch-routing-zoom-controls {
+  position: absolute;
+  z-index: 4;
+  top: 62px;
+  right: 10px;
+  display: flex;
+  gap: 4px;
+}
+.arch-routing-zoom-controls > button {
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  font-size: 18px;
+}
 .arch-viewer-menu, .arch-universe .au-menu { position: static; }
 .arch-viewer-menu > :not(summary), .arch-universe .au-menu > :not(summary) {
   position: absolute; top: calc(100% + 6px); left: 0; width: min(400px, 100%); max-height: 48vh;
@@ -1645,6 +1661,8 @@
 }
 [data-theme="light"] .arch-viewer-frame .arch-routing-toolbar > button,
 [data-admin-theme="light"] .arch-viewer-frame .arch-routing-toolbar > button,
+[data-theme="light"] .arch-routing-zoom-controls > button,
+[data-admin-theme="light"] .arch-routing-zoom-controls > button,
 [data-theme="light"] .arch-viewer-menu > summary,
 [data-admin-theme="light"] .arch-viewer-menu > summary,
 [data-theme="light"] .arch-viewer-frame .arch-routing-toolbar select,
@@ -1659,6 +1677,8 @@
 [data-theme="light"] .arch-viewer-frame .arch-routing-toolbar > button[aria-pressed="true"],
 [data-admin-theme="light"] .arch-viewer-frame .arch-routing-toolbar > button:hover,
 [data-admin-theme="light"] .arch-viewer-frame .arch-routing-toolbar > button[aria-pressed="true"],
+[data-theme="light"] .arch-routing-zoom-controls > button:hover,
+[data-admin-theme="light"] .arch-routing-zoom-controls > button:hover,
 [data-theme="light"] .arch-viewer-menu > summary:hover,
 [data-theme="light"] .arch-viewer-menu[open] > summary,
 [data-admin-theme="light"] .arch-viewer-menu > summary:hover,
@@ -1682,6 +1702,7 @@
   .arch-viewer-menu > summary { font-size: 10px; padding: 8px; }
   .arch-viewer-frame .arch-routing-toolbar > [data-routing-mode] { flex: 0 0 auto; }
   .arch-viewer-frame .arch-routing-viewport { padding-top: 110px; scroll-padding-top: 118px; }
+  .arch-routing-zoom-controls { top: 112px; }
   .arch-universe .au-header { width: auto; right: 10px; left: 10px; }
   .arch-universe .au-toolbar { top: 56px; right: 10px; }
   .arch-universe .au-toolbar > button { flex: 0 0 auto; }

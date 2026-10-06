@@ -88,7 +88,7 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("FROST_MODE_KEY = 'frost:interactionMode'"));
   assert.ok(app.includes('<option value="direct">Direct</option>'));
   assert.ok(app.includes('<option value="agent">Agent</option>'));
-  assert.ok(app.includes("fetch('/api/frost/tasks'"));
+  assert.ok(app.includes("window.snfxCsrfFetch('/api/frost/tasks'"));
   assert.ok(app.includes("fetch('/api/ai/chat'"));
   assert.ok(app.includes("interactionMode === 'agent'"));
   assert.ok(app.includes("fetch('/api/frost/capabilities'"));

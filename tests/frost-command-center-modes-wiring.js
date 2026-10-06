@@ -141,13 +141,13 @@ check(
     && !/scene\.js/.test(frostPage)
     && /type=["']importmap["'][\s\S]*?["']three["']/.test(frostPage)
     && /\/apps\/architecture\/universe\.js\?v=4/.test(frostPage)
-    && /\/apps\/architecture\/architecture\.js\?v=24/.test(frostPage)
+    && /\/apps\/architecture\/architecture\.js\?v=25/.test(frostPage)
 );
 
 check(
   'the standalone page loads the Frost application and hides launcher chrome',
-  /\/js\/app\.js\?v=134/.test(frostPage)
-    && /\/js\/frost\/Frost\.js\?v=131/.test(frostPage)
+  /\/js\/app\.js\?v=135/.test(frostPage)
+    && /\/js\/frost\/Frost\.js\?v=132/.test(frostPage)
     && /\/frost\/page\.css\?v=3/.test(frostPage)
     && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
     && /\.frost-mute-btn[\s\S]{0,80}?display:\s*none\s*!important/.test(frostPageCss)

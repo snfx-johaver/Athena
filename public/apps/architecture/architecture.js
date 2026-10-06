@@ -693,7 +693,10 @@
         + '<span class="is-tool">Tool call</span><span class="is-data">Persistence / boards</span>'
         + '<span class="is-request">Request / result</span>'
       + '</div></div></details></div>'
-      + '<div class="arch-routing-metrics"></div>'
+        + '<div class="arch-routing-zoom-controls" role="group" aria-label="Routing map zoom">'
+        + '<button type="button" data-routing-zoom-in aria-label="Zoom in">+</button>'
+        + '<button type="button" data-routing-zoom-out aria-label="Zoom out">\u2212</button></div>'
+        + '<div class="arch-routing-metrics"></div>'
       + '<div class="arch-routing-viewport" tabindex="0" role="region"'
         + ' aria-label="Scrollable routing map">'
         + '<svg class="arch-routing-svg" viewBox="-60 -30 2520 2020"'
@@ -766,6 +769,7 @@
     root.classList.toggle('is-paused', !view.motion);
     root.classList.toggle('is-flat', view.mode === 'flat');
     root.classList.toggle('is-system', view.scope === 'system');
+    root.classList.toggle('is-embedded', view.embedded === true);
     root.querySelectorAll('[data-routing-scope]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.routingScope === view.scope));
     });
@@ -803,14 +807,16 @@
     svg.setAttribute('viewBox', [left, top, viewWidth, viewHeight].join(' '));
     const viewport = root.querySelector('.arch-routing-viewport');
     const embeddedFlat = view.mode === 'flat' && view.embedded === true;
-    const baseWidth = embeddedFlat
-      ? Math.max(graph.minWidth || 1550, 1550)
-      : view.mode === 'flat' ? viewport?.clientWidth || 1550
-        : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
+    const baseWidth = view.mode === 'flat' ? viewport?.clientWidth || 1550
+      : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
     if (view.fit) {
       if (view.mode === 'flat') {
-        // The responsive SVG viewBox already fits the flat hierarchy.
-        view.zoom = 1;
+        const availableWidth = viewport?.clientWidth || baseWidth;
+        const availableHeight = Math.max(1, (viewport?.clientHeight || Infinity) - (embeddedFlat ? 76 : 0));
+        const naturalHeight = availableWidth * viewHeight / viewWidth;
+        view.zoom = embeddedFlat && Number.isFinite(availableHeight)
+          ? Math.max(.25, Math.min(1, availableHeight / naturalHeight))
+          : 1;
       } else {
         const availableWidth = viewport?.clientWidth || baseWidth;
         const availableHeight = Math.min(viewport?.clientHeight || Infinity, (window.innerHeight || 1000) * .68);
@@ -819,10 +825,10 @@
       }
       view.fit = false;
     }
-    svg.style && (svg.style.width = embeddedFlat || view.mode !== 'flat'
+    svg.style && (svg.style.width = view.mode !== 'flat'
       ? (view.zoom * baseWidth) + 'px'
       : (view.zoom * 100) + '%');
-    svg.style && (svg.style.minWidth = embeddedFlat || view.mode !== 'flat'
+    svg.style && (svg.style.minWidth = view.mode !== 'flat'
       ? (view.zoom * baseWidth) + 'px'
       : '0');
     if (zoom) zoom.value = view.zoom;
@@ -1236,20 +1242,30 @@
         }
         return;
       }
-      const routing = e.target.closest('[data-routing-scope], [data-routing-mode], [data-routing-motion], [data-routing-reset], [data-routing-home], [data-routing-fit], [data-routing-node]');
+      const routing = e.target.closest('[data-routing-scope], [data-routing-mode], [data-routing-motion], [data-routing-reset], [data-routing-home], [data-routing-fit], [data-routing-zoom-in], [data-routing-zoom-out], [data-routing-node]');
       if (routing) {
         if (routing.hasAttribute('data-routing-scope')) {
           state.routing.scope = routing.dataset.routingScope;
           state.routing.selected = null;
           state.routing.mode = state.routing.scope === 'system' ? '3d' : 'flat';
           Object.assign(state.routing, { angle: state.routing.scope === 'system' ? -20 : 0,
-            tilt: state.routing.scope === 'system' ? 35 : 24, zoom: 1, fit: false });
+            tilt: state.routing.scope === 'system' ? 35 : 24, zoom: 1,
+            fit: state.routing.scope === 'routing' && state.routing.embedded === true });
         }
         if (routing.hasAttribute('data-routing-fit')) {
           state.routing.fit = true;
         }
         if (routing.hasAttribute('data-routing-mode')) {
-          Object.assign(state.routing, { mode: routing.dataset.routingMode, zoom: 1, fit: false });
+          Object.assign(state.routing, { mode: routing.dataset.routingMode, zoom: 1,
+            fit: routing.dataset.routingMode === 'flat' && state.routing.embedded === true });
+        }
+        if (routing.hasAttribute('data-routing-zoom-in')) {
+          state.routing.zoom = Math.min(2.5, state.routing.zoom * 1.2);
+          state.routing.fit = false;
+        }
+        if (routing.hasAttribute('data-routing-zoom-out')) {
+          state.routing.zoom = Math.max(.25, state.routing.zoom / 1.2);
+          state.routing.fit = false;
         }
         if (routing.hasAttribute('data-routing-motion')) state.routing.motion = !state.routing.motion;
         if (routing.hasAttribute('data-routing-reset')) state.routing.selected = null;

@@ -1141,8 +1141,7 @@ async function setupVoice() {
 
     function taskAttentionGroup(task) {
       if (Number(task.pending_approval_count) > 0
-          || task.status === 'waiting_for_approval'
-          || task.status === 'failed') return 'attention';
+          || task.status === 'waiting_for_approval') return 'attention';
       if (!['completed', 'failed', 'cancelled'].includes(task.status)) return 'active';
       return 'recent';
     }
@@ -1170,7 +1169,8 @@ async function setupVoice() {
       const buttons = item.querySelectorAll('button');
       buttons.forEach(button => { button.disabled = true; });
       try {
-        const response = await fetch(`/api/frost/tasks/${encodeURIComponent(taskId)}/${decision}`, {
+        const csrfFetch = window.snfxCsrfFetch || fetch;
+        const response = await csrfFetch(`/api/frost/tasks/${encodeURIComponent(taskId)}/${decision}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -2572,6 +2572,10 @@ async function setupVoice() {
         setItem: (key, value) => localStorage.setItem(key, value),
       },
       csrfToken: async () => {
+        if (typeof window.snfxRefreshCsrfToken === 'function') {
+          const refreshed = await window.snfxRefreshCsrfToken();
+          if (refreshed) return refreshed;
+        }
         const current = window.snfxCsrfToken?.() || '';
         if (current) return current;
         const response = await fetch('/api/csrf', {
