@@ -65,14 +65,20 @@ function messageApprovalBinding(action) {
   if (action.capability !== "message.send") return null;
   const target = action.action_payload?.target || {};
   const payload = action.action_payload?.payload || {};
-  const approvedTarget = String(
-    target.recipient || target.address || target.id || target.target || ""
-  ).trim();
-  const content = [payload.text, payload.content, payload.message]
-    .find((value) => typeof value === "string");
-  if (!approvedTarget || !content) return null;
+  const allowedTargetKeys = new Set(["type", "operation", "recipient", "address", "id", "target"]);
+  const allowedPayloadKeys = new Set(["text", "content", "message"]);
+  if (Object.keys(target).some((key) => !allowedTargetKeys.has(key))
+      || Object.keys(payload).some((key) => !allowedPayloadKeys.has(key))) return null;
+  const destinations = [target.recipient, target.address, target.id, target.target]
+    .filter((value) => typeof value === "string" && value.trim());
+  const contents = [payload.text, payload.content, payload.message]
+    .filter((value) => typeof value === "string" && value.length);
+  if (destinations.length !== 1 || contents.length !== 1) return null;
+  const approvedTarget = destinations[0].trim();
+  const content = contents[0];
+  if (approvedTarget.length > 500 || Buffer.byteLength(content, "utf8") > 20000) return null;
   return {
-    target: approvedTarget.slice(0, 500),
+    target: approvedTarget,
     content_sha256: createHash("sha256").update(content, "utf8").digest("hex"),
     content_bytes: Buffer.byteLength(content, "utf8"),
   };
@@ -300,6 +306,11 @@ export function createActionConsumer({
       result = { status: "blocked", summary: "Immediate execution was not explicitly authorized." };
     } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
+    } else if (action.capability !== "message.send") {
+      result = {
+        status: "blocked",
+        summary: `Capability ${action.capability} has no strict OpenClaw board-action schema.`,
+      };
     } else {
       const permission = executionPermission(action);
       const messageApproval = exactMessageApproval(action);
