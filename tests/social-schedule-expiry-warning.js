@@ -130,7 +130,18 @@ function fakeDb() {
 }
 
 const STUBS = {
-  './db': { getPool: fakeDb, migrate: async () => {}, testConnection: async () => ({}) },
+  './db': {
+    getPool: fakeDb,
+    migrate: async () => {},
+    testConnection: async () => ({}),
+    getOrCreateSocialUser: async (username) => {
+      const result = await fakeDb().query(
+        'SELECT * FROM social_users WHERE session_username = $1',
+        [username],
+      );
+      return result.rows[0];
+    },
+  },
   './queue': { schedulePost: async () => {}, cancelPost: async () => {}, getQueueStats: async () => ({}) },
   './embeddings': {},
   './crypto': { encrypt: x => x, decrypt: x => x },
