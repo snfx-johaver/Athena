@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=37" />
+  <link rel="stylesheet" href="/css/admin.css?v=38" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
@@ -254,10 +254,10 @@
             <p class="dash-hero-sub" id="dash-subtitle">Here's your site at a glance.</p>
           </div>
           <div class="dash-hero-right">
-            <div class="dash-server-badge" id="dash-server-badge">
-              <span class="dash-dot" data-status-state="unknown" role="img" aria-label="App process status unknown"></span>
-              <span id="dash-process-label">App process</span>
-              <span class="dash-uptime" id="dash-uptime"></span>
+            <div class="dash-server-badge" id="dash-server-badge" data-state="checking">
+              <span class="dash-dot" id="dash-server-dot" data-status-state="unknown" role="img" aria-label="App process status unknown"></span>
+              <span id="dash-server-status">Checking</span>
+              <span class="dash-uptime" id="dash-uptime">Waiting for data</span>
             </div>
           </div>
         </div>
@@ -284,27 +284,39 @@
         <!-- Glass stat cards -->
         <div class="dash-stats-grid">
           <div class="dash-stat-card glass-card" data-tilt>
+            <div class="dash-stat-glyph ring-accent" aria-hidden="true">
+              <span>#</span>
+            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-posts">0</span>
               <span class="dash-stat-label">Total Posts</span>
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
+            <div class="dash-stat-ring ring-green" role="img" aria-label="Published share of all posts">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-published"/></svg>
+            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-published">0</span>
               <span class="dash-stat-label">Published</span>
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
+            <div class="dash-stat-ring ring-amber" role="img" aria-label="Draft share of all posts">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-drafts"/></svg>
+            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-drafts">0</span>
               <span class="dash-stat-label">Drafts</span>
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
+            <div class="dash-stat-ring ring-blue" role="img" aria-label="Visible share of all pages">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-pages"/></svg>
+            </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-pages">0</span>
-              <span class="dash-stat-label">Pages</span>
+              <span class="dash-stat-label">Visible Pages</span>
             </div>
           </div>
         </div>
@@ -332,6 +344,7 @@
                   <span>RSS Memory</span>
                   <span class="dash-bar-value" id="bar-rss-label">0 MB</span>
                 </div>
+                <div class="dash-bar-note">Current process resident set; no memory limit reported.</div>
               </div>
               <div class="dash-bar-item">
                 <div class="dash-bar-header">
@@ -381,14 +394,14 @@
                 <span class="dash-db-icon">📊</span>
                 <div class="dash-db-info">
                   <span class="dash-db-name">Social Posts</span>
-                  <span class="dash-db-state" id="dash-db-posts">—</span>
+                  <span class="dash-db-state" id="dash-db-posts">Checking...</span>
                 </div>
               </div>
               <div class="dash-db-item">
                 <span class="dash-db-icon">👥</span>
                 <div class="dash-db-info">
                   <span class="dash-db-name">Social Accounts</span>
-                  <span class="dash-db-state" id="dash-db-accounts">—</span>
+                  <span class="dash-db-state" id="dash-db-accounts">Checking...</span>
                 </div>
               </div>
             </div>
@@ -403,21 +416,21 @@
               <div class="dash-storage-item">
                 <div class="dash-storage-header">
                   <span>Total DB Size</span>
-                  <span class="dash-storage-value" id="db-size-total">—</span>
+                  <span class="dash-storage-value" id="db-size-total">Checking...</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar" id="bar-db-total"></div></div>
               </div>
               <div class="dash-storage-item">
                 <div class="dash-storage-header">
                   <span>Tables</span>
-                  <span class="dash-storage-value" id="db-size-tables">—</span>
+                  <span class="dash-storage-value" id="db-size-tables">Checking...</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-alt" id="bar-db-tables"></div></div>
               </div>
               <div class="dash-storage-item">
                 <div class="dash-storage-header">
                   <span>Indexes</span>
-                  <span class="dash-storage-value" id="db-size-indexes">—</span>
+                  <span class="dash-storage-value" id="db-size-indexes">Checking...</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-green" id="bar-db-indexes"></div></div>
               </div>
@@ -1731,7 +1744,7 @@
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
-  <script src="/js/admin.js?v=86"></script>
+  <script src="/js/admin.js?v=87"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

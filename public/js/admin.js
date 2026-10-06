@@ -516,6 +516,7 @@
   let meshAnimId = null;
   let contentChart = null;
   const chartMotionAllowed = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const themeMutedColor = () => getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#666';
   const snfxChartGlow = {
     id: 'snfxChartGlow',
     beforeDatasetDraw(chart, args) {
@@ -533,8 +534,11 @@
   };
 
   async function loadDashboard() {
+    setDashboardServerState('checking', 'Checking', 'Waiting for data');
     try {
-      const data = await (await fetch('/api/admin/dashboard', { headers: headers() })).json();
+      const response = await fetch('/api/admin/dashboard', { headers: headers() });
+      if (!response.ok) throw new Error(`Dashboard request failed with HTTP ${response.status}`);
+      const data = await response.json();
       const processDot = document.querySelector('#dash-server-badge .dash-dot');
       if (processDot) {
         processDot.dataset.statusState = 'live';
@@ -545,14 +549,24 @@
       animateCounter('ds-posts', data.posts.total);
       animateCounter('ds-published', data.posts.published);
       animateCounter('ds-drafts', data.posts.drafts);
-      animateCounter('ds-pages', data.pages.total);
+      animateCounter('ds-pages', data.pages.visible);
+
+      // ---- Ring progress (only where a measured denominator exists) ----
+      const maxPosts = Math.max(data.posts.total, 1);
+      setRing('ring-published', data.posts.published / maxPosts,
+        `${data.posts.published} of ${data.posts.total} posts published`);
+      setRing('ring-drafts', data.posts.drafts / maxPosts,
+        `${data.posts.drafts} of ${data.posts.total} posts in draft`);
+      setRing('ring-pages', data.pages.visible / Math.max(data.pages.total, 1),
+        `${data.pages.visible} of ${data.pages.total} pages visible`);
 
       // ---- Uptime ----
       const sec = Math.floor(data.server.uptime);
       const d = Math.floor(sec / 86400);
       const h = Math.floor((sec % 86400) / 3600);
       const m = Math.floor((sec % 3600) / 60);
-      document.getElementById('dash-uptime').textContent = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+      const uptime = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+      setDashboardServerState('online', 'Online', uptime);
 
       // ---- Server info chips ----
       document.getElementById('ds-node').textContent = data.server.nodeVersion;
@@ -600,7 +614,7 @@
             plugins: {
               legend: {
                 position: 'bottom',
-                labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
+                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
               },
             },
             animation: chartMotionAllowed
@@ -647,7 +661,17 @@
         processDot.setAttribute('aria-label', 'App process status could not be measured');
       }
       console.error('Dashboard load error:', e);
+      setDashboardServerState('unavailable', 'Unavailable', 'No dashboard data');
     }
+  }
+
+  function setDashboardServerState(state, label, detail) {
+    const badge = document.getElementById('dash-server-badge');
+    const status = document.getElementById('dash-server-status');
+    const uptime = document.getElementById('dash-uptime');
+    if (badge) badge.dataset.state = state;
+    if (status) status.textContent = label;
+    if (uptime) uptime.textContent = detail;
   }
 
   async function loadDashboardDbStatus() {
@@ -721,6 +745,21 @@
       if (t < 1) requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
+  }
+
+  // SVG ring animation
+  function setRing(id, fraction, label) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (label) el.closest('[role="img"]')?.setAttribute('aria-label', label);
+    const circumference = 2 * Math.PI * 17; // r=17
+    const offset = circumference * (1 - Math.max(0, Math.min(1, fraction)));
+    el.style.strokeDasharray = circumference;
+    el.style.strokeDashoffset = circumference; // start empty
+    requestAnimationFrame(() => {
+      el.style.transition = 'stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1)';
+      el.style.strokeDashoffset = offset;
+    });
   }
 
   // Animated progress bar
@@ -4858,11 +4897,30 @@
   // ---- DATABASE STORAGE (Dashboard) ----
   let dbTablesChart = null;
 
+  window.addEventListener('snfx-theme-change', () => {
+    const color = themeMutedColor();
+    for (const chart of [contentChart, dbTablesChart]) {
+      if (!chart) continue;
+      chart.options.plugins.legend.labels.color = color;
+      chart.update('none');
+    }
+  });
+
   async function loadDashboardDbStorage() {
+    const valueIds = ['db-size-total', 'db-size-tables', 'db-size-indexes'];
+    const detailsEl = document.getElementById('dash-storage-details');
+    const showUnavailable = () => {
+      for (const id of valueIds) document.getElementById(id).textContent = 'Unavailable';
+      if (detailsEl) detailsEl.textContent = 'Database storage metrics unavailable.';
+    };
     try {
       const res = await fetch('/api/admin/db-stats', { headers: headers() });
+      if (!res.ok) throw new Error(`DB stats request failed with HTTP ${res.status}`);
       const data = await res.json();
-      if (!data.available) return;
+      if (!data.available) {
+        showUnavailable();
+        return;
+      }
 
       function formatBytes(bytes) {
         if (bytes < 1024) return bytes + ' B';
@@ -4881,7 +4939,6 @@
       animateBar('bar-db-indexes', (data.totalIndexBytes / maxBytes) * 100);
 
       // Details chips
-      const detailsEl = document.getElementById('dash-storage-details');
       if (detailsEl && data.tables.length > 0) {
         detailsEl.innerHTML = data.tables.map(t => `
           <div class="dash-storage-chip">
@@ -4925,7 +4982,7 @@
             plugins: {
               legend: {
                 position: 'bottom',
-                labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 10 }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
+                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: 10 }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
               },
               tooltip: {
                 callbacks: { label: (ctx) => `${ctx.label}: ${formatBytes(ctx.raw)}` }
@@ -4942,6 +4999,7 @@
       }
     } catch (e) {
       console.warn('[Dashboard] DB storage load error:', e.message);
+      showUnavailable();
     }
   }
 

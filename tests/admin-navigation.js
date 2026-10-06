@@ -144,8 +144,8 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
 });
 
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=37'));
-  assert(html.includes('/js/admin.js?v=86'));
+  assert(html.includes('/css/admin.css?v=38'));
+  assert(html.includes('/js/admin.js?v=87'));
   assert(html.includes('/ui/styles/navigation.css?v=3'));
   assert(html.includes('/ui/styles/status-indicators.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=3'));

@@ -1123,6 +1123,7 @@ snfx-online/
     clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
+    globalRateLimitPolicy.js  Public page and safe asset bypass policy for the global limiter
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation

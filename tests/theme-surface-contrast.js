@@ -123,6 +123,11 @@ ok(/\.fcc-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
     && /\.kmt-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
     && /\.kmt-workflow\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss),
   'public command-centre navigation bars inherit the theme-aware inset surface');
+ok(/\[data-theme="light"\] \.frost-cc-active \.frost-cc-main > \.frost-panel\s*\{[^}]*background:\s*var\(--card-bg\)[^}]*border:\s*1px solid var\(--border\)/s.test(siteCss),
+  'Frost light command centre separates the conversation from the page');
+ok(/\[data-theme="light"\] \.frost-msg-user\s*\{[^}]*background:\s*color-mix\([^;]*var\(--accent\)[^;]*var\(--card-bg\)[^}]*color:\s*var\(--text\)/s.test(siteCss)
+    && /\[data-theme="light"\] \.frost-msg-assistant\s*\{[^}]*background:\s*var\(--bg2\)[^}]*color:\s*var\(--text\)/s.test(siteCss),
+  'Frost light conversation bubbles use readable theme surfaces and text');
 
 const sandbox = {
   window: {

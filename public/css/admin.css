@@ -768,12 +768,20 @@ body {
   background: var(--surface-glass);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(74, 222, 128, 0.2);
+  border: 1px solid var(--border);
   border-radius: 20px;
   padding: 8px 18px;
   font-size: 12px;
   color: var(--muted);
   animation: fadeSlideIn 0.6s ease 0.2s both;
+}
+
+.dash-server-badge[data-state="online"] {
+  border-color: color-mix(in srgb, var(--success) 32%, transparent);
+}
+
+.dash-server-badge[data-state="unavailable"] {
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
 }
 
 .dash-dot {
@@ -782,16 +790,25 @@ body {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  color: #087967;
+  color: var(--muted);
   background: color-mix(in srgb, currentColor 12%, transparent);
   font: 800 11px/1 system-ui, sans-serif;
   flex-shrink: 0;
 }
-.dash-dot::before { content: '\2713'; }
+.dash-dot::before { content: '\2026'; }
 
-.dash-dot.pulse {
+.dash-server-badge[data-state="online"] .dash-dot {
+  color: var(--success);
   animation: dotPulse 2s ease-in-out infinite;
 }
+
+.dash-server-badge[data-state="online"] .dash-dot::before { content: '\2713'; }
+
+.dash-server-badge[data-state="unavailable"] .dash-dot {
+  color: var(--danger);
+}
+
+.dash-server-badge[data-state="unavailable"] .dash-dot::before { content: '\00d7'; }
 
 @keyframes dotPulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.6); }
@@ -834,19 +851,22 @@ body {
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.dash-stat-spark {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  opacity: 0.5;
-  pointer-events: none;
-}
-
-.dash-stat-ring {
+.dash-stat-ring,
+.dash-stat-glyph {
   width: 44px;
   height: 44px;
   flex-shrink: 0;
 }
+.dash-stat-glyph {
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--ring-color, var(--accent));
+  border-radius: 50%;
+  color: var(--ring-color, var(--accent));
+  font: 700 18px/1 var(--font);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--ring-color, var(--accent)) 30%, transparent);
+}
+.dash-stat-glyph.ring-accent { --ring-color: var(--accent); }
 .dash-stat-ring.ring-accent { --ring-color: var(--accent); }
 .dash-stat-ring.ring-green { --ring-color: #4ade80; }
 .dash-stat-ring.ring-amber { --ring-color: #f59e0b; }
@@ -861,7 +881,7 @@ body {
 
 .dash-ring-bg {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.06);
+  stroke: color-mix(in srgb, var(--text) 10%, transparent);
   stroke-width: 3;
 }
 
@@ -964,6 +984,12 @@ body {
   font-family: var(--font);
   font-weight: 600;
   color: var(--text);
+}
+
+.dash-bar-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .dash-bar-track {

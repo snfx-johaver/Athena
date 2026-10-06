@@ -124,9 +124,9 @@
      by reasoning about the two elements that came to mind.
 
      Matching 9001 exactly means the hosted panel keeps precisely the
-     relationships it has today, including staying under `#nav .nav-controls`
-     (9999) and the lightbox (10000), which is existing behaviour rather than
-     something this release gets to decide. */
+     relationships it has today. The nav is elevated as a complete stacking
+     context below so its controls remain reachable; a child z-index cannot
+     escape the nav's own z-index: 100 stacking context. */
   z-index: 9001;
   display: grid;
   grid-template-columns: 1fr;
@@ -180,6 +180,10 @@
   /* Visibility flips immediately on the way in and is delayed on the way out,
      so the fade-out is actually seen instead of being cut off at frame one. */
   transition-delay: 0s, 0s;
+}
+
+.frost-cc-active.frost-cc-mode-command-center #nav {
+  z-index: 9002;
 }
 
 .frost-cc-main {
@@ -788,6 +792,7 @@
 }
 
 .frost-cc-widget {
+  container-type: inline-size;
   transition:
     border-color 180ms ease,
     box-shadow 180ms ease,
@@ -863,6 +868,20 @@
   background: color-mix(in srgb, var(--accent) 9%, var(--card-bg));
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 18%, transparent);
   outline: none;
+}
+
+@container (max-width: 280px) {
+  .frost-cc-widget .frost-cc-widget-heading,
+  .frost-cc-visual-widget .frost-cc-widget-heading {
+    min-height: auto;
+    padding-right: 0;
+  }
+
+  .frost-cc-widget > .frost-cc-widget-controls {
+    position: static;
+    justify-content: flex-end;
+    margin: 0 0 8px;
+  }
 }
 
 .frost-cc-widget.is-minimized {
@@ -2013,7 +2032,9 @@
   display: none;
 }
 
-@media (max-width: 900px) {
+/* Three minimum-width tracks plus gutters cannot fit below this point. Stack
+   before the browser is forced to squeeze usable widget rails into slivers. */
+@media (max-width: 1120px) {
   .frost-cc-surface,
   .frost-cc-surface.frost-cc-with-left,
   .frost-cc-surface.frost-cc-with-right,

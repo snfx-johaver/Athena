@@ -373,17 +373,21 @@ async function run() {
     assert.ok(/createWidgetLayoutStore/.test(frostCode) && /layoutStore\.save/.test(frostCode),
       'widget layout is not persisted');
   });
-  check('mobile keeps chat first and widgets available below it', function () {
-    assert.ok(/@media \(max-width: 900px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/.test(css),
-      'mobile does not keep chat first while revealing the first widget region');
+  check('constrained desktop and mobile widths keep chat first with usable widget rails', function () {
+    assert.ok(/@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/.test(css),
+      'the layout still compresses three tracks below their usable minimum width');
     assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*clamp\(360px, 58dvh, 520px\)/.test(css),
       'phone chat height is not bounded for widget discoverability');
-    assert.ok(!/@media \(max-width: 900px\)[^]*?max-height:\s*34vh/.test(css),
+    assert.ok(!/@media \(max-width: 1120px\)[^]*?max-height:\s*34vh/.test(css),
       'mobile widget rails are still clipped');
     assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-rail\s*\{[^}]*display:\s*flex/.test(css),
       'mobile still removes the widgets instead of placing them below chat');
     assert.ok(/\.frost-cc-widget-heading\s*\{[^}]*cursor:\s*grab/.test(css),
       'the draggable header has no visual affordance');
+    assert.ok(/@container \(max-width: 280px\)[^]*?\.frost-cc-widget > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/.test(css),
+      'compact widget controls can still overlap their headings');
+    assert.ok(/\.frost-cc-active\.frost-cc-mode-command-center #nav\s*\{[^}]*z-index:\s*9002/.test(css),
+      'the command-centre surface still intercepts the navigation controls');
   });
   check('Stack Pulse uses compact icon-labelled rows and restrained motion', function () {
     for (const label of ['⌁ Host load', '◌ Voice queue', '◇ Agents', '↔ Gateway']) {

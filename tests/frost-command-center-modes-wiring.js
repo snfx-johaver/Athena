@@ -491,7 +491,7 @@ check(
 
 check(
   'the rails collapse before the phone breakpoint, then get out of the way',
-  /@media \(max-width: 900px\)/.test(css) && /@media \(max-width: 560px\)/.test(css),
+  /@media \(max-width: 1120px\)/.test(css) && /@media \(max-width: 560px\)/.test(css),
   'spec 277-278: collapse secondary panels, keep mobile focused on '
   + 'conversation -- two instructions, two breakpoints'
 );
