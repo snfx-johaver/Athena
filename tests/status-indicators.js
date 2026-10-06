@@ -76,7 +76,9 @@ check('configuration counts and links are labelled as configuration, not live sy
   assert.match(shared, /\.dash-recent-dot/);
   assert.match(appJs, /<div class="infra-card-status">Configured link<\/div>/);
   assert.doesNotMatch(appJs, /infra-card-status-dot/);
-  assert.doesNotMatch(adminJs, /generateSparkData|drawSparkline|setRing\(|memRss\s*\/\s*512/);
+  assert.doesNotMatch(adminJs, /generateSparkData|drawSparkline|memRss\s*\/\s*512/);
+  assert.match(adminJs, /setRing\('ring-published', data\.posts\.published \/ maxPosts/);
+  assert.match(adminJs, /setRing\('ring-pages', data\.pages\.visible \/ Math\.max\(data\.pages\.total, 1\)/);
 });
 
 check('Grid maps implementation facts to configured visuals and labels', () => {
