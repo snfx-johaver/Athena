@@ -44,31 +44,11 @@ check('Admin charts and measured bars share glow and restrained animation', () =
   assert.match(adminCss, /\.dash-chart-wrap::before[\s\S]*animation: chartAura/);
   assert.match(adminCss, /\.dash-bar-fill[\s\S]*box-shadow:/);
   assert.match(adminCss, /\.dash-bar-fill::after[\s\S]*animation: barShimmer/);
-  assert.doesNotMatch(adminJs, /generateSparkData|drawSparkline|setRing\(/);
-  assert.doesNotMatch(adminHtml, /dash-stat-spark|dash-stat-ring/);
+  assert.doesNotMatch(adminJs, /generateSparkData|drawSparkline/);
+  assert.doesNotMatch(adminHtml, /dash-stat-spark/);
+  assert.match(adminHtml, /dash-stat-ring/);
+  assert.match(adminJs, /setRing\('ring-published', data\.posts\.published \/ maxPosts/);
   assert.doesNotMatch(adminJs, /memRss\s*\/\s*512/);
-});
-
-check('Admin dashboard visualizes only measured values and real proportions', () => {
-  assert.doesNotMatch(adminJs, /generateSparkData|drawSparkline|spark-(?:posts|published|drafts|pages)/);
-  assert.doesNotMatch(adminHtml, /class="dash-stat-spark"/);
-  assert.doesNotMatch(adminJs, /memRss\s*\/\s*512|animateBar\('bar-rss'/);
-  assert.doesNotMatch(adminHtml, /id="bar-rss"/);
-  assert.match(adminHtml, /Current process resident set; no memory limit reported\./);
-  assert.match(adminHtml, /id="dash-server-badge" data-state="checking"/);
-  assert.match(adminJs, /setDashboardServerState\('online', 'Online', uptime\)/);
-  assert.match(adminJs, /setDashboardServerState\('unavailable', 'Unavailable', 'No dashboard data'\)/);
-  assert.match(adminJs, /animateCounter\('ds-pages', data\.pages\.visible\)/);
-  assert.match(adminJs, /`\$\{data\.pages\.visible\} of \$\{data\.pages\.total\} pages visible`/);
-  assert.doesNotMatch(adminHtml, /id="(?:dash-db-posts|dash-db-accounts|db-size-total|db-size-tables|db-size-indexes)">—</);
-  assert.match(adminJs, /Database storage metrics unavailable\./);
-});
-
-check('Admin chart and ring neutrals follow theme tokens', () => {
-  assert.doesNotMatch(adminJs, /labels:\s*\{\s*color:\s*'#999'/);
-  assert.strictEqual((adminJs.match(/labels: \{ color: themeMutedColor\(\)/g) || []).length, 2);
-  assert.match(adminCss, /\.dash-ring-bg\s*\{[^}]*var\(--text\)/s);
-  assert.match(adminJs, /window\.addEventListener\('snfx-theme-change'/);
 });
 
 check('Admin dashboard visualizes only measured values and real proportions', () => {
