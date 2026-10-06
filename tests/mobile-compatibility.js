@@ -129,6 +129,7 @@ check('scheduler icon controls and fields are labelled', () => {
 check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /\.frost-cc-surface\s*\{[^}]*safe-area-inset-top/);
   assert.match(frost, /\.frost-cc-surface\s*\{[^}]*inset:\s*var\(--frost-cc-nav-offset\) 0 0/);
+  assert.match(frost, /\.frost-cc-surface\s*\{[^}]*zoom:\s*1\.25/);
   assert.match(frostJs, /--frost-cc-nav-offset/);
   assert.match(frost, /\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-widget-heading\s*\{[^}]*padding-right:\s*0[^}]*margin-bottom:\s*60px/);
@@ -150,6 +151,9 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frostJs, /messages\.scrollHeight - messages\.scrollTop - messages\.clientHeight < 48/);
   assert.match(frostJs, /usesChatFirstMobileLayout/);
   assert.match(frostJs, /surface\.scrollTo\(\{ top: 0, left: 0, behavior: 'instant' \}\)/);
+  assert.match(frostJs, /restoreMobileChatPosition,\s*agentWidgets/);
+  assert.match(frostJs, /surfaceEls\.restoreMobileChatPosition\(\)/);
+  assert.doesNotMatch(frostJs, /if \(active\) \{\s*restoreMobileChatPosition\(\)/);
   assert.match(frostJs, /if \(!usesChatFirstMobileLayout\(\)\)\s*\{\s*panel\.scrollIntoView\(/);
 });
 

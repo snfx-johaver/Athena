@@ -114,6 +114,10 @@
   --frost-cc-right-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-right-columns) - 1) * 272px);
   position: fixed;
   inset: var(--frost-cc-nav-offset) 0 0;
+  /* base.css intentionally renders the site at 80% density. Fixed viewport
+     surfaces must cancel that ancestor zoom or they cover only 80% of the
+     phone, exposing the page and placing widget rows over the conversation. */
+  zoom: 1.25;
   /* 9001, which is `.frost-panel`'s own value in style.css:2773.
      -------------------------------------------------------------
      Not an arbitrary "on top" number. The panel now lives inside this

@@ -2557,6 +2557,7 @@ async function setupVoice() {
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
       refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
+      restoreMobileChatPosition,
       agentWidgets,
       visualWidgets,
       homeAssistantWidget: {
@@ -3082,8 +3083,8 @@ async function setupVoice() {
       homeAssistantActive = active;
       surfaceEls.surface.setAttribute('aria-hidden', active ? 'false' : 'true');
       if (active) {
-        restoreMobileChatPosition();
-        requestAnimationFrame(restoreMobileChatPosition);
+        surfaceEls.restoreMobileChatPosition();
+        requestAnimationFrame(surfaceEls.restoreMobileChatPosition);
         startStatus();
         startClock();
         startWeather();
