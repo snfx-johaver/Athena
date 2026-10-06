@@ -90,6 +90,9 @@ ok(forecast.current.temperatureC === 14 && forecast.current.humidityPercent === 
 ok(currentWeatherAnswer('Tell me about the weather today', forecast)
   === 'In Naarden, Netherlands, it is 14 °C and partly cloudy, feels like 13 °C, with 83% humidity and 12 km/h wind.',
   'narrow current-weather questions receive the measured widget reading directly');
+ok(currentWeatherAnswer("What's the weather like?", forecast)
+  === 'In Naarden, Netherlands, it is 14 °C and partly cloudy, feels like 13 °C, with 83% humidity and 12 km/h wind.',
+  'natural weather-like phrasing bypasses the agent tool path');
 ok(currentWeatherAnswer('What is the weather and time?', forecast) === null
   && currentWeatherAnswer('What is the weather in Tokyo?', forecast) === null,
   'combined and other-location weather questions remain on the normal chat route');

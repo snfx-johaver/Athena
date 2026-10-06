@@ -1074,6 +1074,11 @@ app.get('/apps/tubeqr', (req, res) => {
 // lifetimes depending on which route tree it was presented to. Both trees now
 // share one definition; only the rejection response differs. ---
 const requireAuth = sessionGuard.requireAuth;
+const requireAuthOrRedirect = sessionGuard.requireAuthOrRedirect;
+
+app.get('/frost', requireAuthOrRedirect, (req, res) => {
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'frost', 'index.html'));
+});
 
 // --- SECURITY: Methods that cannot change state, so they carry no CSRF risk.
 // Keeping them exempt is what lets the OAuth start/callback GETs survive the

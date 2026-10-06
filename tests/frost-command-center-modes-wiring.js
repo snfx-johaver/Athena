@@ -49,6 +49,8 @@ const modes = stripComments(read('public/js/frost/FrostModes.js'));
 const app = read('public/js/app.js');
 const css = read('public/ui/styles/frost-command-center.css');
 const html = read('public/index.html');
+const frostPage = read('public/frost/index.html');
+const frostPageCss = read('public/frost/page.css');
 const server = read('server.js');
 
 console.log('\nfrost command center: modes wiring\n' + '\u2500'.repeat(52));
@@ -109,6 +111,51 @@ check(
   'the builder returns immediately when the flag is off',
   /function buildCommandCenterSurface\(\)\s*\{[\s\S]{0,160}?if\s*\(!commandCenterEnabled/.test(frost),
   'with the flag off the page must have the node count 4.24.0 had'
+);
+
+check(
+  'the command centre surface is built only on the standalone Frost page',
+  /if\s*\(!commandCenterEnabled\s*\|\|\s*document\.body\?\.dataset\.frostStandalone\s*!==\s*['"]true['"]\)\s*return null/.test(frost)
+);
+
+check(
+  'the homepage launcher navigates to the standalone Frost route',
+  /!frostStandalonePage\s*&&\s*window\.SNFXFrostCommandCenterEnabled[\s\S]{0,120}?window\.location\.assign\(['"]\/frost['"]\)/.test(app)
+);
+
+check(
+  'the standalone Frost page opens the chat immediately and closes back to SNFX',
+  /if\s*\(frostStandalonePage\)\s*\{[\s\S]{0,180}?openFrostPanel\(\)/.test(app)
+    && /if\s*\(frostStandalonePage\)\s*\{\s*window\.location\.assign\(['"]\/['"]\)/.test(app)
+);
+
+check(
+  'the standalone route is authenticated and served without indexing',
+  /app\.get\(['"]\/frost['"],\s*requireAuthOrRedirect,[\s\S]{0,180}?sendNoIndexHtml/.test(server)
+);
+
+check(
+  'the standalone page contains no site navigation or 3D scene',
+  /data-frost-standalone=['"]true['"]/.test(frostPage)
+    && !/\bid=['"]nav['"]/.test(frostPage)
+    && !/scene\.js/.test(frostPage)
+    && !/\bthree\b/i.test(frostPage)
+);
+
+check(
+  'the standalone page loads the Frost application and hides launcher chrome',
+  /\/js\/app\.js\?v=132/.test(frostPage)
+    && /\/js\/frost\/Frost\.js\?v=130/.test(frostPage)
+    && /\/frost\/page\.css\?v=2/.test(frostPage)
+    && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
+    && /\.frost-mute-btn[\s\S]{0,80}?display:\s*none\s*!important/.test(frostPageCss)
+);
+
+check(
+  'the standalone chat restores the animated snowflake at compact size',
+  /\.frost-panel-top\s*\{[^}]*display:\s*flex;[^}]*height:\s*72px;/.test(frostPageCss)
+    && /\.frost-panel-canvas\s*\{[^}]*width:\s*104px;[^}]*height:\s*104px;/.test(frostPageCss)
+    && /\.frost-panel-icon\s*\{[^}]*font-size:\s*30px;/.test(frostPageCss)
 );
 
 check(

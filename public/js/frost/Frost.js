@@ -300,7 +300,7 @@ async function setupVoice() {
   let voiceControllerRef = null;
 
   function buildCommandCenterSurface() {
-    if (!commandCenterEnabled || !document.body) return null;
+    if (!commandCenterEnabled || document.body?.dataset.frostStandalone !== 'true') return null;
     if (document.querySelector('.frost-cc-surface')) return null;
 
     const scrim = document.createElement('div');
@@ -1137,6 +1137,7 @@ async function setupVoice() {
     agentTasksList.className = 'frost-cc-activity';
     agentTasksList.setAttribute('aria-live', 'polite');
     agentTasksPanel.append(agentTasksTitle, agentTasksSummary, agentTasksList);
+    const AGENT_TASK_ENTRY_LIMIT = 12;
 
     function taskAttentionGroup(task) {
       if (Number(task.pending_approval_count) > 0
@@ -1153,6 +1154,16 @@ async function setupVoice() {
       if (task.status === 'completed') return 'ok';
       if (task.status === 'cancelled') return 'unknown';
       return 'neutral';
+    }
+
+    function limitAgentTaskGroups(groups) {
+      let remaining = AGENT_TASK_ENTRY_LIMIT;
+      const visible = { attention: [], active: [], recent: [] };
+      ['attention', 'active', 'recent'].forEach((group) => {
+        visible[group] = groups[group].slice(0, remaining);
+        remaining -= visible[group].length;
+      });
+      return visible;
     }
 
     async function decideAgentApproval(taskId, approvalId, decision, item) {
@@ -1187,8 +1198,11 @@ async function setupVoice() {
         tasks.forEach((task) => groups[taskAttentionGroup(task)].push(task));
         const attention = groups.attention.length;
         const active = groups.active.length;
+        const visibleGroups = limitAgentTaskGroups(groups);
+        const visibleCount = Object.values(visibleGroups).reduce((total, group) => total + group.length, 0);
         agentTasksSummary.textContent = tasks.length
           ? `${attention} need attention · ${active} active · ${groups.recent.length} recent`
+            + (tasks.length > visibleCount ? ` · ${visibleCount} shown` : '')
           : 'No agent tasks have been created.';
         const ordered = [
           ['attention', 'Needs attention'],
@@ -1196,12 +1210,12 @@ async function setupVoice() {
           ['recent', 'Recent outcomes'],
         ];
         ordered.forEach(([group, heading]) => {
-          if (!groups[group].length) return;
+          if (!visibleGroups[group].length) return;
           const groupLabel = document.createElement('li');
           groupLabel.className = 'frost-cc-task-group';
           groupLabel.textContent = heading;
           agentTasksList.appendChild(groupLabel);
-          groups[group].forEach((task) => {
+          visibleGroups[group].forEach((task) => {
           const item = document.createElement('li');
           item.className = 'frost-cc-act';
           item.dataset.group = group;
@@ -3327,6 +3341,14 @@ async function setupVoice() {
     },
 
     onWakeWord: () => {
+      if (
+        typeof document !== 'undefined'
+        && document.body?.dataset.frostStandalone !== 'true'
+        && commandCenterEnabled
+      ) {
+        window.location.assign('/frost');
+        return;
+      }
       // Open the chat panel on wake word
       if (panel && orb) {
         panel.classList.add('open');

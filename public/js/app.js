@@ -4,7 +4,10 @@
 
 (function() {
   const { gsap, ScrollTrigger } = window;
-  gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
+  const frostStandalonePage = document.body?.dataset.frostStandalone === 'true';
+  if (gsap && ScrollTrigger && window.ScrollToPlugin) {
+    gsap.registerPlugin(ScrollTrigger, window.ScrollToPlugin);
+  }
 
   // ---- LOAD FEATURE DEFAULTS FROM SERVER ----
   let featureDefaults = {
@@ -16,11 +19,15 @@
     frostMicEnabled: true,
   };
   let msClientId = '';
+  window.SNFXFrostCommandCenterEnabled = false;
   const defaultsReady = fetch('/api/settings/public')
     .then(r => r.json())
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
       msClientId = settings.msClientId || '';
+      window.SNFXFrostCommandCenterEnabled = !!(
+        settings.frostCommandCenter && settings.frostCommandCenter.enabled
+      );
     })
     .catch(() => {});
   window.SNFXFeatureDefaultsReady = defaultsReady.then(() => featureDefaults);
@@ -5057,12 +5064,14 @@
     });
   }
 
-  loadContent().then(() => {
-    window._snfxContentLoaded = true;
-    document.dispatchEvent(new Event('snfx-content-ready'));
-    contentLoaded = true;
-    tryStartAnimations();
-  });
+  if (!frostStandalonePage) {
+    loadContent().then(() => {
+      window._snfxContentLoaded = true;
+      document.dispatchEvent(new Event('snfx-content-ready'));
+      contentLoaded = true;
+      tryStartAnimations();
+    });
+  }
 
   // ---- GSAP SCROLL ANIMATIONS ----
   function startAnimations() {
@@ -8591,8 +8600,7 @@
         else renderEmptyConversation();
       });
 
-      // Toggle panel
-      orb.addEventListener('click', function() {
+      function openFrostPanel() {
         panel.classList.add('open');
         orb.style.visibility = 'hidden';
         orb.style.opacity = '0';
@@ -8600,9 +8608,24 @@
         orb.style.pointerEvents = 'none';
         muteBtn.style.display = 'none';
         setTimeout(function() { inputEl.focus(); }, 600);
+      }
+
+      // The homepage owns only the launcher. The chat, widgets and their
+      // polling live on /frost so the public site and its 3D scene are not
+      // rendered underneath an application-sized overlay.
+      orb.addEventListener('click', function() {
+        if (!frostStandalonePage && window.SNFXFrostCommandCenterEnabled) {
+          window.location.assign('/frost');
+          return;
+        }
+        openFrostPanel();
       });
 
       closeBtn.addEventListener('click', function() {
+        if (frostStandalonePage) {
+          window.location.assign('/');
+          return;
+        }
         setHistoryDrawer(false);
         panel.classList.remove('open');
         orb.style.visibility = 'visible';
@@ -8611,6 +8634,12 @@
         orb.style.pointerEvents = 'auto';
         muteBtn.style.display = 'block';
       });
+
+      if (frostStandalonePage) {
+        closeBtn.setAttribute('aria-label', 'Return to SNFX');
+        closeBtn.title = 'Return to SNFX';
+        openFrostPanel();
+      }
 
       // Mic button — Web Speech API + MediaRecorder fallback
       (function() {
