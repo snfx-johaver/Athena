@@ -387,6 +387,7 @@
 }
 .frost-cc-widget.is-drop-before { box-shadow: 0 -3px 0 var(--accent); }
 .frost-cc-widget.is-drop-after { box-shadow: 0 3px 0 var(--accent); }
+.frost-cc-widget.is-dragging { pointer-events: none; }
 .frost-cc-surface.is-widget-dragging .frost-cc-widget-column:empty::after {
   content: 'Drop widget here';
   padding: 16px;

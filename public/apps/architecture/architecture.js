@@ -834,10 +834,15 @@
     const baseWidth = view.mode === 'flat' ? viewport?.clientWidth || 1550
       : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
     if (view.fit) {
-      const availableWidth = viewport?.clientWidth || baseWidth;
-      const availableHeight = Math.min(viewport?.clientHeight || Infinity, (window.innerHeight || 1000) * .68);
-      const fittedWidth = Math.min(availableWidth, availableHeight * viewWidth / viewHeight);
-      view.zoom = Math.max(.1, fittedWidth / baseWidth);
+      if (view.mode === 'flat') {
+        // The responsive SVG viewBox already fits the flat hierarchy.
+        view.zoom = 1;
+      } else {
+        const availableWidth = viewport?.clientWidth || baseWidth;
+        const availableHeight = Math.min(viewport?.clientHeight || Infinity, (window.innerHeight || 1000) * .68);
+        const fittedWidth = Math.min(availableWidth, availableHeight * viewWidth / viewHeight);
+        view.zoom = Math.max(.1, fittedWidth / baseWidth);
+      }
       view.fit = false;
     }
     svg.style && (svg.style.width = view.mode === 'flat' ? (view.zoom * 100) + '%' : (view.zoom * baseWidth) + 'px');

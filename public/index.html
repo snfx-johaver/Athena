@@ -54,7 +54,7 @@
        written when the server-side flag is on. Loading it unconditionally is
        deliberate: injecting the link at enable time would make turning the
        feature on a network round trip into an unstyled interface. -->
-  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=43" />
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=44" />
   <link rel="stylesheet" href="/ui/styles/chat-mode-bar.css?v=4" />
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=4" />
   <link rel="stylesheet" href="/apps/architecture/architecture.css?v=17" />
@@ -703,7 +703,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/utils/modalFocus.js?v=1"></script>
   <!-- Must precede app.js: app.js reads window.SNFXChatFailure at IIFE time -->
-  <script src="/js/chat-failure.js?v=2"></script>
+  <script src="/js/chat-failure.js?v=3"></script>
   <script src="/js/chat-history-state.js?v=3"></script>
   <script src="/js/agent-task-recovery.js?v=1"></script>
   <script src="/js/mcp-preference.js?v=1"></script>
@@ -712,7 +712,7 @@
   <script type="module" src="/js/frost/chatModeBar.js?v=2"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
   <script src="/apps/architecture/universe.js?v=4"></script>
-  <script src="/apps/architecture/architecture.js?v=18"></script>
+  <script src="/apps/architecture/architecture.js?v=19"></script>
   <!-- Loaded as classic scripts so they are available to the module below and
        to Node's test suite from the same file. See speechChunker.js. -->
   <script src="/js/frost/chatStream.js?v=1"></script>
@@ -725,6 +725,6 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=6"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=116"></script>
+  <script type="module" src="/js/frost/Frost.js?v=117"></script>
 </body>
 </html>

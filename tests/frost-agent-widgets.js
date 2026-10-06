@@ -241,6 +241,10 @@ const snapshot = {
     assert.match(universe, /<h3>Grid universe<\/h3>/);
     assert.match(universe, /aria-label="Grid star map\./);
     assert.match(admin, /title: '<p>Grid<\/p>'/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Grid' \}/);
+    assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
+    assert.match(admin, /custom-block-header h3'\)\.textContent/);
+    assert.match(admin, /pageTemplateName\(template\)/);
     assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
   });
   await check('Hearth owns the Home Assistant snapshot while Grid remains infrastructure-only', () => {

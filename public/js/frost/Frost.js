@@ -1747,7 +1747,7 @@ async function setupVoice() {
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');
-        heading.draggable = widgetPreferencesReady;
+        heading.draggable = false;
         heading.tabIndex = 0;
         heading.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
         heading.title = 'Drag widget. Use Alt+arrow keys to move it without a mouse.';
@@ -2300,42 +2300,8 @@ async function setupVoice() {
     };
     surface.addEventListener('pointerup', releasePointerDrag);
     surface.addEventListener('pointercancel', releasePointerDrag);
-
-    surface.addEventListener('dragstart', (event) => {
-      const heading = event.target.closest('.frost-cc-widget-heading');
-      const panel = heading && heading.closest('.frost-cc-widget');
-      if (!panel || !widgetPreferencesReady) {
-        event.preventDefault();
-        return;
-      }
-      draggedWidget = panel;
-      surface.classList.add('is-widget-dragging');
-      panel.classList.add('is-dragging');
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', panel.dataset.widgetId);
-    });
-
-    surface.addEventListener('dragover', (event) => {
-      if (!draggedWidget) return;
-      const target = showWidgetDrop(event);
-      if (!target) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-    });
-
-    surface.addEventListener('drop', (event) => {
-      if (!draggedWidget || !widgetPreferencesReady) return;
-      const target = widgetDropTarget(event);
-      if (!target) return;
-      event.preventDefault();
-      clearWidgetDrop();
-      moveWidget(draggedWidget, target.column, target.before);
-    });
-
-    surface.addEventListener('dragend', () => {
-      if (!draggedWidget) return;
-      finishWidgetDrag();
-    });
+    surface.addEventListener('lostpointercapture', releasePointerDrag);
+    window.addEventListener('blur', finishWidgetDrag);
 
     surface.appendChild(railLeft);
     surface.appendChild(main);
@@ -2388,7 +2354,7 @@ async function setupVoice() {
       columnSettings.disabled = !enabled;
       for (const panel of widgetRegistry.values()) {
         const heading = panel.querySelector('.frost-cc-widget-heading');
-        if (heading) heading.draggable = enabled;
+        if (heading) heading.draggable = false;
         for (const button of panel.querySelectorAll('.frost-cc-widget-control')) button.disabled = !enabled;
       }
       if (!catalogBackdrop.hidden) renderCatalog();

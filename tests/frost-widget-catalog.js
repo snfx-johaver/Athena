@@ -102,8 +102,9 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
 });
 
-check('widgets support mouse dragging and compact keyboard movement without visible ordering buttons', () => {
-  assert.match(frost, /heading\.draggable = widgetPreferencesReady/);
+check('widgets use one pointer drag path plus compact keyboard movement without visible ordering buttons', () => {
+  assert.match(frost, /heading\.draggable = false/);
+  assert.doesNotMatch(frost, /surface\.addEventListener\('dragstart'/);
   assert.match(frost, /heading\.setAttribute\('aria-keyshortcuts', 'Alt\+ArrowUp Alt\+ArrowDown Alt\+ArrowLeft Alt\+ArrowRight'\)/);
   assert.match(frost, /heading\.addEventListener\('keydown'/);
 });
@@ -216,13 +217,13 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=43/);
-  assert.match(index, /Frost\.js\?v=116/);
+  assert.match(index, /frost-command-center\.css\?v=44/);
+  assert.match(index, /Frost\.js\?v=117/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=69/);
   assert.match(index, /app\.js\?v=120/);
-  assert.match(index, /architecture\.js\?v=18/);
-  assert.match(adminHtml, /admin\.js\?v=83/);
+  assert.match(index, /architecture\.js\?v=19/);
+  assert.match(adminHtml, /admin\.js\?v=84/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {
@@ -244,6 +245,10 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
       remove: (...names) => names.forEach(name => classes.delete(name)),
       toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
     },
+    capturedPointers: new Set(),
+    setPointerCapture(id) { this.capturedPointers.add(id); },
+    hasPointerCapture(id) { return this.capturedPointers.has(id); },
+    releasePointerCapture(id) { this.capturedPointers.delete(id); },
     setAttribute() {},
     contains(panel) { return panel === this || this.children.some(child => child.contains(panel)); },
     querySelectorAll(selector) {
@@ -278,6 +283,14 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
   const railLeft = makeRail();
   const railRight = makeRail();
   railLeft.className = railRight.className = 'frost-cc-rail';
+  const surface = makeRail();
+  surface.className = 'frost-cc-surface';
+  const pointerHandlers = {};
+  surface.addEventListener = (name, handler) => { pointerHandlers[name] = handler; };
+  surface.appendChild(railLeft);
+  surface.appendChild(railRight);
+  const documentElement = makeRail();
+  let pointTarget = null;
   const widgetRegistry = new Map([...new Set(['clock', 'github', 'infrastructure', ...Object.keys(saved)])].map(id => {
     const panel = makeRail();
     panel.dataset = { widgetId: id, defaultRail: id === 'github' ? 'right' : 'left' };
@@ -290,8 +303,8 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
   const layoutEnd = frost.indexOf('    function setWidgetMinimized(', layoutStart);
   const actionStart = frost.indexOf("    catalogList.addEventListener('click'");
   const actionEnd = frost.indexOf('    async function refreshWidgetCatalog()', actionStart);
-  const dropStart = frost.indexOf('    function widgetDropTarget(event)');
-  const dropEnd = frost.indexOf("    surface.addEventListener('dragstart'", dropStart);
+  const dropStart = frost.indexOf('    let draggedWidget = null;');
+  const dropEnd = frost.indexOf('    surface.appendChild(railLeft)', dropStart);
   assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
   const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved', 'columnPreferences', 'document', 'window',
     `let savedWidgetLayout = saved;
@@ -304,21 +317,32 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
      function syncHomeAssistant() {}
      const visualWidgets = { sync() {} };
      const widgetGrid = { layout() {} };
-     let draggedWidget = null;
      ${frost.slice(layoutStart, layoutEnd)}
      ${frost.slice(frost.indexOf('    function removeWidget('), frost.indexOf('    function registerWidget('))}
      ${frost.slice(actionStart, actionEnd)}
      ${frost.slice(dropStart, dropEnd)}
      return { placeWidget, removeWidget, persistWidgetLayout, moveWidget, widgetColumns, reflowWidgetColumns, widgetDropTarget,
        drag(panel) { draggedWidget = panel; } };`
-  )(widgetRegistry, railLeft, railRight,
-    { classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {} },
+  )(widgetRegistry, railLeft, railRight, surface,
     { setItem(_key, value) { stored = JSON.parse(value); } },
     { addEventListener(name, handler) { if (name === 'click') click = handler; } }, saved, preferences,
-    { createElement: makeRail },
-    { matchMedia: query => ({ matches: width >= Number(query.match(/\d+/)[0]) }) });
+    {
+      createElement: makeRail,
+      documentElement,
+      elementFromPoint() { return pointTarget; },
+    },
+    {
+      matchMedia: query => ({ matches: width >= Number(query.match(/\d+/)[0]) }),
+      addEventListener() {},
+    });
   return {
-    ...api, railLeft, railRight, widgetRegistry,
+    ...api, railLeft, railRight, widgetRegistry, surface, documentElement,
+    element: makeRail,
+    pointTo(element) { pointTarget = element; },
+    pointer(type, event) {
+      assert.ok(pointerHandlers[type], `pointer handler ${type} must be registered`);
+      pointerHandlers[type]({ ...event, type });
+    },
     saved: () => stored,
     order: rail => rail.querySelectorAll('.frost-cc-widget').map(panel => panel.dataset.widgetId),
     column: (rail, index = 0) => api.widgetColumns(rail)[index],
@@ -563,12 +587,15 @@ check('wide screens populate both rail columns even for an existing one-column l
     for (const action of ['move-up', 'move-down', 'move-column-left', 'move-column-right']) {
       assert.doesNotMatch(frost, new RegExp(`\\['${action}'`));
     }
-    assert.match(frost, /heading\.draggable = widgetPreferencesReady/);
+    assert.match(frost, /heading\.draggable = false/);
+    assert.doesNotMatch(frost,
+      /surface\.addEventListener\('dragstart'|surface\.addEventListener\('dragover'|surface\.addEventListener\('drop'|surface\.addEventListener\('dragend'/);
     assert.match(frost, /surface\.addEventListener\('pointerdown'[^]*heading\.setPointerCapture\(event\.pointerId\)/);
     assert.match(frost, /document\.elementFromPoint\(event\.clientX, event\.clientY\)[^]*moveWidget\(current\.panel/);
     assert.match(css, /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:not\(\.is-spanning\) > \.frost-cc-widget-column:not\(\[hidden\]\)/);
     assert.match(css, /\.frost-cc-widget-heading\s*\{[^}]*touch-action:\s*none/);
     assert.match(css, /\.frost-cc-surface\.is-widget-dragging,[^{]*\{[^}]*user-select:\s*none/);
+    assert.match(css, /\.frost-cc-widget\.is-dragging\s*\{[^}]*pointer-events:\s*none/);
   });
 
   check('narrow agent cards keep titles and inline metrics legible', () => {
@@ -645,14 +672,49 @@ check('empty column space appends, drag hover never reorders, and accessible pla
   const drop = h.widgetDropTarget({ target: h.railLeft, clientX: 650, clientY: 500 });
   assert.equal(drop.column, columns[2]);
   assert.equal(drop.before, null);
-  const start = frost.indexOf("    surface.addEventListener('dragover'");
-  const end = frost.indexOf("    surface.addEventListener('drop'", start);
-  assert.ok(start > 0 && end > start);
-  assert.doesNotMatch(frost.slice(start, end), /insertBefore|appendChild|moveWidget\(/);
   assert.doesNotMatch(frost, /data-widget-placement|dataset\.widgetPlacement|Placement for/);
   assert.match(frost, /heading\.addEventListener\('keydown'/);
   assert.match(css, /\.frost-cc-widget-column\s*\{[^}]*flex-direction: column/);
   assert.match(css, /\.frost-cc-widget-column > \.frost-cc-panel\s*\{[^}]*flex-shrink: 0/);
+});
+
+check('pointer dragging moves a widget to an exact before-position without native drag or text selection', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 0 },
+    infrastructure: { rail: 'left', order: 1, column: 1 },
+  }, { left: 2, right: 2 });
+  h.resize(1280);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+
+  const clock = h.widgetRegistry.get('clock');
+  const infrastructure = h.widgetRegistry.get('infrastructure');
+  const heading = h.element();
+  heading.className = 'frost-cc-widget-heading';
+  clock.appendChild(heading);
+  infrastructure.bounds = { top: 100, height: 120, left: 360, width: 300 };
+  h.pointTo(infrastructure);
+
+  let prevented = 0;
+  const pointer = {
+    pointerId: 7,
+    button: 0,
+    target: heading,
+    clientX: 400,
+    clientY: 120,
+    preventDefault() { prevented += 1; },
+  };
+  h.pointer('pointerdown', { ...pointer, clientX: 10, clientY: 10 });
+  h.pointer('pointermove', pointer);
+
+  assert.equal(h.surface.classList.contains('is-widget-dragging'), true);
+  assert.equal(clock.classList.contains('is-dragging'), true);
+  h.pointer('pointerup', pointer);
+
+  assert.equal(clock.parentNode, infrastructure.parentNode);
+  assert.deepStrictEqual(h.order(infrastructure.parentNode), ['clock', 'infrastructure']);
+  assert.equal(h.surface.classList.contains('is-widget-dragging'), false);
+  assert.equal(clock.classList.contains('is-dragging'), false);
+  assert.equal(prevented, 2, 'pointerdown and pointermove must both suppress browser text selection');
 });
 
 check('catalogue has inert two-column layout previews and one Add action', () => {

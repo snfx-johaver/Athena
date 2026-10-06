@@ -349,12 +349,16 @@ async function run() {
       );
     }
   });
-  check('widget headers drag while compact controls expose minimize, resize and remove actions', function () {
-    assert.ok(/heading\.draggable = widgetPreferencesReady/.test(frostCode), 'widget headings must follow account restore readiness');
-    assert.ok(/addEventListener\('dragstart'/.test(frostCode)
-      && /addEventListener\('dragover'/.test(frostCode)
-      && /addEventListener\('drop'/.test(frostCode),
-    'the widget manager does not implement the drag-and-drop lifecycle');
+  check('widget headers use pointer dragging while compact controls expose minimize, resize and remove actions', function () {
+    assert.ok(/heading\.draggable = false/.test(frostCode),
+      'native HTML drag must remain disabled so it cannot compete with pointer dragging');
+    assert.ok(/addEventListener\('pointerdown'/.test(frostCode)
+      && /addEventListener\('pointermove'/.test(frostCode)
+      && /addEventListener\('pointerup'/.test(frostCode)
+      && /setPointerCapture\(event\.pointerId\)/.test(frostCode),
+    'the widget manager does not implement the pointer drag lifecycle');
+    assert.ok(!/surface\.addEventListener\('dragstart'/.test(frostCode),
+      'the competing native drag lifecycle was reintroduced');
     assert.ok(/classList\.add\('is-widget-dragging'\)/.test(frostCode)
       && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
       && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty,\s*\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail\.is-empty\s*\{[^}]*display:\s*flex/.test(css),

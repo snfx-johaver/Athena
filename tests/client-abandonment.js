@@ -1,7 +1,9 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
 const { once } = require('events');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 
@@ -83,7 +85,17 @@ async function genuineAbandonment() {
 async function main() {
   await normalCompletion();
   await genuineAbandonment();
-  console.log('Client abandonment lifecycle: 2 real HTTP checks passed');
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const chatRoute = serverSource.slice(
+    serverSource.indexOf("app.post('/api/ai/chat'"),
+    serverSource.indexOf("app.post('/api/ai/transcribe'"),
+  );
+  assert.match(chatRoute, /const unbindClientAbandonment = bindClientAbandonment\(req, res, abort\)/);
+  assert.match(chatRoute, /if \(abort\.signal\.aborted \|\| res\.destroyed\) return/);
+  assert.doesNotMatch(chatRoute, /req\.on\('close'/,
+    'normal request-body completion must never cancel a chat provider or MCP turn');
+  assert.match(chatRoute, /res\.on\('close'[^]*!res\.writableEnded[^]*reader\.cancel/);
+  console.log('Client abandonment lifecycle: 2 real HTTP checks and chat route wiring passed');
 }
 
 main().catch((error) => {

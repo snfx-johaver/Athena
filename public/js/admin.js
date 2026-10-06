@@ -1192,6 +1192,16 @@
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
   const pageTemplateIcons = { architecture: '🏗️' };
+  const pageTemplateNames = { architecture: 'Grid' };
+
+  function pageTemplateName(template) {
+    return pageTemplateNames[template] || template;
+  }
+
+  function pageDisplayLabel(label, template) {
+    const value = String(label || '').trim();
+    return template === 'architecture' && /^architecture$/i.test(value) ? 'Grid' : value;
+  }
 
   // Which editor fields the public site actually renders for a section.
   //
@@ -1325,6 +1335,7 @@
       if (page.template === 'command' && /^command$/i.test(String(page.label || '').trim())) {
         page.label = 'Frost';
       }
+      page.label = pageDisplayLabel(page.label, page.template);
     });
     const container = document.getElementById('page-manager');
     container.innerHTML = `
@@ -1345,7 +1356,7 @@
           <span class="page-drag-handle" title="Drag to reorder">⠿</span>
           <span class="page-icon">${pageIcons[p.id] || pageTemplateIcons[p.template] || '📄'}</span>
           <span class="page-label">${escapeHtml(p.label)}</span>
-          ${p.template ? `<span class="page-template-badge">${escapeHtml(p.template)}</span>` : ''}
+          ${p.template ? `<span class="page-template-badge">${escapeHtml(pageTemplateName(p.template))}</span>` : ''}
         </div>
         <div class="page-row-right">
           <div class="page-col-move">
@@ -1939,13 +1950,13 @@
 
     block.innerHTML = `
       <div class="custom-block-header">
-        <h3>${pageIcons[id] || '📄'} ${escapeHtml(label)}</h3>
+        <h3>${pageIcons[id] || pageTemplateIcons[template] || '📄'} ${escapeHtml(pageDisplayLabel(label, template))}</h3>
         <div class="custom-block-header-right">
           <label class="toggle-switch toggle-inline" title="Toggle visibility">
             <input type="checkbox" id="ce-vis-${escapeHtml(id)}" checked onchange="toggleSectionVisibility('${escapeHtml(id)}', this.checked)" />
             <span class="toggle-slider"></span>
           </label>
-          <span class="page-template-badge">${escapeHtml(template)}</span>
+          <span class="page-template-badge">${escapeHtml(pageTemplateName(template))}</span>
         </div>
       </div>
       ${fields.title || fields.body ? `<div id="ce-custom-toolbar-${id}" class="section-toolbar"></div>` : ''}
@@ -2035,7 +2046,9 @@
       const pages = getPageData();
       const page = pages.find(p => p.id === id);
       if (page) {
-        page.label = e.target.value.trim() || label;
+        page.label = pageDisplayLabel(e.target.value.trim() || label, template);
+        block.querySelector('.custom-block-header h3').textContent =
+          `${pageIcons[id] || pageTemplateIcons[template] || '📄'} ${page.label}`;
         renderPageManager(pages);
       }
     });

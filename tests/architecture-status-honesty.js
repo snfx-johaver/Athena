@@ -888,7 +888,7 @@ async function main() {
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=18'));
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=19'));
     assert.match(index, /architecture\.css\?v=17/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
@@ -1022,13 +1022,19 @@ async function main() {
         assert.strictEqual(svg.style.width, '150%', 'manual zoom remains available');
         state.routing.fit = true;
         api.paintRouting(host);
-        assert.ok(parseFloat(svg.style.width) <= 100, 'Fit must not overflow either graph');
+        assert.strictEqual(svg.style.width, '100%',
+          'flat Fit must rely on the SVG viewBox instead of double-scaling the graph');
       }
     }
   }
   check('hierarchy opens at viewport width for both graphs and retains zoom and Fit', () => assertHierarchyWidth());
   control('a fixed-width hierarchy that clips on opening is rejected', () =>
     assertHierarchyWidth(source => source.replace("(view.zoom * 100) + '%'", "(view.zoom * baseWidth) + 'px'")));
+  control('a flat hierarchy that is scaled a second time is rejected', () =>
+    assertHierarchyWidth(source => source.replace(
+      "if (view.mode === 'flat') {\n        // The responsive SVG viewBox already fits the flat hierarchy.\n        view.zoom = 1;",
+      "if (view.mode === 'flat') {\n        view.zoom = .5;",
+    )));
 
   check('graph bindings execute real probes and preserve absent, stale and upstream failures', () => {
     const graph = topology.getTopology().routing;

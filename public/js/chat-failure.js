@@ -73,13 +73,8 @@
           + '(error 424). Pick another provider or try again shortly.';
     }
     if (status === 502 || status === 503 || status === 504) {
-      // Named by function, not vendor. This said "LocalAI. Make sure it's
-      // running." while LOCALAI_BASE_URL pointed at an Ollama container -- so
-      // the one sentence that tells the owner what to DO named a service that
-      // does not exist on his network. The instruction is gone with it: the
-      // gateway failed, which is a fact; which process to restart is a guess
-      // this code is not in a position to make.
-      return 'Sorry, the model service didn\'t respond. It may be starting up or offline.';
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      return 'Sorry, ' + service + ' could not complete that request (error ' + status + '). Try again shortly.';
     }
     if (status) {
       return 'Sorry, the chat request failed (error ' + status + ').';

@@ -124,6 +124,20 @@ function fakeRes() {
     `got ${JSON.stringify(Object.keys(probe.section))}`);
   ok(probe.section.socials.length === 2 && probe.section.links.length === 1,
     'including both collections');
+  const legacyGrid = contentSections.sanitizeSection({
+    id: 'legacy-grid',
+    label: 'Architecture',
+    template: 'architecture',
+  }, 0).section;
+  ok(legacyGrid.label === 'Grid',
+    'the legacy Architecture label migrates to the user-facing Grid name');
+  const customGrid = contentSections.sanitizeSection({
+    id: 'custom-grid',
+    label: 'My systems',
+    template: 'architecture',
+  }, 0).section;
+  ok(customGrid.label === 'My systems',
+    'a deliberately customized Grid label remains editable');
 
   // 2. ONE SANITISER, PROVEN.
   console.log('\n2. both routes sanitise identically');

@@ -6199,7 +6199,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       for (const warning of catalogue.warnings || []) console.warn('[MCP]', warning);
 
       const abort = new AbortController();
-      req.on('close', () => abort.abort());
+      const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
       // Headers are written on the FIRST byte, not up front. An upstream that
       // fails on iteration 1 must still be able to return an honest 502 with a
@@ -6248,8 +6248,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };
+      } finally {
+        unbindClientAbandonment();
       }
 
+      if (abort.signal.aborted || res.destroyed) return;
       if (result.ok) return res.end();
       // Nothing was streamed, so an honest status is still available. Same
       // contract the other provider branches use: name the provider, never
@@ -6302,7 +6305,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pump();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
 
     } else if (provider === 'anthropic') {
       const apiKey = getAnthropicKey();
@@ -6374,7 +6379,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pumpAnthropic();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
 
     } else if (provider === 'hermes') {
       const cfg = getHermesChatConfig();
@@ -6417,7 +6424,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pumpHermes();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
 
     } else if (provider === 'openclaw-talk') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw Talk / Frost');
@@ -6600,13 +6609,16 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pump();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
     }
   } catch (e) {
     // `provider` is always assigned before this point (validated above), so
     // an honest client-visible error still says which provider it was even
     // when the failure is a thrown exception rather than a non-2xx response.
     // Never falls back to another provider — the caller decides what's next.
+    console.error('[AI] chat proxy exception:', provider, e && e.message ? e.message : String(e));
     res.status(502).json({ error: 'Cannot reach AI service', provider, reason: 'exception' });
   }
 });
