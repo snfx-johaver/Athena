@@ -555,6 +555,15 @@
         `${data.pages.visible} of ${data.pages.total} pages visible`,
       );
 
+      // ---- Ring progress (only where a measured denominator exists) ----
+      const maxPosts = Math.max(data.posts.total, 1);
+      setRing('ring-published', data.posts.published / maxPosts,
+        `${data.posts.published} of ${data.posts.total} posts published`);
+      setRing('ring-drafts', data.posts.drafts / maxPosts,
+        `${data.posts.drafts} of ${data.posts.total} posts in draft`);
+      setRing('ring-pages', data.pages.visible / Math.max(data.pages.total, 1),
+        `${data.pages.visible} of ${data.pages.total} pages visible`);
+
       // ---- Uptime ----
       const sec = Math.floor(data.server.uptime);
       const d = Math.floor(sec / 86400);
@@ -714,8 +723,8 @@
       setStatusIndicator(pgDot, 'unknown', 'PostgreSQL status could not be measured');
       redisEl.textContent = 'Unable to check';
       setStatusIndicator(redisDot, 'unknown', 'Redis status could not be measured');
-      postsEl.textContent = '—';
-      accountsEl.textContent = '—';
+      postsEl.textContent = 'Unavailable';
+      accountsEl.textContent = 'Unavailable';
     }
 
     function setStatusIndicator(element, state, label) {
@@ -740,6 +749,21 @@
       if (t < 1) requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
+  }
+
+  // SVG ring animation
+  function setRing(id, fraction, label) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (label) el.closest('[role="img"]')?.setAttribute('aria-label', label);
+    const circumference = 2 * Math.PI * 17; // r=17
+    const offset = circumference * (1 - Math.max(0, Math.min(1, fraction)));
+    el.style.strokeDasharray = circumference;
+    el.style.strokeDashoffset = circumference; // start empty
+    requestAnimationFrame(() => {
+      el.style.transition = 'stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1)';
+      el.style.strokeDashoffset = offset;
+    });
   }
 
   // Animated progress bar
