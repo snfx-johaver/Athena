@@ -217,11 +217,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=44/);
-  assert.match(index, /Frost\.js\?v=118/);
+  assert.match(index, /frost-command-center\.css\?v=46/);
+  assert.match(index, /Frost\.js\?v=119/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
-  assert.match(index, /style\.css\?v=69/);
-  assert.match(index, /app\.js\?v=121/);
+  assert.match(index, /style\.css\?v=70/);
+  assert.match(index, /app\.js\?v=122/);
   assert.match(index, /architecture\.js\?v=20/);
   assert.match(adminHtml, /admin\.js\?v=84/);
 });

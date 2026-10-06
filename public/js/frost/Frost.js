@@ -320,6 +320,32 @@ async function setupVoice() {
     const main = document.createElement('div');
     main.className = 'frost-cc-main';
 
+    const syncMobileViewport = () => {
+      const viewport = window.visualViewport;
+      const messages = surface.querySelector('.frost-messages');
+      const keepLatestVisible = !messages
+        || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48;
+      surface.style.setProperty(
+        '--frost-cc-viewport-height',
+        `${Math.round(viewport ? viewport.height : window.innerHeight)}px`
+      );
+      surface.style.setProperty(
+        '--frost-cc-viewport-top',
+        `${Math.round(viewport ? viewport.offsetTop : 0)}px`
+      );
+      if (messages && keepLatestVisible) {
+        requestAnimationFrame(() => {
+          messages.scrollTop = messages.scrollHeight;
+        });
+      }
+    };
+    syncMobileViewport();
+    window.addEventListener('resize', syncMobileViewport, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncMobileViewport, { passive: true });
+      window.visualViewport.addEventListener('scroll', syncMobileViewport, { passive: true });
+    }
+
     // ---- Header: what Frost is doing, and how fast ----------------------
     const header = document.createElement('header');
     header.className = 'frost-cc-header';

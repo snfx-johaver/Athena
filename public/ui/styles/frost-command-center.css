@@ -216,9 +216,12 @@
   position: relative;
   inset: auto;
   z-index: auto;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   width: 100%;
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
+  overflow: hidden;
   padding-top: 0;
   /* The surface already paints `var(--bg)`. A second opaque background here
      would hide it, and a second 40px backdrop-filter would blur the first
@@ -226,6 +229,37 @@
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+.frost-cc-active .frost-cc-main > .frost-panel .frost-panel-top {
+  display: none;
+}
+
+.frost-cc-active .frost-cc-main > .frost-panel .frost-panel-mid {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.frost-cc-active .frost-cc-main > .frost-panel .frost-messages {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.frost-cc-active .frost-cc-main > .frost-panel .frost-panel-bottom {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--bg);
+}
+
+.frost-cc-active .frost-cc-main > .frost-panel .frost-input-row,
+.frost-cc-active .frost-cc-main > .frost-panel .frost-input-box,
+.frost-cc-active .frost-cc-main > .frost-panel .frost-input {
+  min-width: 0;
 }
 
 /* NOT NEUTRALISED, DELIBERATELY: `transform` and `transition`.
@@ -843,9 +877,10 @@
   text-align: center;
   max-width: 46ch;
   font-size: 14px;
-  background: transparent;
-  border-color: transparent;
-  color: var(--muted);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--card-bg) 78%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+  color: var(--text);
 }
 
 .frost-cc-title {
@@ -1944,9 +1979,12 @@
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(clamp(360px, 58dvh, 560px), auto) auto auto;
+    grid-template-rows: clamp(360px, 58dvh, 560px) auto auto;
     overflow-y: auto;
+    scrollbar-width: none;
   }
+
+  .frost-cc-surface::-webkit-scrollbar { display: none; }
 
   /* The conversation stays first. Source order puts the left rail before
      `.frost-cc-main`, which is right for a three-column desktop layout and
@@ -1976,10 +2014,16 @@
   .frost-cc-surface.frost-cc-with-left,
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
-    grid-template-rows: max-content max-content max-content;
+    grid-template-rows:
+      minmax(0, calc(var(--frost-cc-viewport-height, 100dvh) - 20px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))
+      max-content
+      max-content;
   }
 
   .frost-cc-surface {
+    top: var(--frost-cc-viewport-top, 0px);
+    bottom: auto;
+    height: var(--frost-cc-viewport-height, 100dvh);
     gap: 10px;
     padding:
       calc(10px + env(safe-area-inset-top, 0px))
@@ -1990,7 +2034,40 @@
   }
 
   .frost-cc-main {
-    min-height: clamp(360px, 58dvh, 520px);
+    height: 100%;
+    min-height: 0;
+  }
+
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-panel-mid {
+    padding-inline: 10px;
+  }
+
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-panel-bottom {
+    padding:
+      8px
+      10px
+      calc(10px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-input-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-search-wrap,
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-input-box {
+    width: 100%;
+  }
+
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-search-wrap {
+    justify-content: center;
+  }
+
+  .frost-cc-active .frost-cc-main > .frost-panel .frost-mic-btn {
+    width: 44px;
+    height: 44px;
   }
 
   .frost-cc-rail {
@@ -2037,9 +2114,27 @@
 
   /* The header wraps to two lines on a phone rather than squeezing the state
      pill, which is the field that has to stay readable. */
-  .frost-cc-header { align-items: flex-start; }
-  .frost-cc-header-actions { width: 100%; justify-content: space-between; }
-  .frost-cc-meters { min-width: 0; }
+  .frost-cc-header {
+    min-width: 0;
+    align-items: flex-start;
+    overflow: hidden;
+  }
+  .frost-cc-state {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .frost-cc-header-actions {
+    width: 100%;
+    min-width: 0;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .frost-cc-header-actions::-webkit-scrollbar { display: none; }
+  .frost-cc-meters { min-width: max-content; flex-wrap: nowrap; }
 
   .frost-cc-catalog-backdrop {
     align-items: end;
