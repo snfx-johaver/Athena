@@ -1757,11 +1757,10 @@ check('REF SPELLING: a moving ref and its sha collect identically', () => {
   assert.match(sha, /^[0-9a-f]{40}$/, 'HEAD did not resolve to a commit sha');
   // Deliberately not pinned: the content of this range changes with every
   // commit. The assertion is that the two spellings agree, not what they say.
-  const byRef = collectDiff('v5.7.2', 'HEAD').map((f) => f.path).sort();
-  const bySha = collectDiff('v5.7.2', sha).map((f) => f.path).sort();
+  const byRef = collectDiff('HEAD^', 'HEAD').map((f) => f.path).sort();
+  const bySha = collectDiff('HEAD^', sha).map((f) => f.path).sort();
   assert.ok(byRef.length > 0,
-    'v5.7.2..HEAD collected nothing -- either the tag is missing or HEAD is at '
-    + 'the tag, and this arm would be comparing two empty lists');
+    'HEAD^..HEAD collected nothing, so this arm would be comparing two empty lists');
   assert.deepStrictEqual(bySha, byRef,
     'HEAD and the sha it points at collected different file sets');
 });
