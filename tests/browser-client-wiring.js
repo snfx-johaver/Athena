@@ -220,6 +220,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   assert.strictEqual(context.window._frostTryBrowserTask('Search the web for recent AI news'), null);
   context.canContinueBrowserTask = () => true;
   assert.strictEqual(context.window._frostTryBrowserTask('Click the first result'), task);
+  assert.strictEqual(context.window._frostTryBrowserTask('Search online for current weather'), null);
   assert.strictEqual(context.window._frostTryBrowserTask('What is the weather tomorrow?'), null);
   assert.strictEqual(context.window._frostTryBrowserTask('Stop talking about the browser'), null);
   assert.deepStrictEqual(calls, [

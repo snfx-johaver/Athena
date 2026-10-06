@@ -9029,6 +9029,7 @@
       function isBrowserFollowUp(text) {
         var value = String(text || '').trim().toLowerCase();
         if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
+        if (/\b(?:search the web|search online|find online|browse the web|on the web)\b/.test(value)) return false;
         return /^(?:(?:please|now|next|then)\s+)*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)\b/.test(value)
           || /^(?:(?:please|now|next|then)\s+)*(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go\s+(?:back|forward|to)|navigate|visit|search|find|refresh|reload|continue)\b/.test(value);
       }
