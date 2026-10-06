@@ -101,7 +101,9 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   }
   assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
   assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
-  assert.match(frost, /window\.SNFXHandleWidgetCommand = text =>/);
+  assert.match(frost, /const handleWidgetCommand = text =>/);
+  assert.match(frost, /window\.SNFXHandleWidgetCommand = handleWidgetCommand/);
+  assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(frost, /removeWidget\(panel\)/);
   assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
   assert.match(frost, /id === 'routing-flow'[^]*?frost-cc-visual-open/);
@@ -229,10 +231,10 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=49/);
-  assert.match(index, /Frost\.js\?v=122/);
+  assert.match(index, /Frost\.js\?v=123/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=71/);
-  assert.match(index, /app\.js\?v=125/);
+  assert.match(index, /app\.js\?v=126/);
   assert.match(index, /architecture\.js\?v=22/);
   assert.match(adminHtml, /admin\.js\?v=88/);
 });

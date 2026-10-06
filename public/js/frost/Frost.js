@@ -1863,7 +1863,7 @@ async function setupVoice() {
       }
       return revealed;
     }
-    window.SNFXHandleWidgetCommand = text => {
+    const handleWidgetCommand = text => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return null;
       const command = parseWidgetCommand(text);
       if (!command) return null;
@@ -1902,8 +1902,15 @@ async function setupVoice() {
       }
       return { handled: true, message: verb + ' ' + affected.join(', ') + '.' };
     };
+    window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      const commandResult = handleWidgetCommand(event.detail?.text);
+      if (commandResult) {
+        if (event.detail && typeof event.detail === 'object') event.detail.result = commandResult;
+        if (event.cancelable) event.preventDefault();
+        return;
+      }
       const revealed = revealContextWidgets(contextualWidgetIds(event.detail?.text));
       if (!revealed.length) return;
       persistWidgetLayout();

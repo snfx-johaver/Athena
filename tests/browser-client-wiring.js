@@ -132,6 +132,47 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   }
   {
     const calls = [];
+    const replies = [];
+    vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Show the weather widget.', style: {} },
+      isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
+      interactionMode: 'direct', isMcpEnabled: false,
+      appendMessage: (role, text) => replies.push([role, text]),
+      chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
+      publishRequestPath() {}, shouldUseWebSearch: () => false,
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+      CustomEvent: class {
+        constructor(type, options) {
+          this.type = type;
+          this.detail = options.detail;
+          this.cancelable = options.cancelable;
+          this.defaultPrevented = false;
+        }
+        preventDefault() {
+          if (this.cancelable) this.defaultPrevented = true;
+        }
+      },
+      window: {
+        dispatchEvent(event) {
+          event.detail.result = { handled: true, message: 'Opened Weather.' };
+          event.preventDefault();
+          return false;
+        },
+      },
+    });
+    assert.deepStrictEqual(calls, [], 'the widget event fallback must make zero model or browser calls');
+    assert.deepStrictEqual(replies, [
+      ['user', 'Show the weather widget.'],
+      ['assistant', 'Opened Weather.'],
+    ]);
+  }
+  {
+    const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${send}\nsendMessage();`, {
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,

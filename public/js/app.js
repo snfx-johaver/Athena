@@ -9529,10 +9529,16 @@
         var widgetHandled = !!(widgetResult && widgetResult.handled);
         if (!widgetHandled && globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
             && typeof globalThis.CustomEvent === 'function') {
-          globalThis.window.dispatchEvent(new globalThis.CustomEvent(
+          var widgetContextDetail = { text: text };
+          var widgetContextEvent = new globalThis.CustomEvent(
             'frost:widget-context',
-            { detail: { text } }
-          ));
+            { detail: widgetContextDetail, cancelable: true }
+          );
+          globalThis.window.dispatchEvent(widgetContextEvent);
+          if (widgetContextEvent.defaultPrevented && widgetContextDetail.result?.handled) {
+            widgetResult = widgetContextDetail.result;
+            widgetHandled = true;
+          }
         }
         if (!currentProvider) {
           if (widgetHandled) {
