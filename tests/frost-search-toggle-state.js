@@ -223,6 +223,10 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
       'fresh-information questions invoke SearXNG automatically');
     eq(context.classify('Search the web for SNFX'), true,
       'explicit web-search requests invoke SearXNG automatically');
+    eq(context.classify('Use the Home Assistant tool to get the current living room temperature'), false,
+      'fresh private-tool requests stay on the local MCP route');
+    eq(context.classify('What is the current Plex server version?'), false,
+      'named private services are not replaced by public web search');
   }
 }
 

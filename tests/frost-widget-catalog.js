@@ -9,6 +9,7 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const frost = read('public/js/frost/Frost.js');
 const homeWidget = read('public/js/frost/homeAssistantWidget.js');
 const visualWidgets = read('public/js/frost/visualWidgets.js');
+const requestFlow = read('public/js/frost/requestFlowWidget.js');
 const widgetContext = read('public/js/frost/widgetContext.js');
 const widgetCatalog = read('lib/widgetCatalog.js');
 const widgetLayout = read('lib/widgetLayout.js');
@@ -72,31 +73,34 @@ check('all existing and new widgets use the shared registry', () => {
   assert.match(frost, /button\.dataset\.widgetAction === 'remove'[^]*?removeWidget\(panel\)[^]*?catalogButton\.focus/);
 });
 
-check('routing and Curator visualizations are bounded independent widgets', () => {
-  for (const id of ['routing-flow', 'curator-galaxy']) {
+check('system routing, request flow and Curator are independent visual widgets', () => {
+  for (const id of ['routing-flow', 'request-flow', 'curator-galaxy']) {
     assert.match(widgetCatalog, new RegExp(`id: '${id}'[^]*?defaultEnabled: true`));
     assert.match(visualWidgets, new RegExp(`'${id}'`));
   }
   assert.match(visualWidgets, /new AbortController\(\)/);
   assert.match(visualWidgets, /setTimeout\(\(\) => controller\.abort/);
   assert.match(visualWidgets, /card\.view\?\.destroy\(\)/);
-  assert.match(visualWidgets, /dialog\.showModal\(\)/);
-  assert.match(visualWidgets, /frost-cc-routing-summary/);
-  assert.match(visualWidgets, /Open live routing flow/);
-  assert.match(css, /\.frost-cc-visual-dialog\s*\{[^}]*width:\s*min\(1200px/);
+  assert.doesNotMatch(visualWidgets, /dialog\.showModal\(\)/);
+  assert.match(visualWidgets, /mountFrostRequestFlowWidget/);
+  assert.match(requestFlow, /className = 'frost-request-flow-track'/);
+  assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
+  assert.match(css, /\.frost-request-flow-node\s*\{[^}]*animation:\s*frost-request-node/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-request-flow-node/);
   assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
   assert.match(frost, /span: savedWidgetLayout\[id\]\?\.span === 2 \? 2 : 1/);
-  assert.match(widgetLayout, /\['routing-flow', 'curator-galaxy'\]\.includes\(id\)/);
-  assert.match(widgetLayoutStore, /\['routing-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(widgetLayout, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(widgetLayoutStore, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
   assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
   assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
+  assert.doesNotMatch(architecture, /frost:request-path/);
   assert.match(app, /window\.mountFrostGalaxyWidget = async function/);
   assert.match(app, /fetch\('\/api\/kometa\/plex\/library'/);
 });
 
 check('chat context reveals relevant widgets without replacing normal chat', () => {
-  for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'curator-galaxy', 'browser-tasks']) {
+  for (const id of ['weather', 'clock', 'home-assistant', 'system-security', 'routing-flow', 'request-flow', 'curator-galaxy', 'browser-tasks']) {
     assert.match(widgetContext, new RegExp(`\\['${id}',`));
   }
   assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
@@ -106,7 +110,8 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(frost, /removeWidget\(panel\)/);
   assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
-  assert.match(frost, /id === 'routing-flow'[^]*?frost-cc-visual-open/);
+  assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
+  assert.doesNotMatch(frost, /frost-cc-visual-open/);
   assert.match(frost, /tryWidgetTask: \(text\)/);
   assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(!parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
   assert.match(frost, /modes\.mode !== 'command-center'/);
@@ -230,12 +235,12 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=49/);
-  assert.match(index, /Frost\.js\?v=123/);
+  assert.match(index, /frost-command-center\.css\?v=50/);
+  assert.match(index, /Frost\.js\?v=124/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=71/);
-  assert.match(index, /app\.js\?v=126/);
-  assert.match(index, /architecture\.js\?v=22/);
+  assert.match(index, /app\.js\?v=127/);
+  assert.match(index, /architecture\.js\?v=23/);
   assert.match(adminHtml, /admin\.js\?v=88/);
 });
 

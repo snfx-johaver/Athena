@@ -9029,8 +9029,9 @@
       function shouldUseWebSearch(text) {
         var value = String(text || '').trim();
         if (!value) return false;
-        return /\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)
-          || /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
+        if (/\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)) return true;
+        if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)) return false;
+        return /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
       }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
 

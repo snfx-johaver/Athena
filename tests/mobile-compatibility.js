@@ -128,12 +128,15 @@ check('scheduler icon controls and fields are labelled', () => {
 
 check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /\.frost-cc-surface\s*\{[^}]*safe-area-inset-top/);
+  assert.match(frost, /\.frost-cc-surface\s*\{[^}]*inset:\s*var\(--frost-cc-nav-offset\) 0 0/);
+  assert.match(frostJs, /--frost-cc-nav-offset/);
   assert.match(frost, /\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-widget-heading\s*\{[^}]*padding-right:\s*0[^}]*margin-bottom:\s*60px/);
   assert.match(frost, /@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/);
   assert.doesNotMatch(frost, /@media \(max-width: 1120px\)[^]*?max-height:\s*34vh/);
   assert.match(frost, /@media \(max-width: 900px\)[^]*?\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/);
+  assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*scroll-snap-stop:\s*always/);
   assert.match(frost, /\.frost-cc-active \.frost-search-toggle,[^]*?\.frost-cc-active \.frost-panel > \.frost-close-btn\s*\{[^}]*min-height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*width:\s*100%[^}]*max-height:\s*100dvh/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog-item\s*\{[^}]*grid-template-columns:\s*1fr/);
@@ -145,6 +148,9 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-input-row\s*\{[^}]*flex-direction:\s*column/);
   assert.match(frostJs, /window\.visualViewport\.addEventListener\('resize', syncMobileViewport/);
   assert.match(frostJs, /messages\.scrollHeight - messages\.scrollTop - messages\.clientHeight < 48/);
+  assert.match(frostJs, /usesChatFirstMobileLayout/);
+  assert.match(frostJs, /surface\.scrollTo\(\{ top: 0, left: 0, behavior: 'instant' \}\)/);
+  assert.match(frostJs, /if \(!usesChatFirstMobileLayout\(\)\)\s*\{\s*panel\.scrollIntoView\(/);
 });
 
 check('CONTROL: the prior chat-dominant mobile grid fails discoverability', () => {

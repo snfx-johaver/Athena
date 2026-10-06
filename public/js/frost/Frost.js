@@ -1,7 +1,7 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=3';
-import { createVisualWidgets } from './visualWidgets.js?v=3';
-import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=4';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=4';
+import { createVisualWidgets } from './visualWidgets.js?v=4';
+import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=5';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -319,9 +319,17 @@ async function setupVoice() {
 
     const main = document.createElement('div');
     main.className = 'frost-cc-main';
+    const usesChatFirstMobileLayout = () => window.matchMedia('(max-width: 560px)').matches;
+    const restoreMobileChatPosition = () => {
+      if (!usesChatFirstMobileLayout()) return;
+      surface.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    };
 
     const syncMobileViewport = () => {
       const viewport = window.visualViewport;
+      const viewportTop = Math.round(viewport ? viewport.offsetTop : 0);
+      const nav = document.getElementById('nav');
+      const navBottom = nav ? Math.round(nav.getBoundingClientRect().bottom) : viewportTop;
       const messages = surface.querySelector('.frost-messages');
       const keepLatestVisible = !messages
         || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48;
@@ -331,8 +339,9 @@ async function setupVoice() {
       );
       surface.style.setProperty(
         '--frost-cc-viewport-top',
-        `${Math.round(viewport ? viewport.offsetTop : 0)}px`
+        `${viewportTop}px`
       );
+      surface.style.setProperty('--frost-cc-nav-offset', `${Math.max(0, navBottom - viewportTop)}px`);
       if (messages && keepLatestVisible) {
         requestAnimationFrame(() => {
           messages.scrollTop = messages.scrollHeight;
@@ -344,6 +353,10 @@ async function setupVoice() {
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', syncMobileViewport, { passive: true });
       window.visualViewport.addEventListener('scroll', syncMobileViewport, { passive: true });
+    }
+    const navigation = document.getElementById('nav');
+    if (navigation && typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncMobileViewport).observe(navigation);
     }
 
     // ---- Header: what Frost is doing, and how fast ----------------------
@@ -1541,7 +1554,7 @@ async function setupVoice() {
             ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
             ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 6 ? { column: entry.column } : {}),
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
-            ...(['routing-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span) ? { span: entry.span } : {}),
+            ...(['routing-flow', 'request-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span) ? { span: entry.span } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
           };
         }
@@ -1879,9 +1892,6 @@ async function setupVoice() {
           savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
           setWidgetMinimized(panel, command.action === 'minimize');
           placeWidget(panel);
-          if (id === 'routing-flow' && (command.action === 'open' || command.action === 'expand')) {
-            panel.querySelector('.frost-cc-visual-open')?.click();
-          }
           affected.push(label);
         }
       }
@@ -1915,30 +1925,34 @@ async function setupVoice() {
       if (!revealed.length) return;
       persistWidgetLayout();
       contextNotice.textContent = 'Showing ' + revealed.map(panel => panel.getAttribute('aria-label')).join(', ') + ' alongside the chat.';
-      revealed[0].scrollIntoView({ block: 'nearest', inline: 'nearest',
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      if (!usesChatFirstMobileLayout()) {
+        revealed[0].scrollIntoView({ block: 'nearest', inline: 'nearest',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      }
       if (event.cancelable && isExplicitWidgetRequest(event.detail?.text)) event.preventDefault();
     });
     window.addEventListener('frost:request-path', () => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
-      const panel = widgetRegistry.get('routing-flow');
-      if (!panel || !enabledWidgetIds.has('routing-flow') || panel.dataset.widgetReady === 'false') return;
-      savedWidgetLayout['routing-flow'] = {
-        ...(savedWidgetLayout['routing-flow'] || {}),
+      const panel = widgetRegistry.get('request-flow');
+      if (!panel || !enabledWidgetIds.has('request-flow') || panel.dataset.widgetReady === 'false') return;
+      savedWidgetLayout['request-flow'] = {
+        ...(savedWidgetLayout['request-flow'] || {}),
         removed: false,
       };
       setWidgetMinimized(panel, false);
       placeWidget(panel);
-      clearTimeout(contextTimers.get('routing-flow'));
+      clearTimeout(contextTimers.get('request-flow'));
       panel.classList.add('is-context-widget');
-      contextTimers.set('routing-flow',
+      contextTimers.set('request-flow',
         setTimeout(() => panel.classList.remove('is-context-widget'), 4000));
       persistWidgetLayout();
-      panel.scrollIntoView({
-        block: 'nearest',
-        inline: 'nearest',
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-      });
+      if (!usesChatFirstMobileLayout()) {
+        panel.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        });
+      }
     });
 
     const catalogBackdrop = document.createElement('div');
@@ -3068,6 +3082,8 @@ async function setupVoice() {
       homeAssistantActive = active;
       surfaceEls.surface.setAttribute('aria-hidden', active ? 'false' : 'true');
       if (active) {
+        restoreMobileChatPosition();
+        requestAnimationFrame(restoreMobileChatPosition);
         startStatus();
         startClock();
         startWeather();

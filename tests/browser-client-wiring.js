@@ -12,6 +12,7 @@ const worker = fs.readFileSync(path.join(root, 'browser-worker/worker.js'), 'utf
 const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
 const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
 const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.css'), 'utf8');
+const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
 let checks = 0;
 function check(label, fn) {
   fn();
@@ -281,28 +282,26 @@ check('agent tasks retain canonical specialist ownership and named completion re
   assert.match(app, /var body = '\*\*' \+ agentLabel \+ ' ' \+ latest\.status \+ '\*\*'/);
 });
 
-check('every routed request publishes an animated path to the routing widget', () => {
+check('every routed request publishes an animated path to its dedicated request widget', () => {
   assert.match(app, /window\.SNFXLastRequestPath = requestPath/);
   assert.match(app, /new CustomEvent\('frost:request-path', \{ detail: requestPath \}\)/);
   for (const route of ['browser-task', 'agent-task', 'agent-status', 'search', 'direct-chat']) {
     assert.match(app, new RegExp(`'${route}'`));
   }
   assert.match(voice, /this\.onRequestPath\(shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
-  assert.match(architecture, /window\.addEventListener\('frost:request-path', showRequestPath, \{ signal \}\)/);
-  assert.match(architecture, /if \(window\.SNFXLastRequestPath\) showRequestPath/);
-  assert.match(architecture, /node\.textContent = String\(step\.label/);
-  assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
-  assert.match(architecture, /is-live-completed/);
-  assert.match(architecture, /is-live-interrupted/);
+  assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
+  assert.match(requestFlow, /if \(window\.SNFXLastRequestPath\) render/);
+  assert.match(requestFlow, /label\.textContent = String\(step\.label/);
+  assert.doesNotMatch(architecture, /frost:request-path/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /window\.addEventListener\('frost:request-path'/);
-  assert.match(frost, /widgetRegistry\.get\('routing-flow'\)/);
+  assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
   assert.match(frost, /panel\.scrollIntoView/);
-  assert.match(architectureCss, /@keyframes frost-live-node/);
-  assert.match(architectureCss, /@keyframes frost-live-connector/);
-  assert.match(architectureCss, /\.arch-routing-node\.is-live-completed rect/);
-  assert.match(architectureCss, /\.arch-routing-node\.is-live-interrupted rect/);
-  assert.match(architectureCss, /prefers-reduced-motion:[\s\S]*?\.frost-routing-live-node/);
+  const frostCss = fs.readFileSync(path.join(root, 'public/ui/styles/frost-command-center.css'), 'utf8');
+  assert.match(frostCss, /@keyframes frost-request-node/);
+  assert.match(frostCss, /@keyframes frost-request-connector/);
+  assert.match(frostCss, /prefers-reduced-motion:[\s\S]*?\.frost-request-flow-node/);
+  assert.doesNotMatch(architectureCss, /frost-routing-live/);
 });
 
 check('published request paths use real graph nodes and edges', () => {

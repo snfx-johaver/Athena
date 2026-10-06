@@ -1,6 +1,9 @@
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=1';
+
 const factories = {
   'routing-flow': 'mountFrostRoutingWidget',
   'curator-galaxy': 'mountFrostGalaxyWidget',
+  'request-flow': mountFrostRequestFlowWidget,
 };
 
 export function createVisualWidgets({ register, visible }) {
@@ -27,7 +30,8 @@ export function createVisualWidgets({ register, visible }) {
     card.status.textContent = 'Loading visualization...';
     const timer = setTimeout(() => controller.abort(new Error('Visualization request timed out.')), 20000);
     try {
-      const factory = window[factories[card.id]];
+      const configuredFactory = factories[card.id];
+      const factory = typeof configuredFactory === 'function' ? configuredFactory : window[configuredFactory];
       if (typeof factory !== 'function') throw new Error('Visualization renderer is unavailable.');
       const host = document.createElement('div');
       card.body.appendChild(host);
@@ -73,48 +77,7 @@ export function createVisualWidgets({ register, visible }) {
       refresh.setAttribute('aria-label', 'Refresh ' + item.title);
       const card = { id: item.id, panel, body, status, refresh, view: null, controller: null };
       refresh.addEventListener('click', () => load(card));
-      if (item.id === 'routing-flow') {
-        const summary = document.createElement('p');
-        summary.className = 'frost-cc-routing-summary';
-        summary.textContent = 'No active request. Open the flow for the full routing graph.';
-        const open = document.createElement('button');
-        open.type = 'button';
-        open.className = 'frost-cc-visual-open';
-        open.textContent = 'Open routing flow';
-        const dialog = document.createElement('dialog');
-        dialog.className = 'frost-cc-visual-dialog';
-        dialog.setAttribute('aria-label', item.title);
-        const dialogHead = document.createElement('header');
-        const dialogTitle = document.createElement('h2');
-        dialogTitle.textContent = item.title;
-        const close = document.createElement('button');
-        close.type = 'button';
-        close.textContent = 'Close';
-        close.setAttribute('aria-label', 'Close ' + item.title);
-        dialogHead.append(dialogTitle, close);
-        body.classList.add('frost-cc-visual-dialog-body');
-        dialog.append(dialogHead, body, status, refresh);
-        card.dialog = dialog;
-        card.summary = summary;
-        open.addEventListener('click', () => {
-          if (!dialog.open) dialog.showModal();
-          load(card);
-        });
-        close.addEventListener('click', () => dialog.close());
-        dialog.addEventListener('close', () => stopCard(card));
-        window.addEventListener('frost:request-path', event => {
-          const detail = event.detail || {};
-          const labels = Array.isArray(detail.path)
-            ? detail.path.map(step => step.label || step.id).filter(Boolean)
-            : [];
-          summary.textContent = (detail.status ? detail.status.replace(/_/g, ' ') + ': ' : '')
-            + (labels.length ? labels.join(' → ') : 'Routing request received.');
-          open.textContent = detail.status === 'responding' ? 'Open live routing flow' : 'Open routing flow';
-        });
-        panel.append(title, summary, open, dialog);
-      } else {
-        panel.append(title, body, status, refresh);
-      }
+      panel.append(title, body, status, refresh);
       cards.set(item.id, card);
       register(panel, item.id, item.defaultRail);
     },

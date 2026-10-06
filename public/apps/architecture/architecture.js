@@ -617,80 +617,12 @@
     if (!window.ArchitectureUniverse) throw new Error('Routing renderer is unavailable.');
     const container = document.createElement('div');
     container.className = 'arch-root frost-cc-routing-view';
-    container.innerHTML = '<section class="frost-routing-live" aria-live="polite" aria-label="Latest request path">'
-      + '<div class="frost-routing-live-head"><strong>Live request path</strong><span>Waiting for a request</span></div>'
-      + '<div class="frost-routing-live-track"></div><p class="frost-routing-live-request"></p></section>'
-      + '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
+    container.innerHTML = '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
     host.replaceChildren(container);
-    let routeTimers = [];
-    let latestRequestPath = null;
-    const clearRouteAnimation = () => {
-      routeTimers.forEach(timer => clearTimeout(timer));
-      routeTimers = [];
-      container.querySelectorAll('.is-live-route, .is-live-current, .is-live-failed, .is-live-completed, .is-live-interrupted').forEach(element => {
-        element.classList.remove('is-live-route', 'is-live-current', 'is-live-failed', 'is-live-completed', 'is-live-interrupted');
-      });
-    };
-    const animateRequestPath = detail => {
-      clearRouteAnimation();
-      if (!detail || !Array.isArray(detail.path)) return;
-      const steps = detail.path.map(step => String(step.id || '')).filter(Boolean);
-      steps.forEach((id, index) => {
-        routeTimers.push(setTimeout(() => {
-          const previous = steps[index - 1];
-          container.querySelectorAll('.is-live-current').forEach(element => element.classList.remove('is-live-current'));
-          const node = container.querySelector('[data-routing-node="' + CSS.escape(id) + '"]');
-          if (node) node.classList.add('is-live-route', 'is-live-current');
-          if (previous) {
-            const edge = container.querySelector('[data-routing-from="' + CSS.escape(previous)
-              + '"][data-routing-to="' + CSS.escape(id) + '"]');
-            if (edge) edge.classList.add('is-live-route');
-          }
-          if (detail.status === 'failed' && index === steps.length - 1 && node) {
-            node.classList.add('is-live-failed');
-          } else if (detail.status === 'completed' && index === steps.length - 1 && node) {
-            node.classList.add('is-live-completed');
-          } else if (detail.status === 'interrupted' && index === steps.length - 1 && node) {
-            node.classList.add('is-live-interrupted');
-          }
-        }, index * 420));
-      });
-    };
-    const showRequestPath = event => {
-      const detail = event && event.detail;
-      if (!detail || !Array.isArray(detail.path) || !detail.path.length) return;
-      latestRequestPath = detail;
-      const track = container.querySelector('.frost-routing-live-track');
-      const heading = container.querySelector('.frost-routing-live-head span');
-      const request = container.querySelector('.frost-routing-live-request');
-      track.replaceChildren();
-      detail.path.forEach((step, index) => {
-        if (index) {
-          const connector = document.createElement('span');
-          connector.className = 'frost-routing-live-connector';
-          connector.setAttribute('aria-hidden', 'true');
-          connector.style.setProperty('--route-step', String(index));
-          track.appendChild(connector);
-        }
-        const node = document.createElement('span');
-        node.className = 'frost-routing-live-node';
-        node.dataset.component = String(step.id || '');
-        node.style.setProperty('--route-step', String(index));
-        node.textContent = String(step.label || step.id || 'Route step');
-        track.appendChild(node);
-      });
-      heading.textContent = String(detail.route || 'request').replace(/-/g, ' ')
-        + ' · ' + String(detail.status || detail.surface || 'text');
-      request.textContent = detail.request ? '“' + detail.request + '”' : '';
-      animateRequestPath(detail);
-    };
-    window.addEventListener('frost:request-path', showRequestPath, { signal });
-    if (window.SNFXLastRequestPath) showRequestPath({ detail: window.SNFXLastRequestPath });
     Object.assign(model, {
       signal,
       read,
       repaint: () => paintRouting(container, model),
-      afterPaint: () => latestRequestPath && animateRequestPath(latestRequestPath),
     });
     await readOperationalData(model);
     signal.throwIfAborted();
@@ -729,7 +661,6 @@
     });
     resize.observe(container);
     return { destroy() {
-      clearRouteAnimation();
       resize.disconnect();
       clearUniverses(container);
       container.remove();

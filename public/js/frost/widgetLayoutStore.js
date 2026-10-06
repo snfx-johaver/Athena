@@ -19,7 +19,7 @@ export function validWidgetLayout(layout) {
     && Number.isInteger(entry.column) && entry.column >= 0 && entry.column <= 5
     && Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000
     && typeof entry.minimized === 'boolean' && typeof entry.removed === 'boolean'
-    && (entry.span === undefined || (['routing-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span))));
+    && (entry.span === undefined || (['routing-flow', 'request-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span))));
 }
 
 export function createWidgetLayoutStore({

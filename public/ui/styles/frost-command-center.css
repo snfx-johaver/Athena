@@ -55,6 +55,7 @@
      Wider displays can spend the surplus on additional widget columns without
      increasing this reading measure. */
   --frost-cc-measure: clamp(0px, 100%, 720px);
+  --frost-cc-nav-offset: 0px;
 }
 
 /* --------------------------------------------------------------------------
@@ -112,7 +113,7 @@
   --frost-cc-left-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-left-columns) - 1) * 272px);
   --frost-cc-right-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-right-columns) - 1) * 272px);
   position: fixed;
-  inset: 0;
+  inset: var(--frost-cc-nav-offset) 0 0;
   /* 9001, which is `.frost-panel`'s own value in style.css:2773.
      -------------------------------------------------------------
      Not an arbitrary "on top" number. The panel now lives inside this
@@ -338,9 +339,8 @@
 .frost-cc-rail.is-spanning .frost-cc-widget { align-self: start; min-width: 0; }
 .frost-cc-visual-widget { min-width: 0; container-type: inline-size; }
 .frost-cc-visual-widget:not(.is-minimized) { display: flex; flex-direction: column; }
-.frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) {
-  min-height: 150px;
-}
+.frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { height: 465px; }
+.frost-cc-visual-widget[data-widget-id="request-flow"]:not(.is-minimized) { min-height: 220px; }
 .frost-cc-visual-widget[data-widget-id="curator-galaxy"]:not(.is-minimized) { height: 465px; }
 .frost-cc-visual-widget.is-visual-loaded > .frost-cc-empty-state,
 .frost-cc-visual-widget.is-visual-loaded > .frost-cc-visual-refresh { display: none; }
@@ -382,49 +382,135 @@
 .frost-cc-visual-widget .kmt-movie-copy { overflow: visible; }
 .frost-cc-visual-body input { width: 100%; min-width: 0; min-height: 44px; }
 .frost-cc-visual-detail, .frost-cc-visual-note { font-size: .75rem; line-height: 1.5; }
-.frost-cc-routing-summary {
-  margin: 8px 0;
-  color: var(--muted);
-  font-size: .78rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.frost-cc-visual-open { min-height: 44px; width: 100%; }
-.frost-cc-visual-dialog {
-  width: min(1200px, calc(100vw - 32px));
-  height: min(820px, calc(100vh - 32px));
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--surface-popover);
-  color: var(--text);
+.frost-cc-active .frost-request-flow {
+  display: flex;
+  flex-direction: column;
+  min-height: 170px;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent2) 24%, var(--border));
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--accent2) 12%, transparent), transparent 48%),
+    var(--surface-inset);
   overflow: hidden;
-  z-index: 10020;
 }
-.frost-cc-visual-dialog::backdrop { background: rgb(3 8 18 / .76); backdrop-filter: blur(5px); }
-.frost-cc-visual-dialog > header {
+.frost-cc-active .frost-request-flow-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.frost-cc-visual-dialog > header h2 { margin: 0; font-size: 1rem; }
-.frost-cc-visual-dialog > header button { min-width: 44px; min-height: 44px; }
-.frost-cc-visual-dialog-body {
-  height: calc(100% - 70px);
+  gap: 12px;
   min-width: 0;
-  min-height: 0;
-  overflow: hidden;
 }
-.frost-cc-visual-dialog-body > div { height: 100%; }
-.frost-cc-visual-dialog .frost-cc-routing-view { height: 100%; }
-@media (max-width: 700px) {
-  .frost-cc-visual-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; }
+.frost-cc-active .frost-request-flow-head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: .78rem;
+  letter-spacing: .08em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.frost-cc-active .frost-request-flow-status {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent2) 35%, var(--border));
+  border-radius: 999px;
+  color: var(--accent2);
+  background: color-mix(in srgb, var(--accent2) 9%, transparent);
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+}
+.frost-cc-active .frost-request-flow-track {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  gap: 8px;
+  padding: 4px 2px 10px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.frost-cc-active .frost-request-flow-node {
+  --flow-color: var(--accent2);
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  max-width: 156px;
+  min-height: 48px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--flow-color) 45%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--flow-color) 8%, var(--card-bg));
+  color: var(--text);
+  opacity: 0;
+  transform: translateY(8px) scale(.96);
+  animation: frost-request-node 440ms var(--frost-cc-ease) forwards;
+  animation-delay: calc(var(--flow-step) * 120ms);
+}
+.frost-cc-active .frost-request-flow-icon {
+  display: grid;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--flow-color) 18%, transparent);
+  color: var(--flow-color);
+  font-size: 1rem;
+  font-weight: 800;
+}
+.frost-cc-active .frost-request-flow-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: .7rem;
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frost-cc-active .frost-request-flow-connector {
+  position: relative;
+  flex: 0 0 32px;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent2) 25%, var(--border));
+}
+.frost-cc-active .frost-request-flow-connector::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--accent2), transparent);
+  transform: translateX(-100%);
+  animation: frost-request-connector 720ms ease-out forwards;
+  animation-delay: calc(var(--flow-step) * 120ms);
+}
+.frost-cc-active .frost-request-flow-request {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: .7rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.frost-cc-active .frost-request-flow[data-status="completed"] .frost-request-flow-status { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.frost-cc-active .frost-request-flow[data-status="failed"] .frost-request-flow-status { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.frost-cc-active .frost-request-flow[data-status="interrupted"] .frost-request-flow-status { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+@keyframes frost-request-node {
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes frost-request-connector {
+  to { transform: translateX(100%); }
 }
 @media (max-width: 600px) {
-  .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { min-height: 150px; }
+  .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { height: 420px; }
+  .frost-cc-visual-widget[data-widget-id="request-flow"]:not(.is-minimized) { min-height: 210px; }
   .frost-cc-visual-widget[data-widget-id="curator-galaxy"]:not(.is-minimized) { height: 547.5px; }
 }
 @container (max-width: 700px) {
@@ -2089,9 +2175,9 @@
   }
 
   .frost-cc-surface {
-    top: var(--frost-cc-viewport-top, 0px);
+    top: calc(var(--frost-cc-viewport-top, 0px) + var(--frost-cc-nav-offset, 0px));
     bottom: auto;
-    height: var(--frost-cc-viewport-height, 100dvh);
+    height: calc(var(--frost-cc-viewport-height, 100dvh) - var(--frost-cc-nav-offset, 0px));
     gap: 10px;
     padding:
       calc(10px + env(safe-area-inset-top, 0px))
@@ -2099,11 +2185,14 @@
       calc(10px + env(safe-area-inset-bottom, 0px))
       calc(10px + env(safe-area-inset-left, 0px));
     overscroll-behavior: contain;
+    scroll-snap-type: y proximity;
   }
 
   .frost-cc-main {
     height: 100%;
     min-height: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
   }
 
   .frost-cc-active .frost-cc-main > .frost-panel .frost-panel-mid {
@@ -2142,6 +2231,7 @@
     display: flex;
     max-height: none;
     overflow: visible;
+    scroll-snap-align: start;
   }
 
   .frost-cc-widget-heading {
@@ -2330,7 +2420,9 @@
 @media (prefers-reduced-motion: reduce) {
   .frost-cc-analog-clock,
   .frost-cc-weather::before,
-  .frost-cc-weather-icon { animation: none; }
+  .frost-cc-weather-icon,
+  .frost-cc-active .frost-request-flow-node,
+  .frost-cc-active .frost-request-flow-connector::after { animation: none; opacity: 1; transform: none; }
   .frost-cc-active .frost-cc-surface,
   .frost-cc-active .frost-cc-scrim,
   .frost-cc-active .frost-cc-state::before {
