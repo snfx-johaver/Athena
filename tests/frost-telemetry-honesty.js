@@ -376,8 +376,8 @@ async function run() {
   check('constrained desktop and mobile widths keep chat first with usable widget rails', function () {
     assert.ok(/@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/.test(css),
       'the layout still compresses three tracks below their usable minimum width');
-    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*min-height:\s*clamp\(360px, 58dvh, 520px\)/.test(css),
-      'phone chat height is not bounded for widget discoverability');
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/.test(css),
+      'phone chat does not stay bounded to the visual viewport');
     assert.ok(!/@media \(max-width: 1120px\)[^]*?max-height:\s*34vh/.test(css),
       'mobile widget rails are still clipped');
     assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-rail\s*\{[^}]*display:\s*flex/.test(css),

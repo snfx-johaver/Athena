@@ -130,7 +130,7 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /\.frost-cc-surface\s*\{[^}]*safe-area-inset-top/);
   assert.match(frost, /\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-widget-heading\s*\{[^}]*padding-right:\s*0[^}]*margin-bottom:\s*60px/);
-  assert.match(frost, /@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*clamp\(360px, 58dvh, 560px\) auto auto/);
+  assert.match(frost, /@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/);
   assert.doesNotMatch(frost, /@media \(max-width: 1120px\)[^]*?max-height:\s*34vh/);
   assert.match(frost, /@media \(max-width: 900px\)[^]*?\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/);

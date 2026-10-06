@@ -2040,7 +2040,7 @@
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-columns: 1fr;
-    grid-template-rows: clamp(360px, 58dvh, 560px) auto auto;
+    grid-template-rows: minmax(clamp(360px, 58dvh, 560px), auto) auto auto;
     overflow-y: auto;
     scrollbar-width: none;
   }
@@ -2067,6 +2067,13 @@
   .frost-cc-rail-left {
     border-right: none;
     padding-right: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .frost-cc-widget-control {
+    width: 44px;
+    height: 44px;
   }
 }
 
