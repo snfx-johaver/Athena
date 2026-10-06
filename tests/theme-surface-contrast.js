@@ -151,10 +151,16 @@ ok(/resolvePreference\(storedTheme,\s*siteTheme\)/.test(sceneJs),
   'WebGL scene resolves through the same preference authority as the UI');
 ok(/function documentSceneTheme\(\)[^]*?getAttribute\('data-theme'\) === 'light'/.test(sceneJs),
   'WebGL scene reads the resolved DOM theme instead of maintaining a second preference');
-ok(/authoritativeTheme !== appliedSceneTheme[^]*?setThemeEffects\(authoritativeTheme\)/.test(sceneJs),
+ok(/function reconcileSceneTheme\(\)[^]*?authoritativeTheme === appliedSceneTheme[^]*?setThemeEffects\(authoritativeTheme\)/.test(sceneJs),
+  'WebGL scene centralizes authoritative theme reconciliation');
+ok(/function animate\(\)[^]*?reconcileSceneTheme\(\)/.test(sceneJs),
   'every rendered frame repairs a stale WebGL theme before drawing');
-ok(/snfx-theme-change[^]*?setThemeEffects\(documentSceneTheme\(\)\)/.test(sceneJs),
+ok(/snfx-theme-change[^]*?reconcileSceneTheme\(\)/.test(sceneJs),
   'theme events reconcile from the authoritative DOM state rather than trusting event timing');
+ok(/MutationObserver[^]*?attributeFilter:\s*\['data-theme'\][^]*?reconcileSceneTheme\(\)/.test(sceneJs),
+  'DOM theme mutations repair the scene even when the theme event is missed');
+ok(/function renderReducedMotionThemeFrame\(\)[^]*?prefersReducedMotion[^]*?composer\.render\(\)/.test(sceneJs),
+  'reduced-motion mode redraws its static WebGL frame after a theme repair');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

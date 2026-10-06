@@ -475,8 +475,19 @@ function setThemeEffects(theme) {
   }
 }
 
+function reconcileSceneTheme() {
+  const authoritativeTheme = documentSceneTheme();
+  if (authoritativeTheme === appliedSceneTheme) return false;
+  setThemeEffects(authoritativeTheme);
+  return true;
+}
+
+function renderReducedMotionThemeFrame() {
+  if (prefersReducedMotion && sceneInitialized) composer.render();
+}
+
 window.addEventListener('snfx-theme-change', () => {
-  setThemeEffects(documentSceneTheme());
+  if (reconcileSceneTheme()) renderReducedMotionThemeFrame();
 });
 
 // ---- SCENE ----
@@ -3113,6 +3124,15 @@ let smoothScroll = 0;
 let scrollVelocity = 0;
 let sceneInitialized = false;
 
+const sceneThemeObserver = new MutationObserver((records) => {
+  if (!records.some((record) => record.attributeName === 'data-theme')) return;
+  if (reconcileSceneTheme()) renderReducedMotionThemeFrame();
+});
+sceneThemeObserver.observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ['data-theme'],
+});
+
 async function init() {
   updateLoader('CONNECTING');
 
@@ -3260,6 +3280,7 @@ async function init() {
   // Hide the loader once the heavy assets are genuinely on screen, not on a
   // fixed timer. See whenCriticalAssetsReady() for the bounds.
   const criticalAssets = fox ? [fox.ready, fox.textureReady] : [];
+  sceneInitialized = true;
 
   // ---- ACCESSIBILITY: Reduced motion — render one static frame, no animation loop ----
   if (prefersReducedMotion) {
@@ -3267,6 +3288,7 @@ async function init() {
     // one and only frame these users ever get is the one without the fox in it.
     whenCriticalAssetsReady(criticalAssets).then(() => {
       hideLoader();
+      reconcileSceneTheme();
       composer.render();
     });
     return;
@@ -3278,7 +3300,6 @@ async function init() {
     if (volumetric) volumetric.group.visible = true;
   });
 
-  sceneInitialized = true;
   animate();
 }
 
@@ -3379,8 +3400,7 @@ function applyQualityPreset(level) {
 function animate() {
   animationFrameId = requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
-  const authoritativeTheme = documentSceneTheme();
-  if (authoritativeTheme !== appliedSceneTheme) setThemeEffects(authoritativeTheme);
+  reconcileSceneTheme();
   fpsFrameCount++;
   checkFpsAndAdapt();
   const time = performance.now() * 0.001;
