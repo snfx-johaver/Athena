@@ -149,6 +149,12 @@ ok(priorResolver('light', 'dark') === 'dark',
   'CONTROL: prior scene resolver ignores a saved light preference');
 ok(/resolvePreference\(storedTheme,\s*siteTheme\)/.test(sceneJs),
   'WebGL scene resolves through the same preference authority as the UI');
+ok(/function documentSceneTheme\(\)[^]*?getAttribute\('data-theme'\) === 'light'/.test(sceneJs),
+  'WebGL scene reads the resolved DOM theme instead of maintaining a second preference');
+ok(/authoritativeTheme !== appliedSceneTheme[^]*?setThemeEffects\(authoritativeTheme\)/.test(sceneJs),
+  'every rendered frame repairs a stale WebGL theme before drawing');
+ok(/snfx-theme-change[^]*?setThemeEffects\(documentSceneTheme\(\)\)/.test(sceneJs),
+  'theme events reconcile from the authoritative DOM state rather than trusting event timing');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

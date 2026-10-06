@@ -205,6 +205,11 @@ canvas.addEventListener('webglcontextrestored', () => {
 // Live theme switching support
 let modelGlow = null;
 let modelVapor = null;
+let appliedSceneTheme = null;
+
+function documentSceneTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
 
 function ensureModelEffects() {
   if (!fox) return;
@@ -433,6 +438,8 @@ function ensureModelEffects() {
 }
 
 function setThemeEffects(theme) {
+  theme = theme === 'light' ? 'light' : 'dark';
+  appliedSceneTheme = theme;
   ensureModelEffects();
 
   if (theme === 'light') {
@@ -468,8 +475,8 @@ function setThemeEffects(theme) {
   }
 }
 
-window.addEventListener('snfx-theme-change', (e) => {
-  setThemeEffects(e.detail);
+window.addEventListener('snfx-theme-change', () => {
+  setThemeEffects(documentSceneTheme());
 });
 
 // ---- SCENE ----
@@ -3372,6 +3379,8 @@ function applyQualityPreset(level) {
 function animate() {
   animationFrameId = requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
+  const authoritativeTheme = documentSceneTheme();
+  if (authoritativeTheme !== appliedSceneTheme) setThemeEffects(authoritativeTheme);
   fpsFrameCount++;
   checkFpsAndAdapt();
   const time = performance.now() * 0.001;
