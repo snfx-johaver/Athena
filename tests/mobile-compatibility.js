@@ -16,6 +16,7 @@ const architecture = read('public/apps/architecture/architecture.css');
 const tubeqrIndex = read('public/apps/tubeqr/index.html');
 const tubeqr = read('public/apps/tubeqr/tubeqr.css');
 const scene = read('public/js/scene.js');
+const frostJs = read('public/js/frost/Frost.js');
 
 let checks = 0;
 function check(label, fn) {
