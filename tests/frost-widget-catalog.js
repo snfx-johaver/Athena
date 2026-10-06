@@ -218,11 +218,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=44/);
-  assert.match(index, /Frost\.js\?v=117/);
+  assert.match(index, /Frost\.js\?v=118/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=69/);
-  assert.match(index, /app\.js\?v=120/);
-  assert.match(index, /architecture\.js\?v=19/);
+  assert.match(index, /app\.js\?v=121/);
+  assert.match(index, /architecture\.js\?v=20/);
   assert.match(adminHtml, /admin\.js\?v=84/);
 });
 
@@ -665,13 +665,19 @@ check('responsive column merging restores assignments and legacy flat layouts mi
   assert.equal(JSON.stringify(h.saved()), saved, 'resize must not persist collapsed positions');
 });
 
-check('empty column space appends, drag hover never reorders, and accessible placement is wired', () => {
+check('empty column and canvas space append to the intended rail', () => {
   const h = layoutHarness({}, { left: 3, right: 3 });
+  h.surface.bounds = { left: 0, width: 1920 };
   const columns = h.widgetColumns(h.railLeft);
   columns.forEach((column, index) => { column.bounds = { left: index * 320, width: 300 }; });
   const drop = h.widgetDropTarget({ target: h.railLeft, clientX: 650, clientY: 500 });
   assert.equal(drop.column, columns[2]);
   assert.equal(drop.before, null);
+  const rightColumns = h.widgetColumns(h.railRight);
+  rightColumns.forEach((column, index) => { column.bounds = { left: 1000 + index * 300, width: 280 }; });
+  const blankCanvasDrop = h.widgetDropTarget({ target: h.surface, clientX: 1700, clientY: 500 });
+  assert.equal(blankCanvasDrop.column, rightColumns[2]);
+  assert.equal(blankCanvasDrop.before, null);
   assert.doesNotMatch(frost, /data-widget-placement|dataset\.widgetPlacement|Placement for/);
   assert.match(frost, /heading\.addEventListener\('keydown'/);
   assert.match(css, /\.frost-cc-widget-column\s*\{[^}]*flex-direction: column/);

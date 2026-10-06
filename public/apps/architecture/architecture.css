@@ -881,6 +881,31 @@
 .arch-routing .arch-routing-node:focus-visible { outline: none; opacity: 1; }
 .arch-routing .is-muted { opacity: 0.15; }
 .arch-routing-edge.is-muted .arch-routing-signal { animation-play-state: paused; }
+.arch-routing-node.is-live-route rect {
+  stroke-width: 4;
+  stroke: #fff;
+  filter: drop-shadow(0 0 16px var(--route-color));
+}
+.arch-routing-node.is-live-current {
+  animation: arch-routing-live-node 840ms ease-in-out infinite alternate;
+}
+.arch-routing-node.is-live-failed rect {
+  stroke: var(--f-down);
+  filter: drop-shadow(0 0 18px var(--f-down));
+}
+.arch-routing-edge.is-live-route {
+  opacity: 1;
+}
+.arch-routing-edge.is-live-route .arch-routing-track,
+.arch-routing-edge.is-live-route .arch-routing-signal {
+  stroke-width: 5;
+  opacity: 1;
+  filter: drop-shadow(0 0 8px currentColor);
+}
+@keyframes arch-routing-live-node {
+  from { opacity: .72; }
+  to { opacity: 1; }
+}
 .arch-routing-selection {
   margin-top: 12px;
   padding: 12px 16px;

@@ -8908,8 +8908,17 @@
         };
         window.SNFXLastRequestPath = requestPath;
         window.dispatchEvent(new CustomEvent('frost:request-path', { detail: requestPath }));
+        return requestPath;
       }
       window.SNFXPublishRequestPath = publishRequestPath;
+
+      function updateRequestPath(status, detail) {
+        if (!window.SNFXLastRequestPath) return;
+        var next = Object.assign({}, window.SNFXLastRequestPath, detail || {}, { status: status });
+        window.SNFXLastRequestPath = next;
+        window.dispatchEvent(new CustomEvent('frost:request-path', { detail: next }));
+      }
+      window.SNFXUpdateRequestPath = updateRequestPath;
 
       function browserTaskHeaders() {
         return {
@@ -9502,6 +9511,8 @@
             : requestedAgent.name;
           var taskExecution = {
             runtimeId: task.runtime_id || currentProvider,
+            agentId: task.agent_id || requestedAgent.id,
+            agentName: agentLabel,
             executionClass: 'agent-runtime',
             dataBoundary: task.runtime_id === 'copilot' ? 'cloud' : 'runtime',
             privacyLabel: task.runtime_id === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
@@ -9549,6 +9560,8 @@
                 runtimeId: latest.runtime_id || currentProvider,
                 taskId: latest.id || task.id,
                 taskStatus: latest.status,
+                agentId: latest.agent_id || taskExecution.agentId,
+                agentName: taskExecution.agentName,
                 executionClass: taskExecution.executionClass,
                 dataBoundary: taskExecution.dataBoundary,
                 privacyLabel: taskExecution.privacyLabel,
@@ -9765,6 +9778,16 @@
         }[reason] || 'Runtime route';
       }
 
+      function agentPortraitUrl(agentId) {
+        var id = String(agentId || '').trim().toLowerCase();
+        if (id === 'heart') id = 'hearth';
+        var portraits = [
+          'atlas', 'aureus', 'curator', 'envoy', 'forge', 'grid',
+          'hearth', 'hub', 'keeper', 'nexus', 'pulse', 'sentinel',
+        ];
+        return portraits.indexOf(id) !== -1 ? '/images/agents/' + id + '.png' : '';
+      }
+
       function appendExecutionVisibility(messageEl, metadata) {
         if (!messageEl || !metadata || messageEl.querySelector('.frost-msg-execution')) return;
         var privacyLabel = String(metadata.privacyLabel || '');
@@ -9781,12 +9804,29 @@
         marker.textContent = metadata.dataBoundary === 'cloud' ? '↗'
           : metadata.dataBoundary === 'local' ? '✓'
             : metadata.dataBoundary === 'runtime' ? '◆' : '–';
+        var portraitUrl = agentPortraitUrl(metadata.agentId);
+        if (portraitUrl) {
+          var portrait = document.createElement('img');
+          portrait.className = 'frost-msg-execution-avatar';
+          portrait.src = portraitUrl;
+          portrait.alt = '';
+          portrait.setAttribute('aria-hidden', 'true');
+          portrait.loading = 'lazy';
+          portrait.decoding = 'async';
+          portrait.addEventListener('error', function() {
+            portrait.remove();
+            marker.hidden = false;
+          }, { once: true });
+          marker.hidden = true;
+          wrap.appendChild(portrait);
+        }
         var label = document.createElement('span');
         label.textContent = privacyLabel || runtimeId;
         var reason = document.createElement('span');
         reason.className = 'frost-msg-execution-reason';
         reason.textContent = executionReasonLabel(routingReason);
-        wrap.title = 'Runtime: ' + (runtimeId || 'unknown')
+        wrap.title = (metadata.agentName ? 'Agent: ' + metadata.agentName + ' · ' : '')
+          + 'Runtime: ' + (runtimeId || 'unknown')
           + ' · Data boundary: ' + (metadata.dataBoundary || 'unknown')
           + ' · Route: ' + reason.textContent;
         wrap.append(marker, label, reason);
@@ -10222,6 +10262,9 @@
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
           executionVisibility = readExecutionVisibility(response);
+          updateRequestPath(response.ok ? 'responding' : 'failed', {
+            runtimeId: executionVisibility && executionVisibility.runtimeId,
+          });
           var ragSources = readRagSources(response);
           if (!response.ok) {
             // Carry the status AND the honest reason/provider the server sent
@@ -10300,6 +10343,9 @@
                   window._frostSetAudioLevel(0);
                 }, 1500);
                 document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                updateRequestPath('completed', {
+                  runtimeId: executionVisibility && executionVisibility.runtimeId,
+                });
                 return;
               }
               var chunk = decoder.decode(result.value, { stream: true });
@@ -10324,6 +10370,7 @@
               }
               read();
             }).catch(function() {
+              updateRequestPath('failed');
               endChatTurn();
             });
           }
@@ -10331,6 +10378,10 @@
         })
         .catch(function(err) {
           hideTyping();
+          updateRequestPath('failed', {
+            failureStatus: err && err.status,
+            failureReason: err && err.reason,
+          });
           // The rail records the failure with the status that caused it, for
           // the same reason `chatFailureMessage` takes one: "model call failed"
           // and "session expired" are different events and collapsing them is

@@ -89,7 +89,7 @@ function control(label, fn) {
 
 function rendererHarness(mutate = source => source) {
   const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
-  assert.match(source, /scope: 'routing', mode: 'flat'[^]*fit: true/);
+  assert.match(source, /scope: 'routing'[^]*mode: 'flat'[^]*fit: true/);
   assert.match(source, /await readOperationalData\(model\)[^]*paintRouting\(container, model\)/);
   assert.match(source, /new ResizeObserver\([^]*model\.routing\.fit = true/);
   const created = [];
@@ -888,8 +888,8 @@ async function main() {
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=19'));
-    assert.match(index, /architecture\.css\?v=17/);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=20'));
+    assert.match(index, /architecture\.css\?v=18/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
     assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);

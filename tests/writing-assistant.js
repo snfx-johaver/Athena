@@ -242,7 +242,7 @@ test('assets, model copy, supported surfaces, and exclusions are documented', ()
     assert(html.includes('/utils/writingAssistant.js?v=1'));
   }
   assert(adminHtml.includes('/js/admin.js?v=84'));
-  assert(publicHtml.includes('/js/app.js?v=120'));
+  assert(publicHtml.includes('/js/app.js?v=122'));
 });
 
 test('native preset options remain readable in both themes', () => {

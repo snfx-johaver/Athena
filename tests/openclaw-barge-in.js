@@ -24,6 +24,7 @@ try {
     let processor;
     const sent = [];
     const states = [];
+    const interruptions = [];
     const hub = {
       async acquire() {
         return {
@@ -51,7 +52,10 @@ try {
     globalThis.self = globalThis.window;
     globalThis.WebSocket = { OPEN: 1 };
 
-    const voice = new VoiceController({}, { onStateChange: (state) => states.push(state) });
+    const voice = new VoiceController({}, {
+      onStateChange: (state) => states.push(state),
+      onInterrupted: (event) => interruptions.push(event),
+    });
     voice.realtimeWs = {
       readyState: 1,
       send(value) { sent.push(JSON.parse(value)); },
@@ -76,6 +80,7 @@ try {
     assert.strictEqual(sent[0].type, 'response.cancel');
     assert.strictEqual(sent.filter((event) => event.type === 'input_audio_buffer.append').length, 3);
     assert.strictEqual(stopped, 1);
+    assert.deepStrictEqual(interruptions, [{ transport: 'realtime' }]);
     assert.strictEqual(voice.isSpeaking, false);
     assert.strictEqual(voice.isRecording, true);
 
@@ -90,7 +95,10 @@ try {
     assert.strictEqual(sent[0].type, 'response.cancel');
     assert(states.some((state) => state.isRecording && !state.isSpeaking));
 
-    const httpVoice = new VoiceController({}, { onStateChange() {} });
+    const httpVoice = new VoiceController({}, {
+      onStateChange() {},
+      onInterrupted: (event) => interruptions.push(event),
+    });
     let speechStops = 0;
     let audioStops = 0;
     let pauses = 0;
@@ -105,6 +113,8 @@ try {
     assert.strictEqual(audioStops, 1, 'HTTP barge-in stops scheduled audio');
     assert.strictEqual(pauses, 1, 'HTTP barge-in pauses current audio');
     assert.strictEqual(aborts, 1, 'HTTP barge-in aborts active generation');
+    assert.deepStrictEqual(interruptions.at(-1), { transport: 'http' },
+      'HTTP barge-in is surfaced to the chat UI');
     assert.strictEqual(httpVoice.isSpeaking, false);
 
     let armedWith = null;

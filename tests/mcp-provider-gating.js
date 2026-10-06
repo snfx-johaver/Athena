@@ -57,7 +57,8 @@ ok(source.length > 10000, 'server.js was actually read', `${source.length} bytes
 
 const chatRouteStart = source.indexOf("app.post('/api/ai/chat'");
 ok(chatRouteStart > 0, 'the chat route is still findable');
-const chatRoute = source.slice(chatRouteStart, chatRouteStart + 12000);
+const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
+const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
 ok(/req\.body\.mcp === true/.test(chatRoute),
   'the chat route requires an explicit per-turn mcp:true from the client',
@@ -65,6 +66,11 @@ ok(/req\.body\.mcp === true/.test(chatRoute),
 ok(/isMcpEnabledFor\(provider, int\)/.test(chatRoute),
   'the chat route requires the admin flag for the ACTIVE provider',
   'the admin gate is missing, or is not keyed to the resolved provider');
+ok(/mcpUpstreamRequest\(provider,\s*\{[^]*?tools:\s*null[^]*?Tools failed for this turn/.test(chatRoute),
+  'a tool-loop failure retries the selected provider without tools and says so',
+  'an optional tool failure can still take the entire chat turn down');
+ok(/\[MCP\] chat tool loop failed:/.test(chatRoute),
+  'tool-loop failures are logged with their actual reason');
 
 // `provider` must already be resolved where the gate runs. Gating on the admin
 // DEFAULT while the turn is served by a picker-selected provider would inject

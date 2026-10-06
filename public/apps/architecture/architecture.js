@@ -599,7 +599,15 @@
     const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
     signal.throwIfAborted();
     const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
-    Object.assign(model.routing, { scope: 'routing', mode: 'flat', angle: 0, tilt: 24, zoom: 1, fit: true });
+    Object.assign(model.routing, {
+      scope: 'routing',
+      mode: 'flat',
+      angle: 0,
+      tilt: 24,
+      zoom: 1,
+      fit: true,
+      embedded: true,
+    });
     const graph = currentGraph(model);
     if (!graph?.nodes?.length || !Array.isArray(graph.edges) || !Array.isArray(graph.layers)) {
       throw new Error('Routing map has no usable graph.');
@@ -612,9 +620,40 @@
       + '<div class="frost-routing-live-track"></div><p class="frost-routing-live-request"></p></section>'
       + '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
     host.replaceChildren(container);
+    let routeTimers = [];
+    let latestRequestPath = null;
+    const clearRouteAnimation = () => {
+      routeTimers.forEach(timer => clearTimeout(timer));
+      routeTimers = [];
+      container.querySelectorAll('.is-live-route, .is-live-current, .is-live-failed').forEach(element => {
+        element.classList.remove('is-live-route', 'is-live-current', 'is-live-failed');
+      });
+    };
+    const animateRequestPath = detail => {
+      clearRouteAnimation();
+      if (!detail || !Array.isArray(detail.path)) return;
+      const steps = detail.path.map(step => String(step.id || '')).filter(Boolean);
+      steps.forEach((id, index) => {
+        routeTimers.push(setTimeout(() => {
+          const previous = steps[index - 1];
+          container.querySelectorAll('.is-live-current').forEach(element => element.classList.remove('is-live-current'));
+          const node = container.querySelector('[data-routing-node="' + CSS.escape(id) + '"]');
+          if (node) node.classList.add('is-live-route', 'is-live-current');
+          if (previous) {
+            const edge = container.querySelector('[data-routing-from="' + CSS.escape(previous)
+              + '"][data-routing-to="' + CSS.escape(id) + '"]');
+            if (edge) edge.classList.add('is-live-route');
+          }
+          if (detail.status === 'failed' && index === steps.length - 1 && node) {
+            node.classList.add('is-live-failed');
+          }
+        }, index * 420));
+      });
+    };
     const showRequestPath = event => {
       const detail = event && event.detail;
       if (!detail || !Array.isArray(detail.path) || !detail.path.length) return;
+      latestRequestPath = detail;
       const track = container.querySelector('.frost-routing-live-track');
       const heading = container.querySelector('.frost-routing-live-head span');
       const request = container.querySelector('.frost-routing-live-request');
@@ -635,12 +674,18 @@
         track.appendChild(node);
       });
       heading.textContent = String(detail.route || 'request').replace(/-/g, ' ')
-        + ' · ' + String(detail.surface || 'text');
+        + ' · ' + String(detail.status || detail.surface || 'text');
       request.textContent = detail.request ? '“' + detail.request + '”' : '';
+      animateRequestPath(detail);
     };
     window.addEventListener('frost:request-path', showRequestPath, { signal });
     if (window.SNFXLastRequestPath) showRequestPath({ detail: window.SNFXLastRequestPath });
-    Object.assign(model, { signal, read, repaint: () => paintRouting(container, model) });
+    Object.assign(model, {
+      signal,
+      read,
+      repaint: () => paintRouting(container, model),
+      afterPaint: () => latestRequestPath && animateRequestPath(latestRequestPath),
+    });
     await readOperationalData(model);
     signal.throwIfAborted();
     model.refresh = async button => {
@@ -677,7 +722,12 @@
       paintRouting(container, model);
     });
     resize.observe(container);
-    return { destroy() { resize.disconnect(); clearUniverses(container); container.remove(); } };
+    return { destroy() {
+      clearRouteAnimation();
+      resize.disconnect();
+      clearUniverses(container);
+      container.remove();
+    } };
   };
 
   function routingSubtitle(node, evidence) {
@@ -831,8 +881,11 @@
     const viewHeight = Math.max(...bounds.map(p => p.y)) + 70 - top;
     svg.setAttribute('viewBox', [left, top, viewWidth, viewHeight].join(' '));
     const viewport = root.querySelector('.arch-routing-viewport');
-    const baseWidth = view.mode === 'flat' ? viewport?.clientWidth || 1550
-      : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
+    const embeddedFlat = view.mode === 'flat' && view.embedded === true;
+    const baseWidth = embeddedFlat
+      ? Math.max(graph.minWidth || 1550, 1550)
+      : view.mode === 'flat' ? viewport?.clientWidth || 1550
+        : Math.max(graph.minWidth || 1550, viewport?.clientWidth || 0);
     if (view.fit) {
       if (view.mode === 'flat') {
         // The responsive SVG viewBox already fits the flat hierarchy.
@@ -845,8 +898,12 @@
       }
       view.fit = false;
     }
-    svg.style && (svg.style.width = view.mode === 'flat' ? (view.zoom * 100) + '%' : (view.zoom * baseWidth) + 'px');
-    svg.style && (svg.style.minWidth = view.mode === 'flat' ? '0' : (view.zoom * baseWidth) + 'px');
+    svg.style && (svg.style.width = embeddedFlat || view.mode !== 'flat'
+      ? (view.zoom * baseWidth) + 'px'
+      : (view.zoom * 100) + '%');
+    svg.style && (svg.style.minWidth = embeddedFlat || view.mode !== 'flat'
+      ? (view.zoom * baseWidth) + 'px'
+      : '0');
     if (zoom) zoom.value = view.zoom;
     const focused = svg.contains(document.activeElement)
       ? document.activeElement.getAttribute('data-routing-node') : null;
@@ -883,7 +940,8 @@
       const bend = Math.max(65, Math.abs(y2 - y1) * 0.45);
       const d = 'M' + a.x + ' ' + y1 + ' C' + a.x + ' ' + (y1 + down * bend)
         + ' ' + b.x + ' ' + (y2 - down * bend) + ' ' + b.x + ' ' + y2;
-      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active ? '' : ' is-muted') + '">'
+      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active ? '' : ' is-muted')
+        + '" data-routing-from="' + esc(edge.from) + '" data-routing-to="' + esc(edge.to) + '">'
         + '<title>' + esc(edge.label) + '</title>'
         + '<path class="arch-routing-track" d="' + d + '"/>'
         + '<path class="arch-routing-signal" d="' + d + '"/>'
@@ -959,6 +1017,7 @@
     else if (dialog?.open) root.querySelector('.arch-component-body').innerHTML =
       '<h3 id="arch-component-title">Component not currently observed</h3>'
       + '<p>This component is absent from the current discovery snapshot. A quiet or unavailable log window does not prove it is down.</p>';
+    if (typeof model.afterPaint === 'function') model.afterPaint();
   }
 
   function compactMetrics(model = state) {

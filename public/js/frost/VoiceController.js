@@ -445,6 +445,7 @@ export class VoiceController {
     this.onPartialTranscript = callbacks.onPartialTranscript || null;
     this.onResponse = callbacks.onResponse || (() => {});
     this.onResponseComplete = callbacks.onResponseComplete || (() => {});
+    this.onInterrupted = callbacks.onInterrupted || (() => {});
     this.onError = callbacks.onError || (() => {});
     this.onWakeWord = callbacks.onWakeWord || (() => {});
     this.onAudioLevel = callbacks.onAudioLevel || null;
@@ -1247,6 +1248,7 @@ export class VoiceController {
 
           this.realtimeWs.send(JSON.stringify({ type: 'response.cancel' }));
           this._stopAudioPlayback();
+          this.onInterrupted({ transport: 'realtime' });
           this._realtimeTurnCommitted = false;
           this._realtimeHeardSound = true;
           this._realtimeLastSoundAt = Date.now();
@@ -2173,6 +2175,7 @@ export class VoiceController {
       this._interruptedChatAbort = this._activeChatAbort;
       this._activeChatAbort.abort();
     }
+    this.onInterrupted({ transport: 'http' });
     this._setStates({ isSpeaking: false, isProcessing: false, isStreaming: false });
     if (window._frostSetListening) window._frostSetListening(true);
   }

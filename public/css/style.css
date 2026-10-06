@@ -3203,6 +3203,15 @@ body.cursor-hover .cursor-ring {
   font-size: 10px;
   font-weight: 700;
 }
+.frost-msg-execution-avatar {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 7px;
+  object-fit: cover;
+  box-shadow: 0 0 10px color-mix(in srgb, currentColor 16%, transparent);
+}
 .frost-msg-execution[data-boundary="local"] .frost-msg-execution-marker {
   color: var(--success, #4ade80);
 }

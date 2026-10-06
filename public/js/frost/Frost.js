@@ -4,7 +4,7 @@ import { createVisualWidgets } from './visualWidgets.js?v=2';
 import { contextualWidgetIds, isExplicitWidgetRequest } from './widgetContext.js?v=2';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=64';
+import { VoiceController } from './VoiceController.js?v=65';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -2210,7 +2210,11 @@ async function setupVoice() {
     }
 
     function widgetDropTarget(event) {
-      const rail = event.target.closest('.frost-cc-rail');
+      let rail = event.target.closest('.frost-cc-rail');
+      if (!rail && surface.contains(event.target)) {
+        const bounds = surface.getBoundingClientRect();
+        rail = event.clientX < bounds.left + bounds.width / 2 ? railLeft : railRight;
+      }
       if (!rail) return null;
       const columns = widgetColumns(rail).filter(column => !column.hidden);
       let column;
@@ -3265,6 +3269,20 @@ async function setupVoice() {
           provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
         });
       }
+    },
+
+    onInterrupted: () => {
+      const message = 'Interrupted — listening to you.';
+      appendMessageToChat(panel, 'assistant', message);
+      if (window._frostPersistChatMessage) {
+        window._frostPersistChatMessage('assistant', message, {
+          surface: 'talk',
+          provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
+          interrupted: true,
+        });
+      }
+      if (window._frostSetVisualState) window._frostSetVisualState('interrupted');
+      if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('interrupted');
     },
 
     onError: (msg) => {

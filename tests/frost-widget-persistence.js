@@ -450,8 +450,10 @@ async function main() {
       const frost = read('public/js/frost/Frost.js');
       assert.match(frost, /let widgetPreferencesReady = false/);
       assert.ok((frost.match(/if \(!widgetPreferencesReady\) return/g) || []).length >= 4);
-      assert.match(frost, /if \(!panel \|\| !widgetPreferencesReady\)/);
-      assert.match(frost, /if \(!draggedWidget \|\| !widgetPreferencesReady\)/);
+      assert.match(frost, /event\.button !== 0 \|\| !widgetPreferencesReady/);
+      assert.match(frost, /heading\.draggable = false/);
+      assert.doesNotMatch(frost, /surface\.addEventListener\('dragstart'/);
+      assert.match(frost, /if \(!pointerDrag \|\| pointerDrag\.id !== event\.pointerId\) return/);
       assert.match(frost, /token !== restoreGeneration/);
       assert.match(frost, /detail\.accountScope !== layoutStore\.accountScope/);
       assert.doesNotMatch(frost, /detail\.accountScope && layoutStore\.accountScope/);

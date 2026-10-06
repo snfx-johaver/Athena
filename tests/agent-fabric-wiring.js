@@ -91,6 +91,9 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes('capabilityProfiles: isMcpEnabled'));
   assert.ok(router.includes('directSelectable: DIRECT_TOOL_DEFAULTS'));
   assert.ok(app.includes('Live updates interrupted; reconnecting.'));
+  assert.ok(app.includes("agentId: task.agent_id || requestedAgent.id"));
+  assert.ok(app.includes("'/images/agents/' + id + '.png'"));
+  assert.ok(app.includes("portrait.className = 'frost-msg-execution-avatar'"));
   assert.ok(!/source\.onerror\s*=\s*function\(\)\s*\{\s*source\.close\(\);\s*finishTask\(\)/.test(app));
 });
 

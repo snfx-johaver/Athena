@@ -15,6 +15,7 @@ const net = require('net');
 const os = require('os');
 const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
+const { skipGlobalRateLimit } = require('./lib/globalRateLimitPolicy');
 const compression = require('compression');
 const tubeqrRouter = require('./apps/tubeqr/router');
 const social = require('./social');
@@ -267,11 +268,9 @@ const globalLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
-  // A galaxy load fetches one authenticated poster per movie. Counting those
-  // image responses against the same pool as HTML navigation lets a legitimate
-  // owner exhaust the website itself by opening the galaxy twice. Poster
-  // traffic has its own bounded pool below; it must not lock out `/`.
-  skip: (req) => req.path === '/api/kometa/plex/poster',
+  // Static assets and document navigation must remain available when an API
+  // client exhausts its budget. Poster traffic has its own bounded pool below.
+  skip: skipGlobalRateLimit,
 });
 
 const plexPosterLimiter = rateLimit({
@@ -6254,10 +6253,34 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
       if (abort.signal.aborted || res.destroyed) return;
       if (result.ok) return res.end();
+      console.error('[MCP] chat tool loop failed:', JSON.stringify({
+        provider,
+        reason: result.reason || 'upstream_error',
+        error: result.error || null,
+      }).slice(0, 500));
       // Nothing was streamed, so an honest status is still available. Same
-      // contract the other provider branches use: name the provider, never
-      // silently fall back to a different one.
+      // provider, without tools, is still available. This is not a silent
+      // provider fallback: the response says that tools failed, and the model
+      // request remains on the provider the user selected.
       if (!started && !res.writableEnded) {
+        try {
+          const fallback = await mcpUpstreamRequest(provider, {
+            messages: modelMessages,
+            tools: null,
+            model,
+            int,
+            signal: abort.signal,
+          });
+          if (fallback.ok) {
+            res.setHeader('X-SNFX-AI-Label', fallback.label);
+            write(mcpContentChunk('_Tools failed for this turn — answering with the selected model without tools._\n\n'));
+            for await (const chunk of fallback.chunks) write(chunk);
+            return res.end();
+          }
+          console.error('[MCP] no-tools retry failed:', provider, fallback.status);
+        } catch (error) {
+          console.error('[MCP] no-tools retry exception:', provider, error && error.message);
+        }
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider, reason: result.reason || 'upstream_error' });
       }
       if (!res.writableEnded) {
