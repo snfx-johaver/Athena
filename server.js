@@ -5387,6 +5387,13 @@ function setSiteRagHeaders(res, state, sources = []) {
   }
 }
 
+function startStreamingAiResponse(res) {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+}
+
 function shouldUseSiteRag(query) {
   const text = String(query || '').replace(/\s+/g, ' ').trim();
   if (!text) return false;
@@ -6384,9 +6391,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // all, which is exactly the class of bug the OpenClaw cutover's rail
       // fix was meant to close everywhere, not just for OpenClaw.
       res.setHeader('X-SNFX-AI-Label', `OpenAI / ${openaiModel}`);
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       function pump() {
         reader.read().then(function({ done, value }) {
@@ -6433,9 +6438,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Same rail-honesty fix as the OpenAI branch above.
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -6503,9 +6506,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       // Same rail-honesty fix as the OpenAI/Anthropic branches above.
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       function pumpHermes() {
         reader.read().then(function({ done, value }) {
@@ -6688,9 +6689,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         console.error(`[AI] ${getAiProviderName()} error:`, resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider: 'local', reason: 'upstream_error' });
       }
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       function pump() {
         reader.read().then(function({ done, value }) {
