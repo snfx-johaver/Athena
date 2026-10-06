@@ -110,6 +110,8 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(frost, /removeWidget\(panel\)/);
   assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
+  assert.match(frost, /is disabled by the site configuration/);
+  assert.match(frost, /if \(!affected\.length\) \{[\s\S]*?handled: true/);
   assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
   assert.doesNotMatch(frost, /frost-cc-visual-open/);
   assert.match(frost, /tryWidgetTask: \(text\)/);
@@ -236,7 +238,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=52/);
-  assert.match(index, /Frost\.js\?v=125/);
+  assert.match(index, /Frost\.js\?v=126/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=71/);
   assert.match(index, /app\.js\?v=128/);

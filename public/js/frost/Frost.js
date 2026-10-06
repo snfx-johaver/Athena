@@ -1881,10 +1881,19 @@ async function setupVoice() {
       const command = parseWidgetCommand(text);
       if (!command) return null;
       const affected = [];
+      const unavailable = [];
       for (const id of command.ids) {
         const panel = widgetRegistry.get(id);
-        if (!panel || !enabledWidgetIds.has(id) || panel.dataset.widgetReady === 'false') continue;
-        const label = panel.getAttribute('aria-label') || id;
+        const item = catalog.find(entry => entry.id === id);
+        const label = panel?.getAttribute('aria-label') || item?.title || id;
+        if (!enabledWidgetIds.has(id)) {
+          unavailable.push(`${label} is disabled by the site configuration`);
+          continue;
+        }
+        if (!panel || panel.dataset.widgetReady === 'false') {
+          unavailable.push(`${label} is unavailable`);
+          continue;
+        }
         if (command.action === 'close') {
           affected.push(label);
           removeWidget(panel);
@@ -1895,7 +1904,11 @@ async function setupVoice() {
           affected.push(label);
         }
       }
-      if (!affected.length) return null;
+      if (!affected.length) {
+        return unavailable.length
+          ? { handled: true, message: unavailable.join('. ') + '.' }
+          : null;
+      }
       persistWidgetLayout();
       const verb = {
         open: 'Opened',
@@ -1910,7 +1923,11 @@ async function setupVoice() {
             behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
         }
       }
-      return { handled: true, message: verb + ' ' + affected.join(', ') + '.' };
+      return {
+        handled: true,
+        message: verb + ' ' + affected.join(', ') + '.'
+          + (unavailable.length ? ' ' + unavailable.join('. ') + '.' : ''),
+      };
     };
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
