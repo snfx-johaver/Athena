@@ -2173,7 +2173,7 @@
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-rows:
-      minmax(0, calc(var(--frost-cc-viewport-height, 100dvh) - 20px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))
+      calc(var(--frost-cc-viewport-height, 100dvh) - var(--frost-cc-nav-offset, 0px) - 20px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
       max-content
       max-content;
   }

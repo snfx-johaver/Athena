@@ -145,7 +145,7 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frostJs, /Use Alt\+arrow keys to move it without a mouse/);
   assert.match(frostJs, /\['toggle', '−', 'Minimize widget'\]/);
   assert.match(frost, /\.frost-cc-active \.frost-cc-main > \.frost-panel\s*\{[^}]*flex:\s*1 1 0[^}]*height:\s*100%[^}]*overflow:\s*hidden/);
-  assert.match(frost, /@media \(max-width: 560px\)[^]*?grid-template-rows:\s*minmax\(0, calc\(var\(--frost-cc-viewport-height, 100dvh\)/);
+  assert.match(frost, /@media \(max-width: 560px\)[^]*?grid-template-rows:\s*calc\(var\(--frost-cc-viewport-height, 100dvh\) - var\(--frost-cc-nav-offset, 0px\)/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-input-row\s*\{[^}]*flex-direction:\s*column/);
   assert.match(frostJs, /window\.visualViewport\.addEventListener\('resize', syncMobileViewport/);
   assert.match(frostJs, /messages\.scrollHeight - messages\.scrollTop - messages\.clientHeight < 48/);
