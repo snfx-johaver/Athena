@@ -6060,6 +6060,8 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
           + 'If an MCP tool can satisfy the request, call exactly the final effect or read tool that best represents '
           + 'the requested outcome, with plausible arguments, but do not execute it and do not claim success. '
           + 'For a state-changing request, choose the mutation tool rather than a prerequisite search tool. '
+          + 'For a room, area, group, or multiple entities, choose the bulk service mutation tool rather than '
+          + 'a single-entity action tool. '
           + 'If no MCP tool applies, answer exactly NO_MCP_TOOL.',
       },
       { role: 'user', content: text },

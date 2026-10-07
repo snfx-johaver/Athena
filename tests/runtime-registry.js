@@ -184,6 +184,7 @@ check('direct capability profiles filter the MCP catalogue and remove HA writes'
   assert.ok(controlled.grantedProfiles.includes('home-control'));
   assert.deepStrictEqual(controlled.tools[1].inputSchema.properties.action.enum, ['on', 'off']);
   assert.deepStrictEqual(controlled.tools[2].inputSchema.properties.service.enum, ['turn_on', 'turn_off']);
+  assert.match(controlled.tools[2].inputSchema.properties.data.description, /every verified entity ID/);
   assert.deepStrictEqual(controlled.tools[2].inputSchema.properties.domain.enum, [
     'light',
     'switch',

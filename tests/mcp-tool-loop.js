@@ -68,6 +68,8 @@ ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the light
   'adding MCP instructions preserves the user turn');
 ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
+  && /data\.entity_id/.test(MCP_TOOL_INSTRUCTIONS)
+  && /instead of calling entities one by one/.test(MCP_TOOL_INSTRUCTIONS)
   && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
   && /explicitly verifies the new state/.test(MCP_TOOL_INSTRUCTIONS),
   'generic light control uses the all-lights Home Assistant service without invented IDs');
@@ -415,6 +417,53 @@ function harness(responses, options = {}) {
       'service-style turn_on is translated to the entity_action vocabulary');
     ok(acted[0].content === 'Verified: light.office_joris is on.',
       'success is reported only from the observed post-action state');
+  }
+
+  {
+    const calls = [];
+    let serviceArgs;
+    const bulk = await executeToolCalls([
+      {
+        id: 'bulk-action',
+        name: 'homeassistant__call_service_tool',
+        arguments: JSON.stringify({
+          domain: 'light',
+          service: 'turn_on',
+          data: {
+            entity_id: ['light.office_joris_1', 'light.office_joris_2'],
+            brightness_pct: 100,
+          },
+        }),
+      },
+    ], {
+      routes: { homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name, args) => {
+        calls.push(name);
+        if (name === 'homeassistant__call_service_tool') {
+          serviceArgs = args;
+          return { ok: true, isError: false, text: '(tool returned no content)' };
+        }
+        return {
+          ok: true,
+          isError: false,
+          text: JSON.stringify({
+            entity_id: args.entity_id,
+            state: 'on',
+            attributes: { brightness: 255 },
+          }),
+        };
+      },
+      logger: silent,
+      knownEntityIds: new Set(['light.office_joris_1', 'light.office_joris_2']),
+    });
+    ok(calls.filter(name => name === 'homeassistant__call_service_tool').length === 1,
+      'a room of verified lights is changed with one bulk service call');
+    ok(calls.filter(name => name === 'homeassistant__get_entity').length === 2,
+      'every light in a bulk action is independently verified');
+    ok(serviceArgs.data.entity_id.length === 2 && serviceArgs.data.brightness_pct === 100,
+      'the bulk action preserves verified entity IDs and requested brightness');
+    ok(bulk[0].content === 'Verified: light.office_joris_1, light.office_joris_2 are on at 100% brightness.',
+      'bulk success requires the observed state and brightness of every entity');
   }
 
   {

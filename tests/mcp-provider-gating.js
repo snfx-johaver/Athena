@@ -66,6 +66,8 @@ ok(/listMcpToolsCached\(resolveMcpServers\(int\)/.test(routeSource)
   'Agent-mode routing is based on the live MCP catalogue');
 ok(/choose the mutation tool rather than a prerequisite search tool/.test(source),
   'state-changing requests are classified by their final MCP effect');
+ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
+  'area requests are classified for one bulk MCP mutation');
 ok(/toolName === 'homeassistant__entity_action'[^]*?profiles\.add\('home-control'\)/.test(source),
   'Home Assistant mutation selection grants the bounded control profile');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
