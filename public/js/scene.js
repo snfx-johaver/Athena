@@ -3331,6 +3331,8 @@ let qualityLevel = 2; // 0=low, 1=medium, 2=high
 const FPS_LOW_THRESHOLD = 25;
 const FPS_RECOVER_THRESHOLD = 50;
 const FPS_SAMPLE_MS = 1500;
+const MINIMAL_FRAME_MS = 250;
+let lastMinimalFrameTime = 0;
 
 function applySceneConfig() {
   const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode;
@@ -3339,6 +3341,7 @@ function applySceneConfig() {
   document.documentElement.dataset.sceneQuality = minimalScene
     ? 'minimal'
     : SCENE_CONFIG.profile;
+  document.documentElement.dataset.sceneFrameCap = minimalScene ? '4' : 'none';
   if (bloom) bloom.enabled = SCENE_CONFIG.postProcessing.bloom && heavyEffectsEnabled;
   if (chromaPass) chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && heavyEffectsEnabled;
   colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection && heavyEffectsEnabled;
@@ -3429,6 +3432,10 @@ function animate() {
   animationFrameId = requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
   reconcileSceneTheme();
+  const frameTime = performance.now();
+  const minimalScene = SCENE_CONFIG.lowPowerMode && qualityLevel === 0;
+  if (minimalScene && frameTime - lastMinimalFrameTime < MINIMAL_FRAME_MS) return;
+  if (minimalScene) lastMinimalFrameTime = frameTime;
   fpsFrameCount++;
   checkFpsAndAdapt();
   const time = performance.now() * 0.001;

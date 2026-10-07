@@ -89,6 +89,12 @@ test('very low FPS immediately switches to a minimal scene', () => {
     'the active degradation tier must be measurable in production');
   assert.match(src, /renderer\.setPixelRatio\(Math\.min\(window\.devicePixelRatio, 0\.4\)\)/,
     'DPR 1 devices still need a lower render resolution when already frame-starved');
+  assert.match(src, /const MINIMAL_FRAME_MS = 250;/,
+    'minimal mode needs deliberate idle time for page interaction');
+  assert.match(src, /if \(minimalScene && frameTime - lastMinimalFrameTime < MINIMAL_FRAME_MS\) return;/,
+    'the expensive WebGL render must be skipped between capped minimal frames');
+  assert.match(src, /dataset\.sceneFrameCap = minimalScene \? '4' : 'none';/,
+    'the production surface must expose the intentional ambient frame cap');
 });
 
 test('minimal mode hides and stops updating decorative scene systems', () => {
