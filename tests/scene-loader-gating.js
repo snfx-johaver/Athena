@@ -82,47 +82,6 @@ test('low-power mode bypasses every full-screen post-processing pass', () => {
     'low-power mode still pays for the post-processing composer');
 });
 
-test('very low FPS immediately switches to a minimal scene', () => {
-  assert.match(src, /qualityLevel = 0;\s*applyQualityPreset\(0\);/,
-    'a 4 FPS page must not wait through an intermediate-quality sample');
-  assert.match(src, /document\.documentElement\.dataset\.sceneQuality = minimalScene/,
-    'the active degradation tier must be measurable in production');
-  assert.match(src, /renderer\.setPixelRatio\(Math\.min\(window\.devicePixelRatio, 0\.4\)\)/,
-    'DPR 1 devices still need a lower render resolution when already frame-starved');
-  assert.match(src, /const MINIMAL_FRAME_MS = 250;/,
-    'minimal mode needs deliberate idle time for page interaction');
-  assert.match(src, /if \(minimalScene && frameTime - lastMinimalFrameTime < MINIMAL_FRAME_MS\) return;/,
-    'the expensive WebGL render must be skipped between capped minimal frames');
-  assert.match(src, /dataset\.sceneFrameCap = minimalScene \? '4' : 'none';/,
-    'the production surface must expose the intentional ambient frame cap');
-});
-
-test('minimal mode hides and stops updating decorative scene systems', () => {
-  for (const line of [
-    'if (volumetric && volumetric.group) volumetric.group.visible = !minimalScene;',
-    'if (spine && spine.group) spine.group.visible = !minimalScene;',
-    'if (spineFlow && spineFlow.mesh) spineFlow.mesh.visible = !minimalScene;',
-    'if (helixDust && helixDust.points) helixDust.points.visible = !minimalScene;',
-    'if (gpuParticles && gpuParticles.points) gpuParticles.points.visible = !minimalScene;',
-    'if (bubbles && bubbles.group) bubbles.group.visible = !minimalScene;',
-    'if (bgField && bgField.points) bgField.points.visible = !minimalScene;',
-  ]) {
-    assert.ok(src.includes(line), `${line} must remain in minimal mode`);
-  }
-  assert.match(src, /if \(gpuParticles && gpuParticles\.points\.visible\) \{/,
-    'hidden GPU particles must not continue computing every frame');
-  assert.match(src, /if \(bubbles\.group\.visible\) bubbles\.update/,
-    'hidden bubbles must not continue rewriting geometry every frame');
-  assert.match(src, /abstractBackground\.setEnabled\(isAbstractBackgroundEnabled\(\) && !minimalScene\)/,
-    'the full-screen abstract shader must also stop rendering in minimal mode');
-  assert.match(src, /if \(modelGlow\) modelGlow\.visible = !minimalScene;/,
-    'the transparent hero glow shells must be removed from minimal rendering');
-  assert.match(src, /if \(modelVapor\) modelVapor\.visible = !minimalScene/,
-    'the transparent vapor planes must be removed from minimal rendering');
-  assert.match(src, /child\.material\.side = minimalScene \? THREE\.FrontSide : THREE\.DoubleSide;/,
-    'the fox must not pay for back-face rendering in minimal mode');
-});
-
 test('model loading reports real readiness', () => {
   assert.match(src, /this\.ready = new Promise\(/,
     'loadModel must expose a promise that resolves when the model has loaded');

@@ -3331,49 +3331,17 @@ let qualityLevel = 2; // 0=low, 1=medium, 2=high
 const FPS_LOW_THRESHOLD = 25;
 const FPS_RECOVER_THRESHOLD = 50;
 const FPS_SAMPLE_MS = 1500;
-const MINIMAL_FRAME_MS = 250;
-let lastMinimalFrameTime = 0;
 
 function applySceneConfig() {
   const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode;
-  const minimalScene = SCENE_CONFIG.lowPowerMode && qualityLevel === 0;
   SCENE_CONFIG.profile = SCENE_CONFIG.lowPowerMode ? 'low-power' : 'full';
-  document.documentElement.dataset.sceneQuality = minimalScene
-    ? 'minimal'
-    : SCENE_CONFIG.profile;
-  document.documentElement.dataset.sceneFrameCap = minimalScene ? '4' : 'none';
   if (bloom) bloom.enabled = SCENE_CONFIG.postProcessing.bloom && heavyEffectsEnabled;
   if (chromaPass) chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && heavyEffectsEnabled;
   colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection && heavyEffectsEnabled;
   filmPass.enabled = SCENE_CONFIG.postProcessing.grain && heavyEffectsEnabled;
   vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette && heavyEffectsEnabled;
   renderer.shadowMap.enabled = heavyEffectsEnabled;
-  if (volumetric && volumetric.group) volumetric.group.visible = !minimalScene;
-  if (spine && spine.group) spine.group.visible = !minimalScene;
-  if (spineFlow && spineFlow.mesh) spineFlow.mesh.visible = !minimalScene;
-  if (helixDust && helixDust.points) helixDust.points.visible = !minimalScene;
-  if (gpuParticles && gpuParticles.points) gpuParticles.points.visible = !minimalScene;
-  if (bubbles && bubbles.group) bubbles.group.visible = !minimalScene;
-  if (bgField && bgField.points) bgField.points.visible = !minimalScene;
-  if (modelGlow) modelGlow.visible = !minimalScene;
-  if (modelVapor) modelVapor.visible = !minimalScene && documentSceneTheme() !== 'light';
-  if (fox && fox.ambientDots) fox.ambientDots.visible = !minimalScene;
-  if (fox && fox.eyeGlowSprites) {
-    fox.eyeGlowSprites.forEach(sprite => { sprite.visible = !minimalScene; });
-  }
-  if (fox && fox.eyeGlowLights) {
-    fox.eyeGlowLights.forEach(light => { light.visible = !minimalScene; });
-  }
-  if (fox && fox.model) {
-    fox.model.traverse((child) => {
-      if (!child.isMesh || !child.material) return;
-      child.material.side = minimalScene ? THREE.FrontSide : THREE.DoubleSide;
-      child.material.needsUpdate = true;
-    });
-  }
-  if (abstractBackground) {
-    abstractBackground.setEnabled(isAbstractBackgroundEnabled() && !minimalScene);
-  }
+  if (abstractBackground) abstractBackground.setEnabled(isAbstractBackgroundEnabled());
 }
 
 function setSceneLowPowerMode(fpsLowPowerMode) {
@@ -3392,9 +3360,9 @@ function checkFpsAndAdapt() {
   fpsLastTime = now;
   setSceneLowPowerMode(currentFps < FPS_LOW_THRESHOLD);
 
-  if (currentFps < FPS_LOW_THRESHOLD && qualityLevel !== 0) {
-    qualityLevel = 0;
-    applyQualityPreset(0);
+  if (currentFps < FPS_LOW_THRESHOLD && qualityLevel > 0) {
+    qualityLevel--;
+    applyQualityPreset(qualityLevel);
   } else if (currentFps > FPS_RECOVER_THRESHOLD && qualityLevel < 2) {
     qualityLevel++;
     applyQualityPreset(qualityLevel);
@@ -3408,7 +3376,7 @@ function applyQualityPreset(level) {
       if (chromaPass) chromaPass.enabled = false;
       if (jellySwarm) jellySwarm.group.visible = false;
       if (helixDust) helixDust.points.visible = false;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 0.4));
+      renderer.setPixelRatio(1);
       break;
     case 1: // Medium — reduce bloom, keep core visuals
       if (bloom) bloom.strength = 0.15;
@@ -3432,10 +3400,6 @@ function animate() {
   animationFrameId = requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
   reconcileSceneTheme();
-  const frameTime = performance.now();
-  const minimalScene = SCENE_CONFIG.lowPowerMode && qualityLevel === 0;
-  if (minimalScene && frameTime - lastMinimalFrameTime < MINIMAL_FRAME_MS) return;
-  if (minimalScene) lastMinimalFrameTime = frameTime;
   fpsFrameCount++;
   checkFpsAndAdapt();
   const time = performance.now() * 0.001;
@@ -3544,15 +3508,13 @@ function animate() {
       wisp.material.uniforms.uTime.value = time;
     }
   }
-  if (volumetric && volumetric.group.visible) volumetric.update(time);
-  if (spine && spine.group.visible) spine.update(time);
-  if (spineFlow && spineFlow.mesh.visible) spineFlow.update(time, scrollProgress, audioBass);
-  if (helixDust && helixDust.points.visible) helixDust.update(time);
-  if (gpuParticles && gpuParticles.points.visible) {
-    gpuParticles.update(time, scrollProgress, audioBass, audioMid, audioHigh);
-  }
-  if (bubbles.group.visible) bubbles.update(time, audioMid);
-  if (bgField.points.visible) bgField.update(time);
+  if (volumetric) volumetric.update(time);
+  if (spine) spine.update(time);
+  if (spineFlow) spineFlow.update(time, scrollProgress, audioBass);
+  if (helixDust) helixDust.update(time);
+  if (gpuParticles) gpuParticles.update(time, scrollProgress, audioBass, audioMid, audioHigh);
+  bubbles.update(time, audioMid);
+  bgField.update(time);
   if (abstractBackground) abstractBackground.update(time, mouse, smoothScroll);
   if (jellySwarm) jellySwarm.update(time, audioBass);
 
