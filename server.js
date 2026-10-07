@@ -136,6 +136,7 @@ const {
   contentChunk: mcpContentChunk,
   createSseLineReader,
   createToolCallAccumulator,
+  homeAssistantControlRequirement,
   MCP_MAX_TOOL_ITERATIONS,
   resolveMcpUserName,
   runOpenAiToolLoop,
@@ -6363,6 +6364,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
         ? req.body.capabilityProfiles
         : DIRECT_TOOL_DEFAULTS;
+      const latestUserText = [...modelMessages].reverse()
+        .find(message => message && message.role === 'user')?.content || '';
+      const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
+        ? homeAssistantControlRequirement(latestUserText)
+        : null;
       const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {
@@ -6431,6 +6437,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           },
           timeoutMs,
           maxIterations: MCP_MAX_TOOL_ITERATIONS,
+          requiredHomeAssistantAction,
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };

@@ -69,6 +69,7 @@ const scenarios = [
   ['HIST-009', 'history', 'agent', 'mcp-control', 'Turn off the lights in Office Joris.'],
   ['HIST-010', 'history', 'agent', 'mcp-read', 'Hey, good afternoon. Tell me which lights are on in my house.'],
   ['HIST-011', 'history', 'agent', 'mcp-control-semantic', 'Set the lights in my office to 100% brightness.'],
+  ['HIST-012', 'history', 'agent', 'mcp-control', 'No, I asked to turn them off, not on.'],
 ];
 
 function extractFunction(name) {

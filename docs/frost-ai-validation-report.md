@@ -8,7 +8,7 @@ Frost completed a production validation campaign covering Direct and Agent modes
 local widget actions, private Agent Fabric status, MCP reads and mutations, browser
 tasks, public web search, multi-turn memory, exact-output prompts, and response
 formatting. The preserved browser evidence contains 73 runs across 46 unique prompts.
-The committed regression suite expands that evidence to 57 substantially different
+The committed regression suite expands that evidence to 58 substantially different
 scenarios, including 17 prompts sourced from production history.
 
 The campaign found systemic routing, proxy, widget-truthfulness, browser-follow-up,
@@ -28,7 +28,7 @@ from private MCP capabilities.
 |---|---:|
 | Preserved production runs | 73 |
 | Unique production prompts | 46 |
-| Committed reusable scenarios | 57 |
+| Committed reusable scenarios | 58 |
 | Production-history scenarios in the committed suite | 17 |
 | Direct-mode preserved runs | 69 |
 | Agent-mode preserved runs | 4 |
@@ -168,7 +168,7 @@ The strongest response patterns were:
 ## Reusable regression suite
 
 `tests/frost-ai-behavior-regression.js` is enrolled in `npm run test:unit`. It contains
-57 scenarios and checks:
+58 scenarios and checks:
 
 - At least 50 substantially different prompts.
 - At least 15 production-history prompts.

@@ -43,6 +43,7 @@ const {
   MCP_MAX_TOOL_ITERATIONS,
   MCP_TOOL_INSTRUCTIONS,
   executeToolCalls,
+  homeAssistantControlRequirement,
   resolveMcpUserName,
   runOpenAiToolLoop,
   withMcpToolInstructions,
@@ -69,6 +70,7 @@ ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the light
 ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
   && /data\.entity_id/.test(MCP_TOOL_INSTRUCTIONS)
+  && /list the real light entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
   && /instead of calling entities one by one/.test(MCP_TOOL_INSTRUCTIONS)
   && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
   && /explicitly verifies the new state/.test(MCP_TOOL_INSTRUCTIONS),
@@ -83,6 +85,12 @@ ok(resolveMcpUserName('admin', { msAllowedEmail: 'joris@example.com' }) === 'Jor
   'generic local usernames fall back to the configured owner identity');
 ok(resolveMcpUserName('alex.smith@example.com', {}) === 'Alex',
   'personal Home Assistant context is derived dynamically for other signed-in users');
+ok(homeAssistantControlRequirement('turn off the lights in my office').state === 'off',
+  'an explicit off request creates an off verification requirement');
+ok(homeAssistantControlRequirement('no I asked to turn them off not on').state === 'off',
+  'a corrective off request cannot be reversed by the trailing word on');
+ok(homeAssistantControlRequirement('set the office lights to 100% brightness').brightness === 100,
+  'a brightness request requires an on-state receipt with measured brightness');
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -187,6 +195,70 @@ function harness(responses, options = {}) {
   const plainResult = await plain.run();
   ok(plainResult.ok && plain.upstreamCalls() === 1, 'a no-tool turn costs exactly one upstream request', String(plain.upstreamCalls()));
   ok(plain.text() === 'Het is laat.', 'a no-tool answer passes through unchanged', plain.text());
+
+  {
+    const control = harness([
+      upstreamOk(toolCallStream(
+        'homeassistant__call_service_tool',
+        JSON.stringify({
+          domain: 'light',
+          service: 'turn_off',
+          data: { entity_id: ['light.fake_office_1'] },
+        }),
+      )),
+      upstreamOk(textStream('The lights are fully on at 100% brightness.')),
+      upstreamOk(toolCallStream('homeassistant__get_entities_by_area', '{"area":"Office Joris","domain":"light"}')),
+      upstreamOk(toolCallStream(
+        'homeassistant__call_service_tool',
+        JSON.stringify({
+          domain: 'light',
+          service: 'turn_off',
+          data: { entity_id: ['light.office_joris_1', 'light.office_joris_2'] },
+        }),
+      )),
+      upstreamOk(textStream('')),
+    ], {
+      routes: {
+        homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' },
+        homeassistant__get_entities_by_area: { id: 'hub', url: 'http://hub/mcp' },
+      },
+      callTool: async (_server, name, args) => {
+        if (name === 'homeassistant__get_entities_by_area') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify({
+              entities: [
+                { entity_id: 'light.office_joris_1', state: 'on' },
+                { entity_id: 'light.office_joris_2', state: 'on' },
+              ],
+            }),
+          };
+        }
+        if (name === 'homeassistant__get_entity') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify({ entity_id: args.entity_id, state: 'off' }),
+          };
+        }
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+    });
+    const result = await control.run({
+      messages: [{ role: 'user', content: 'turn off the lights in my office' }],
+      requiredHomeAssistantAction: { state: 'off', brightness: null },
+    });
+    ok(result.reason === 'verified_action',
+      'a control turn continues after an invented-ID refusal until the requested state is verified',
+      JSON.stringify(result));
+    ok(!control.text().includes('fully on'),
+      'an unverified contradictory model answer is never streamed to the user',
+      control.text());
+    ok(control.text() === 'Verified: 2 lights are off.',
+      'the final control answer is generated from the server-side verification receipt',
+      control.text());
+  }
 
   // ---------------------------------------------------------------------------
   // THE ITERATION CAP
