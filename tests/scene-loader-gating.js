@@ -82,6 +82,35 @@ test('low-power mode bypasses every full-screen post-processing pass', () => {
     'low-power mode still pays for the post-processing composer');
 });
 
+test('very low FPS immediately switches to a minimal scene', () => {
+  assert.match(src, /qualityLevel = 0;\s*applyQualityPreset\(0\);/,
+    'a 4 FPS page must not wait through an intermediate-quality sample');
+  assert.match(src, /document\.documentElement\.dataset\.sceneQuality = minimalScene/,
+    'the active degradation tier must be measurable in production');
+  assert.match(src, /renderer\.setPixelRatio\(Math\.min\(window\.devicePixelRatio, 0\.65\)\)/,
+    'DPR 1 devices still need a lower render resolution when already frame-starved');
+});
+
+test('minimal mode hides and stops updating decorative scene systems', () => {
+  for (const line of [
+    'if (volumetric && volumetric.group) volumetric.group.visible = !minimalScene;',
+    'if (spine && spine.group) spine.group.visible = !minimalScene;',
+    'if (spineFlow && spineFlow.mesh) spineFlow.mesh.visible = !minimalScene;',
+    'if (helixDust && helixDust.points) helixDust.points.visible = !minimalScene;',
+    'if (gpuParticles && gpuParticles.points) gpuParticles.points.visible = !minimalScene;',
+    'if (bubbles && bubbles.group) bubbles.group.visible = !minimalScene;',
+    'if (bgField && bgField.points) bgField.points.visible = !minimalScene;',
+  ]) {
+    assert.ok(src.includes(line), `${line} must remain in minimal mode`);
+  }
+  assert.match(src, /if \(gpuParticles && gpuParticles\.points\.visible\) \{/,
+    'hidden GPU particles must not continue computing every frame');
+  assert.match(src, /if \(bubbles\.group\.visible\) bubbles\.update/,
+    'hidden bubbles must not continue rewriting geometry every frame');
+  assert.match(src, /abstractBackground\.setEnabled\(isAbstractBackgroundEnabled\(\) && !minimalScene\)/,
+    'the full-screen abstract shader must also stop rendering in minimal mode');
+});
+
 test('model loading reports real readiness', () => {
   assert.match(src, /this\.ready = new Promise\(/,
     'loadModel must expose a promise that resolves when the model has loaded');
