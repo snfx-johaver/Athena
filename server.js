@@ -6052,6 +6052,7 @@ async function mcpUpstreamRequest(provider, options) {
 async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
   const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE);
   if (!filtered.ok) return { route: 'agent', capabilityProfiles: [] };
+  const routingTools = filtered.tools.filter(tool => tool.name !== 'homeassistant__entity_action');
   const upstream = await mcpUpstreamRequest(provider, {
     messages: [
       {
@@ -6066,7 +6067,7 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
       },
       { role: 'user', content: text },
     ],
-    tools: filtered.tools.map(toOpenAiMcpTool),
+    tools: routingTools.map(toOpenAiMcpTool),
     model,
     int,
     signal,
