@@ -1915,6 +1915,8 @@ snfx-online/
     frost-board-actions.js    Owner-scoped Scout/OpenClaw queue, exact Do it now
                              authorization, stale-board refusal, receipt attribution,
                              LinkedIn scheduler drafts and separate UI decisions
+    frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production
+                             prompt regressions stay deterministic across 57 scenarios
     public-surface-guard.js   Every anonymous /api response is scrubbed of private
                              addresses, over real HTTP; asserts no unauthenticated
                              route exits by a path the guard cannot see
