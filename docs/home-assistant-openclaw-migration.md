@@ -10,9 +10,11 @@ OpenClaw connects directly to:
 
 `http://192.168.1.5:10513/servers/homeassistant/mcp`
 
-The aggregate MCP hub is not an execution path for Home Assistant. Other hub
-capabilities remain available to Direct mode, but `filterMcpCatalogue()` drops
-every `homeassistant__*` tool before a direct-provider tool loop is built.
+The aggregate MCP hub is not an execution path for Home Assistant. Its
+`homeassistant` upstream was removed from the live hub configuration on
+2026-10-07. Other hub capabilities remain available to Direct mode, and
+`filterMcpCatalogue()` also drops every `homeassistant__*` tool before a
+direct-provider tool loop is built.
 
 ## Runtime contract
 
@@ -47,6 +49,17 @@ removing the duplicate hub route.
 | Ambiguous target | "the office light" returned two structured area candidates and did not execute |
 | Unsupported capability | A color request for an on/off-only light returned `unsupported`; `execute` and `verify` were explicitly skipped |
 | Upstream outage | A transient Home Assistant connection failure returned `status: failed` with failed resolve evidence and no invented entities |
+
+After removal, the aggregate hub reported eight of eight upstreams ready and
+79 exposed tools, with zero tools matching `homeassistant__*`. The dedicated
+`mcp-proxy-homeassistant` and `openclaw` containers remained healthy. A new
+read-only HEARTH turn then resolved the same four `Office Yvette` lights through
+`homeassistant__get_entities_by_area`; all four were observed off and no state
+was changed.
+
+The live hub configuration backup is:
+
+`/mnt/user/appdata/mcp-hub/hub.json.before-remove-homeassistant-20261007-225154`
 
 Repository verification used Node `v24.20.0`. The complete `npm run test:unit`
 suite exited `0` after the routing, receipt, frontend, and documentation changes.
