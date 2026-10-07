@@ -3328,18 +3328,19 @@ let fpsFrameCount = 0;
 let fpsLastTime = performance.now();
 let currentFps = 60;
 let qualityLevel = 2; // 0=low, 1=medium, 2=high
-let fpsCheckInterval = 0;
 const FPS_LOW_THRESHOLD = 25;
 const FPS_RECOVER_THRESHOLD = 50;
+const FPS_SAMPLE_MS = 1500;
 
 function applySceneConfig() {
   const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode;
   SCENE_CONFIG.profile = SCENE_CONFIG.lowPowerMode ? 'low-power' : 'full';
   if (bloom) bloom.enabled = SCENE_CONFIG.postProcessing.bloom && heavyEffectsEnabled;
   if (chromaPass) chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && heavyEffectsEnabled;
-  colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection;
+  colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection && heavyEffectsEnabled;
   filmPass.enabled = SCENE_CONFIG.postProcessing.grain && heavyEffectsEnabled;
-  vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette;
+  vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette && heavyEffectsEnabled;
+  renderer.shadowMap.enabled = heavyEffectsEnabled;
   if (abstractBackground) abstractBackground.setEnabled(isAbstractBackgroundEnabled());
 }
 
@@ -3351,10 +3352,8 @@ function setSceneLowPowerMode(fpsLowPowerMode) {
 }
 
 function checkFpsAndAdapt() {
-  fpsCheckInterval++;
-  if (fpsCheckInterval < 60) return; // check every ~60 frames
-  fpsCheckInterval = 0;
   const now = performance.now();
+  if (now - fpsLastTime < FPS_SAMPLE_MS) return;
   const elapsed = (now - fpsLastTime) / 1000;
   currentFps = fpsFrameCount / elapsed;
   fpsFrameCount = 0;
@@ -3529,7 +3528,8 @@ function animate() {
   // Update film grain time uniform
   filmPass.uniforms.uTime.value = time;
 
-  composer.render();
+  if (SCENE_CONFIG.lowPowerMode) renderer.render(scene, camera);
+  else composer.render();
 }
 
 // Wait for DOM then init

@@ -139,12 +139,14 @@ const ANCHORS = {
   armVoiceAtLoad: 'async function armVoiceAtLoad() {',
   syncVoiceArmed: 'function syncVoiceArmed() {',
   muteVoice: 'function muteVoice() {',
+  openWakePanel: 'function openWakePanel() {',
   onWakeWord: 'onWakeWord: () => {',
 };
 
 const MUTE_READ_FIRST = "const FROST_MUTE_KEY = 'frost:muted';";
 const MUTE_READ_LAST = 'voiceController.muted = startMuted;';
 const LOAD_ARM_LINE = 'if (!startMuted) armVoiceAtLoad();';
+const WAKE_HANDOFF_KEY = "const wakeHandoffKey = 'frost:wake-handoff';";
 
 section('extraction: every region the harness runs was actually found');
 
@@ -163,6 +165,33 @@ check('CONTROL: the mute-preference read region resolves', () => {
 check('CONTROL: the page-load arming line is present in Frost.js', () => {
   assert.notStrictEqual(frostSource.indexOf(LOAD_ARM_LINE), -1,
     'nothing arms at page load; every arm below would be testing a harness');
+});
+
+check('command-centre navigation preserves one pending wake greeting', () => {
+  assert.notStrictEqual(frostSource.indexOf(WAKE_HANDOFF_KEY), -1,
+    'the wake handoff key is missing');
+  assert.match(
+    frostSource,
+    /sessionStorage\.setItem\(wakeHandoffKey,\s*'pending'\);[\s\S]*window\.location\.assign\('\/frost'\);/,
+    'the wake must be recorded before navigation can destroy the source page',
+  );
+  assert.match(
+    frostSource,
+    /window\.sessionStorage\.getItem\(wakeHandoffKey\) === 'pending';[\s\S]*window\.sessionStorage\.removeItem\(wakeHandoffKey\);/,
+    'the standalone page must consume and clear the handoff before greeting',
+  );
+  const ready = frostSource.indexOf("console.log('[Frost] Voice integration ready')");
+  const consume = frostSource.indexOf('let wakeHandoffPending = false;');
+  assert.ok(ready !== -1 && consume > ready,
+    'the standalone page must not consume the wake before voice setup is ready');
+  const handoffBlock = extractBlock(frostSource, 'if (wakeHandoffPending) {');
+  assert.strictEqual((handoffBlock.match(/openWakePanel\(\)/g) || []).length, 1,
+    'one wake handoff must enter the shared wake path exactly once');
+  const wakePanelBlock = extractBlock(frostSource, ANCHORS.openWakePanel);
+  assert.strictEqual((wakePanelBlock.match(/voiceController\.speak\(/g) || []).length, 1,
+    'the shared wake path must produce exactly one greeting');
+  assert.match(wakePanelBlock, /voiceController\.beginConversation\(\);[\s\S]*voiceController\.speak\(/,
+    'conversation mode must begin before the greeting is spoken');
 });
 
 // ---------------------------------------------------------------------------
@@ -341,6 +370,7 @@ function buildHarness(source, opts) {
     extractBlock(source, ANCHORS.armVoiceAtLoad),
     extractBlock(source, ANCHORS.syncVoiceArmed),
     extractBlock(source, ANCHORS.muteVoice),
+    extractBlock(source, ANCHORS.openWakePanel),
     extractRegion(source, MUTE_READ_FIRST, MUTE_READ_LAST),
     // The page-load arming line, run verbatim. Located rather than retyped so
     // that deleting it from Frost.js removes it from the harness too -- which
@@ -348,7 +378,7 @@ function buildHarness(source, opts) {
     `async function __runLoadArm() { ${
       source.indexOf(LOAD_ARM_LINE) === -1 ? '' : LOAD_ARM_LINE
     } await __drain(); }`,
-    'return { startVoice, armVoice, armVoiceAtLoad, syncVoiceArmed, muteVoice,'
+    'return { startVoice, armVoice, armVoiceAtLoad, syncVoiceArmed, muteVoice, openWakePanel,'
       + ' __runLoadArm, startMuted, isArmed: () => voiceArmed };',
   ].join('\n\n');
 
@@ -373,8 +403,8 @@ function buildHarness(source, opts) {
   const wakeInner = wakeBody.slice(wakeBody.indexOf('{') + 1, wakeBody.lastIndexOf('}'));
   // eslint-disable-next-line no-new-func
   env.onWakeWord = new Function(
-    'panel', 'orb', 'voiceController', 'window', 'setStatus', wakeInner,
-  ).bind(null, panel, orb, voiceController, fakeWindow, () => {});
+    'panel', 'orb', 'voiceController', 'window', 'setStatus', 'openWakePanel', wakeInner,
+  ).bind(null, panel, orb, voiceController, fakeWindow, () => {}, api.openWakePanel);
 
   return { api, env, panel, detector, voiceController, drain };
 }

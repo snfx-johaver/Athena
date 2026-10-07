@@ -68,14 +68,19 @@ ok(/choose the mutation tool rather than a prerequisite search tool/.test(source
   'state-changing requests are classified by their final MCP effect');
 ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
   'area requests are classified for one bulk MCP mutation');
-ok(/routingTools = filtered\.tools\.filter\(tool => tool\.name !== 'homeassistant__entity_action'\)/.test(source)
-    && /tools: routingTools\.map\(toOpenAiMcpTool\)/.test(source),
-  'the non-executing classifier exposes one representative Home Assistant mutation');
-ok(/toolName === 'homeassistant__entity_action'[^]*?profiles\.add\('home-control'\)/.test(source),
-  'Home Assistant mutation selection grants the bounded control profile');
+ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source),
+  'Home Assistant classification uses a non-executing synthetic route tool');
+ok(/if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
+  'Home Assistant routing is decided before the aggregate MCP catalogue is required');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
+ok(/if \(hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
+    && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
+  'Home Assistant profiles are executed only by OpenClaw HEARTH');
+ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
+    && /Home Assistant result could not be verified/.test(chatRoute),
+  'HEARTH results require a valid structured verification receipt');
 ok(/req\.body\.mcp === true/.test(chatRoute),
   'the chat route requires an explicit per-turn mcp:true from the client',
   'the toggle gate is missing — tools would attach to every turn');

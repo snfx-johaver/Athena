@@ -7571,6 +7571,7 @@
       var currentProvider = 'local'; // overwritten once /api/ai/config resolves
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
+      var openclawConfigured = false;
       var configuredAgentRuntimes = [];
       var agentRuntimesReady = false;
       var directCapabilityProfiles = [];
@@ -7683,6 +7684,7 @@
         }
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
+        openclawConfigured = configured.indexOf('openclaw') !== -1;
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
         var stored = frostReadStoredProvider();
@@ -8038,7 +8040,10 @@
         // between two frames.
         var hueNow = FROST_STATE_HUE.idle;
         function drawParticles(time) {
-          if (!orbVisible) { requestAnimationFrame(drawParticles); return; }
+          if (!orbVisible || panel.classList.contains('open')) {
+            requestAnimationFrame(drawParticles);
+            return;
+          }
           ctx.clearRect(0, 0, W, H);
           var lvl = frostAudioLevel || 0;
           var hueTarget = FROST_STATE_HUE[frostVisualState];
@@ -8170,11 +8175,20 @@
         var glowTime = 0;
 
         function drawPanelParticles(time) {
+          if (!panel.classList.contains('open')) {
+            requestAnimationFrame(drawPanelParticles);
+            return;
+          }
           ctx.clearRect(0, 0, W, H);
 
           var lvl = frostAudioLevel || 0;
           var audioBoost = 1 + lvl * 2;
-          var speaking = frostIsSpeaking;
+          // The red, voice-reactive cloud represents an active spoken signal:
+          // Frost's playback or the user's measured voice while the mic is in
+          // listening mode. `frostIsListening` used to be written but never
+          // read, which left user speech blue even though amplitude still moved
+          // the particles.
+          var speaking = frostIsSpeaking || (frostIsListening && lvl > 0.03);
 
           // Slow color cycling (alive feel)
           var colorCycle = time * 0.0001;
@@ -9121,20 +9135,24 @@
       }
 
       function resolveHomeAssistantControlProvider() {
+        if (openclawConfigured) return 'openclaw';
+        return '';
+      }
+
+      function resolveMcpRoutingProvider() {
         if (interactionMode === 'direct'
-            && configuredDirectProviders.indexOf(currentProvider) !== -1
-            && mcpProviderGrants[currentProvider] === true) {
+            && configuredDirectProviders.indexOf(currentProvider) !== -1) {
           return currentProvider;
         }
         for (var i = 0; i < configuredDirectProviders.length; i += 1) {
           var provider = configuredDirectProviders[i];
-          if (mcpProviderGrants[provider] === true) return provider;
+          if (provider) return provider;
         }
         return '';
       }
       var pendingMcpTurnRoute = null;
       function resolveMcpTurnRoute(text) {
-        var provider = resolveHomeAssistantControlProvider();
+        var provider = resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
         var controller = new AbortController();
         var timeout = setTimeout(function() { controller.abort(); }, 12000);
@@ -9733,7 +9751,7 @@
           userHistoryEntry.channel = 'direct';
           var homeControlProvider = resolveHomeAssistantControlProvider();
           if (!homeControlProvider) {
-            var unavailable = 'Home Assistant control is unavailable because no direct provider currently has MCP access.';
+            var unavailable = 'Home Assistant control is unavailable because the OpenClaw HEARTH runtime is not configured.';
             appendMessage('assistant', unavailable);
             chatHistory.push({ role: 'assistant', content: unavailable });
             persistDurableMessage('assistant', unavailable, {

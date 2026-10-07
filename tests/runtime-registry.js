@@ -146,7 +146,7 @@ check('masked placeholder never overwrites a stored Copilot token', () => {
   }).copilotToken, 'keep-me');
 });
 
-check('direct capability profiles filter the MCP catalogue and remove HA writes', () => {
+check('direct capability profiles cannot expose a second Home Assistant path', () => {
   const server = { name: 'hub', url: 'https://mcp.invalid', enabled: true };
   const catalogue = {
     ok: true,
@@ -168,29 +168,15 @@ check('direct capability profiles filter the MCP catalogue and remove HA writes'
   const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_DEFAULTS);
   assert.deepStrictEqual(filtered.tools.map((tool) => tool.name), [
     'searxng__search',
-    'homeassistant__get_state',
   ]);
   assert.deepStrictEqual(Object.keys(filtered.routes), [
     'searxng__search',
-    'homeassistant__get_state',
   ]);
 
   const controlled = filterMcpCatalogue(catalogue, ['home-read', 'home-control']);
-  assert.deepStrictEqual(controlled.tools.map((tool) => tool.name), [
-    'homeassistant__get_state',
-    'homeassistant__entity_action',
-    'homeassistant__call_service_tool',
-  ]);
+  assert.deepStrictEqual(controlled.tools.map((tool) => tool.name), []);
+  assert.deepStrictEqual(Object.keys(controlled.routes), []);
   assert.ok(controlled.grantedProfiles.includes('home-control'));
-  assert.deepStrictEqual(controlled.tools[1].inputSchema.properties.action.enum, ['on', 'off']);
-  assert.deepStrictEqual(controlled.tools[2].inputSchema.properties.service.enum, ['turn_on', 'turn_off']);
-  assert.match(controlled.tools[2].inputSchema.properties.data.description, /every verified entity ID/);
-  assert.deepStrictEqual(controlled.tools[2].inputSchema.properties.domain.enum, [
-    'light',
-    'switch',
-    'fan',
-    'input_boolean',
-  ]);
 });
 
 if (failed) {

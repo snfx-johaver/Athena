@@ -1166,6 +1166,7 @@ snfx-online/
                               that the gateway client reads
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
@@ -1377,6 +1378,7 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    home-assistant-openclaw.js HEARTH-only HA routing, receipts, ambiguity and verification contracts
     openclaw-copilot-runtime.js
                               Copilot harness routing, installer and contract checks
     openclaw-local-voice.js   Local XTTS adapter output and failure contract

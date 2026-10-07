@@ -100,17 +100,18 @@ a, button, input, select, textarea { touch-action: manipulation; }
 }
 
 .loader-fox {
-  font-size: 48px;
+  display: block;
+  width: 64px;
+  height: 64px;
   animation: foxPulse 1.5s ease-in-out infinite;
 }
 
-/* The hue rotation lives in the keyframes, not on .loader-fox. Animation
-   declarations outrank normal ones in the cascade, so a `filter` on the rule
-   itself is discarded by these stops and the fox stays orange. foxPulse is
-   used by .loader-fox alone, so composing it here is safely scoped. */
+/* The loader uses the blue SVG brand mark directly. Do not restore an orange
+   emoji and depend on a CSS filter: animation startup and stale CSS can expose
+   the unfiltered glyph during the exact first paint this loader exists for. */
 @keyframes foxPulse {
-  0%, 100% { transform: scale(1); filter: hue-rotate(var(--fox-hue)) brightness(1); }
-  50% { transform: scale(1.1); filter: hue-rotate(var(--fox-hue)) brightness(1.3); }
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.1); filter: brightness(1.3); }
 }
 
 .loader-bar {

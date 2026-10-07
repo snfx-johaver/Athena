@@ -116,6 +116,7 @@ async function setupVoice() {
   }
 
   const statusEl = panel.querySelector('.frost-header-status');
+  const wakeHandoffKey = 'frost:wake-handoff';
   let micEnabledByDefault = false;
   try {
     const defaults = await (window.SNFXFeatureDefaultsReady || Promise.resolve({}));
@@ -3385,6 +3386,19 @@ async function setupVoice() {
   // TRANSITION cannot.
   let lastPreListenerState = null;
 
+  function openWakePanel() {
+    if (panel && orb) {
+      panel.classList.add('open');
+      orb.style.opacity = '0';
+      orb.style.transform = 'scale(0.5)';
+      orb.style.pointerEvents = 'none';
+    }
+    voiceController.beginConversation();
+    if (window._frostSetSpeaking) window._frostSetSpeaking(true);
+    setStatus('✨ Wake detected!');
+    voiceController.speak('Hey! What can I help you with?');
+  }
+
   const voiceController = new VoiceController(VOICE_CONFIG, {
     isMcpEnabled: () => {
       const toggle = panel.querySelector('.frost-mcp-toggle');
@@ -3470,22 +3484,15 @@ async function setupVoice() {
         && document.body?.dataset.frostStandalone !== 'true'
         && commandCenterEnabled
       ) {
+        try {
+          window.sessionStorage.setItem(wakeHandoffKey, 'pending');
+        } catch {
+          console.warn('[Frost] Could not preserve wake greeting across navigation');
+        }
         window.location.assign('/frost');
         return;
       }
-      // Open the chat panel on wake word
-      if (panel && orb) {
-        panel.classList.add('open');
-        orb.style.opacity = '0';
-        orb.style.transform = 'scale(0.5)';
-        orb.style.pointerEvents = 'none';
-      }
-      voiceController.beginConversation();
-      if (window._frostSetSpeaking) window._frostSetSpeaking(true);
-      setStatus('✨ Wake detected!');
-
-      // Speak a greeting, then start listening for user input
-      voiceController.speak('Hey! What can I help you with?');
+      openWakePanel();
     },
 
     onHeard: (result) => {
@@ -4117,6 +4124,23 @@ async function setupVoice() {
 
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice };
   console.log('[Frost] Voice integration ready');
+
+  // The main page navigates to the command centre on wake. Consume that wake
+  // only after this page has built the panel and voice controller, then clear
+  // it before speaking so refreshes and duplicate startup work cannot greet
+  // twice.
+  let wakeHandoffPending = false;
+  if (document.body?.dataset.frostStandalone === 'true') {
+    try {
+      wakeHandoffPending = window.sessionStorage.getItem(wakeHandoffKey) === 'pending';
+      if (wakeHandoffPending) window.sessionStorage.removeItem(wakeHandoffKey);
+    } catch {
+      wakeHandoffPending = false;
+    }
+  }
+  if (wakeHandoffPending) {
+    openWakePanel();
+  }
 }
 
 function waitForElement(selector, timeout = 10000) {

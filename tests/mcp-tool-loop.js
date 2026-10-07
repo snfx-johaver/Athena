@@ -70,6 +70,7 @@ ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the light
 ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
   && /data\.entity_id/.test(MCP_TOOL_INSTRUCTIONS)
+  && /data\.color_name/.test(MCP_TOOL_INSTRUCTIONS)
   && /list the real light entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
   && /instead of calling entities one by one/.test(MCP_TOOL_INSTRUCTIONS)
   && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
@@ -91,6 +92,10 @@ ok(homeAssistantControlRequirement('no I asked to turn them off not on').state =
   'a corrective off request cannot be reversed by the trailing word on');
 ok(homeAssistantControlRequirement('set the office lights to 100% brightness').brightness === 100,
   'a brightness request requires an on-state receipt with measured brightness');
+ok(homeAssistantControlRequirement('set the lights on my office to red').color === 'red',
+  'a named light colour creates an on-state receipt with measured colour');
+ok(homeAssistantControlRequirement('turn off the red office lights').color === null,
+  'a colour describing the target is not mistaken for a requested colour change');
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -235,6 +240,7 @@ function harness(responses, options = {}) {
             }),
           };
         }
+
         if (name === 'homeassistant__get_entity') {
           return {
             ok: true,
@@ -258,6 +264,68 @@ function harness(responses, options = {}) {
     ok(control.text() === 'Verified: 2 lights are off.',
       'the final control answer is generated from the server-side verification receipt',
       control.text());
+  }
+
+  {
+    const red = harness([
+      upstreamOk(toolCallStream('homeassistant__get_entities_by_area', '{"area":"Office Joris","domain":"light"}')),
+      upstreamOk(toolCallStream(
+        'homeassistant__call_service_tool',
+        JSON.stringify({
+          domain: 'light',
+          service: 'turn_on',
+          data: {
+            entity_id: ['light.office_joris_1', 'light.office_joris_2'],
+            color_name: 'red',
+          },
+        }),
+      )),
+      upstreamOk(textStream('The lights should now be red.')),
+    ], {
+      tools: [
+        { type: 'function', function: { name: 'homeassistant__get_entities_by_area' } },
+        { type: 'function', function: { name: 'homeassistant__call_service_tool' } },
+      ],
+      routes: {
+        homeassistant__get_entities_by_area: { id: 'hub', url: 'http://hub/mcp' },
+        homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' },
+      },
+      callTool: async (_server, name, args) => {
+        if (name === 'homeassistant__get_entities_by_area') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify([
+              { entity_id: 'light.office_joris_1' },
+              { entity_id: 'light.office_joris_2' },
+            ]),
+          };
+        }
+        if (name === 'homeassistant__get_entity') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify({
+              entity_id: args.entity_id,
+              state: 'on',
+              attributes: { rgb_color: [255, 0, 0] },
+            }),
+          };
+        }
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+    });
+    const result = await red.run({
+      messages: [{ role: 'user', content: 'set the lights on my office to red' }],
+      requiredHomeAssistantAction: { state: 'on', brightness: null, color: 'red' },
+      homeAssistantVerificationDelayMs: 0,
+    });
+    ok(result.reason === 'verified_action',
+      'a colour control turn requires an observed matching colour receipt',
+      JSON.stringify(result));
+    ok(red.text() === 'Verified: 2 lights are on and red.',
+      'the final colour answer is generated from the observed colour receipt',
+      red.text());
   }
 
   // ---------------------------------------------------------------------------

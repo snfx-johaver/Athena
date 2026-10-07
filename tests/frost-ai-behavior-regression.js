@@ -158,10 +158,14 @@ for (const required of [
 
 assert.match(app, /fetch\('\/api\/ai\/route'/,
   'semantic MCP scenarios use the live-catalogue route classifier');
-assert.match(server, /Route one Frost request using the live MCP tool definitions/,
-  'the classifier is grounded in live MCP definitions');
-assert.match(server, /routingTools = filtered\.tools\.filter\(tool => tool\.name !== 'homeassistant__entity_action'\)/,
-  'classification uses a non-executing representative mutation');
+assert.match(server, /Call route_home_assistant exactly once/,
+  'Home Assistant classification uses a non-executing dedicated route tool');
+assert.match(server, /provider:\s*'openclaw'[\s\S]*capabilityProfiles:/,
+  'classified Home Assistant turns enter the authoritative OpenClaw path');
+assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/,
+  'Home Assistant execution is pinned to HEARTH');
+assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/,
+  'Home Assistant execution fails closed unless HEARTH returns structured evidence');
 assert.match(toolLoop, /entity ID in data\.entity_id instead of calling entities one by one/,
   'room controls batch verified entities instead of consuming one round per light');
 assert.match(toolLoop, /expectedBrightness[\s\S]*Math\.round\(\(snapshot\.brightness \/ 255\) \* 100\)/,

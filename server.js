@@ -106,6 +106,15 @@ const {
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
+const {
+  HOME_ASSISTANT_AGENT_ID,
+  HOME_ASSISTANT_ROUTE_TOOL,
+  hasHomeAssistantProfile,
+  homeAssistantContext,
+  homeAssistantSystemPrompt,
+  parseHomeAssistantReceipt,
+  storeHomeAssistantContext,
+} = require('./lib/homeAssistantOpenclaw');
 const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
 const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
@@ -6122,6 +6131,68 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
   };
 }
 
+async function classifyHomeAssistantTurn(provider, model, text, int, context, signal) {
+  const contextHint = context && context.entities && context.entities.length
+    ? ` A prior Home Assistant turn resolved these entity IDs: ${
+      context.entities.map(entity => entity.entityId).join(', ')
+    }. Treat pronouns or contextual property changes as Home Assistant only when they refer to that set.`
+    : '';
+  const upstream = await mcpUpstreamRequest(provider, {
+    messages: [
+      {
+        role: 'system',
+        content: 'Classify one Frost request. Call route_home_assistant exactly once if answering or '
+          + 'executing it requires current Home Assistant data or a Home Assistant state change. '
+          + 'Do not call it for general conversation, public web questions, widgets, media, infrastructure, '
+          + 'or hypothetical smart-home discussion. Classification only: never claim that an action ran.'
+          + contextHint,
+      },
+      { role: 'user', content: text },
+    ],
+    tools: [HOME_ASSISTANT_ROUTE_TOOL],
+    model,
+    int,
+    signal,
+  });
+  if (!upstream.ok || !upstream.chunks) return null;
+
+  const reader = createSseLineReader();
+  const calls = createToolCallAccumulator();
+  const ingest = (payload) => {
+    if (!payload || payload === '[DONE]') return;
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+    if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
+  };
+  for await (const chunk of upstream.chunks) {
+    for (const payload of reader.feed(chunk)) ingest(payload);
+  }
+  for (const payload of reader.flush()) ingest(payload);
+
+  const selected = calls.calls().find(call => call.name === 'route_home_assistant');
+  if (!selected) return null;
+  let args = {};
+  try {
+    args = selected.arguments ? JSON.parse(selected.arguments) : {};
+  } catch {
+    args = {};
+  }
+  const operation = args.operation === 'control' ? 'control' : 'read';
+  return {
+    route: 'homeassistant',
+    provider: 'openclaw',
+    capabilityProfiles: operation === 'control'
+      ? ['home-read', 'home-control']
+      : ['home-read'],
+    toolNames: ['openclaw:hearth:homeassistant'],
+  };
+}
+
 app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const text = String(req.body && req.body.text || '').trim().slice(0, 10000);
   const provider = String(req.body && req.body.provider || '').trim().toLowerCase();
@@ -6133,16 +6204,28 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   }
   const settings = readJSON('settings.json');
   const int = settings.integrations || {};
-  if (!isChatProviderUsable(provider, int) || !isMcpEnabledFor(provider, int)) {
-    return res.status(424).json({ error: 'MCP routing provider is unavailable' });
+  if (!isChatProviderUsable(provider, int)) {
+    return res.status(424).json({ error: 'Routing provider is unavailable' });
   }
   const timeoutMs = resolveMcpTimeoutMs(int);
-  const catalogue = await listMcpToolsCached(resolveMcpServers(int), { timeoutMs });
-  if (!catalogue.ok) return res.status(503).json({ error: 'MCP tool catalogue is unavailable' });
 
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
+    const homeAssistantDecision = await classifyHomeAssistantTurn(
+      provider,
+      model,
+      text,
+      int,
+      homeAssistantContext(req.session),
+      abort.signal,
+    );
+    if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    if (!isMcpEnabledFor(provider, int)) {
+      return res.json({ route: 'agent', capabilityProfiles: [] });
+    }
+    const catalogue = await listMcpToolsCached(resolveMcpServers(int), { timeoutMs });
+    if (!catalogue.ok) return res.status(503).json({ error: 'MCP tool catalogue is unavailable' });
     const decision = await classifyMcpTurn(provider, model, text, int, catalogue, abort.signal);
     return res.json({ ...decision, provider });
   } catch (error) {
@@ -6333,6 +6416,119 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
+  const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
+    ? req.body.capabilityProfiles
+    : [];
+  if (hasHomeAssistantProfile(requestedProfiles)) {
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    if (!isChatProviderUsable('openclaw', int)) {
+      return res.status(424).json({
+        error: 'Authoritative Home Assistant control is unavailable',
+        provider: 'openclaw',
+        reason: 'not_configured',
+      });
+    }
+    const latestUserText = [...clean].reverse()
+      .find(message => message && message.role === 'user')?.content || '';
+    if (!latestUserText.trim()) {
+      return res.status(400).json({ error: 'Missing Home Assistant request' });
+    }
+    const allowControl = requestedProfiles.includes('home-control');
+    const openclawStartedAt = Date.now();
+    const openclawAbort = new AbortController();
+    const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
+    let result;
+    try {
+      result = await runOpenclawAgentTurn({
+        env: getGatewayEnv(),
+        messages: [
+          {
+            role: 'system',
+            content: homeAssistantSystemPrompt({
+              allowControl,
+              context: homeAssistantContext(req.session),
+            }),
+          },
+          { role: 'user', content: latestUserText },
+        ],
+        sessionId: req.sessionID,
+        clientVersion: pkg.version,
+        signal: openclawAbort.signal,
+        agentId: HOME_ASSISTANT_AGENT_ID,
+      });
+    } finally {
+      unbindClientAbandonment();
+    }
+    if (result && result.timings) {
+      const gatewayMs = [
+        result.timings.connectMs,
+        result.timings.historyMs,
+        result.timings.dispatchMs,
+        result.timings.resultReadMs,
+      ].reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
+      res.setHeader('X-SNFX-Request-Timings', JSON.stringify({
+        routerMs: Math.max(0, openclawStartedAt - chatRequestStartedAt),
+        gatewayMs,
+        agentMs: Number.isFinite(result.timings.agentRunMs) ? result.timings.agentRunMs : null,
+        totalMs: Math.max(0, Date.now() - chatRequestStartedAt),
+      }));
+    }
+    if (result.reason === 'client_gone' || res.writableEnded) return undefined;
+    if (!result.ok) {
+      return res.status(424).json({
+        error: 'Authoritative Home Assistant execution failed',
+        provider: 'openclaw',
+        reason: result.reason,
+      });
+    }
+    const parsed = parseHomeAssistantReceipt(result.text);
+    if (!parsed.ok) {
+      console.error('[Home Assistant] OpenClaw returned no valid execution receipt:', parsed.reason);
+      return res.status(502).json({
+        error: 'Home Assistant result could not be verified',
+        provider: 'openclaw',
+        reason: parsed.reason,
+      });
+    }
+
+    storeHomeAssistantContext(req.session, parsed.receipt);
+    let contextStored = true;
+    try {
+      await new Promise((resolve, reject) => {
+        req.session.save(error => error ? reject(error) : resolve());
+      });
+    } catch (error) {
+      contextStored = false;
+      console.error('[Home Assistant] Failed to persist resolved entity context:', error && error.message);
+    }
+
+    setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'homeassistant-authoritative'));
+    res.setHeader('X-SNFX-AI-Label', `OpenClaw / ${result.agentName || 'HEARTH'}`);
+    res.setHeader('X-SNFX-AI-Mode', 'homeassistant');
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    for (const progress of parsed.receipt.progress) {
+      res.write(`data: ${JSON.stringify({
+        snfx: { homeAssistant: { type: 'progress', ...progress } },
+      })}\n\n`);
+    }
+    res.write(`data: ${JSON.stringify({
+      snfx: {
+        requestPath: { toolNodeIds: ['homeassistant-tool'] },
+        homeAssistant: {
+          type: 'result',
+          contextStored,
+          receipt: parsed.receipt,
+        },
+      },
+    })}\n\n`);
+    res.write(mcpContentChunk(parsed.text));
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  }
+
   const boardMessages = await withAgentBoardContext(clean, req, res);
   const modelMessages = await withSiteRag(boardMessages, req, res);
 
