@@ -9112,11 +9112,11 @@
       function isExplicitHomeAssistantControlRequest(text) {
         var value = String(text || '').trim();
         if (!value) return false;
-        var action = /\b(?:turn|switch)\s+(?:on|off)\b|\b(?:turn|switch)\b[\s\S]{0,80}\b(?:on|off)\b/i.test(value)
+        var onOffAction = /\b(?:turn|switch)\s+(?:on|off)\b|\b(?:turn|switch)\b[\s\S]{0,80}\b(?:on|off)\b/i.test(value)
           || /\b(?:zet|schakel|doe)\b[\s\S]{0,80}\b(?:aan|uit)\b/i.test(value);
         var target = /\b(?:home assistant|lights?|lamps?|switch(?:es)?|fans?)\b/i.test(value)
           || /\b(?:light|switch|fan|input_boolean)\.[a-z0-9_]+\b/i.test(value);
-        return action && target;
+        return onOffAction && target;
       }
 
       function resolveHomeAssistantControlProvider() {
@@ -9130,6 +9130,35 @@
           if (mcpProviderGrants[provider] === true) return provider;
         }
         return '';
+      }
+      var pendingMcpTurnRoute = null;
+      function resolveMcpTurnRoute(text) {
+        var provider = resolveHomeAssistantControlProvider();
+        if (!provider) return Promise.resolve(null);
+        var controller = new AbortController();
+        var timeout = setTimeout(function() { controller.abort(); }, 12000);
+        return fetch('/api/ai/route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            text: text,
+            provider: provider,
+            model: currentModel,
+          }),
+        }).then(function(response) {
+          if (!response.ok) return null;
+          return response.json();
+        }).then(function(route) {
+          if (!route || route.route !== 'mcp'
+              || !Array.isArray(route.capabilityProfiles)
+              || !route.capabilityProfiles.length) return null;
+          return route;
+        }).catch(function() {
+          return null;
+        }).finally(function() {
+          clearTimeout(timeout);
+        });
       }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
 
@@ -9598,11 +9627,27 @@
         if (interactionMode !== 'agent'
             || isExplicitHomeAssistantControlRequest(text)
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
-        var last = chatHistory[chatHistory.length - 1];
-        if (!last || last.role !== 'user' || last.content !== text) {
-          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
-        }
-        return doAgentTask(text, 'voice');
+        return resolveMcpTurnRoute(text).then(function(route) {
+          if (route) {
+            var routedLast = chatHistory[chatHistory.length - 1];
+            if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
+              chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+            } else {
+              routedLast.channel = 'direct';
+            }
+            pendingMcpTurnRoute = route;
+            publishRequestPath('direct-chat', text, 'voice', {
+              mcp: true,
+              runtimeId: route.provider,
+            });
+            return doChat();
+          }
+          var last = chatHistory[chatHistory.length - 1];
+          if (!last || last.role !== 'user' || last.content !== text) {
+            chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          }
+          return doAgentTask(text, 'voice');
+        });
       };
 
       window.addEventListener('frost:browser-task-launch', function() {
@@ -9703,8 +9748,24 @@
           doChat();
         } else if (interactionMode === 'agent'
             && (currentProvider !== 'openclaw' || !isAgentInformationRequest(text))) {
-          userHistoryEntry.channel = 'agent';
-          doAgentTask(text, 'text');
+          isStreaming = true;
+          sendBtn.disabled = true;
+          resolveMcpTurnRoute(text).then(function(route) {
+            isStreaming = false;
+            if (route) {
+              userHistoryEntry.channel = 'direct';
+              pendingMcpTurnRoute = route;
+              publishRequestPath('direct-chat', text, 'text', {
+                mcp: true,
+                runtimeId: route.provider,
+              });
+              doChat();
+              return;
+            }
+            sendBtn.disabled = false;
+            userHistoryEntry.channel = 'agent';
+            doAgentTask(text, 'text');
+          });
         } else if (isAgentStatusRequest(text)) {
           userHistoryEntry.channel = 'direct';
           publishRequestPath('agent-status', text, 'text', { mcp: false });
@@ -10561,21 +10622,30 @@
             break;
           }
         }
-        var isHomeControlRequest = isExplicitHomeAssistantControlRequest(latestUserMessage);
+        var routedMcpTurn = pendingMcpTurnRoute;
+        pendingMcpTurnRoute = null;
+        var routedProfiles = routedMcpTurn && Array.isArray(routedMcpTurn.capabilityProfiles)
+          ? routedMcpTurn.capabilityProfiles
+          : null;
+        var isHomeControlRequest = isExplicitHomeAssistantControlRequest(latestUserMessage)
+          || !!(routedProfiles && routedProfiles.indexOf('home-control') !== -1);
         var homeControlProvider = isHomeControlRequest
           ? resolveHomeAssistantControlProvider()
           : '';
-        var requestProvider = homeControlProvider || currentProvider;
-        var requestMcpEnabled = homeControlProvider ? true : isMcpEnabled;
+        var requestProvider = (routedMcpTurn && routedMcpTurn.provider)
+          || homeControlProvider
+          || currentProvider;
+        var requestMcpEnabled = !!(routedMcpTurn || homeControlProvider) || isMcpEnabled;
         var turnCapabilityProfiles;
-        if (requestMcpEnabled && directCapabilityDefaults.length) {
+        if (routedProfiles) {
+          turnCapabilityProfiles = routedProfiles.slice();
+        } else if (requestMcpEnabled && directCapabilityDefaults.length) {
           var useDefaultProfiles = selectedCapabilityProfile === '__all'
             || (isHomeControlRequest && requestProvider !== currentProvider);
           turnCapabilityProfiles = useDefaultProfiles
             ? directCapabilityDefaults.slice()
             : [selectedCapabilityProfile];
-          if (useDefaultProfiles
-              && isHomeControlRequest
+          if (isHomeControlRequest
               && turnCapabilityProfiles.indexOf('home-control') === -1) {
             turnCapabilityProfiles.push('home-control');
           }

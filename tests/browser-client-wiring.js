@@ -182,10 +182,12 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
+      sendBtn: { disabled: false },
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
       currentProvider: 'copilot', interactionMode: 'agent',
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
+      resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
       isExplicitHomeAssistantControlRequest: () => false,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
@@ -240,6 +242,12 @@ check('voice bridge shares browser and durable agent task routing with typed cha
     currentProvider: 'openclaw',
     chatHistory: [],
     isExplicitHomeAssistantControlRequest: () => false,
+    resolveMcpTurnRoute: () => ({
+      then(callback) {
+        callback(null);
+        return Promise.resolve();
+      },
+    }),
     doAgentTask: text => {
       agentCalls.push(text);
       return Promise.resolve();

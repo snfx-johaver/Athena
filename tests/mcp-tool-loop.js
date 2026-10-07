@@ -389,6 +389,7 @@ function harness(responses, options = {}) {
       'a Home Assistant search result verifies the real entity ID');
 
     const calls = [];
+    let actionArgs;
     const acted = await executeToolCalls([
       {
         id: 'action',
@@ -397,8 +398,9 @@ function harness(responses, options = {}) {
       },
     ], {
       routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
-      callTool: async (_server, name) => {
+      callTool: async (_server, name, args) => {
         calls.push(name);
+        if (name === 'homeassistant__entity_action') actionArgs = args;
         if (name === 'homeassistant__get_entity') {
           return { ok: true, isError: false, text: '{"entity_id":"light.office_joris","state":"on"}' };
         }
@@ -409,8 +411,40 @@ function harness(responses, options = {}) {
     });
     ok(calls.join(',') === 'homeassistant__entity_action,homeassistant__get_entity',
       'a state-changing action is followed by a real state read');
+    ok(actionArgs.action === 'on',
+      'service-style turn_on is translated to the entity_action vocabulary');
     ok(acted[0].content === 'Verified: light.office_joris is on.',
       'success is reported only from the observed post-action state');
+  }
+
+  {
+    let reads = 0;
+    const eventual = await executeToolCalls([
+      {
+        id: 'action',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office_joris","action":"on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name) => {
+        if (name !== 'homeassistant__get_entity') {
+          return { ok: true, isError: false, text: '(tool returned no content)' };
+        }
+        reads += 1;
+        return {
+          ok: true,
+          isError: false,
+          text: `{"entity_id":"light.office_joris","state":"${reads < 3 ? 'off' : 'on'}"}`,
+        };
+      },
+      logger: silent,
+      knownEntityIds: new Set(['light.office_joris']),
+      sleep: async () => {},
+    });
+    ok(reads === 3, 'Home Assistant state propagation is polled instead of judged immediately');
+    ok(eventual[0].content === 'Verified: light.office_joris is on.',
+      'a delayed but measured state transition is reported as verified');
   }
 
   {
@@ -427,6 +461,7 @@ function harness(responses, options = {}) {
         : { ok: true, isError: false, text: '{"success":true}' },
       logger: silent,
       knownEntityIds: new Set(['light.office_joris']),
+      homeAssistantVerificationDelayMs: 0,
     });
     ok(/was not verified/.test(mismatch[0].content),
       'a mismatched post-action state is an error, not success-shaped text');

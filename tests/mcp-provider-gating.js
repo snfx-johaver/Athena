@@ -57,6 +57,17 @@ ok(source.length > 10000, 'server.js was actually read', `${source.length} bytes
 
 const chatRouteStart = source.indexOf("app.post('/api/ai/chat'");
 ok(chatRouteStart > 0, 'the chat route is still findable');
+const routeStart = source.indexOf("app.post('/api/ai/route'");
+ok(routeStart > 0 && routeStart < chatRouteStart,
+  'the MCP-aware route classifier is registered before chat');
+const routeSource = source.slice(routeStart, chatRouteStart);
+ok(/listMcpToolsCached\(resolveMcpServers\(int\)/.test(routeSource)
+    && /classifyMcpTurn\(provider, model, text, int, catalogue/.test(routeSource),
+  'Agent-mode routing is based on the live MCP catalogue');
+ok(/choose the mutation tool rather than a prerequisite search tool/.test(source),
+  'state-changing requests are classified by their final MCP effect');
+ok(/toolName === 'homeassistant__entity_action'[^]*?profiles\.add\('home-control'\)/.test(source),
+  'Home Assistant mutation selection grants the bounded control profile');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 

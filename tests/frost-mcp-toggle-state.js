@@ -251,10 +251,10 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   ok(body !== null, 'found the chat request body');
   const BODY = body ? body[1] : '';
   ok(/mcp: requestMcpEnabled/.test(BODY)
-      && /var requestMcpEnabled = homeControlProvider \? true : isMcpEnabled/.test(APP_JS),
+      && /var requestMcpEnabled = !!\(routedMcpTurn \|\| homeControlProvider\) \|\| isMcpEnabled/.test(APP_JS),
     'the chat request sends the effective per-turn MCP state, not a constant',
     'ordinary turns must still follow the visible toggle; only a validated\n      '
-    + 'Home Assistant control route may arm MCP for that explicit command');
+    + 'live-catalogue MCP route or Home Assistant control route may arm MCP for that explicit command');
   ok(/capabilityProfiles:\s*turnCapabilityProfiles/.test(BODY)
       && /if \(requestMcpEnabled && directCapabilityDefaults\.length\)/.test(APP_JS),
     'the selected bounded capability profile is sent only with enabled tools');

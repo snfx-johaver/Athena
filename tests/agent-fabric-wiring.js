@@ -98,6 +98,9 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes('isExplicitHomeAssistantControlRequest'));
   assert.ok(app.includes('resolveHomeAssistantControlProvider'));
   assert.ok(app.includes("turnCapabilityProfiles.push('home-control')"));
+  assert.ok(/if \(isHomeControlRequest\s*&& turnCapabilityProfiles\.indexOf\('home-control'\) === -1\)/.test(app));
+  assert.ok(app.includes("fetch('/api/ai/route'"));
+  assert.ok(app.includes('pendingMcpTurnRoute = route'));
   assert.ok(app.includes('provider: requestProvider'));
   assert.ok(app.includes('mcp: requestMcpEnabled'));
   assert.ok(app.includes('Live updates interrupted; reconnecting.'));
@@ -107,6 +110,18 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : ''"));
   assert.ok(app.includes("label.className = 'frost-msg-execution-agent'"));
   assert.ok(!/source\.onerror\s*=\s*function\(\)\s*\{\s*source\.close\(\);\s*finishTask\(\)/.test(app));
+});
+
+check('explicit Home Assistant controls keep only the unambiguous fast path', () => {
+  const app = read('public/js/app.js');
+  const match = app.match(/function isExplicitHomeAssistantControlRequest\(text\) \{([\s\S]*?)\n      \}\n\n      function resolveHomeAssistantControlProvider/);
+  assert.ok(match, 'Home Assistant intent function should remain extractable');
+  const isControl = Function('text', match[1]);
+  assert.strictEqual(isControl('turn off the lights in office joris'), true);
+  assert.strictEqual(isControl('set the lights in my office to 100% brightness'), false);
+  assert.strictEqual(isControl('dim office lights to 40%'), false);
+  assert.strictEqual(isControl('what is the brightness of the office lights?'), false);
+  assert.strictEqual(isControl('set the speaker volume to 100%'), false);
 });
 
 check('Command Centre exposes durable agent task state', () => {

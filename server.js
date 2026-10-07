@@ -134,6 +134,8 @@ const {
 } = require('./lib/mcpClient');
 const {
   contentChunk: mcpContentChunk,
+  createSseLineReader,
+  createToolCallAccumulator,
   MCP_MAX_TOOL_ITERATIONS,
   resolveMcpUserName,
   runOpenAiToolLoop,
@@ -177,7 +179,11 @@ const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const { resolveJobConnection } = require('./lib/jobs/connection');
-const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('./lib/capabilityProfiles');
+const {
+  DIRECT_TOOL_DEFAULTS,
+  DIRECT_TOOL_SELECTABLE,
+  filterMcpCatalogue,
+} = require('./lib/capabilityProfiles');
 const { executionVisibility } = require('./lib/runtimeRegistry');
 const pkg = require('./package.json');
 const app = express();
@@ -6042,6 +6048,107 @@ async function mcpUpstreamRequest(provider, options) {
   }
   return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: localModel };
 }
+
+async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
+  const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE);
+  if (!filtered.ok) return { route: 'agent', capabilityProfiles: [] };
+  const upstream = await mcpUpstreamRequest(provider, {
+    messages: [
+      {
+        role: 'system',
+        content: 'Route one Frost request using the live MCP tool definitions. '
+          + 'If an MCP tool can satisfy the request, call exactly the final effect or read tool that best represents '
+          + 'the requested outcome, with plausible arguments, but do not execute it and do not claim success. '
+          + 'For a state-changing request, choose the mutation tool rather than a prerequisite search tool. '
+          + 'If no MCP tool applies, answer exactly NO_MCP_TOOL.',
+      },
+      { role: 'user', content: text },
+    ],
+    tools: filtered.tools.map(toOpenAiMcpTool),
+    model,
+    int,
+    signal,
+  });
+  if (!upstream.ok || !upstream.chunks) {
+    return { route: 'agent', capabilityProfiles: [] };
+  }
+
+  const reader = createSseLineReader();
+  const calls = createToolCallAccumulator();
+  const ingest = (payload) => {
+    if (!payload || payload === '[DONE]') return;
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+    if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
+  };
+  for await (const chunk of upstream.chunks) {
+    for (const payload of reader.feed(chunk)) ingest(payload);
+  }
+  for (const payload of reader.flush()) ingest(payload);
+
+  const selected = calls.calls()
+    .map(call => call.name)
+    .filter(name => filtered.routes && filtered.routes[name]);
+  if (!selected.length) return { route: 'agent', capabilityProfiles: [] };
+
+  const profiles = new Set();
+  for (const toolName of selected) {
+    for (const profile of DIRECT_TOOL_SELECTABLE) {
+      const scoped = filterMcpCatalogue(catalogue, [profile]);
+      if ((scoped.tools || []).some(tool => tool.name === toolName)) {
+        profiles.add(profile);
+        break;
+      }
+    }
+    if (toolName === 'homeassistant__entity_action'
+        || toolName === 'homeassistant__call_service_tool') {
+      profiles.add('home-read');
+      profiles.add('home-control');
+    }
+  }
+  return {
+    route: 'mcp',
+    capabilityProfiles: [...profiles],
+    toolNames: selected,
+  };
+}
+
+app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
+  const text = String(req.body && req.body.text || '').trim().slice(0, 10000);
+  const provider = String(req.body && req.body.provider || '').trim().toLowerCase();
+  const model = String(req.body && req.body.model || '').trim().slice(0, 200);
+  if (!text) return res.status(400).json({ error: 'Missing text' });
+  if (!CHAT_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Invalid provider' });
+  if (model && !isChatCapableModelId(model)) {
+    return res.status(422).json({ error: 'The selected model does not support chat completions' });
+  }
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  if (!isChatProviderUsable(provider, int) || !isMcpEnabledFor(provider, int)) {
+    return res.status(424).json({ error: 'MCP routing provider is unavailable' });
+  }
+  const timeoutMs = resolveMcpTimeoutMs(int);
+  const catalogue = await listMcpToolsCached(resolveMcpServers(int), { timeoutMs });
+  if (!catalogue.ok) return res.status(503).json({ error: 'MCP tool catalogue is unavailable' });
+
+  const abort = new AbortController();
+  const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
+  try {
+    const decision = await classifyMcpTurn(provider, model, text, int, catalogue, abort.signal);
+    return res.json({ ...decision, provider });
+  } catch (error) {
+    if (abort.signal.aborted || res.destroyed) return undefined;
+    console.error('[MCP] route classification failed:', error && error.message);
+    return res.status(502).json({ error: 'MCP route classification failed' });
+  } finally {
+    unbindClientAbandonment();
+  }
+});
 
 // Chat completions — streaming proxy (multi-provider)
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {

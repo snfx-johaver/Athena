@@ -153,12 +153,14 @@ check('direct capability profiles filter the MCP catalogue and remove HA writes'
     tools: [
       { name: 'searxng__search' },
       { name: 'homeassistant__get_state' },
-      { name: 'homeassistant__call_service_tool' },
+      { name: 'homeassistant__entity_action', inputSchema: { type: 'object', properties: {} } },
+      { name: 'homeassistant__call_service_tool', inputSchema: { type: 'object', properties: {} } },
       { name: 'signal__send_message' },
     ],
     routes: {
       searxng__search: server,
       homeassistant__get_state: server,
+      homeassistant__entity_action: server,
       homeassistant__call_service_tool: server,
       signal__send_message: server,
     },
@@ -176,9 +178,18 @@ check('direct capability profiles filter the MCP catalogue and remove HA writes'
   const controlled = filterMcpCatalogue(catalogue, ['home-read', 'home-control']);
   assert.deepStrictEqual(controlled.tools.map((tool) => tool.name), [
     'homeassistant__get_state',
+    'homeassistant__entity_action',
     'homeassistant__call_service_tool',
   ]);
   assert.ok(controlled.grantedProfiles.includes('home-control'));
+  assert.deepStrictEqual(controlled.tools[1].inputSchema.properties.action.enum, ['on', 'off']);
+  assert.deepStrictEqual(controlled.tools[2].inputSchema.properties.service.enum, ['turn_on', 'turn_off']);
+  assert.deepStrictEqual(controlled.tools[2].inputSchema.properties.domain.enum, [
+    'light',
+    'switch',
+    'fan',
+    'input_boolean',
+  ]);
 });
 
 if (failed) {
