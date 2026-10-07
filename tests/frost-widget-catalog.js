@@ -298,7 +298,7 @@ check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(frost, /widgetContext\.js\?v=7/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=73/);
-  assert.match(index, /app\.js\?v=136/);
+  assert.match(index, /app\.js\?v=137/);
   assert.match(index, /architecture\.js\?v=25/);
   assert.match(adminHtml, /admin\.js\?v=88/);
 });

@@ -224,6 +224,27 @@ function resolveBlogTitleAndContent(text, suppliedTitle) {
   return { title: headline, content: formatter.normalizeForLinkedIn(text) };
 }
 
+async function createBlogCrossPost(db, {
+  userId, text, title, mediaUrls, scheduledAt, linkedInUrl,
+}) {
+  const resolved = resolveBlogTitleAndContent(text, title);
+  const blogTitle = resolved.title.substring(0, 80) || 'Social Post';
+  const excerpt = formatter.deriveExcerpt(resolved.content);
+  const slug = blogTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90)
+    + '-' + Date.now().toString(36);
+  const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
+  const result = await db.query(
+    `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, linkedin_url, metadata, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+             jsonb_set($9::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())
+     RETURNING id`,
+    [userId, blogTitle, slug, excerpt, resolved.content, !scheduledAt, scheduledAt ? null : new Date(),
+      linkedInUrl, JSON.stringify(image ? { image } : {})]
+  );
+  if (!result.rows.length) throw new Error('Blog cross-post was not created');
+  return result.rows[0].id;
+}
+
 function mapBlogPostRow(row) {
   return {
     ...row,
@@ -756,27 +777,14 @@ router.post('/api/posts', async (req, res) => {
     // row a blog-only post produces, and the artefact the author asked for, so
     // it is the better of the two failures.
     if (shouldBlog) {
-      try {
-        const resolved = resolveBlogTitleAndContent(normalized.text, composedTitle);
-        const title = resolved.title.substring(0, 80) || 'Social Post';
-        const content = resolved.content;
-        const excerpt = formatter.deriveExcerpt(content);
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
-        // The picture is the same one the social post carries, so the blog and
-        // LinkedIn versions stay structurally identical.
-        const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
-        const blogResult = await db.query(
-          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, linkedin_url, metadata, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                   jsonb_set($9::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())
-           RETURNING id`,
-          [user.id, title, slug, excerpt, content, !scheduledAt, scheduledAt ? null : new Date(), blogLinkedInUrl,
-            JSON.stringify(image ? { image } : {})]
-        );
-        if (blogResult.rows.length) blogPostId = blogResult.rows[0].id;
-      } catch (blogErr) {
-        console.error('[Social] Blog cross-post error:', blogErr.message);
-      }
+      blogPostId = await createBlogCrossPost(db, {
+        userId: user.id,
+        text: normalized.text,
+        title: composedTitle,
+        mediaUrls,
+        scheduledAt,
+        linkedInUrl: blogLinkedInUrl,
+      });
     }
 
     var post = null;
@@ -818,7 +826,9 @@ router.put('/api/posts/:id', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
-    const { content, htmlContent, platforms, scheduledAt, mediaUrls, title, linkedInUrl } = req.body;
+    const {
+      content, htmlContent, platforms, scheduledAt, mediaUrls, postToBlog, title, linkedInUrl,
+    } = req.body;
 
     const existing = await db.query(
       `SELECT * FROM social_posts WHERE id = $1 AND user_id = $2`, [req.params.id, user.id]
@@ -855,8 +865,18 @@ router.put('/api/posts/:id', async (req, res) => {
       title: normalizeBlogTitle(title),
       linkedInUrl: validateLinkedInUrl(linkedInUrl),
     };
-    const existingBlogPostId = validateBlogPostId(post.metadata && post.metadata.blogPostId);
-    if (existingBlogPostId) metadata.blogPostId = existingBlogPostId;
+    let blogPostId = validateBlogPostId(post.metadata && post.metadata.blogPostId);
+    if (postToBlog && !blogPostId) {
+      blogPostId = await createBlogCrossPost(db, {
+        userId: user.id,
+        text: normalized.text,
+        title: metadata.title,
+        mediaUrls: mediaUrls || post.media_urls,
+        scheduledAt,
+        linkedInUrl: metadata.linkedInUrl,
+      });
+    }
+    if (blogPostId) metadata.blogPostId = blogPostId;
     const result = await db.query(
       `UPDATE social_posts
        SET content = $1,
@@ -1506,4 +1526,5 @@ module.exports = {
   // fallback -- is the whole point of the shared blog fields, and asserting it
   // through HTTP would need a live Postgres the unit suite does not have.
   resolveBlogTitleAndContent,
+  createBlogCrossPost,
 };

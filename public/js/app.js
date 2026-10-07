@@ -6963,7 +6963,7 @@
       document.getElementById('socialDeleteBtn').classList.remove('hidden');
       document.getElementById('socialTargetLinkedIn').checked = (post.platforms || []).includes('linkedin');
       document.getElementById('socialTargetInstagram').checked = (post.platforms || []).includes('instagram');
-      document.getElementById('socialTargetBlog').checked = false;
+      document.getElementById('socialTargetBlog').checked = Boolean(meta.blogPostId);
       if (post.scheduled_at) {
         // Both fields from the LOCAL clock. Mixing a UTC date with a local
         // time is what made an edit-and-save cycle drift the post forward.
