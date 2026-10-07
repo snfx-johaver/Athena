@@ -87,7 +87,7 @@ test('very low FPS immediately switches to a minimal scene', () => {
     'a 4 FPS page must not wait through an intermediate-quality sample');
   assert.match(src, /document\.documentElement\.dataset\.sceneQuality = minimalScene/,
     'the active degradation tier must be measurable in production');
-  assert.match(src, /renderer\.setPixelRatio\(Math\.min\(window\.devicePixelRatio, 0\.65\)\)/,
+  assert.match(src, /renderer\.setPixelRatio\(Math\.min\(window\.devicePixelRatio, 0\.4\)\)/,
     'DPR 1 devices still need a lower render resolution when already frame-starved');
 });
 
@@ -109,6 +109,12 @@ test('minimal mode hides and stops updating decorative scene systems', () => {
     'hidden bubbles must not continue rewriting geometry every frame');
   assert.match(src, /abstractBackground\.setEnabled\(isAbstractBackgroundEnabled\(\) && !minimalScene\)/,
     'the full-screen abstract shader must also stop rendering in minimal mode');
+  assert.match(src, /if \(modelGlow\) modelGlow\.visible = !minimalScene;/,
+    'the transparent hero glow shells must be removed from minimal rendering');
+  assert.match(src, /if \(modelVapor\) modelVapor\.visible = !minimalScene/,
+    'the transparent vapor planes must be removed from minimal rendering');
+  assert.match(src, /child\.material\.side = minimalScene \? THREE\.FrontSide : THREE\.DoubleSide;/,
+    'the fox must not pay for back-face rendering in minimal mode');
 });
 
 test('model loading reports real readiness', () => {

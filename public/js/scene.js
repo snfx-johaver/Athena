@@ -3352,6 +3352,22 @@ function applySceneConfig() {
   if (gpuParticles && gpuParticles.points) gpuParticles.points.visible = !minimalScene;
   if (bubbles && bubbles.group) bubbles.group.visible = !minimalScene;
   if (bgField && bgField.points) bgField.points.visible = !minimalScene;
+  if (modelGlow) modelGlow.visible = !minimalScene;
+  if (modelVapor) modelVapor.visible = !minimalScene && documentSceneTheme() !== 'light';
+  if (fox && fox.ambientDots) fox.ambientDots.visible = !minimalScene;
+  if (fox && fox.eyeGlowSprites) {
+    fox.eyeGlowSprites.forEach(sprite => { sprite.visible = !minimalScene; });
+  }
+  if (fox && fox.eyeGlowLights) {
+    fox.eyeGlowLights.forEach(light => { light.visible = !minimalScene; });
+  }
+  if (fox && fox.model) {
+    fox.model.traverse((child) => {
+      if (!child.isMesh || !child.material) return;
+      child.material.side = minimalScene ? THREE.FrontSide : THREE.DoubleSide;
+      child.material.needsUpdate = true;
+    });
+  }
   if (abstractBackground) {
     abstractBackground.setEnabled(isAbstractBackgroundEnabled() && !minimalScene);
   }
@@ -3389,7 +3405,7 @@ function applyQualityPreset(level) {
       if (chromaPass) chromaPass.enabled = false;
       if (jellySwarm) jellySwarm.group.visible = false;
       if (helixDust) helixDust.points.visible = false;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 0.65));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 0.4));
       break;
     case 1: // Medium — reduce bloom, keep core visuals
       if (bloom) bloom.strength = 0.15;
