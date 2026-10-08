@@ -816,7 +816,7 @@ DEPLOYMENT FOLDER STRUCTURE
     config.js               Runtime configuration
     THIRD_PARTY_NOTICES.md  Legal attribution (COPYed into the image)
     .env                    Environment variables (git-ignored)
-    apps/                   Sub-apps (tubeqr)
+    apps/                   Sub-apps (tubeqr, kometa-runner)
     data/                   JSON data files
     lib/                    Shared modules (origin allowlist, session guard)
     migrate/                Migration tooling & DAL
@@ -1061,6 +1061,9 @@ snfx-online/
       runner.js               Fixed collections/overlays commands, timeout and cancel
     tubeqr/
       router.js               YouTube downloader sub-app (auth-gated)
+    kometa-runner/
+      runner.js               Kometa job runner sidecar (owns the Docker socket)
+      Dockerfile              Sidecar image: node + docker-cli
 
   integrations/
     openclaw/
