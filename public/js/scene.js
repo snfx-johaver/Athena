@@ -3137,6 +3137,7 @@ let fadeInMaterials = null;
 
 function prepareFoxFadeIn() {
   fadeInMaterials = [];
+  if (!fox?.group) return;
   fox.group.traverse((child) => {
     if (!child.material) return;
     const materials = Array.isArray(child.material) ? child.material : [child.material];

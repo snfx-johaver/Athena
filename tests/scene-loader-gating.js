@@ -125,6 +125,8 @@ test('the loader waits on the real assets', () => {
 test('loaded fox materials are hidden before the loader starts fading', () => {
   assert.match(src, /function prepareFoxFadeIn\(\)/,
     'the loaded model needs an explicit pre-fade material pass');
+  assert.match(src, /fadeInMaterials = \[\];\s*if \(!fox\?\.group\) return;/,
+    'admin pages without a fox must not throw before the loader is hidden');
   assert.match(src, /material\.transparent\s*=\s*true;[\s\S]*?material\.needsUpdate\s*=\s*true;/,
     'late transparency changes must invalidate the compiled material state');
   assert.match(
