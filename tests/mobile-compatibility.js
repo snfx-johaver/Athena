@@ -58,15 +58,15 @@ check('viewport surfaces and pointer coordinates compensate for global density',
   assert.match(scene, /renderer\.setSize\(w, h, false\)/);
 });
 
-check('background effects and infrastructure carousel hide finite geometry edges', () => {
+check('October atmosphere and infrastructure carousel remain mobile-compatible', () => {
   const app = read('public/js/app.js');
-  assert.match(scene, /new THREE\.PlaneGeometry\(2, 2, 1, 1\)/);
-  assert.doesNotMatch(scene, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
-  assert.match(scene, /gl_Position = vec4\(position\.xy, 0\.0, 1\.0\)/);
-  assert.doesNotMatch(scene, /pos \+= displacement/);
-  assert.match(scene, /float verticalEdge = smoothstep\(0\.0, 0\.22, vUv\.y\) \* smoothstep\(1\.0, 0\.72, vUv\.y\)/);
-  assert.match(scene, /float geometryEdgeFade = 1\.0 - smoothstep\(0\.76, 0\.98, dist\)/);
-  assert.match(scene, /float intensity = \(core \+ corona \+ flares\) \* geometryEdgeFade/);
+  assert.match(scene, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
+  assert.match(scene, /gl_Position = vec4\(pos, 0\.0, 1\.0\)/);
+  assert.match(scene, /pos \+= displacement \+ uMouse \* 0\.012 \* centerFalloff/);
+  assert.match(scene,
+    /float vertical = smoothstep\(0\.0, 0\.3, vUv\.y\) \* smoothstep\(1\.0, 0\.25, vUv\.y \+ vertNoise\)/);
+  assert.doesNotMatch(scene, /geometryEdgeFade/);
+  assert.match(scene, /float intensity = \(core \+ corona \+ flares\)/);
   assert.match(site, /\.section-infra \.section-content\s*\{[^}]*height:\s*125vh/);
   assert.match(site, /\.infra-spine-wrapper\s*\{[^}]*overflow:\s*visible[^}]*height:\s*81\.25vh/);
   assert.match(site, /\.infra-cylinder\s*\{[^}]*left:\s*50%[^}]*width:\s*var\(--infra-card-width/);

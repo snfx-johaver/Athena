@@ -133,6 +133,18 @@ test('loaded fox materials are hidden before the loader starts fading', () => {
   );
 });
 
+test('the October 1 atmosphere and background composition remain intact', () => {
+  assert.match(src,
+    /float vertical = smoothstep\(0\.0, 0\.3, vUv\.y\) \* smoothstep\(1\.0, 0\.25, vUv\.y \+ vertNoise\);/);
+  assert.match(src,
+    /float vertical = smoothstep\(0\.0, 0\.35, vUv\.y\) \* smoothstep\(1\.0, 0\.3, vUv\.y\);/);
+  assert.match(src, /float intensity = \(core \+ corona \+ flares\);/);
+  assert.doesNotMatch(src, /geometryEdgeFade/);
+  assert.match(src, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
+  assert.match(src, /vec2 displacement = vec2\(n1 - 0\.5, n2 - 0\.5\) \* 0\.025;/);
+  assert.match(src, /pos \+= displacement \+ uMouse \* 0\.012 \* centerFalloff;/);
+});
+
 test('the wait is bounded so the loader can never trap the user', () => {
   assert.match(src, /CRITICAL_ASSET_TIMEOUT_MS/, 'there must be a timeout constant');
   assert.match(src, /Promise\.race\(\[settled, timeout\]\)/,
