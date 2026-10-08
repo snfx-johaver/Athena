@@ -26,6 +26,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public/ui/styles/frost-command-center.css'), 'utf8');
 const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 const voiceSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/VoiceController.js'), 'utf8');
 
@@ -74,6 +75,23 @@ check('CONTROL: stripping comments left Frost.js intact', function () {
     `stripped source is ${frostCode.length} bytes -- an over-eager strip would ` +
     'make every extraction below run against nothing'
   );
+});
+
+check('the Clock panel renders a real analogue face beside the digital rows', function () {
+  assert.ok(frostCode.includes("clockLayout.className = 'frost-cc-clock-layout'"));
+  assert.ok(frostCode.includes("analogClock.className = 'frost-cc-analog-clock'"));
+  assert.ok(frostCode.includes('analogClock.append(hourHand, minuteHand, secondHand, clockPin)'));
+  assert.ok(frostCode.includes('clockLayout.appendChild(clockKv)'));
+});
+
+check('renderClock drives all three hands from the same Date as the digital time', function () {
+  const clockSrc = extract(frostCode, 'renderClock');
+  assert.ok(clockSrc, 'renderClock not found');
+  assert.ok(/hourHand\.style\.transform/.test(clockSrc));
+  assert.ok(/minuteHand\.style\.transform/.test(clockSrc));
+  assert.ok(/secondHand\.style\.transform/.test(clockSrc));
+  assert.strictEqual((clockSrc.match(/new Date\(\)/g) || []).length, 1,
+    'analogue and digital clocks must not read different Date instances');
 });
 
 const refreshSrc = extract(frostCode, 'refreshSiteTelemetry');
@@ -319,6 +337,67 @@ async function run() {
       'no-speech and hard-failure paths must record false, or a broken voice ' +
       'pipeline reports itself as simply quiet'
     );
+  });
+
+  console.log('  --- command-centre widget layout controls ---');
+
+  check('every command-centre panel is registered as a movable widget', function () {
+    for (const id of ['clock', 'weather', 'site', 'service', 'pulse', 'activity']) {
+      assert.ok(
+        new RegExp(`registerWidget\\([^,]+, '${id}',`).test(frostCode),
+        `${id} is not registered with the shared widget manager`
+      );
+    }
+  });
+  check('widget headers use pointer dragging while compact controls expose minimize, resize and remove actions', function () {
+    assert.ok(/heading\.draggable = false/.test(frostCode),
+      'native HTML drag must remain disabled so it cannot compete with pointer dragging');
+    assert.ok(/addEventListener\('pointerdown'/.test(frostCode)
+      && /addEventListener\('pointermove'/.test(frostCode)
+      && /addEventListener\('pointerup'/.test(frostCode)
+      && /setPointerCapture\(event\.pointerId\)/.test(frostCode),
+    'the widget manager does not implement the pointer drag lifecycle');
+    assert.ok(!/surface\.addEventListener\('dragstart'/.test(frostCode),
+      'the competing native drag lifecycle was reintroduced');
+    assert.ok(/classList\.add\('is-widget-dragging'\)/.test(frostCode)
+      && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
+      && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty,\s*\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail\.is-empty\s*\{[^}]*display:\s*flex/.test(css),
+    'an empty rail is not exposed as a reversible drop target while dragging');
+    assert.ok(/\['toggle', '−', 'Minimize widget'\][\s\S]*\['resize', '\\u2194', 'Use two widget columns when space permits'\][\s\S]*\['remove', '×', 'Remove widget'\]/.test(frostCode)
+      && /button\.dataset\.widgetAction = action/.test(frostCode),
+    'the accessible minimize/resize/remove controls are missing');
+    for (const action of ['up', 'down', 'left', 'right', 'move-up', 'move-down']) {
+      assert.ok(!new RegExp(`dataset\\.widgetAction = '${action}'`).test(frostCode),
+        `the obsolete ${action} button is still rendered`);
+    }
+    assert.ok(/createWidgetLayoutStore/.test(frostCode) && /layoutStore\.save/.test(frostCode),
+      'widget layout is not persisted');
+  });
+  check('constrained desktop and mobile widths keep chat first with usable widget rails', function () {
+    assert.ok(/@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/.test(css),
+      'the layout still compresses three tracks below their usable minimum width');
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/.test(css),
+      'phone chat does not stay bounded to the visual viewport');
+    assert.ok(!/@media \(max-width: 1120px\)[^]*?max-height:\s*34vh/.test(css),
+      'mobile widget rails are still clipped');
+    assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-rail\s*\{[^}]*display:\s*flex/.test(css),
+      'mobile still removes the widgets instead of placing them below chat');
+    assert.ok(/\.frost-cc-widget-heading\s*\{[^}]*cursor:\s*grab/.test(css),
+      'the draggable header has no visual affordance');
+    assert.ok(/@container \(max-width: 280px\)[^]*?\.frost-cc-widget \.frost-cc-widget-heading,[^]*?padding-right:\s*62px/.test(css)
+      && !/@container \(max-width: 280px\)[^]*?\.frost-cc-widget > \.frost-cc-widget-controls\s*\{[^}]*position:\s*static/.test(css),
+    'compact widget controls are not reserved at the top right');
+    assert.ok(/\.frost-cc-active\.frost-cc-mode-command-center #nav\s*\{[^}]*z-index:\s*9002/.test(css),
+      'the command-centre surface still intercepts the navigation controls');
+  });
+  check('Stack Pulse uses compact icon-labelled rows and restrained motion', function () {
+    for (const label of ['⌁ Host load', '◌ Voice queue', '◇ Agents', '↔ Gateway']) {
+      assert.ok(frostSrc.includes(`pulseRow('${label}')`), `missing compact pulse label ${label}`);
+    }
+    assert.ok(/\.frost-cc-pulse\s*\{[^}]*padding:\s*13px 14px/.test(css),
+      'Stack Pulse has not been compacted');
+    assert.ok(/translate3d\(-0\.8%/.test(css) && /translate3d\(1%/.test(css),
+      'Stack Pulse animation is still using the previous large displacement');
   });
 
   console.log('\n  ' + checks + ' checks passed\n');

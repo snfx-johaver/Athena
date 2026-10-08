@@ -45,14 +45,15 @@
 //      reading is missing, the captured number must not slide into its place
 //      wearing a live label.
 //
-//   7. NO INTERNAL ADDRESS REACHES THE CLIENT. The payload carries states and
-//      names. The hub's own registry lists every upstream's URL; those are
-//      stripped, because the section is auth-gated precisely because these
-//      addresses are not public.
+//   7. STATUS SNAPSHOTS STRIP UPSTREAM URLS. Effective origins are projected
+//      separately through the authenticated configuration response, with
+//      credentials, paths, queries and fragments removed. Public assets must
+//      never contain private addresses.
 
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const status = require('../lib/architectureStatus');
@@ -84,6 +85,96 @@ function control(label, fn) {
   assert.ok(threw, 'MUST-FAIL CONTROL PASSED (so the check above proves nothing): ' + label);
   checks++;
   console.log('  ok  control: ' + label);
+}
+
+function rendererHarness(mutate = source => source) {
+  const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+  assert.match(source, /scope: 'routing'[^]*mode: 'flat'[^]*fit: true/);
+  assert.match(source, /await readOperationalData\(model\)[^]*paintRouting\(container, model\)/);
+  assert.match(source, /new ResizeObserver\([^]*model\.routing\.fit = true/);
+  const created = [];
+  function element(tag) {
+    const classes = new Set();
+    classes.toggle = (name, on) => on ? classes.add(name) : classes.delete(name);
+    const el = {
+      tag, open: false, childNodes: [], classList: classes, attributes: {}, style: {}, dataset: {},
+      append(...children) { this.childNodes.push(...children); },
+      appendChild(child) { this.append(child); },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      replaceWith(replacement) { this.replacement = replacement; },
+      querySelector() { return null; },
+      closest() { return null; },
+      contains() { return false; },
+    };
+    created.push(el);
+    return el;
+  }
+  const window = {};
+  vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
+    window.test = {
+      initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, routingEvidence, wire,
+      toggleAllSections, updateExpandControl, shell, routingShell,
+      setState(value) { state = value; }
+    };
+  })();`), {
+    window, document: { createElement: element, activeElement: null },
+  });
+  assert.ok(window.test, 'the real renderer must be loaded by the harness');
+  return { api: window.test, element, created };
+}
+
+function assertMainControlsAfterReset(mutate) {
+  const { api, element } = rendererHarness(mutate);
+  const previous = api.initialState();
+  previous.topology = topology.getTopology();
+  const next = api.initialState();
+  next.topology = previous.topology;
+  api.setState(previous);
+  const svg = element('svg');
+  const other = element('button');
+  const root = element('root');
+  root.querySelectorAll = () => [];
+  root.querySelector = selector => selector.includes('svg') ? svg : other;
+  const events = {};
+  const host = { querySelector: () => root, addEventListener: (name, handler) => { events[name] = handler; } };
+  api.wire(host);
+  api.setState(next);
+  const button = { dataset: { routingMode: 'flat' }, hasAttribute: name => name === 'data-routing-mode' };
+  events.click({ target: { closest: selector => selector.includes('[data-routing-scope],') ? button : null } });
+  assert.strictEqual(next.routing.mode, 'flat', 'surviving main handler must use the new authenticated state');
+  assert.strictEqual(previous.routing.mode, '3d', 'old account model must remain untouched');
+}
+
+function assertExpandedRenderer(mutate) {
+  const { api, element, created } = rendererHarness(mutate);
+  const call = element('call');
+  const heading = { textContent: 'Layer' };
+  const zone = element('zone');
+  zone.classList.add('zone');
+  zone.querySelector = () => heading;
+  zone.childNodes = [heading, element('body')];
+  const panel = {
+    querySelectorAll(selector) {
+      return {
+        '.call': [call], '.zone': [zone],
+        details: created.filter(el => el.tag === 'details'),
+      }[selector] || [];
+    },
+  };
+  api.compactArchitecturePanel(panel);
+  const details = created.filter(el => el.tag === 'details');
+  assert.strictEqual(details.length, 2, 'exercise notes and ordinary sections');
+  assert.ok(details.every(el => el.open), 'all generated disclosures must start open');
+  assert.match(api.shell({ tabs: [] }), /<details class="arch-inventory" open>/);
+  const button = element('button');
+  const host = { querySelector: () => button, querySelectorAll: () => details };
+  api.updateExpandControl(host);
+  assert.strictEqual(button.attributes['aria-label'], 'Collapse all sections');
+  api.toggleAllSections(host);
+  assert.ok(details.every(el => !el.open));
+  assert.strictEqual(button.attributes['aria-label'], 'Expand all sections');
+  api.toggleAllSections(host);
+  assert.ok(details.every(el => el.open));
 }
 
 // ---------------------------------------------------------------------------
@@ -408,9 +499,9 @@ async function main() {
     assert.ok(status.isHubPayload({ message: 'not a hub' }), 'inverse: this must not be a hub');
   });
 
-  // --- Property 6: a captured figure never poses as a live one -------------
+  // --- Property 6: static facts never pose as live measurements ------------
 
-  check('with no snapshot, every live figure is null — not the captured value', () => {
+  check('with no snapshot, every live figure is null', () => {
     const d = topology.describeSnapshot(null);
     const live = d.live || {};
     for (const key of Object.keys(live)) {
@@ -419,10 +510,10 @@ async function main() {
         'live.' + key + ' had a value with nothing measured: ' + JSON.stringify(live[key])
       );
     }
-    // And the captured figures are still present, separately, so the page can
-    // show them clearly labelled as a past measurement.
-    assert.ok(topology.CAPTURED && Object.keys(topology.CAPTURED).length > 0);
-    assert.ok(topology.CAPTURED_ON, 'captured figures must carry their capture date');
+    assert.ok(!Object.hasOwn(d, 'captured'), 'snapshot still exposes frozen figures');
+    assert.ok(!Object.hasOwn(d, 'capturedOn'), 'snapshot still exposes a frozen date');
+    assert.ok(!Object.hasOwn(topology, 'CAPTURED'), 'topology still exports frozen figures');
+    assert.ok(!Object.hasOwn(topology, 'CAPTURED_ON'), 'topology still exports a frozen date');
   });
 
   check('a live figure is reported only when it was actually measured', () => {
@@ -432,16 +523,12 @@ async function main() {
       loki: { ok: true, containers: ['a', 'b'], windowMs: 600000 },
     });
     assert.strictEqual(d.live.toolsExposed, 175);
-    assert.notStrictEqual(d.live.toolsExposed, topology.CAPTURED.toolsExposed === 175 ? null : topology.CAPTURED.toolsExposed);
   });
 
-  control('describeSnapshot does not simply echo the captured figures', () => {
+  control('a missing measurement cannot be mistaken for a number', () => {
     const d = topology.describeSnapshot(null);
-    assert.strictEqual(
-      d.live.toolsExposed,
-      topology.CAPTURED.toolsExposed,
-      'inverse: live must NOT equal captured when nothing was measured'
-    );
+    assert.strictEqual(typeof d.live.toolsExposed, 'number',
+      'inverse: no snapshot must not produce a numeric live value');
   });
 
   // --- Property 7: no internal address reaches the client ------------------
@@ -477,6 +564,813 @@ async function main() {
     assert.ok(!/192\.168\./.test(src), 'the renderer references a LAN address');
     assert.ok(!/\b10\.\d+\.\d+\.\d+:\d+/.test(src), 'the renderer references a LAN address');
     assert.ok(/\/api\/architecture\/status/.test(src), 'the renderer must go through the server');
+  });
+
+  check('architecture navigation follows the counter figures before secondary inventory', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const shell = src.slice(src.indexOf('function shell('), src.indexOf('async function doRefresh'));
+    const ordered = ['arch-figures', 'arch-tabstrip', 'arch-panel', 'arch-inventory', 'arch-lists'];
+    const hasOrder = text => {
+      const positions = ordered.map(name => text.indexOf(name));
+      return positions.every((position, index) =>
+        position >= 0 && (index === 0 || position > positions[index - 1]));
+    };
+    assert.ok(hasOrder(shell),
+    'figures, navigation, active panel and secondary inventory are not in the intended order');
+
+    assert.ok(!hasOrder(
+      'arch-figures arch-lists arch-tabstrip arch-panel arch-inventory'
+    ),
+    'control: the order check accepts inventory placed before navigation');
+  });
+
+  check('all disclosures start expanded and the shared control closes and reopens them', () => {
+    assertExpandedRenderer();
+  });
+
+  control('collapsed-by-default mutation is rejected by executable disclosure checks', () => {
+    assertExpandedRenderer(source => source.replace(/\.open = true/g, '.open = false'));
+  });
+
+  check('routing is second without a redundant framework tab', () => {
+    assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
+      ['now', 'flow', 'agent-fabric', 'proposed', 'evidence']);
+  });
+
+  check('the authenticated routing model has valid endpoints and scoped tool connections', () => {
+    const { nodes, edges } = topology.getTopology().routing;
+    const ids = new Set(nodes.map(node => node.id));
+    assert.strictEqual(ids.size, nodes.length);
+    assert.ok(edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
+    const upstreams = ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect'];
+    for (const upstream of upstreams) {
+      assert.ok(edges.some(edge => edge.from === 'hub' && edge.to === upstream + '-tool'));
+      assert.strictEqual(edges.some(edge => edge.from === 'mcpo' && edge.to === upstream + '-tool'),
+        !['network', 'protect'].includes(upstream));
+    }
+    assert.ok(edges.some(edge => edge.label.includes('/api/ai/openclaw/realtime')));
+    assert.ok(!edges.some(edge => edge.from === 'scout' && edge.to === 'agent'),
+      'standby Copilot task transport must not be drawn as implemented');
+  });
+
+  check('real diagram renderer projects depth, supports flat mode and highlights labelled connections', () => {
+    const { api, element } = rendererHarness();
+    const state = api.initialState();
+    state.routing.scope = 'routing';
+    state.topology = topology.getTopology();
+    api.setState(state);
+    assert.strictEqual(state.routing.mode, '3d');
+    state.routing.mode = '3d';
+    const node = state.topology.routing.nodes[0];
+    const projected = api.routingPoint(node);
+    assert.notStrictEqual(projected.y, node.y);
+    state.routing.angle = 12;
+    assert.notStrictEqual(api.routingPoint(node).x, projected.x);
+    const svg = element('svg');
+    const selection = element('selection');
+    const motion = element('button');
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector.includes('selection') ? selection : motion;
+    const host = { querySelector: () => root };
+    api.paintRouting(host);
+    assert.match(svg.innerHTML, /arch-routing-plinth/);
+    assert.strictEqual((svg.innerHTML.match(/data-routing-node=/g) || []).length,
+      state.topology.routing.nodes.length);
+    assert.strictEqual((svg.innerHTML.match(/class="arch-routing-track"/g) || []).length,
+      state.topology.routing.edges.length);
+    state.routing.zoom = 1.1;
+    api.paintRouting(host);
+    assert.ok(Math.abs(parseFloat(svg.style.minWidth) - 1705) < .001,
+      'zoom must increase the minimum canvas width on the first step, not remain pinned at 1550');
+    state.routing.selected = 'talk';
+    state.routing.motion = false;
+    api.paintRouting(host);
+    assert.match(selection.innerHTML, /WS \/api\/ai\/openclaw\/realtime/);
+    assert.match(selection.innerHTML, /whole agent response/);
+    assert.match(svg.innerHTML, /is-muted/);
+    assert.ok(root.classList.has('is-paused'));
+    state.routing.mode = 'flat';
+    api.paintRouting(host);
+    assert.strictEqual(api.routingPoint(node).y, node.y);
+    assert.doesNotMatch(svg.innerHTML, /arch-routing-plinth/);
+    state.topology.routing = {
+      nodes: [{ ...node, label: '<script>untrusted</script>' }], edges: [],
+    };
+    state.routing.selected = null;
+    api.paintRouting(host);
+    assert.doesNotMatch(svg.innerHTML, /<script>/);
+    assert.match(svg.innerHTML, /&lt;script&gt;/);
+  });
+
+  check('widget rendering and hierarchy controls cannot overwrite the main Architecture model', () => {
+    const { api, element } = rendererHarness();
+    const main = api.initialState();
+    const widget = api.initialState();
+    widget.topology = topology.getTopology();
+    widget.routing.scope = 'routing';
+    widget.routing.mode = 'flat';
+    api.setState(main);
+    const before = JSON.stringify(main);
+    const svg = element('svg');
+    const selection = element('selection');
+    const controlElement = element('button');
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector.includes('selection') ? selection : controlElement;
+    const events = {};
+    const host = { querySelector: () => root, addEventListener: (name, handler) => { events[name] = handler; } };
+    api.paintRouting(host, widget);
+    assert.ok(svg.innerHTML.includes('data-routing-node='));
+    assert.doesNotMatch(svg.innerHTML, /arch-routing-plinth/);
+    api.wire(host, widget);
+    const button = { dataset: { routingMode: '3d' }, hasAttribute: name => name === 'data-routing-mode' };
+    events.click({ target: { closest: selector => selector.includes('[data-routing-scope],') ? button : null } });
+    assert.strictEqual(widget.routing.mode, '3d');
+    assert.match(svg.innerHTML, /arch-routing-plinth/);
+    assert.strictEqual(JSON.stringify(main), before);
+  });
+
+  check('main controls follow the new account state after authentication reset', () => assertMainControlsAfterReset());
+  control('capturing the previous account model is rejected', () =>
+    assertMainControlsAfterReset(source => source.replace('function wire(host, model)', 'function wire(host, model = state)')));
+
+  control('a flattened 3D projection fails the depth assertion', () => {
+    const { api } = rendererHarness(source =>
+      source.replace("state.routing.mode === 'flat'", 'true'));
+    const state = api.initialState();
+    state.routing.angle = 0;
+    state.routing.tilt = 24;
+    state.routing.mode = '3d';
+    api.setState(state);
+    const node = topology.getTopology().routing.nodes[0];
+    assert.notStrictEqual(api.routingPoint(node).y, node.y);
+  });
+
+  check('diagram motion is illustrative, pausable and disabled for reduced motion', () => {
+    const styles = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(styles, /\.arch-routing\.is-paused \.arch-routing-signal\s*\{\s*animation-play-state: paused/);
+    assert.match(styles, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.arch-routing \.arch-routing-signal\s*\{\s*animation: none/);
+    const { api } = rendererHarness();
+    assert.match(api.routingShell(), /data-routing-mode="3d"/);
+    assert.match(api.routingShell(), /data-routing-mode="flat"/);
+    assert.match(api.routingShell(), /aria-label="Rotate 3D map"/);
+    assert.match(topology.getTopology().tabs.find(tab => tab.id === 'flow').html,
+      /Connection traces illustrate routes, not packets/);
+  });
+
+  check('semantic layers separate provider IDs, backend protocols, tool consumers and all nine upstreams', () => {
+    const graph = topology.getTopology().routing;
+    for (const node of graph.nodes) {
+      assert.ok(graph.layers.some(layer => layer.id === node.layer));
+      if (node.upstream) assert.strictEqual(node.layer, 'tools');
+    }
+    assert.strictEqual(graph.nodes.filter(node => node.layer === 'providers').length, 5);
+    assert.strictEqual(graph.nodes.filter(node => node.layer === 'tools').length, 9);
+    assert.strictEqual(graph.nodes.find(node => node.id === 'whisper').layer, 'backends');
+    assert.strictEqual(graph.nodes.find(node => node.id === 'grafana').layer, 'observability');
+    assert.ok(!graph.edges.some(edge => edge.from === 'anthropic' && edge.to === 'policy'));
+  });
+
+  check('whole-system catalogue covers deployed containers in functional layers without health claims', () => {
+    const graph = topology.getTopology().system;
+    const ids = new Set(graph.nodes.map(node => node.id));
+    const containers = graph.nodes.map(node => node.container).filter(Boolean);
+    assert.strictEqual(ids.size, graph.nodes.length);
+    assert.strictEqual(new Set(containers).size, 44);
+    assert.strictEqual(graph.layers.length, 12);
+    assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
+    for (const node of graph.nodes) {
+      assert.ok(Object.hasOwn(topology.NODE_BINDINGS, node.binding), 'missing binding: ' + node.id);
+      if (node.container?.startsWith('mcp-proxy-')) assert.strictEqual(node.layer, 'tools');
+      assert.ok(!Object.hasOwn(node, 'healthy') && !Object.hasOwn(node, 'running'));
+    }
+    for (const [id, layer] of [['plex', 'media'], ['gateway', 'execution'], ['unraid', 'hosts'],
+      ['postgres', 'data'], ['grafana', 'observability'], ['reverse-proxy', 'ingress']]) {
+      assert.strictEqual(graph.nodes.find(node => node.id === id).layer, layer);
+    }
+  });
+
+  function universeHarness(mutate = source => source) {
+    const exports = {};
+    vm.runInNewContext(mutate(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8')),
+      { module: { exports } });
+    assert.ok(exports.ArchitectureUniverse);
+    return exports.ArchitectureUniverse;
+  }
+  function assertConstellations(mutate) {
+    const graph = topology.getTopology().system;
+    const before = JSON.stringify(graph);
+    const universe = universeHarness(mutate).layout(graph);
+    assert.strictEqual(universe.nodes.length, 70);
+    assert.strictEqual(universe.domains.length, 12);
+    assert.strictEqual(new Set(universe.nodes.map(n => `${n.x},${n.y},${n.z}`)).size, 70);
+    assert.strictEqual(universe.edges, graph.edges, 'presentation must reuse actual relationships');
+    for (const node of universe.nodes) {
+      const original = graph.nodes.find(n => n.id === node.id);
+      assert.strictEqual(original.layer, node.layer);
+      assert.strictEqual(original.binding, node.binding);
+      const domain = universe.domains.find(d => d.id === node.layer);
+      assert.ok(Math.hypot(node.x - domain.x, node.y - domain.y, node.z - domain.z) < 190);
+    }
+    assert.ok(universe.nodes.find(n => n.id === 'gateway').hub);
+    assert.ok(universe.nodes.find(n => n.id === 'hub').hub);
+    assert.strictEqual(JSON.stringify(graph), before, 'layout must not mutate status/catalogue input');
+    const discovered = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
+      loki: { ok: true, containers: ['new-service'], windowMs: 600000 } }).system;
+    const changed = universeHarness().layout(discovered);
+    for (const node of universe.nodes) {
+      const next = changed.nodes.find(n => n.id === node.id);
+      assert.deepStrictEqual([next.x, next.y, next.z], [node.x, node.y, node.z],
+        'new discoveries must not move the established constellations');
+    }
+    const routing = universeHarness().layout(topology.getTopology().routing);
+    assert.strictEqual(routing.nodes.length, 42);
+    assert.strictEqual(routing.edges.length, 59);
+  }
+  check('constellations preserve all components, roles and edges and size hubs by real connectivity', () => assertConstellations());
+  control('collapsing all nodes onto their domain hub is rejected', () =>
+    assertConstellations(source => source.replace('const radius = i ? 110 + (i % 2) * 35 : 0;', 'const radius = 0;')));
+
+  check('universe camera centers its target and retains true perspective and near-plane clipping', () => {
+    const api = universeHarness();
+    const camera = { x: 20, y: 30, z: 40, yaw: .4, pitch: .3, distance: 900 };
+    const centered = api.project(camera, camera, 1000, 700);
+    assert.strictEqual(centered.x, 500);
+    assert.strictEqual(centered.y, 350);
+    assert.ok(api.project({ x: 20, y: 30, z: -100 }, camera, 1000, 700).scale
+      > api.project({ x: 20, y: 30, z: 100 }, camera, 1000, 700).scale);
+    const hidden = api.project({ x: 0, y: 0, z: -2000 },
+      { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, distance: 500 }, 1000, 700);
+    assert.strictEqual(hidden.visible, false);
+    assert.ok(Number.isFinite(hidden.scale));
+  });
+  control('constant-depth star maps fail perspective evidence', () => {
+    const api = universeHarness(source => source.replace('camera.distance + depth', 'camera.distance'));
+    const camera = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, distance: 900 };
+    assert.notStrictEqual(api.project({ x: 0, y: 0, z: 100 }, camera, 1000, 700).scale,
+      api.project({ x: 0, y: 0, z: -100 }, camera, 1000, 700).scale);
+  });
+  function assertMeasuredPulse(mutate) {
+    const api = universeHarness(mutate);
+    assert.strictEqual(api.freshness({ state: 'live', source: 'http' }), true);
+    assert.strictEqual(api.freshness({ state: 'live', source: 'Gateway protocol' }), true);
+    for (const source of ['loki', 'static', 'configuration', 'none']) {
+      assert.strictEqual(api.freshness({ state: 'live', source }), false, source);
+    }
+    for (const state of ['unknown', 'stale', 'down', 'disabled', 'implemented', 'degraded']) {
+      assert.strictEqual(api.freshness({ state, source: 'http' }), false, state);
+    }
+  }
+  check('health pulses require fresh health evidence, never configuration or logging', () => assertMeasuredPulse());
+  control('letting log presence masquerade as a health pulse is rejected', () =>
+    assertMeasuredPulse(source => source.replace("['loki', 'static', 'configuration', 'none']", "['static', 'configuration', 'none']")));
+  check('workload motion requires a recent positive queue measurement and never invents traffic', () => {
+    const api = universeHarness();
+    const now = Date.now();
+    const reading = count => ({ rows: [['Queue depth', count], ['Queue received', new Date(now).toISOString()]] });
+    assert.strictEqual(api.activity(reading('2'), now), 2);
+    assert.strictEqual(api.activity(reading('0'), now), null);
+    assert.strictEqual(api.activity(reading('not measured'), now), null);
+    assert.strictEqual(api.activity(reading('2'), now + 90000), null);
+    assert.strictEqual(api.activity({ rows: [] }, now), null);
+  });
+  control('an ageless queue measurement cannot animate workload', () => {
+    assert.strictEqual(universeHarness().activity({ rows: [['Queue depth', '2']] }), 2);
+  });
+  check('top-down hierarchy and universe are alternative presentations of the existing graph', () => {
+    const { api } = rendererHarness();
+    assert.match(api.routingShell(), /data-routing-mode="flat">Layer hierarchy/);
+    assert.match(api.routingShell(), /data-routing-mode="3d">3D universe/);
+    assert.match(api.routingShell(), /dependency graph, not an ownership tree/);
+    const graph = topology.getTopology().system;
+    for (let i = 1; i < graph.layers.length; i++) assert.ok(graph.layers[i].y > graph.layers[i - 1].y);
+    assert.ok(graph.edges.some(e => graph.nodes.find(n => n.id === e.from).layer !== graph.nodes.find(n => n.id === e.to).layer));
+  });
+  function assertCompactMetrics(mutate) {
+    const { api } = rendererHarness(mutate);
+    const state = api.initialState();
+    api.setState(state);
+    assert.strictEqual((api.compactMetrics().match(/Unmeasured/g) || []).length, 3);
+    assert.doesNotMatch(api.compactMetrics(), /<progress/);
+    state.readings.widgets = { data: { infrastructure: { unraid: { cpuPercent: 12.34, gpuPercent: 0 } } }, checkedAt: Date.now() };
+    state.readings.pulse = { data: { queue: { xtts: { depth: 2 } } }, checkedAt: Date.now() - 100000 };
+    const html = api.compactMetrics();
+    assert.match(html, /12\.3%/);
+    assert.match(html, /0%/);
+    assert.match(html, /2 · stale/);
+    assert.strictEqual((html.match(/<progress/g) || []).length, 2);
+    assert.match(html, /Linux host sampling/);
+    assert.match(html, /Configured external metrics/);
+  }
+  check('compact charts retain measured zero, missing values, source timestamps and staleness', () => assertCompactMetrics());
+  control('compact charts cannot silently replace missing measurements with zero', () =>
+    assertCompactMetrics(source => source.replace(": 'Unmeasured'", ": '0'")));
+  check('viewers precede documentation and keep navigation and source detail inside the frame', () => {
+    const flow = topology.getTopology().tabs.find(t => t.id === 'flow').html.trim();
+    assert.ok(flow.startsWith('<div class="arch-routing"></div>'));
+    const { api } = rendererHarness();
+    const html = api.routingShell();
+    assert.ok(html.startsWith('<div class="arch-viewer-frame">'));
+    assert.match(html, /<details class="arch-viewer-menu arch-viewer-help"><summary>Help &amp; sources/);
+    assert.doesNotMatch(html, /<details[^>]+ open/);
+    const universe = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8');
+    assert.ok(universe.indexOf('<div class="au-stage">') < universe.indexOf('<header class="au-header">'));
+    assert.match(universe, /<details class="au-menu"><summary>Domains/);
+  });
+  check('component cards align status and heading while the universe follows light mode', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(css, /\.arch-root \.node\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*16px minmax\(0,\s*1fr\)/s);
+    assert.match(css, /\.arch-root \.dot\s*\{[^}]*position:\s*static[^}]*grid-column:\s*1[^}]*grid-row:\s*1/s);
+    assert.match(css, /\.arch-root \.node \.t\s*\{[^}]*grid-column:\s*2/s);
+    assert.match(css, /\[data-theme="light"\] \.arch-universe \.au-stage[^]*?background:[^;]*var\(--f-deep\)/);
+    assert.match(css, /\[data-theme="light"\] \.arch-universe \.au-node text[^]*?fill:\s*var\(--f-ink\)/);
+    assert.match(css, /\[data-theme="light"\] \.arch-universe \.au-hud[^]*?background:\s*color-mix/);
+  });
+  check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
+    const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
+    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=25'));
+    assert.match(index, /architecture\.css\?v=23/);
+    const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.match(source, /clearUniverses\(\);/);
+    assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);
+  });
+
+  check('new log sources appear without invented host, dependency or running-state claims', () => {
+    const snapshot = topology.describeSnapshot({
+      checkedAt: Date.now(), probes: {},
+      loki: { ok: true, containers: ['future-service', 'future-service', '<script>bad</script>'], windowMs: 600000 },
+    });
+    const discovered = snapshot.system.nodes.filter(node => node.discovered);
+    assert.strictEqual(discovered.length, 1);
+    assert.strictEqual(discovered[0].container, 'future-service');
+    assert.strictEqual(discovered[0].layer, 'observed');
+    assert.ok(!snapshot.system.edges.some(edge => edge.to === discovered[0].id || edge.from === discovered[0].id));
+    assert.strictEqual(snapshot.nodes[discovered[0].binding].source, 'loki');
+    assert.strictEqual(snapshot.system.coverage.additionalLogSources, 1);
+    assert.match(snapshot.system.coverage.note, /not Docker running state/);
+  });
+  control('an undiscovered component cannot be reported as logging', () => {
+    const snapshot = topology.describeSnapshot(null);
+    assert.ok(snapshot.system.nodes.some(node => node.container === 'future-service'));
+  });
+  check('missing discovery differs from measured silence and known external aliases are not duplicated', () => {
+    const { buildSystem } = require('../lib/architecture/system');
+    assert.strictEqual(buildSystem(null).coverage.observedContainers, null);
+    assert.strictEqual(buildSystem([]).coverage.observedContainers, 0);
+    const graph = buildSystem(['sonarr']);
+    assert.strictEqual(graph.coverage.additionalLogSources, 0);
+    assert.strictEqual(graph.nodes.find(node => node.id === 'sonarr').logObserved, true);
+    assert.ok(!graph.edges.some(edge => edge.from === 'unraid' && edge.to === 'sonarr'));
+  });
+  control('unmeasured discovery cannot become a measured zero', () => {
+    assert.strictEqual(require('../lib/architecture/system').buildSystem(null).coverage.observedContainers, 0);
+  });
+
+  check('perspective changes scale with real depth, while flat geometry preserves coordinates', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    api.setState(state);
+    const near = api.routingPoint({ x: 1000, y: 1000, z: -500 });
+    const far = api.routingPoint({ x: 1000, y: 1000, z: 500 });
+    assert.notStrictEqual(near.scale, far.scale);
+    assert.notStrictEqual(near.y, far.y);
+    state.routing.mode = 'flat';
+    assert.strictEqual(api.routingPoint({ x: 1000, y: 1000, z: 500 }).scale, 1);
+    assert.match(api.routingShell(), /<dialog class="arch-component-dialog" aria-labelledby="arch-component-title"/);
+    assert.match(api.routingShell(), /data-routing-close/);
+    assert.match(api.routingShell(), /aria-label="Inspect a system component"/);
+  });
+  control('constant-depth projection is rejected', () => {
+    const { api } = rendererHarness(source => source.replace('const z = node.z || 0;', 'const z = 0;'));
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    api.setState(state);
+    assert.notStrictEqual(api.routingPoint({ x: 1000, y: 1000, z: -500 }).scale,
+      api.routingPoint({ x: 1000, y: 1000, z: 500 }).scale);
+  });
+
+  function assertDrag(mutate) {
+    const { api } = rendererHarness(mutate);
+    const state = api.initialState();
+    state.routing.angle = 0;
+    state.routing.tilt = 24;
+    state.routing.mode = '3d';
+    api.setState(state);
+    const handlers = {};
+    const host = { addEventListener: (name, handler) => { handlers[name] = handler; }, querySelector: () => null };
+    api.wire(host);
+    const viewport = { scrollLeft: 0, scrollTop: 0, setPointerCapture() {} };
+    handlers.pointerdown({ target: { closest: () => viewport }, button: 0, pointerId: 1, clientX: 10, clientY: 100 });
+    handlers.pointermove({ pointerId: 1, clientX: 110, clientY: 50, preventDefault() {} });
+    assert.strictEqual(state.routing.angle, 18);
+    assert.strictEqual(state.routing.tilt, 31.5);
+    handlers.pointerdown({ target: { closest: () => viewport }, button: 0, pointerId: 2, clientX: 110, clientY: 50, shiftKey: true });
+    handlers.pointermove({ pointerId: 2, clientX: 10, clientY: 10, preventDefault() {} });
+    assert.strictEqual(viewport.scrollLeft, 100);
+    assert.strictEqual(viewport.scrollTop, 40);
+  }
+  check('real pointer handlers rotate both axes and Shift-drag pans the viewport', () => assertDrag());
+  control('inert drag rotation is rejected', () => assertDrag(source => source.replace('dx * .18', 'dx * 0')));
+
+  function assertCameraReset(mutate) {
+    const { api } = rendererHarness(mutate);
+    const state = api.initialState();
+    Object.assign(state.routing, { scope: 'system', angle: 40, tilt: 10, zoom: .2, fit: true });
+    api.setState(state);
+    const handlers = {};
+    const viewport = { scrollLeft: 100, scrollTop: 80 };
+    api.wire({ addEventListener: (name, handler) => { handlers[name] = handler; },
+      querySelector: selector => selector === '.arch-routing-viewport' ? viewport : null });
+    const button = { hasAttribute: name => name === 'data-routing-home' };
+    handlers.click({ target: { closest: selector => selector.includes('[data-routing-home]') ? button : null } });
+    assert.strictEqual(state.routing.angle, -20);
+    assert.strictEqual(state.routing.tilt, 35);
+    assert.strictEqual(state.routing.zoom, 1);
+    assert.strictEqual(state.routing.fit, false);
+    assert.strictEqual(viewport.scrollLeft, 0);
+    assert.strictEqual(viewport.scrollTop, 0);
+  }
+  check('camera reset restores the system perspective and exits fit mode', () => assertCameraReset());
+  control('a camera reset trapped in fit mode is rejected', () =>
+    assertCameraReset(source => source.replaceAll('zoom: 1, fit: false', 'zoom: 1, fit: true')));
+
+  function assertHierarchyWidth(mutate) {
+    const { api, element } = rendererHarness(mutate);
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    state.routing.mode = 'flat';
+    api.setState(state);
+    const svg = element('svg');
+    const control = element('control');
+    const viewport = { clientWidth: 390 };
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector === '.arch-routing-viewport' ? viewport : control;
+    const host = { querySelector: () => root };
+    for (const scope of ['system', 'routing']) {
+      state.routing.scope = scope;
+      for (const width of [390, 1440]) {
+        viewport.clientWidth = width;
+        state.routing.zoom = 1;
+        api.paintRouting(host);
+        assert.strictEqual(svg.style.width, '100%', 'opening must use responsive viewport width');
+        assert.strictEqual(svg.style.minWidth, '0', 'graph minimum must not clip the hierarchy');
+        state.routing.zoom = 1.5;
+        api.paintRouting(host);
+        assert.strictEqual(svg.style.width, '150%', 'manual zoom remains available');
+        state.routing.fit = true;
+        api.paintRouting(host);
+        assert.strictEqual(svg.style.width, '100%',
+          'flat Fit must rely on the SVG viewBox instead of double-scaling the graph');
+      }
+    }
+  }
+  check('hierarchy opens at viewport width for both graphs and retains zoom and Fit', () => assertHierarchyWidth());
+  check('embedded AI routing detail fits both axes and exposes universe-style zoom buttons', () => {
+    const architectureJs = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const architectureCss = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(architectureJs, /data-routing-zoom-in aria-label="Zoom in">\+<\/button>/);
+    assert.match(architectureJs, /data-routing-zoom-out aria-label="Zoom out">\\u2212<\/button>/);
+    assert.match(architectureJs, /availableHeight \/ naturalHeight/);
+    assert.match(architectureJs, /state\.routing\.zoom = Math\.min\(2\.5, state\.routing\.zoom \* 1\.2\)/);
+    assert.match(architectureJs, /state\.routing\.zoom = Math\.max\(\.25, state\.routing\.zoom \/ 1\.2\)/);
+    assert.doesNotMatch(architectureCss, /\.arch-routing\.is-embedded\.is-flat \.arch-routing-viewport\s*\{[^}]*overflow:\s*hidden/);
+  });
+  control('a fixed-width hierarchy that clips on opening is rejected', () =>
+    assertHierarchyWidth(source => source.replace("(view.zoom * 100) + '%'", "(view.zoom * baseWidth) + 'px'")));
+  control('a flat hierarchy that is scaled a second time is rejected', () =>
+    assertHierarchyWidth(source => source.replace(
+      "          : 1;\n      } else {",
+      "          : .5;\n      } else {",
+    )));
+
+  check('graph bindings execute real probes and preserve absent, stale and upstream failures', () => {
+    const graph = topology.getTopology().routing;
+    const snap = {
+      checkedAt: Date.now(),
+      probes: {
+        grafana: { state: 'live', source: 'http', status: 200, detail: { version: 'test', database: 'ok', password: 'SENSITIVE_PROBE_SENTINEL' } },
+        mcpHub: { state: 'live', detail: { upstreams: [{ name: 'network', state: 'failed', tools: 0 }] } },
+      },
+    };
+    const binding = id => graph.nodes.find(node => node.id === id).binding;
+    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('grafana')].state, 'live');
+    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('network-tool')].state, 'down');
+    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('xtts')].state, 'unknown');
+    assert.doesNotMatch(JSON.stringify(topology.describeSnapshot(snap)), /SENSITIVE_PROBE_SENTINEL/);
+    assert.strictEqual(Object.hasOwn(topology.describeSnapshot(snap).probes.grafana.detail, 'password'), false);
+    snap.checkedAt -= status.DEFAULT_TTL_MS + 1;
+    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('grafana')].state, 'stale');
+  });
+
+  check('effective endpoint origins exclude credentials, paths, queries and unsupported schemes', () => {
+    assert.strictEqual(topology.endpointOrigin('https://user:secret@example.test/private-token?q=secret#secret'), 'https://example.test');
+    assert.strictEqual(topology.endpointOrigin('wss://user:secret@example.test:9999/token'), 'wss://example.test:9999');
+    assert.strictEqual(topology.endpointOrigin('javascript:alert(1)'), null);
+    assert.strictEqual(topology.endpointOrigin('not a URL'), null);
+  });
+  await checkAsync('changing effective endpoints cannot reuse the old healthy snapshot', async () => {
+    const { createArchitectureService } = require('../lib/architectureService');
+    let url = 'http://first.invalid';
+    let sweeps = 0;
+    let fail = false;
+    const errors = [];
+    const service = createArchitectureService({
+      readSettings: () => ({}), resolveMcpServers: () => [], env: {},
+      endpointsFromApp: () => ({ ollamaUrl: url }),
+      logError: message => errors.push(message),
+      probeAll: async ({ now }) => {
+        sweeps++;
+        if (fail) throw new Error('fixture sweep failure');
+        return { checkedAt: now, probes: { ollama: { state: 'live' } } };
+      },
+    });
+    const first = await service.getSnapshot(false);
+    assert.strictEqual(await service.getSnapshot(false), first);
+    assert.strictEqual(sweeps, 1);
+    url = 'http://second.invalid';
+    assert.notStrictEqual(await service.getSnapshot(false), first);
+    assert.strictEqual(sweeps, 2);
+    fail = true;
+    url = 'http://third.invalid';
+    assert.strictEqual(await service.getSnapshot(false), null);
+    assert.strictEqual(errors.length, 1);
+  });
+  control('an unredacted endpoint fails the secret control', () => {
+    assert.strictEqual(topology.endpointOrigin('https://u:secret@example.test/?token=secret'),
+      'https://u:secret@example.test/?token=secret');
+  });
+  check('real authenticated topology route projects effective configuration without keys or URL secrets', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+    const start = source.indexOf("app.get('/api/architecture/topology'");
+    const end = source.indexOf("app.get('/api/architecture/status'", start);
+    assert.ok(start >= 0 && end > start);
+    const secretUrl = 'http://user:SECRET@example.test/token-SECRET?key=SECRET';
+    let payload;
+    const auth = () => {};
+    vm.runInNewContext(source.slice(start, end), {
+      app: { get(route, middleware, handler) {
+        assert.strictEqual(route, '/api/architecture/topology');
+        assert.strictEqual(middleware, auth);
+        handler({}, { json: data => { payload = data; } });
+      } },
+      requireAuth: auth,
+      readJSON: () => ({ integrations: { openaiApiKey: 'SECRET', localaiChatModel: 'model-test' } }),
+      architecture: {
+        getEndpoints: () => ({ ollamaUrl: secretUrl }),
+        describeEndpoints: () => ({
+          ollamaUrl: { origin: 'http://example.test', source: 'application runtime' },
+          searxngUrl: { origin: null, source: 'application runtime' },
+          sttUrl: { origin: null, source: 'application runtime' },
+          xttsUrl: { origin: null, source: 'application runtime' },
+          lokiUrl: { origin: null, source: 'measured default' },
+          grafanaUrl: { origin: null, source: 'measured default' },
+          alloyUrl: { origin: null, source: 'measured default' },
+          mcpHub: { origins: [], source: 'MCP server settings' },
+        }),
+      },
+      getGatewayEnv: () => ({ OPENCLAW_GATEWAY_URL: secretUrl, OPENCLAW_GATEWAY_PASSWORD: 'SECRET' }),
+      plex: { plexStatus: () => ({ baseUrl: secretUrl }) },
+      curatorServices: { resolveServiceConfig: () => ({ url: secretUrl, apiKey: 'SECRET' }) },
+      architectureTopology: topology, architectureHeaders() {},
+      isChatProviderUsable: id => id === 'local',
+      isMcpEnabledFor: id => id === 'local',
+      resolveMcpServers: () => [{ name: 'hub', enabled: true, url: secretUrl, token: 'SECRET' }],
+      getFrostEnabled: () => true, getVoiceChatRoute: () => 'local',
+      getSttRoute: () => 'local', getTtsRoute: () => 'coqui',
+      loadSocialSettings: () => ({ embeddings: { enabled: true } }),
+      pkg: { version: 'fixture' }, process: { version: 'v24.20.0', env: {} },
+    });
+    assert.strictEqual(payload.configuration.providers.local.model, 'model-test');
+    assert.strictEqual(payload.configuration.providers.local.websiteMcp, true);
+    assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
+    assert.strictEqual(payload.configuration.mcp[0].origin, 'http://example.test');
+    assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
+  });
+
+  check('node inspector distinguishes configuration, measured protocol status and stale readings', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology({ configuration: {
+      checkedAt: Date.now(), providers: { local: { configured: true, model: 'fixture-model', websiteMcp: true } },
+    } });
+    api.setState(state);
+    const node = id => state.topology.routing.nodes.find(node => node.id === id);
+    assert.strictEqual(api.routingEvidence(node('local')).badge, 'configured');
+    assert.strictEqual(api.routingEvidence(node('gateway')).state, 'unknown');
+    state.readings.gateway = { checkedAt: Date.now(), data: { openclaw: { reachable: true, latencyMs: 12 } } };
+    assert.strictEqual(api.routingEvidence(node('gateway')).state, 'live');
+    Object.assign(state.readings.gateway.data.openclaw, {
+      protocol: 3, connectedNodes: 4, pluginErrors: 1, agents: [{ id: 'test-agent', sessionCount: 2 }],
+    });
+    const facts = api.routingEvidence(node('gateway')).rows;
+    assert.ok(facts.some(([key, value]) => key === 'Connected gateway nodes' && value === '4'));
+    assert.ok(facts.some(([key, value]) => key === 'Sessions / test-agent' && value === '2'));
+    state.readings.gateway.checkedAt -= 100000;
+    assert.strictEqual(api.routingEvidence(node('gateway')).state, 'stale');
+    state.readings.gateway = { checkedAt: Date.now(), data: { openclaw: { reachable: false, reason: 'not_configured' } } };
+    assert.strictEqual(api.routingEvidence(node('gateway')).state, 'disabled');
+    state.readings.gateway.data.openclaw.reason = 'missing_password';
+    assert.strictEqual(api.routingEvidence(node('gateway')).state, 'unknown');
+    state.readings.process = { checkedAt: Date.now(), data: {} };
+    assert.strictEqual(api.routingEvidence(node('postgres')).state, 'unknown');
+    state.readings.gateway = { error: 'HTTP 503', data: null };
+    assert.strictEqual(api.routingEvidence(node('gateway')).state, 'unknown');
+    assert.match(JSON.stringify(api.routingEvidence(node('gateway'))), /HTTP 503/);
+  });
+
+  control('missing protocol evidence must not be green', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    api.setState(state);
+    assert.strictEqual(api.routingEvidence(state.topology.routing.nodes.find(node => node.id === 'gateway')).state, 'live');
+  });
+
+  check('media inspector preserves probe states, bounded samples and non-health run summaries', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    api.setState(state);
+    const node = id => state.topology.system.nodes.find(item => item.id === id);
+    for (const [input, expected] of [['available', 'live'], ['degraded', 'degraded'],
+      ['unavailable', 'down'], ['unconfigured', 'disabled'], ['unexpected', 'unknown']]) {
+      state.readings.media = { checkedAt: Date.now(), data: {
+        radarr: { state: input, queue: 3, inventory: { total: 12 } },
+      } };
+      const evidence = api.routingEvidence(node('radarr'));
+      assert.strictEqual(evidence.state, expected);
+      assert.ok(evidence.rows.some(([key, value]) => key === 'Queue items' && value === '3'));
+    }
+    state.readings.media = { checkedAt: Date.now(), data: {
+      seerr: { state: 'available', requestCount: 8 },
+      kometa: { state: 'available', latestRun: { status: 'failed', errors: 2 } },
+    } };
+    assert.ok(api.routingEvidence(node('seerr')).rows.some(([key]) => /bounded sample, not total/.test(key)));
+    assert.strictEqual(api.routingEvidence(node('kometa')).state, 'unknown');
+    assert.ok(api.routingEvidence(node('kometa')).rows.some(([key, value]) => /not service health/.test(key) && value === 'failed'));
+    state.readings.media = { checkedAt: Date.now(), data: null, error: 'HTTP 503' };
+    assert.strictEqual(api.routingEvidence(node('radarr')).state, 'unknown');
+    assert.ok(!api.routingEvidence(node('radarr')).rows.some(([key]) => key === 'Queue items'));
+  });
+  control('an available Kometa summary must not imply a healthy process', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    state.readings.media = { checkedAt: Date.now(), data: { kometa: { state: 'available' } } };
+    api.setState(state);
+    assert.strictEqual(api.routingEvidence(state.topology.system.nodes.find(node => node.id === 'kometa')).state, 'live');
+  });
+
+  check('architecture views render as an icon menu with one expand-all control', () => {
+    const renderer = fs.readFileSync(
+      path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const styles = fs.readFileSync(
+      path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    const topology = fs.readFileSync(
+      path.join(ROOT, 'lib/architecture/topology.js'), 'utf8');
+    assert.ok(/<nav class="arch-view-menu" aria-label="Grid views">/.test(renderer),
+      'the tab row is not exposed as a named navigation menu');
+    assert.ok(/class="arch-tab-icon"/.test(renderer),
+      'the menu items do not render their icons');
+    assert.ok((topology.match(/icon:\s*'/g) || []).length === 5,
+      'not every architecture view declares an icon');
+    assert.ok(/class="arch-expand-all"/.test(renderer)
+      && /function toggleAllSections\(host\)/.test(renderer),
+    'the menu has no shared expand/collapse control');
+    assert.ok(/Collapse all sections/.test(renderer) && /Expand all sections/.test(renderer),
+      'the icon control does not expose its changing action accessibly');
+    assert.ok(/grid-template-columns:\s*repeat\(5/.test(styles),
+      'the architecture menu is not visually grouped into equal menu choices');
+  });
+
+  check('shared page heading gaps are reduced by exactly seventy-five percent', () => {
+    const styles = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
+    const label = styles.match(/\.section-label\s*\{[^}]*margin-bottom:\s*(\d+)px/s);
+    const title = styles.match(/\.section-title\s*\{[^}]*margin-bottom:\s*(\d+)px/s);
+    assert.strictEqual(label && Number(label[1]), 12,
+      'section label gap is not 12px (75% below the former 48px)');
+    assert.strictEqual(title && Number(title[1]), 12,
+      'section title gap is not 12px (75% below the former 48px)');
+  });
+
+  check('every architecture tab is compacted into functional disclosures', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.ok(/function compactArchitecturePanel\(panel\)/.test(src),
+      'the shared tab compactor is missing');
+    assert.ok(/panel\.querySelectorAll\('\.zone'\)/.test(src),
+      'ordinary architecture sections are not compacted');
+    assert.ok(!/panel\.querySelectorAll\('\.fwrow'\)/.test(src),
+      'removed framework-only compaction remains in the renderer');
+    assert.ok(/panel\.querySelectorAll\('\.call'\)/.test(src),
+      'secondary explanatory blocks are not moved behind disclosures');
+    assert.ok(/compactArchitecturePanel\(panel\)/.test(src),
+      'the compactor is defined but never applied');
+  });
+
+  check('architecture content reflects the live shared MCP routes', () => {
+    const tabsDir = path.join(ROOT, 'lib/architecture/tabs');
+    const tabs = fs.readdirSync(tabsDir)
+      .filter(name => name.endsWith('.html'))
+      .map(name => fs.readFileSync(path.join(tabsDir, name), 'utf8'))
+      .join('\n');
+    for (const required of [
+      /OpenClaw Talk/i,
+      /\/api\/ai\/openclaw\/realtime/,
+      /owner-scoped/i,
+      /server-sent events|SSE interruption/i,
+      /permission-aware RAG|RAG visibility/i,
+      /capability profiles/i,
+      /Board producers/i,
+      /browser task/i,
+      /Turn-based/i,
+      /response\.cancel/,
+      /HTTP front door[\s\S]{0,180}DSM landing page/i,
+    ]) {
+      assert.ok(required.test(tabs), 'required current capability or constraint is absent: ' + required);
+    }
+    for (const banned of [
+      /5\.29\.18/,
+      /originally confirmed/i,
+      /no voice of its own/i,
+      /no tools yet/i,
+      /resolved since/i,
+      /rechecked on/i,
+      /CAPTURED_ON/,
+      /\bProposed\b/,
+      /migration history/i,
+    ]) {
+      assert.ok(!banned.test(tabs), 'retrospective or stale architecture wording remains: ' + banned);
+    }
+  });
+
+  check('the topology reports process versions dynamically rather than freezing them in prose', () => {
+    const current = topology.getTopology({
+      appVersion: '5.29.20-test',
+      nodeVersion: 'v24.20.0-test',
+    });
+    assert.deepStrictEqual(current.runtime, {
+      appVersion: '5.29.20-test',
+      nodeVersion: 'v24.20.0-test',
+    });
+    const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+    assert.ok(/getTopology\(\{\s*appVersion:\s*pkg\.version,\s*nodeVersion:\s*process\.version/s.test(server),
+      'the Architecture endpoint does not source version values from the running process');
+  });
+
+  check('the renderer has no frozen-figure fallback or historical comparison language', () => {
+    const renderer = fs.readFileSync(
+      path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.ok(/figure\('SNFX version', runtime\.appVersion\)/.test(renderer),
+      'the current application version is not rendered');
+    assert.ok(/figure\('Node runtime', runtime\.nodeVersion\)/.test(renderer),
+      'the current Node runtime is not rendered');
+    assert.ok(!/capturedOn|t\.captured|was ['"]?\s*\+/.test(renderer),
+      'the renderer still compares current values with frozen history');
+  });
+
+  check('implemented paths and live-bound transports use distinct evidence states', () => {
+    const d = topology.describeSnapshot(null);
+    assert.deepStrictEqual(d.nodes['direct-runtime-path'], {
+      state: 'implemented',
+      source: 'static',
+      reason: 'implemented-path',
+    });
+    assert.deepStrictEqual(d.nodes['openclaw-talk-runtime'], {
+      state: 'unknown',
+      source: 'none',
+      reason: 'not-checked',
+    });
+    assert.deepStrictEqual(d.nodes['copilot-work-runtime'], {
+      state: 'standby',
+      source: 'static',
+      reason: 'transport-not-verified',
+    });
+  });
+
+  check('expired positive measurements become stale without rewriting static facts', () => {
+    const d = topology.describeSnapshot({
+      checkedAt: Date.now() - status.DEFAULT_TTL_MS - 1,
+      probes: {},
+      loki: { ok: true, containers: ['snfx-redis'], windowMs: 600000 },
+    });
+    assert.strictEqual(d.nodes['snfx-redis'].state, 'stale');
+    assert.strictEqual(d.nodes['snfx-redis'].reason, 'stale-reading');
+    assert.strictEqual(d.nodes['direct-runtime-path'].state, 'implemented');
+    assert.strictEqual(d.nodes['openclaw-talk-runtime'].state, 'unknown');
+    const live = topology.describeSnapshot({
+      checkedAt: Date.now(),
+      probes: {},
+      loki: { ok: true, containers: ['openclaw'], windowMs: 600000 },
+    });
+    assert.strictEqual(live.nodes['openclaw-talk-runtime'].state, 'live');
+    assert.strictEqual(live.nodes['openclaw-talk-runtime'].source, 'loki');
   });
 
   check('the cache age is carried on every described snapshot', () => {

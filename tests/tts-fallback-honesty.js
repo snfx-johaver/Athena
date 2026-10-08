@@ -506,6 +506,25 @@ const URL_A = 'http://192.168.1.5:10024';
     );
   });
 
+  test('streaming speech pins one provider for the whole response', () => {
+    assert.ok(/this\._ttsProviderPin = ''/.test(vc),
+      'a new response does not clear the previous provider pin');
+    assert.ok(/providerPin:\s*this\._ttsProviderPin \|\| undefined/.test(vc),
+      'streaming TTS requests do not send the response provider pin');
+    assert.ok(/provider changed from \$\{this\._ttsProviderPin\}/.test(vc),
+      'the client does not reject a mid-response provider switch');
+    assert.ok(/providerPin === 'xtts'/.test(server)
+      && /providerPin === 'kokoro'/.test(server),
+    'the server does not honor both supported response pins');
+  });
+
+  test('one degraded response produces one activity warning, not one per chunk', () => {
+    assert.ok(/events\.activity && !this\._ttsReportedDegradation/.test(vc),
+      'degradation activity is still emitted for every streamed chunk');
+    assert.ok(/this\._ttsReportedDegradation = true/.test(vc),
+      'the first degradation is not remembered for the response');
+  });
+
   test('the header is read through the shared module, not re-parsed by hand', () => {
     assert.ok(/describeTtsEngine\(/.test(vc), 'VoiceController does not use the shared reader');
     assert.ok(/FrostTtsEngineReport/.test(vc), 'the module global is never resolved');
@@ -521,7 +540,7 @@ const URL_A = 'http://192.168.1.5:10024';
     while ((m = re.exec(vc)) !== null) sites.push(m.index);
     assert.ok(sites.length > 0, 'no call sites found at all');
     sites.forEach((i, n) => {
-      const before = vc.slice(Math.max(0, i - 400), i);
+      const before = vc.slice(Math.max(0, i - 700), i);
       assert.ok(
         /!res\.ok/.test(before) && /throw new Error/.test(before),
         `call site ${n + 1} is not preceded by a !res.ok guard that throws, so ` +

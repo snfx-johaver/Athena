@@ -50,8 +50,16 @@ const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public', 'admin', 'index.html'), 'utf8');
 const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public', 'js', 'admin.js'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
+const FROST_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+const FROST_CONFIG_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'config.js'), 'utf8');
+const FROST_PERSONA_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'persona.js'), 'utf8');
 const VC_JS = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+const VOICE_TRANSCRIPT_JS = fs.readFileSync(
+  path.join(ROOT, 'public', 'js', 'frost', 'voiceTranscript.js'), 'utf8');
 
 const {
   resolveEffectiveVoiceChatRoute,
@@ -60,6 +68,22 @@ const {
 } = require('../lib/ttsProvider');
 
 const chatFailure = require('../public/js/chat-failure.js');
+const selectedVoiceProvider = (() => {
+  const start = VC_JS.indexOf('export function selectedVoiceChatProvider');
+  if (start < 0) return () => '';
+  const end = VC_JS.indexOf('\n}\n', start);
+  const source = VC_JS.slice(start, end + 2).replace('export function', 'function');
+  return vm.runInNewContext(source + '\nselectedVoiceChatProvider;');
+})();
+const explicitVoiceProvider = (() => {
+  const selectedStart = VC_JS.indexOf('export function selectedVoiceChatProvider');
+  const explicitStart = VC_JS.indexOf('export function explicitVoiceChatProvider');
+  if (selectedStart < 0 || explicitStart < 0) return () => '';
+  const explicitEnd = VC_JS.indexOf('\n}\n', explicitStart);
+  const source = VC_JS.slice(selectedStart, explicitEnd + 2)
+    .replaceAll('export function', 'function');
+  return vm.runInNewContext(source + '\nexplicitVoiceChatProvider;');
+})();
 
 let checks = 0;
 let failed = 0;
@@ -223,6 +247,11 @@ ok(/provider === 'openclaw-talk'/.test(SERVER_JS)
     && !/req\.on\('close'/.test(talkBranch),
     'Talk aborts only when the unfinished RESPONSE closes',
     'request completion is not a client disconnect and must not cancel the live Gateway run');
+  ok(/startStream\(\);\s*res\.write\(': openclaw-talk connected\\n\\n'\)/.test(talkBranch)
+    && /setInterval\([^]*?: keepalive\\n\\n[^]*?,\s*4000\)/.test(talkBranch)
+    && /clearInterval\(keepalive\)/.test(talkBranch),
+    'Talk opens SSE immediately and keeps an otherwise healthy model wait alive',
+    'waiting silently for the first model delta lets the front proxy abort the turn');
 }
 
 {
@@ -331,6 +360,17 @@ ok(/provider: currentProvider/.test(APP_JS),
 ok(!/surface:\s*'voice'/.test(APP_JS),
   'the typed surface does NOT declare itself as voice');
 
+ok(/window\.SNFXFrostChatRouteSelection = route/.test(APP_JS)
+  && /mode:\s*interactionMode/.test(APP_JS)
+  && /provider:\s*currentProvider/.test(APP_JS),
+  'the picker publishes its current mode and provider for spoken turns',
+  'the visible Direct / Agent selection must route the next microphone turn too');
+
+ok(/modeSelect\.addEventListener\('change'[^]*?renderInteractionMode\(\)/.test(APP_JS)
+  && /renderInteractionMode\(\)[^]*?publishFrostChatRoute\(\)/.test(APP_JS),
+  'changing Direct / Agent publishes the new route synchronously',
+  'a reload or a later settings fetch must not be required before the route changes');
+
 {
   // The one that would actually have shipped a regression: a migration that
   // rewrote cloudProvider, or a default that reached text.
@@ -423,14 +463,95 @@ eq(chatFailure.providerProse('made-up'), 'made-up',
 console.log('\n7. the voice client');
 // ---------------------------------------------------------------------------
 
+{
+  const transcriptSandbox = {};
+  vm.runInNewContext(
+    VOICE_TRANSCRIPT_JS.replace('export function normalizeVoiceTranscript',
+      'function normalizeVoiceTranscript')
+      + '\nthis.normalizeVoiceTranscript = normalizeVoiceTranscript;',
+    transcriptSandbox,
+  );
+  const normalize = transcriptSandbox.normalizeVoiceTranscript;
+  eq(normalize('Office Doris.'), 'Office Joris.',
+    'the measured Doris transcription resolves to Office Joris');
+  eq(normalize('Turn off the lights in Office Eurus.'),
+    'Turn off the lights in Office Joris.',
+    'the measured Eurus transcription resolves to Office Joris');
+  eq(normalize('Call Doris in the office.'), 'Call Doris in the office.',
+    'ordinary uses of the name Doris are not globally rewritten');
+  eq(normalize('Turn off the lights in Office North.'),
+    'Turn off the lights in Office North.',
+    'unrelated Home Assistant area names remain untouched');
+  eq(normalize('Tell me about all my agents in OpenClock.'),
+    'Tell me about all my agents in OpenClaw.',
+    'the measured OpenClock transcription resolves to OpenClaw');
+  eq(normalize('Open clock settings.'),
+    'Open clock settings.',
+    'ordinary two-word clock commands are not rewritten');
+}
+
 ok(/surface: 'voice'/.test(VC_JS),
   'VoiceController declares surface: "voice" on its chat request',
   'without this the server cannot route the turn and the change is inert');
 
-ok(!/provider:/.test(VC_JS.slice(
-  VC_JS.indexOf('CHAT_ENDPOINT'), VC_JS.indexOf('CHAT_ENDPOINT') + 1600)),
-  'VoiceController does NOT send a `provider` key',
-  'sending one would take the explicit branch and bypass voiceChatProvider');
+ok(/explicitVoiceChatProvider\(window\)/.test(VC_JS)
+  && /\.\.\.\(explicitProvider \? \{ provider: explicitProvider \} : \{\}\)/.test(VC_JS),
+  'VoiceController preserves explicit non-OpenClaw picker providers',
+  'OpenClaw must defer to the independent Talk route while Local/OpenAI remain explicit');
+
+ok(/activityLabel = res\.headers\?\.get\?\.\('X-SNFX-AI-Label'\) \|\| activityLabel/.test(VC_JS)
+  && /recordVoiceActivity\([^]*?'model',\s*activityLabel/.test(VC_JS),
+  'spoken Activity uses the provider label returned by the server',
+  'the rail must not claim the configured local model after an OpenClaw turn');
+
+ok(/timeoutMs:\s*CHAT_TIMEOUT_MS,\s*maxRetries:\s*1,\s*retryOnTimeout:\s*false/.test(VC_JS),
+  'spoken agent turns dispatch exactly once',
+  'a disconnected response is not proof the tool-capable agent request never reached OpenClaw');
+
+ok(/mcp: this\.isMcpEnabled\(\) === true/.test(VC_JS),
+  'VoiceController sends the live MCP toggle state on spoken turns',
+  'without this Tools can visibly be ON while the voice request silently\n      '
+  + 'takes the plain-model path');
+
+ok(/this\.isMcpEnabled = callbacks\.isMcpEnabled \|\| \(\(\) => false\)/.test(VC_JS),
+  'voice MCP defaults off when the surface provides no toggle reader',
+  'a missing callback must never arm Home Assistant, messaging, network or\n      '
+  + 'camera tools by default');
+
+ok(/isMcpEnabled: \(\) => \{[^]*?frost-mcp-toggle[^]*?aria-checked[^]*?=== 'true'/.test(FROST_JS),
+  'the voice controller reads the same visible MCP switch as typed chat',
+  'a second hidden flag would let the two input paths drift apart again');
+
+ok(/FrostPersona && window\.FrostPersona\.written\(\)/.test(APP_JS),
+  'typed Frost uses the shared written persona');
+ok(/globalThis\.FrostPersona\?\.voice\?\.\(\)/.test(FROST_CONFIG_JS),
+  'spoken Frost uses the shared voice persona');
+ok(/Use "Joris" by default/.test(FROST_PERSONA_JS)
+    && /Use "sir" only sparingly/.test(FROST_PERSONA_JS),
+  'the shared persona follows the canonical address rule');
+ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
+    && /Avoid sycophantic openers/.test(FROST_PERSONA_JS),
+  'the shared persona carries the canonical Frost response style');
+ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
+  'the shared persona preserves truth and capability boundaries');
+ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=140')
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=133'),
+  'the shared persona loads before typed and spoken Frost consumers');
+
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
+  'Direct / Local routes spoken chat to Local immediately');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' } }), 'openclaw',
+  'Agent / OpenClaw remains the selected assistant');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: '  OPENAI  ' } }), 'openai',
+  'the published provider is normalized before transport');
+eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'invalid', provider: 'openclaw' } }), '',
+  'invalid published state cannot override the Admin voice route');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' } }), '',
+  'Agent / OpenClaw defers voice transport to the configured OpenClaw Talk route');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
+  'Direct / Local remains an explicit spoken provider');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'openai' } }), 'openai',
+  'Direct / OpenAI remains an explicit spoken provider');
 
 {
   const i = VC_JS.indexOf('if (!res.ok) {');

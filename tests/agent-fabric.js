@@ -1,0 +1,546 @@
+'use strict';
+
+const assert = require('assert');
+const { createAgentFabric } = require('../lib/agentFabric');
+const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+
+let passed = 0;
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${error.stack || error.message}`);
+  }
+}
+
+function memoryRepository() {
+  const tasks = new Map();
+  const events = [];
+  const runs = new Map();
+  const artifacts = [];
+  const handoffs = [];
+  const approvals = new Map();
+  let taskSequence = 0;
+  return {
+    tasks,
+    events,
+    artifacts,
+    handoffs,
+    approvals,
+    async createTask(input) {
+      const task = {
+        id: `00000000-0000-4000-8000-${String(++taskSequence).padStart(12, '0')}`,
+        owner: input.owner,
+        title: input.title,
+        objective: input.objective,
+        status: 'queued',
+        runtime_id: input.runtimeId,
+        agent_id: input.agentId,
+        parent_task_id: input.parentTaskId,
+        correlation_id: input.correlationId,
+        capability_profiles: input.capabilityProfiles,
+        repository_context: input.repositoryContext,
+        sensitivity: input.sensitivity,
+        current_activity: 'Created',
+        progress: 0,
+      };
+      tasks.set(task.id, task);
+      return { ...task };
+    },
+    async getTask(id, owner) {
+      const task = tasks.get(id);
+      return task && (!owner || task.owner === owner) ? { ...task } : null;
+    },
+    async updateTask(id, patch) {
+      Object.assign(tasks.get(id), {
+        status: patch.status ?? tasks.get(id).status,
+        current_activity: patch.currentActivity ?? tasks.get(id).current_activity,
+        progress: patch.progress ?? tasks.get(id).progress,
+        result_summary: patch.resultSummary ?? tasks.get(id).result_summary,
+        error_code: patch.errorCode ?? tasks.get(id).error_code,
+        cancellation_state: patch.cancellationState ?? tasks.get(id).cancellation_state,
+      });
+      return { ...tasks.get(id) };
+    },
+    async addEvent(event) {
+      const row = {
+        id: events.length + 1,
+        task_id: event.taskId,
+        event_type: event.eventType,
+        safe_summary: event.safeSummary,
+        metadata: event.metadata,
+      };
+      events.push(row);
+      return row;
+    },
+    async createRun(taskId, runtimeId) {
+      const run = { id: 'run-1', task_id: taskId, runtime_id: runtimeId, status: 'running' };
+      runs.set(run.id, run);
+      return run;
+    },
+    async finishRun(id, status, resultSummary, errorCode) {
+      Object.assign(runs.get(id), { status, result_summary: resultSummary, error_code: errorCode });
+    },
+    async createArtifact(input) {
+      const artifact = {
+        id: `artifact-${artifacts.length + 1}`,
+        task_id: input.taskId,
+        artifact_type: input.artifactType,
+        title: input.title,
+        uri: input.uri,
+        metadata: input.metadata,
+        sensitivity: input.sensitivity,
+      };
+      artifacts.push(artifact);
+      return artifact;
+    },
+    async createHandoff(input) {
+      const handoff = {
+        id: `handoff-${handoffs.length + 1}`,
+        task_id: input.taskId,
+        from_runtime_id: input.fromRuntimeId,
+        to_runtime_id: input.toRuntimeId,
+        safe_summary: input.safeSummary,
+      };
+      handoffs.push(handoff);
+      return handoff;
+    },
+    async upsertApproval(taskId, input) {
+      const existing = [...approvals.values()].find((approval) =>
+        approval.task_id === taskId &&
+        approval.source_kind === input.sourceKind &&
+        approval.source_id === input.sourceId);
+      if (existing) return { ...existing, created: false };
+      const approval = {
+        id: `approval-${approvals.size + 1}`,
+        task_id: taskId,
+        source_kind: input.sourceKind,
+        source_id: input.sourceId,
+        action_type: input.actionType,
+        safe_summary: input.safeSummary,
+        status: input.status,
+      };
+      approvals.set(approval.id, approval);
+      return { ...approval, created: true };
+    },
+    async getApproval(taskId, approvalId) {
+      const approval = approvals.get(approvalId);
+      return approval && approval.task_id === taskId ? { ...approval } : null;
+    },
+    async hasPendingApprovals(taskId) {
+      return [...approvals.values()].some((approval) =>
+        approval.task_id === taskId && approval.status === 'pending');
+    },
+    async resolveApprovalBySource(taskId, sourceKind, sourceId, decision, actor) {
+      const approval = [...approvals.values()].find((candidate) =>
+        candidate.task_id === taskId &&
+        candidate.source_kind === sourceKind &&
+        candidate.source_id === sourceId &&
+        candidate.status === 'pending');
+      if (!approval) return null;
+      Object.assign(approval, { status: decision, decided_by: actor });
+      return { ...approval };
+    },
+    async decideApproval(taskId, approvalId, decision, actor) {
+      const approval = approvals.get(approvalId);
+      if (!approval || approval.task_id !== taskId || approval.status !== 'pending') return null;
+      Object.assign(approval, { status: decision, decided_by: actor });
+      return { ...approval };
+    },
+  };
+}
+
+(async () => {
+  console.log('Agent fabric\n');
+
+  await check('a successful dispatch produces durable lifecycle state', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(task) {
+          assert.strictEqual(task.objective, 'Inspect the deployment');
+          return { ok: true, text: 'Deployment is healthy.' };
+        },
+      }]]),
+    });
+
+    await check('structured execution persists policy and requires validated receipts', async () => {
+      const repository = memoryRepository();
+      const service = createAgentFabric({
+        repository,
+        adapters: new Map([['openclaw', {
+          capabilities: { supportsConversation: false },
+          async startTask(task) {
+            assert.strictEqual(task.repository_context.execution.operation, 'home.control');
+            return {
+              ok: true,
+              text: 'Kitchen lights switched off.',
+              receipt: {
+                valid: true,
+                status: 'completed',
+                operation: 'home.control',
+                summary: 'Kitchen lights switched off.',
+                evidence: ['light.kitchen was on'],
+                changes: ['light.kitchen off'],
+                validation: ['light.kitchen re-read as off'],
+                handoffs: [],
+                errors: [],
+              },
+            };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const created = await service.createTask({
+        objective: 'Switch off the kitchen lights',
+        runtimeId: 'openclaw',
+        agentId: 'hearth',
+        execution: {
+          operation: 'home.control',
+          approvalMode: 'execute',
+          approved: true,
+          contextRefs: ['light.kitchen'],
+        },
+      }, 'owner@example.com');
+      assert.strictEqual(created.ok, true);
+      assert.strictEqual(created.task.repository_context.execution.capability, 'home.control');
+      await service.executeTask(created.task.id);
+      const task = await repository.getTask(created.task.id);
+      assert.strictEqual(task.status, 'completed');
+      assert.strictEqual(repository.artifacts[0].metadata.executionReceipt.validation.length, 1);
+      assert.strictEqual(repository.events.at(-1).metadata.validationCount, 1);
+    });
+
+    await check('structured execution fails closed without a receipt', async () => {
+      const repository = memoryRepository();
+      const service = createAgentFabric({
+        repository,
+        adapters: new Map([['openclaw', {
+          capabilities: { supportsConversation: false },
+          async startTask() {
+            return { ok: true, text: 'I changed it.' };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const created = await service.createTask({
+        objective: 'Prepare a relationship follow-up',
+        runtimeId: 'openclaw',
+        agentId: 'envoy',
+        execution: {
+          operation: 'followup.prepare',
+          approvalMode: 'prepare',
+        },
+      }, 'owner@example.com');
+      await service.executeTask(created.task.id);
+      const task = await repository.getTask(created.task.id);
+      assert.strictEqual(task.status, 'failed');
+      assert.strictEqual(task.error_code, 'missing_execution_receipt');
+      assert.strictEqual(repository.artifacts.length, 0);
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      title: 'Inspect deployment',
+      objective: 'Inspect the deployment',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    assert.strictEqual(created.ok, true);
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'completed');
+    assert.strictEqual(task.progress, 100);
+    assert.strictEqual(task.result_summary, 'Deployment is healthy.');
+    assert.strictEqual(repository.artifacts.length, 1);
+    assert.deepStrictEqual(repository.artifacts[0].metadata, {
+      result: 'Deployment is healthy.',
+      runId: 'run-1',
+      runtimeId: 'openclaw',
+    });
+    assert.deepStrictEqual(repository.events.map((event) => event.event_type), [
+      'task.created', 'task.queued', 'task.started',
+      'task.artifact_created', 'task.completed',
+    ]);
+  });
+
+  await check('a promise to retrieve information is not recorded as a completed result', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() {
+          return { ok: true, text: "I'll check the light status for you. Let me retrieve the information." };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'List the lights that are on',
+      runtimeId: 'openclaw',
+      agentId: 'hearth',
+    }, 'owner@example.com');
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'failed');
+    assert.strictEqual(task.error_code, 'non_result_acknowledgement');
+    assert.strictEqual(repository.artifacts.length, 0);
+    assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
+  });
+
+  await check('queue failure is persisted and returned as unavailable', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      logger: { error() {} },
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: true, text: 'unused' }; },
+      }]]),
+    });
+    service.setDispatcher({
+      async enqueue() { throw new Error('redis refused'); },
+      async cancel() { return false; },
+    });
+    const result = await service.createTask({
+      objective: 'Run later',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.status, 503);
+    assert.strictEqual(result.task.status, 'failed');
+    assert.strictEqual(result.task.error_code, 'queue_unavailable');
+    assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
+  });
+
+  await check('unsupported runtime failure remains explicit', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['copilot', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: false, reason: 'transport_not_verified' }; },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Run a work task',
+      runtimeId: 'copilot',
+    }, 'owner@example.com');
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'failed');
+    assert.strictEqual(task.error_code, 'transport_not_verified');
+  });
+
+  await check('success-shaped empty runtime output is persisted as failure', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: true, text: '   ' }; },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Return a result',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'failed');
+    assert.strictEqual(task.error_code, 'empty_response');
+    assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
+  });
+
+  await check('a cancellation request that races dispatch prevents runtime start', async () => {
+    const repository = memoryRepository();
+    let starts = 0;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() {
+          starts += 1;
+          return { ok: true, text: 'should not run' };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Do not start',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const cancelled = await service.cancelTask(created.task.id, 'owner@example.com');
+    assert.strictEqual(cancelled.task.status, 'cancellation_requested');
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(starts, 0);
+    assert.strictEqual(task.status, 'cancelled');
+    assert.strictEqual(task.cancellation_state, 'confirmed');
+  });
+
+  await check('invalid parent task and agent identifiers are rejected before persistence', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: true, text: 'unused' }; },
+      }]]),
+    });
+    const badParent = await service.createTask({
+      objective: 'Invalid parent',
+      runtimeId: 'openclaw',
+      parentTaskId: 'not-a-uuid',
+    }, 'owner@example.com');
+    assert.strictEqual(badParent.status, 400);
+    assert.strictEqual(badParent.error, 'Invalid parent task ID');
+    const badAgent = await service.createTask({
+      objective: 'Invalid agent',
+      runtimeId: 'openclaw',
+      agentId: '../main',
+    }, 'owner@example.com');
+    assert.strictEqual(badAgent.status, 400);
+    assert.strictEqual(badAgent.error, 'Invalid agent ID');
+    assert.strictEqual(repository.tasks.size, 0);
+  });
+
+  await check('handoffs are created only for an owned persisted parent-child relationship', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: true, text: 'unused' }; },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const parent = await service.createTask({
+      objective: 'Parent work',
+      runtimeId: 'openclaw',
+      agentId: 'main',
+    }, 'owner@example.com');
+    const child = await service.createTask({
+      objective: 'Child work',
+      runtimeId: 'openclaw',
+      agentId: 'curator',
+      parentTaskId: parent.task.id,
+    }, 'owner@example.com');
+    assert.strictEqual(child.ok, true);
+    assert.strictEqual(repository.handoffs.length, 1);
+    assert.strictEqual(repository.handoffs[0].task_id, child.task.id);
+    assert.match(repository.handoffs[0].safe_summary, /main to curator/);
+    const missing = await service.createTask({
+      objective: 'Orphan work',
+      runtimeId: 'openclaw',
+      parentTaskId: '00000000-0000-4000-8000-999999999999',
+    }, 'owner@example.com');
+    assert.deepStrictEqual(missing, {
+      ok: false,
+      status: 404,
+      error: 'Parent task not found',
+    });
+    assert.strictEqual(repository.handoffs.length, 1);
+  });
+
+  await check('actual runtime approval events persist and resolve through the live adapter', async () => {
+    const repository = memoryRepository();
+    let finishRuntime;
+    let runtimeResolution;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          context.registerApprovalResolver(async (approval, decision) => {
+            runtimeResolution = {
+              sourceId: approval.source_id,
+              decision,
+            };
+          });
+          const requested = {
+            type: 'approval.requested',
+            sourceKind: 'exec',
+            sourceId: 'gateway-approval-1',
+            actionType: 'openclaw.exec',
+            safeSummary: 'echo safe',
+            expiresAtMs: Date.now() + 60000,
+            allowedDecisions: ['allow-once', 'deny'],
+          };
+          await context.onLifecycleEvent(requested);
+          await context.onLifecycleEvent(requested);
+          return new Promise((resolve) => { finishRuntime = resolve; });
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Run approved command',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const execution = service.executeTask(created.task.id);
+    while (!finishRuntime) await new Promise((resolve) => setImmediate(resolve));
+    const approval = [...repository.approvals.values()][0];
+    assert.strictEqual((await repository.getTask(created.task.id)).status, 'waiting_for_approval');
+    const result = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'approved',
+      'owner@example.com',
+    );
+    assert.strictEqual(result.ok, true);
+    assert.deepStrictEqual(runtimeResolution, {
+      sourceId: 'gateway-approval-1',
+      decision: 'approved',
+    });
+    finishRuntime({ ok: true, text: 'Approved command completed.' });
+    await execution;
+    assert.strictEqual((await repository.getTask(created.task.id)).status, 'completed');
+    assert.deepStrictEqual(repository.events.map((event) => event.event_type), [
+      'task.created', 'task.queued', 'task.started', 'task.approval_requested',
+      'task.approved', 'task.artifact_created', 'task.completed',
+    ]);
+  });
+
+  await check('normal task reads omit the private objective while execution can request it', async () => {
+    const queries = [];
+    const repository = createAgentFabricRepository({
+      async query(sql) {
+        queries.push(sql);
+        return { rows: [] };
+      },
+    });
+    await repository.getTask(
+      '00000000-0000-4000-8000-000000000001',
+      'owner@example.com',
+    );
+    await repository.listTasks('owner@example.com');
+    await repository.getTask(
+      '00000000-0000-4000-8000-000000000001',
+      null,
+      { includeObjective: true },
+    );
+    assert.ok(!/\bt\.objective\b/.test(queries[0]));
+    assert.ok(!/\bt\.objective\b/.test(queries[1]));
+    assert.ok(/\bt\.objective\b/.test(queries[2]));
+    assert.match(queries[1], /pending_approval_count/);
+    assert.match(queries[1], /pending_approval_id/);
+    assert.match(queries[1], /pending_approval_summary/);
+    assert.match(queries[1], /artifact_count/);
+  });
+
+  if (failed) {
+    console.error(`\n${failed} failed, ${passed} passed`);
+    process.exit(1);
+  }
+  console.log(`\n${passed} passed`);
+})();

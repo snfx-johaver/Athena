@@ -1,0 +1,885 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const frost = read('public/js/frost/Frost.js');
+const homeWidget = read('public/js/frost/homeAssistantWidget.js');
+const visualWidgets = read('public/js/frost/visualWidgets.js');
+const requestFlow = read('public/js/frost/requestFlowWidget.js');
+const widgetContext = read('public/js/frost/widgetContext.js');
+const widgetCatalog = read('lib/widgetCatalog.js');
+const widgetLayout = read('lib/widgetLayout.js');
+const widgetLayoutStore = read('public/js/frost/widgetLayoutStore.js');
+const architecture = read('public/apps/architecture/architecture.js');
+const app = read('public/js/app.js');
+const css = read('public/ui/styles/frost-command-center.css');
+const adminHtml = read('public/admin/index.html');
+const adminJs = read('public/js/admin.js');
+const index = read('public/index.html');
+const server = read('server.js');
+const { CATALOG } = require('../lib/widgetCatalog');
+
+let checks = 0;
+function check(label, fn) {
+  fn();
+  checks += 1;
+  console.log(`  ok  ${label}`);
+}
+
+console.log('\nfrost widget catalogue');
+
+check('the command-center has one accessible catalogue launcher and dialog', () => {
+  assert.match(frost, /className = 'frost-cc-catalog-button'/);
+  assert.match(frost, /className = 'frost-cc-catalog-button-icon'/);
+  assert.match(frost, /toolbarStart\.appendChild\(catalogButton\)/);
+  assert.match(frost, /setCatalogButtonLabel\('Widgets'\)/);
+  assert.doesNotMatch(frost, /Widgets - (?:Loading|Saving|Not saved|Sign in)/);
+  assert.doesNotMatch(frost, /saved:\s*'Saved'/);
+  assert.match(frost, /setAttribute\('aria-haspopup', 'dialog'\)/);
+  assert.match(frost, /setAttribute\('aria-modal', 'true'\)/);
+  assert.match(frost, /setAttribute\('aria-labelledby', 'frost-widget-catalog-title'\)/);
+  assert.match(frost, /event\.key === 'Escape'/);
+  assert.match(frost, /event\.key !== 'Tab'/);
+});
+
+check('catalogue add and remove persist removed state and refresh columns', () => {
+  assert.match(frost, /dataset\.catalogAction = 'add'/);
+  assert.match(frost, /savedWidgetLayout\[id\] = \{ \.\.\.\(savedWidgetLayout\[id\] \|\| \{\}\), removed: true \}/);
+  assert.match(frost, /savedWidgetLayout\[id\] = \{ \.\.\.\(savedWidgetLayout\[id\] \|\| \{\}\), removed: false \}/);
+  assert.match(frost, /persistWidgetLayout\(\);\s*refreshWidgetColumns\(\);\s*renderCatalog\(\)/);
+});
+
+check('server catalogue availability is authoritative', () => {
+  assert.match(frost, /fetch\('\/api\/frost\/widgets', \{ cache: 'no-store' \}\)/);
+  assert.match(frost, /let enabledWidgetIds = new Set\(\)/);
+  assert.match(frost, /enabledWidgetIds = new Set\(Array\.isArray\(data\.enabled\) \? data\.enabled : \[\]\)/);
+  assert.match(frost, /catalog\.filter\(item => enabledWidgetIds && enabledWidgetIds\.has\(item\.id\)\)/);
+  assert.match(frost, /!enabledWidgetIds\.has\(id\)/);
+  assert.match(frost, /panel\.dataset\.defaultRail = item\.defaultRail/);
+  assert.match(frost, /registerWidget\(securityPanel, 'system-security', 'right'\);\s*widgetManager\.reconcile\(\)/);
+});
+
+check('all existing and new widgets use the shared registry', () => {
+  for (const id of [
+    'clock', 'weather', 'site', 'service', 'pulse', 'activity',
+    'infrastructure', 'github', 'home-assistant', 'section-metrics',
+    'browser-tasks', 'system-security',
+  ]) {
+    assert.match(frost, new RegExp(`registerWidget\\([^,]+, '${id}',`), id);
+  }
+  assert.match(frost, /\['remove', '×', 'Remove widget'\]/);
+  assert.match(frost, /button\.dataset\.widgetAction === 'remove'[^]*?removeWidget\(panel\)[^]*?catalogButton\.focus/);
+});
+
+check('system routing, request flow and Curator are independent visual widgets', () => {
+  for (const id of ['routing-flow', 'request-flow', 'curator-galaxy']) {
+    assert.match(widgetCatalog, new RegExp(`id: '${id}'[^]*?defaultEnabled: true`));
+    assert.match(visualWidgets, new RegExp(`'${id}'`));
+  }
+  assert.match(visualWidgets, /new AbortController\(\)/);
+  assert.match(visualWidgets, /setTimeout\(\(\) => controller\.abort/);
+  assert.match(visualWidgets, /card\.view\?\.destroy\(\)/);
+  assert.doesNotMatch(visualWidgets, /dialog\.showModal\(\)/);
+  assert.match(visualWidgets, /mountFrostRequestFlowWidget/);
+  assert.match(requestFlow, /className = 'frost-request-flow-track'/);
+  assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
+  assert.match(css, /\.frost-request-flow-node\s*\{[^}]*animation:\s*frost-request-node/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-request-flow-node/);
+  assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
+  assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
+  assert.match(frost, /span: savedWidgetLayout\[id\]\?\.span === 2 \? 2 : 1/);
+  assert.match(widgetLayout, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(widgetLayoutStore, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
+  assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
+  assert.doesNotMatch(architecture, /frost:request-path/);
+  assert.match(app, /window\.mountFrostGalaxyWidget = async function/);
+  assert.match(app, /fetch\('\/api\/kometa\/plex\/library'/);
+});
+
+check('chat context reveals relevant widgets without replacing normal chat', () => {
+  for (const id of CATALOG.map(item => item.id)) {
+    assert.match(widgetContext, new RegExp(`\\['${id}',`));
+  }
+  assert.match(widgetContext, /system security\|security status/);
+  assert.match(widgetContext, /if \(!ids\.length\) return false/);
+  assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
+  assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
+  assert.match(frost, /const handleWidgetCommand = text =>/);
+  assert.match(frost, /window\.SNFXHandleWidgetCommand = handleWidgetCommand/);
+  assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
+  assert.match(frost, /removeWidget\(panel\)/);
+  assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
+  assert.match(frost, /is disabled by the site configuration/);
+  assert.match(frost, /if \(!affected\.length\) \{[\s\S]*?handled: true/);
+  assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
+  assert.doesNotMatch(frost, /frost-cc-visual-open/);
+  assert.match(frost, /tryWidgetTask: \(text\)/);
+  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(!parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(frost, /modes\.mode !== 'command-center'/);
+  assert.match(frost, /setWidgetMinimized\(panel, false\)/);
+  assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
+});
+
+check('every catalogue widget has an executable natural-language context', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContext.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  const samples = {
+    'routing-flow': 'show the system routing map',
+    'request-flow': 'show the AI request flow',
+    'curator-galaxy': 'show the Plex movie galaxy',
+    clock: 'show me the time',
+    weather: 'show the weather forecast',
+    site: 'show the website status',
+    service: 'show agent services',
+    pulse: 'show the stack pulse',
+    activity: 'show recent Frost activity',
+    'section-metrics': 'show website sections',
+    infrastructure: 'show infrastructure CPU and storage',
+    github: 'show GitHub activity',
+    'home-assistant': 'show Home Assistant',
+    'browser-tasks': 'show browser tasks',
+    'agent-tasks': 'show delegated agent tasks',
+    'system-security': 'show home security status',
+    'agent-nexus': 'show the Nexus agent',
+    'agent-hub': 'show the Hub agent',
+    'agent-atlas': 'show the Atlas agent',
+    'agent-sentinel': 'show the Sentinel agent',
+    'agent-forge': 'show the Forge agent',
+    'agent-keeper': 'show the Keeper agent',
+    'agent-curator': 'show the Curator agent',
+    'agent-grid': 'show the Grid agent',
+    'agent-hearth': 'show the Hearth agent',
+    'agent-aureus': 'show the Aureus agent',
+    'agent-pulse': 'show the Pulse agent',
+    'agent-envoy': 'show the Envoy agent',
+  };
+  assert.deepStrictEqual(Object.keys(samples).sort(), CATALOG.map(item => item.id).sort());
+  for (const [id, text] of Object.entries(samples)) {
+    assert.ok(module.exports.contextualWidgetIds(text).includes(id), `${id}: ${text}`);
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: [id] });
+  }
+});
+
+check('widgets use one pointer drag path plus compact keyboard movement without visible ordering buttons', () => {
+  assert.match(frost, /heading\.draggable = false/);
+  assert.doesNotMatch(frost, /surface\.addEventListener\('dragstart'/);
+  assert.match(frost, /heading\.setAttribute\('aria-keyshortcuts', 'Alt\+ArrowUp Alt\+ArrowDown Alt\+ArrowLeft Alt\+ArrowRight'\)/);
+  assert.match(frost, /heading\.addEventListener\('keydown'/);
+});
+
+check('widget data uses authenticated aggregate and Home Assistant refresh endpoints', () => {
+  assert.match(frost, /fetch\('\/api\/frost\/widgets\/data', \{ cache: 'no-store' \}\)/);
+  assert.match(frost, /data\.infrastructure/);
+  assert.match(frost, /data\.github/);
+  assert.match(frost, /renderGithub\(github\)/);
+  assert.match(frost, /frost-cc-github-repos/);
+  assert.match(frost, /frost-cc-github-metric/);
+  assert.match(frost, /\?tab=followers/);
+  assert.match(frost, /\?tab=following/);
+  assert.match(frost, /githubMetric\(repoUrl, 'issues'/);
+  assert.match(frost, /githubMetric\(repoUrl, 'pulls'/);
+  assert.match(frost, /githubMetric\(repoUrl, 'stargazers'/);
+  assert.match(homeWidget, /fetch\('\/api\/frost\/widgets\/home-assistant'/);
+  assert.match(frost, /data\.sections/);
+  assert.match(frost, /valueOrUnavailable/);
+  assert.match(frost, /data\.checkedAt/);
+  assert.doesNotMatch(frost, /\|\| 0/);
+});
+
+check('section metrics are reusable truthful navigation cards', () => {
+  assert.match(frost, /function renderSectionMetrics\(sections\)/);
+  assert.match(frost, /const list = Array\.isArray\(sections\) \? sections : \[\]/);
+  assert.match(frost, /\/\^\\\/\(\?!\\\/\)\/\.test\(href\)/);
+  assert.match(frost, /const values = section\.unavailable \? \[\] : rows/);
+  assert.match(frost, /metrics\.appendChild\(createMetricRing\('Data', null, null\)\)/);
+  assert.match(frost, /item && item\.label \? String\(item\.label\) : 'Metric'/);
+  assert.match(css, /\.frost-cc-section-card\s*\{[^}]*min-height:\s*44px/);
+});
+
+check('Social Scheduler uses the section contract without inventing zeroes', () => {
+  assert.match(frost, /section\.id === 'social' \? '\/#social' : section\.href/);
+  assert.match(frost, /const values = section\.unavailable \? \[\] : rows/);
+  assert.match(frost, /if \(value === null \|\| value === undefined \|\| value === ''\) return 'Unavailable'/);
+  assert.doesNotMatch(frost, /item\.value \|\| 0/);
+});
+
+check('widget data polling is visible-only and uses a reasonable cadence', () => {
+  assert.match(frost, /widgetDataTimer = setInterval\(surfaceEls\.refreshWidgetData, 45000\)/);
+  assert.match(frost, /if \(active\) \{[^]*?startWidgetData\(\)[^]*?\} else \{[^]*?stopWidgetData\(\)/);
+});
+
+check('Browser Tasks reacts to status and launch events', () => {
+  assert.match(frost, /addEventListener\('frost:browser-task'/);
+  assert.match(frost, /new CustomEvent\('frost:browser-task-launch'\)/);
+  assert.match(frost, /No browser task reported/);
+});
+
+check('Browser Tasks stays isolated from provider, model, and MCP controls', () => {
+  const start = frost.indexOf("const browserTasksPanel = document.createElement('section')");
+  const end = frost.indexOf("const securityPanel = document.createElement('section')", start);
+  assert.ok(start > -1 && end > start, 'Browser Tasks implementation block was not found');
+  const browserTasks = frost.slice(start, end);
+  assert.doesNotMatch(browserTasks, /provider|model-select|mcp-toggle/i);
+  assert.match(frost, /document\.querySelector\('\.frost-model-select'\)/);
+  assert.match(frost, /panel\.querySelector\('\.frost-mcp-toggle'\)/);
+  assert.match(adminHtml, /name="cloudProvider" value="local"/);
+  assert.match(adminHtml, /name="cloudProvider" value="openclaw"/);
+  assert.match(adminHtml, /data-provider="openclaw"/);
+});
+
+check('Home Assistant only exposes a validated HTTP link', () => {
+  assert.match(homeWidget, /safeUrl\(home\.url\)/);
+  assert.match(homeWidget, /link\.rel = 'noopener noreferrer'/);
+  assert.match(homeWidget, /Open Home Assistant/);
+});
+
+check('admin Widgets navigation round-trips the exact backend contract', () => {
+  assert.match(adminHtml, /data-panel="widgets"/);
+  assert.match(adminHtml, /id="panel-widgets"/);
+  assert.match(adminHtml, /id="save-widgets-btn"/);
+  assert.match(adminJs, /fetch\('\/api\/frost\/widgets'/);
+  assert.match(adminJs, /fetch\('\/api\/admin\/frost\/widgets', \{/);
+  assert.match(adminJs, /method: 'PUT'/);
+  assert.match(adminJs, /githubRepository/);
+  assert.match(adminJs, /githubToken/);
+  assert.match(adminJs, /clearGithubToken/);
+  assert.match(adminJs, /headers: headers\(\)/);
+  assert.match(adminJs, /typeof settings\.homeAssistantUrl === 'string'/);
+  assert.match(adminJs, /setValue\('widget-home-assistant-url'/);
+  assert.match(adminHtml, /id="widget-home-assistant-url"/);
+  assert.match(adminHtml, /id="widget-github-repository"/);
+  assert.match(adminHtml, /id="widget-github-token"/);
+  assert.match(adminHtml, /id="widget-weather-settings-template"/);
+  assert.match(adminHtml, /id="widget-github-settings-template"/);
+  assert.match(adminHtml, /id="widget-home-assistant-settings-template"/);
+  assert.match(adminJs, /document\.getElementById\(`widget-\$\{item\.id\}-settings-template`\)/);
+  assert.match(adminJs, /checkbox\.setAttribute\('aria-labelledby', title\.id\)/);
+  assert.match(adminHtml, /github\.com\/settings\/personal-access-tokens\/new/);
+  assert.match(adminHtml, /read-only Metadata, Issues, Pull requests, and Actions permissions/);
+  assert.match(adminHtml, /saved token is encrypted server-side/);
+  assert.match(server, /githubTokenEncrypted:\s*githubToken \? encrypt\(githubToken\) : ''/);
+  assert.match(server, /decrypt\(String\(widgetSettings\.githubTokenEncrypted \|\| ''\)\)/);
+  assert.doesNotMatch(server, /settings:\s*\{[^}]*githubTokenEncrypted/);
+});
+
+check('catalogue styling supports a mobile sheet and reduced motion', () => {
+  assert.match(css, /\.frost-cc-catalog-backdrop/);
+  assert.match(css, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*max-height:\s*100dvh/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-catalog-backdrop/);
+  assert.match(css, /\.frost-cc-ha-badges\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/);
+  assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*36px/);
+});
+
+check('Infrastructure and Website Sections use truthful shared metric rings', () => {
+  assert.match(frost, /createMetricRing\(metricLabel, Math\.round\(raw\), raw, '%'\)/);
+  assert.match(frost, /systemHeader\.append\(heading, uptime\)/);
+  assert.match(frost, /infrastructureHeader\.append\(infrastructureTitle, widgetDataChecked\)/);
+  assert.match(frost, /ring\.dataset\.unavailable = 'true'/);
+  assert.match(frost, /measured \? `\$\{sectionMetricValue\(value\)\}\$\{suffix \|\| ''\}` : '—'/);
+  assert.match(frost, /const progress = value === null \? null : total > 0 \? value \/ total \* 100 : 0/);
+  assert.match(css, /\.frost-cc-metric-ring\[data-unavailable='true'\]/);
+  assert.match(css, /\.frost-cc-metric-grid\s*\{[^}]*display:\s*grid/);
+  assert.match(css, /\.frost-cc-section-rings\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
+});
+
+check('cache-busting versions advance for every changed frontend asset', () => {
+  assert.match(index, /frost-command-center\.css\?v=53/);
+  assert.match(index, /Frost\.js\?v=133/);
+  assert.match(frost, /widgetContext\.js\?v=7/);
+  assert.match(frost, /widgetGrid\.js\?v=2/);
+  assert.match(index, /style\.css\?v=74/);
+  assert.match(index, /app\.js\?v=140/);
+  assert.match(index, /architecture\.js\?v=25/);
+  assert.match(adminHtml, /admin\.js\?v=88/);
+});
+
+check('Website Sections titles share the Infrastructure subcard type size', () => {
+  assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*0\.8rem;\s*\}/);
+});
+
+function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
+  let width = 3440;
+  const makeRail = () => {
+    const classes = new Set();
+    return {
+    children: [], dataset: {}, parentNode: null, hidden: false,
+    style: { setProperty() {} },
+    get className() { return [...classes].join(' '); },
+    set className(value) { classes.clear(); value.split(' ').filter(Boolean).forEach(name => classes.add(name)); },
+    classList: {
+      contains: name => classes.has(name),
+      add: (...names) => names.forEach(name => classes.add(name)),
+      remove: (...names) => names.forEach(name => classes.delete(name)),
+      toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
+    },
+    capturedPointers: new Set(),
+    setPointerCapture(id) { this.capturedPointers.add(id); },
+    hasPointerCapture(id) { return this.capturedPointers.has(id); },
+    releasePointerCapture(id) { this.capturedPointers.delete(id); },
+    setAttribute() {},
+    contains(panel) { return panel === this || this.children.some(child => child.contains(panel)); },
+    querySelectorAll(selector) {
+      return this.children.flatMap(child => [
+        ...(child.classList.contains(selector.slice(1)) ? [child] : []), ...child.querySelectorAll(selector),
+      ]);
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
+    closest(selector) {
+      return this.classList.contains(selector.slice(1)) ? this : this.parentNode?.closest(selector) || null;
+    },
+    getBoundingClientRect() { return this.bounds; },
+    get firstElementChild() { return this.children[0] || null; },
+    get childElementCount() { return this.children.length; },
+    insertBefore(panel, before) {
+      if (before === panel) return;
+      if (panel.parentNode) panel.remove();
+      const index = before ? this.children.indexOf(before) : this.children.length;
+      assert.ok(index >= 0, 'insertBefore target must belong to this rail');
+      this.children.splice(index, 0, panel);
+      panel.parentNode = this;
+    },
+    appendChild(panel) { this.insertBefore(panel, null); },
+    prepend(panel) { this.insertBefore(panel, this.firstElementChild); },
+    remove() {
+      if (!this.parentNode) return;
+      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+      this.parentNode = null;
+    },
+  };
+  };
+  const railLeft = makeRail();
+  const railRight = makeRail();
+  railLeft.className = railRight.className = 'frost-cc-rail';
+  const surface = makeRail();
+  surface.className = 'frost-cc-surface';
+  const pointerHandlers = {};
+  surface.addEventListener = (name, handler) => { pointerHandlers[name] = handler; };
+  surface.appendChild(railLeft);
+  surface.appendChild(railRight);
+  const documentElement = makeRail();
+  let pointTarget = null;
+  const widgetRegistry = new Map([...new Set(['clock', 'github', 'infrastructure', ...Object.keys(saved)])].map(id => {
+    const panel = makeRail();
+    panel.dataset = { widgetId: id, defaultRail: id === 'github' ? 'right' : 'left' };
+    panel.className = 'frost-cc-widget';
+    return [id, panel];
+  }));
+  let click;
+  let stored;
+  const layoutStart = frost.indexOf('    function widgetRail(panel)');
+  const layoutEnd = frost.indexOf('    function setWidgetMinimized(', layoutStart);
+  const actionStart = frost.indexOf("    catalogList.addEventListener('click'");
+  const actionEnd = frost.indexOf('    async function refreshWidgetCatalog()', actionStart);
+  const dropStart = frost.indexOf('    let draggedWidget = null;');
+  const dropEnd = frost.indexOf('    surface.appendChild(railLeft)', dropStart);
+  assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
+  const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved', 'columnPreferences', 'document', 'window',
+    `let savedWidgetLayout = saved;
+     let widgetPreferencesReady = true;
+     function queueWidgetPreferences() { localStorage.setItem('test', JSON.stringify(savedWidgetLayout)); }
+     const WIDGET_LAYOUT_KEY = 'test';
+     const enabledWidgetIds = new Set(widgetRegistry.keys());
+     const defaultOrder = { clock: 0, weather: 1, github: 0, infrastructure: 1 };
+     function renderCatalog() {}
+     function syncHomeAssistant() {}
+     const visualWidgets = { sync() {} };
+     const widgetGrid = { layout() {} };
+     ${frost.slice(layoutStart, layoutEnd)}
+     ${frost.slice(frost.indexOf('    function removeWidget('), frost.indexOf('    function registerWidget('))}
+     ${frost.slice(actionStart, actionEnd)}
+     ${frost.slice(dropStart, dropEnd)}
+     return { placeWidget, removeWidget, persistWidgetLayout, moveWidget, widgetColumns, reflowWidgetColumns, widgetDropTarget,
+       drag(panel) { draggedWidget = panel; } };`
+  )(widgetRegistry, railLeft, railRight, surface,
+    { setItem(_key, value) { stored = JSON.parse(value); } },
+    { addEventListener(name, handler) { if (name === 'click') click = handler; } }, saved, preferences,
+    {
+      createElement: makeRail,
+      documentElement,
+      elementFromPoint() { return pointTarget; },
+    },
+    {
+      matchMedia: query => ({ matches: width >= Number(query.match(/\d+/)[0]) }),
+      addEventListener() {},
+    });
+  return {
+    ...api, railLeft, railRight, widgetRegistry, surface, documentElement,
+    element: makeRail,
+    pointTo(element) { pointTarget = element; },
+    pointer(type, event) {
+      assert.ok(pointerHandlers[type], `pointer handler ${type} must be registered`);
+      pointerHandlers[type]({ ...event, type });
+    },
+    saved: () => stored,
+    order: rail => rail.querySelectorAll('.frost-cc-widget').map(panel => panel.dataset.widgetId),
+    column: (rail, index = 0) => api.widgetColumns(rail)[index],
+    resize(value) { width = value; api.reflowWidgetColumns(); },
+    action(id, action) {
+      if (action === 'remove') { api.removeWidget(widgetRegistry.get(id)); return; }
+      const button = { dataset: { catalogWidget: id, catalogAction: action } };
+      click({ target: { closest: () => button } });
+    },
+  };
+}
+
+check('actual widget removal/catalogue re-add preserves a dragged rail and order across reload', () => {
+  const h = layoutHarness();
+  h.resize(1279);
+  for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
+  h.persistWidgetLayout(); // The drag/drop handler persists this exact DOM ordering.
+  h.action('github', 'remove');
+  const saved = h.saved();
+  assert.strictEqual(saved.github.rail, 'left');
+  assert.strictEqual(saved.github.removed, true);
+  assert.notStrictEqual(saved.github.order, saved.clock.order, 'removed and attached cards cannot share a slot');
+  h.action('github', 'add');
+  assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']);
+
+  const reloaded = layoutHarness(saved);
+  reloaded.resize(1279);
+  for (const panel of reloaded.widgetRegistry.values()) reloaded.placeWidget(panel);
+  assert.deepStrictEqual(reloaded.order(reloaded.railLeft), ['clock', 'infrastructure']);
+  reloaded.action('github', 'add');
+  assert.deepStrictEqual(reloaded.order(reloaded.railLeft), ['github', 'clock', 'infrastructure']);
+  assert.deepStrictEqual(reloaded.order(reloaded.railRight), []);
+});
+
+check('multiple removals restored in reverse order do not lose their reserved positions', () => {
+  const h = layoutHarness();
+  h.resize(1279);
+  for (const id of ['github', 'clock', 'infrastructure']) h.column(h.railLeft).appendChild(h.widgetRegistry.get(id));
+  h.persistWidgetLayout();
+  h.action('github', 'remove');
+  h.action('clock', 'remove');
+  h.action('clock', 'add');
+  h.action('github', 'add');
+  assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']);
+});
+
+check('layout regression harness rejects the old detached-slot collision', () => {
+  const h = layoutHarness({
+    github: { rail: 'left', order: 0, removed: true },
+    clock: { rail: 'left', order: 0 },
+    infrastructure: { rail: 'left', order: 1 },
+  });
+  h.resize(1279);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  h.action('github', 'add');
+  assert.throws(() => assert.deepStrictEqual(h.order(h.railLeft), ['github', 'clock', 'infrastructure']));
+});
+
+check('catalogue focus, unavailable states, and safe admin loading are wired', () => {
+  assert.match(frost, /\(replacement \|\| catalogClose\)\.focus\(\)/);
+  assert.match(frost, /catalogError = 'Unable to refresh the widget catalogue/);
+  assert.match(frost, /button\.setAttribute\('aria-expanded'/);
+  assert.match(frost, /element\.inert = true/);
+  assert.doesNotMatch(frost, /securityPanel\.dataset\.widgetReady = 'false'/);
+  assert.match(adminJs, /if \(!widgetsLoaded\) \{/);
+  assert.match(adminJs, /button\.disabled = !widgetsLoaded/);
+  assert.match(adminHtml, /id="save-widgets-btn" disabled/);
+});
+
+function columnHarness(stored = null, failSave = false, failRead = false) {
+  const nodes = [];
+  const warnings = [];
+  const properties = {};
+  let saved;
+  const start = frost.indexOf("    const columnSettings = document.createElement('fieldset');");
+  const end = frost.indexOf("    weatherPanel.dataset.widgetReady = 'false';", start);
+  assert.ok(start > 0 && end > start);
+  const run = new Function('document', 'localStorage', 'surface', 'console', 'save',
+    'let widgetPreferencesReady = true; function reflowWidgetColumns() {};' +
+    'function persistWidgetLayout() { save(columnPreferences, columnStatus); }' +
+    frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
+  const result = run({
+    createElement(tag) {
+      const node = { tag, children: [], dataset: {}, attributes: {}, handlers: {},
+        appendChild(child) { this.children.push(child); },
+        setAttribute(key, value) { this.attributes[key] = value; },
+        addEventListener(event, fn) { this.handlers[event] = fn; } };
+      nodes.push(node);
+      return node;
+    },
+  }, {
+    getItem(key) {
+      assert.equal(key, 'frost-command-center-columns-v1');
+      if (failRead) throw new Error('Storage blocked');
+      return stored;
+    },
+    setItem(key, value) {
+      assert.equal(key, 'frost-command-center-columns-v1');
+      if (failSave) throw new Error('Storage blocked');
+      saved = value;
+    },
+  }, { style: { setProperty(key, value) { properties[key] = value; } } },
+  { warn(...args) { warnings.push(args); } }, (preferences, status) => {
+    if (failSave) status.textContent = 'Widget settings could not be saved.';
+    else saved = JSON.stringify(preferences);
+  });
+  return { ...result, properties, warnings, saved: () => saved,
+    change(side, value) {
+      const select = nodes.find(node => node.dataset.widgetColumns === side);
+      select.value = String(value);
+      select.handlers.change();
+      return select;
+    } };
+}
+
+check('independent column preferences default to one, persist, and reload without touching widget positions', () => {
+  const h = columnHarness();
+  assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
+  h.change('left', 3);
+  h.change('right', 2);
+  assert.deepStrictEqual(JSON.parse(h.saved()), { left: 3, right: 2 });
+  const reloaded = columnHarness(h.saved());
+  assert.deepStrictEqual(reloaded.properties, { '--frost-cc-left-max': '3', '--frost-cc-right-max': '2' });
+  assert.equal(reloaded.columnSettings.tag, 'fieldset');
+  const labels = reloaded.columnSettings.children.filter(node => node.tag === 'label');
+  assert.equal(labels.length, 2);
+  for (const label of labels) {
+    assert.equal(label.children[0].tag, 'select');
+    assert.deepStrictEqual(label.children[0].children.map(option => option.value), ['1', '2', '3', '4', '5', '6']);
+  }
+});
+
+check('column preferences initialize before the first widget refresh can read them', () => {
+  const reader = frost.indexOf('    function visibleWidgetColumnCount(side)');
+  const preferences = frost.indexOf('    const columnPreferences = { left: 1, right: 1 };');
+  const firstRegistration = frost.indexOf("    registerWidget(clockPanel, 'clock', 'left');");
+  assert.ok(reader > 0, 'the column-count reader must exist');
+  assert.ok(preferences > reader, 'the control requires the reader to close over columnPreferences');
+  assert.ok(firstRegistration > preferences,
+    'registerWidget refreshes columns immediately, so columnPreferences must be initialized first');
+});
+
+check('malformed preferences and failed storage are observable, never success-shaped saves', () => {
+  for (const stored of ['{', 'null', '[]', '{"left":0}', '{"left":7}', '{"right":"3"}', '{"left":2.5}', '{"left":3,"right":0}']) {
+    const h = columnHarness(stored);
+    assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
+    assert.match(h.columnStatus.textContent, /could not be loaded/);
+    assert.equal(h.warnings.length, 1);
+  }
+  const denied = columnHarness(null, false, true);
+  assert.deepStrictEqual(denied.columnPreferences, { left: 1, right: 1 });
+  assert.match(denied.columnStatus.textContent, /could not be loaded/);
+  assert.equal(denied.warnings.length, 1);
+  const h = columnHarness(null, true);
+  h.change('right', 3);
+  assert.equal(h.properties['--frost-cc-right-max'], '3');
+  assert.match(h.columnStatus.textContent, /could not be saved/);
+  assert.equal(h.saved(), undefined);
+  h.change('right', 99);
+  assert.equal(h.columnPreferences.right, 3);
+  assert.match(h.columnStatus.textContent, /between one and six/);
+});
+
+check('six-column maxima save independently and columns four through six survive responsive merging', () => {
+  const preferences = columnHarness();
+  preferences.change('left', 6);
+  preferences.change('right', 5);
+  assert.deepStrictEqual(columnHarness(preferences.saved()).columnPreferences, { left: 6, right: 5 });
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 3 },
+    weather: { rail: 'left', order: 1, column: 4 },
+    github: { rail: 'right', order: 2, column: 5 },
+  }, { left: 6, right: 6 });
+  h.resize(4800);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  h.persistWidgetLayout();
+  const saved = JSON.stringify(h.saved());
+  for (const [width, expected] of [[1279, 1], [1280, 2], [2999, 2], [3000, 3],
+    [3599, 3], [3600, 4], [4199, 4], [4200, 5], [4799, 5], [4800, 6]]) {
+    h.resize(width);
+    assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, expected);
+    assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, expected - 1));
+  }
+  assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 3));
+  assert.equal(h.widgetRegistry.get('weather').parentNode, h.column(h.railLeft, 4));
+  assert.equal(JSON.stringify(h.saved()), saved);
+  h.action('github', 'remove');
+  h.action('github', 'add');
+  assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 5));
+});
+
+check('responsive rails auto-fill two columns before honoring larger saved maxima', () => {
+  assert.match(css, /--frost-cc-auto-columns:\s*1/);
+  assert.match(css, /--frost-cc-left-columns:\s*min\(max\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-auto-columns\)\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-right-columns:\s*min\(max\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-auto-columns\)\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-measure:\s*clamp\(0px, 100%, 720px\)/);
+  assert.match(css, /--frost-cc-rail-w:\s*clamp\(250px, 16vw, 360px\)/);
+  assert.match(css, /--frost-cc-left-w:\s*calc\(var\(--frost-cc-rail-w\) \+ \(var\(--frost-cc-left-columns\) - 1\) \* 272px\)/);
+  assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\.frost-cc-surface \{\s*--frost-cc-column-cap: 2;\s*--frost-cc-auto-columns: 2;/);
+  assert.ok(frost.includes("'(min-width: 1280px)'"));
+  assert.match(frost, /const automaticMinimum = cap >= 2 \? 2 : 1;/);
+  assert.match(frost, /const automaticallyExpanded = visibleColumns > columnPreferences\[side\];/);
+  assert.match(frost, /const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;/);
+  assert.match(frost, /const needsAttachedRebalance = visibleColumns > 1 && panels\.length > 1/);
+  assert.ok(frost.includes("for (const query of ['(min-width: 1280px)'"));
+  assert.match(css, /minmax\(var\(--frost-cc-rail-w\), 1fr\)[\s\S]*minmax\(0, var\(--frost-cc-measure\)\)[\s\S]*minmax\(var\(--frost-cc-rail-w\), 1fr\)/);
+  assert.match(css, /\.frost-cc-surface \{ justify-content: stretch; \}/);
+  assert.match(css, /@media \(min-width: 3000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 3;/);
+  for (const [width, cap] of [[3600, 4], [4200, 5], [4800, 6]]) {
+    assert.ok(css.includes(`@media (min-width: ${width}px) {\n  .frost-cc-surface { --frost-cc-column-cap: ${cap}; }`));
+    assert.ok(frost.includes(`'(min-width: ${width}px)'`));
+  }
+  assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
+  assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
+  assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
+  assert.match(css, /\.frost-cc-layout-action,\s*\.frost-cc-catalog-item button,\s*\.frost-cc-widget-link\s*\{\s*min-height: 44px/);
+});
+
+check('wide screens populate both rail columns even for an existing one-column layout', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 0 },
+    infrastructure: { rail: 'left', order: 1, column: 0 },
+    github: { rail: 'right', order: 1, column: 0 },
+  });
+
+  check('a saved two-column preference rebalances layouts that never populated column two', () => {
+    const h = layoutHarness({
+      clock: { rail: 'left', order: 0, column: 0 },
+      infrastructure: { rail: 'left', order: 1, column: 0 },
+      github: { rail: 'right', order: 1, column: 0 },
+      activity: { rail: 'right', order: 0, column: 0 },
+    }, { left: 2, right: 2 });
+    h.resize(1280);
+    for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+    assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 0));
+    assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 1));
+    assert.equal(h.widgetRegistry.get('activity').parentNode, h.column(h.railRight, 0));
+    assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 1));
+  });
+
+  check('widget chrome relies on direct manipulation instead of redundant movement buttons', () => {
+    for (const action of ['move-up', 'move-down', 'move-column-left', 'move-column-right']) {
+      assert.doesNotMatch(frost, new RegExp(`\\['${action}'`));
+    }
+    assert.match(frost, /heading\.draggable = false/);
+    assert.doesNotMatch(frost,
+      /surface\.addEventListener\('dragstart'|surface\.addEventListener\('dragover'|surface\.addEventListener\('drop'|surface\.addEventListener\('dragend'/);
+    assert.match(frost, /surface\.addEventListener\('pointerdown'[^]*heading\.setPointerCapture\(event\.pointerId\)/);
+    assert.match(frost, /document\.elementFromPoint\(event\.clientX, event\.clientY\)[^]*moveWidget\(current\.panel/);
+    assert.match(css, /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:not\(\.is-spanning\) > \.frost-cc-widget-column:not\(\[hidden\]\)/);
+    assert.match(css, /\.frost-cc-widget-heading\s*\{[^}]*touch-action:\s*none/);
+    assert.match(css, /\.frost-cc-surface\.is-widget-dragging,[^{]*\{[^}]*user-select:\s*none/);
+    assert.match(css, /\.frost-cc-widget\.is-dragging\s*\{[^}]*pointer-events:\s*none/);
+  });
+
+  check('widget minimize and remove controls stay pinned to the top right at every width', () => {
+    assert.match(css, /\.frost-cc-widget-controls\s*\{[^}]*position:\s*absolute;[^}]*top:\s*9px;[^}]*right:\s*9px;/);
+    assert.doesNotMatch(css, /\.frost-cc-widget\s*>\s*\.frost-cc-widget-controls\s*\{[^}]*position:\s*static/);
+    assert.doesNotMatch(css, /@media \(max-width:\s*560px\)[^]*?\.frost-cc-widget-controls\s*\{[^}]*top:\s*68px/);
+  });
+
+  check('narrow agent cards keep titles and inline metrics legible', () => {
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card\s*\{[^}]*container-type:\s*inline-size/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-title span\s*\{[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/);
+    assert.match(css, /@container \(max-width: 320px\)[^]*?\.frost-cc-active \.frost-cc-agent-metric\[data-inline="true"\]\s*\{[^}]*grid-column:\s*1 \/ -1/);
+  });
+  h.resize(1280);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, 2);
+  assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 0));
+  assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 1));
+  assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 1));
+});
+
+check('independent column placement moves Weather below Clock without moving other columns', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 0 },
+    weather: { rail: 'left', order: 1, column: 1 },
+    github: { rail: 'left', order: 2, column: 2 },
+    infrastructure: { rail: 'left', order: 3, column: 0 },
+  }, { left: 3, right: 3 });
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  const weather = h.widgetRegistry.get('weather');
+  const clock = h.widgetRegistry.get('clock');
+  const infrastructure = h.widgetRegistry.get('infrastructure');
+  const target = h.column(h.railLeft);
+  clock.bounds = { left: 0, top: 0, width: 300, height: 80 };
+  infrastructure.bounds = { left: 0, top: 92, width: 300, height: 200 };
+  h.drag(weather);
+  const drop = h.widgetDropTarget({ target: clock, clientX: 10, clientY: 75 });
+  assert.equal(drop.column, target);
+  assert.equal(drop.before, infrastructure);
+  h.moveWidget(weather, drop.column, drop.before);
+  assert.deepStrictEqual(h.order(target), ['clock', 'weather', 'infrastructure']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), []);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
+  assert.equal(h.saved().weather.column, 0);
+  const reloaded = layoutHarness(h.saved(), { left: 3, right: 3 });
+  for (const panel of reloaded.widgetRegistry.values()) reloaded.placeWidget(panel);
+  assert.deepStrictEqual(reloaded.order(reloaded.column(reloaded.railLeft)), ['clock', 'weather', 'infrastructure']);
+  h.action('weather', 'remove');
+  h.action('weather', 'add');
+  assert.deepStrictEqual(h.order(target), ['clock', 'weather', 'infrastructure']);
+});
+
+check('responsive column merging restores assignments and legacy flat layouts migrate deterministically', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0 },
+    weather: { rail: 'left', order: 1 },
+    github: { rail: 'left', order: 2 },
+    infrastructure: { rail: 'left', order: 3 },
+  }, { left: 3, right: 3 });
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+  h.persistWidgetLayout();
+  const saved = JSON.stringify(h.saved());
+  assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
+  h.resize(2560);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather', 'github']);
+  h.resize(390);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure', 'weather', 'github']);
+  h.resize(3440);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather']);
+  assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
+  assert.equal(JSON.stringify(h.saved()), saved, 'resize must not persist collapsed positions');
+});
+
+check('empty column and canvas space append to the intended rail', () => {
+  const h = layoutHarness({}, { left: 3, right: 3 });
+  h.surface.bounds = { left: 0, width: 1920 };
+  const columns = h.widgetColumns(h.railLeft);
+  columns.forEach((column, index) => { column.bounds = { left: index * 320, width: 300 }; });
+  const drop = h.widgetDropTarget({ target: h.railLeft, clientX: 650, clientY: 500 });
+  assert.equal(drop.column, columns[2]);
+  assert.equal(drop.before, null);
+  const rightColumns = h.widgetColumns(h.railRight);
+  rightColumns.forEach((column, index) => { column.bounds = { left: 1000 + index * 300, width: 280 }; });
+  const blankCanvasDrop = h.widgetDropTarget({ target: h.surface, clientX: 1700, clientY: 500 });
+  assert.equal(blankCanvasDrop.column, rightColumns[2]);
+  assert.equal(blankCanvasDrop.before, null);
+  assert.doesNotMatch(frost, /data-widget-placement|dataset\.widgetPlacement|Placement for/);
+  assert.match(frost, /heading\.addEventListener\('keydown'/);
+  assert.match(css, /\.frost-cc-widget-column\s*\{[^}]*flex-direction: column/);
+  assert.match(css, /\.frost-cc-widget-column > \.frost-cc-panel\s*\{[^}]*flex-shrink: 0/);
+});
+
+check('pointer dragging moves a widget to an exact before-position without native drag or text selection', () => {
+  const h = layoutHarness({
+    clock: { rail: 'left', order: 0, column: 0 },
+    infrastructure: { rail: 'left', order: 1, column: 1 },
+  }, { left: 2, right: 2 });
+  h.resize(1280);
+  for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
+
+  const clock = h.widgetRegistry.get('clock');
+  const infrastructure = h.widgetRegistry.get('infrastructure');
+  const heading = h.element();
+  heading.className = 'frost-cc-widget-heading';
+  clock.appendChild(heading);
+  infrastructure.bounds = { top: 100, height: 120, left: 360, width: 300 };
+  h.pointTo(infrastructure);
+
+  let prevented = 0;
+  const pointer = {
+    pointerId: 7,
+    button: 0,
+    target: heading,
+    clientX: 400,
+    clientY: 120,
+    preventDefault() { prevented += 1; },
+  };
+  h.pointer('pointerdown', { ...pointer, clientX: 10, clientY: 10 });
+  h.pointer('pointermove', pointer);
+
+  assert.equal(h.surface.classList.contains('is-widget-dragging'), true);
+  assert.equal(clock.classList.contains('is-dragging'), true);
+  h.pointer('pointerup', pointer);
+
+  assert.equal(clock.parentNode, infrastructure.parentNode);
+  assert.deepStrictEqual(h.order(infrastructure.parentNode), ['clock', 'infrastructure']);
+  assert.equal(h.surface.classList.contains('is-widget-dragging'), false);
+  assert.equal(clock.classList.contains('is-dragging'), false);
+  assert.equal(prevented, 2, 'pointerdown and pointermove must both suppress browser text selection');
+});
+
+check('catalogue has inert two-column layout previews and one Add action', () => {
+  assert.match(frost, /card\.append\(widgetPreview\(panel\), copy, button\)/);
+  assert.match(frost, /preview\.inert = true/);
+  assert.match(frost, /node\.removeAttribute\('id'\)/);
+  assert.match(frost, /button\.textContent = attached \? 'Added' : 'Add'/);
+  assert.match(css, /\.frost-cc-catalog-group \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+});
+
+const gridSource = read('public/js/frost/widgetGrid.js');
+const pack = new Function(gridSource.replace(/^export /gm, '') + ';return packWidgetColumns;')();
+check('spanning widget rows use layout height so root zoom cannot cause overlap', () => {
+  assert.match(gridSource, /height: Math\.ceil\(item\.panel\.offsetHeight\)/);
+  assert.doesNotMatch(gridSource, /getBoundingClientRect\(\)\.height/);
+});
+
+check('two-column cards pack between ordinary cards without a separate top dock', () => {
+  const items = [
+    { id: 'clock', column: 0, span: 1, height: 100 },
+    { id: 'galaxy', column: 0, span: 2, height: 270 },
+    { id: 'site', column: 0, span: 1, height: 60 },
+    { id: 'weather', column: 1, span: 1, height: 80 },
+    { id: 'service', column: 1, span: 1, height: 50 },
+    { id: 'other', column: 2, span: 1, height: 50 },
+  ];
+  const placed = pack(items, 3);
+  const at = id => placed.find(item => item.id === id);
+  assert.equal(at('galaxy').top, 154);
+  assert.equal(at('site').top, 436);
+  assert.equal(at('other').top, 0, 'uncovered columns remain independent');
+  assert.ok(at('galaxy').top > at('clock').top);
+  assert.throws(() => assert.equal(at('galaxy').top, 0), 'old top docking must fail');
+  for (const a of placed) for (const b of placed) {
+    if (a === b || a.column + a.span <= b.column || b.column + b.span <= a.column) continue;
+    assert.ok(a.top + a.height <= b.top || b.top + b.height <= a.top, `${a.id} overlaps ${b.id}`);
+  }
+  assert.ok(pack(items, 1).every(item => item.span === 1 && item.column === 0));
+  assert.deepEqual(pack(items, 3), placed, 'responsive collapse must not mutate saved inputs');
+  const narrow = pack(items.map(item => item.id === 'galaxy' ? { ...item, span: 1 } : item), 3);
+  assert.equal(narrow.find(item => item.id === 'galaxy').top, 112);
+  assert.equal(pack([{ id: 'wide', column: 5, span: 2, height: 100 }], 6)[0].column, 4);
+  assert.doesNotMatch(frost, /frost-cc-wide-widgets/);
+});
+
+(async () => {
+  const start = adminJs.indexOf('  let widgetsLoaded = false;');
+  const end = adminJs.indexOf("  document.querySelectorAll('.sidebar-link[data-panel=\"widgets\"]')", start);
+  assert.ok(start > 0 && end > start, 'Admin widget implementation extraction failed');
+  const requests = [];
+  let save;
+  const elements = {
+    'widgets-list': {},
+    'widgets-status': {},
+    'save-widgets-btn': { addEventListener(_name, handler) { save = handler; } },
+    'widget-home-assistant-url': { value: '' },
+  };
+  const load = new Function('document', 'fetch', 'headers', `${adminJs.slice(start, end)}; return loadWidgets;`)(
+    { getElementById: id => elements[id], querySelectorAll: () => [] },
+    async (url, options) => {
+      requests.push({ url, options });
+      return { ok: false, status: 503, json: async () => ({ error: 'Fixture unavailable' }) };
+    },
+    () => ({})
+  );
+  await load();
+  await save();
+  check('actual failed admin load cannot save an empty availability list', () => {
+    assert.strictEqual(elements['save-widgets-btn'].disabled, true);
+    assert.match(elements['widgets-list'].innerHTML, /Unable to load/);
+    assert.match(elements['widgets-status'].textContent, /Load the widget catalogue before saving/);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].options.method, undefined);
+  });
+  console.log(`\n  ${checks} checks passed\n`);
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

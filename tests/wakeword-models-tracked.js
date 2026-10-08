@@ -129,10 +129,18 @@ check('the notice names the files it covers',
 const detector = fs.readFileSync(
   path.join(ROOT, 'public', 'js', 'frost', 'WakeWordDetector.js'), 'utf8'
 );
+const indexHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 check(
   'the detector resolves models from /models/wakeword',
   /\/models\/wakeword/.test(detector),
   'the tracked location and the loaded location have to agree'
+);
+check(
+  'onnxruntime loads only when wake-word initialization needs it',
+  !indexHtml.includes('onnxruntime-web@1.20.0/dist/ort.min.js')
+    && detector.includes('function loadOnnxRuntime()')
+    && detector.includes('ort = await loadOnnxRuntime()'),
+  'the public page must not eagerly download the inference runtime',
 );
 
 console.log(`\n  ${pass} passed, ${fail} failed\n`);

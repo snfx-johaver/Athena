@@ -41,8 +41,12 @@
 
 const {
   MCP_MAX_TOOL_ITERATIONS,
+  MCP_TOOL_INSTRUCTIONS,
   executeToolCalls,
+  homeAssistantControlRequirement,
+  resolveMcpUserName,
   runOpenAiToolLoop,
+  withMcpToolInstructions,
 } = require('../lib/mcpToolLoop');
 
 let pass = 0, fail = 0;
@@ -54,6 +58,44 @@ function ok(cond, name, detail) {
 const silent = { log() {}, warn() {}, error() {} };
 
 console.log('\nMCP tool loop\n');
+
+const instructed = withMcpToolInstructions([
+  { role: 'system', content: 'base' },
+  { role: 'user', content: 'turn on the lights' },
+]);
+ok(instructed.length === 3 && instructed[1].role === 'system',
+  'MCP instructions are inserted after the existing system prompt');
+ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the lights',
+  'adding MCP instructions preserves the user turn');
+ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
+  && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
+  && /data\.entity_id/.test(MCP_TOOL_INSTRUCTIONS)
+  && /data\.color_name/.test(MCP_TOOL_INSTRUCTIONS)
+  && /list the real light entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
+  && /instead of calling entities one by one/.test(MCP_TOOL_INSTRUCTIONS)
+  && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
+  && /explicitly verifies the new state/.test(MCP_TOOL_INSTRUCTIONS),
+  'generic light control uses the all-lights Home Assistant service without invented IDs');
+
+const personal = withMcpToolInstructions([
+  { role: 'user', content: 'turn off the lights in my office' },
+], { userName: 'joris@example.com' });
+ok(/Office Joris/.test(personal[0].content) && /my office/.test(personal[0].content),
+  'first-person office requests receive the signed-in user context before tool selection');
+ok(resolveMcpUserName('admin', { msAllowedEmail: 'joris@example.com' }) === 'Joris',
+  'generic local usernames fall back to the configured owner identity');
+ok(resolveMcpUserName('alex.smith@example.com', {}) === 'Alex',
+  'personal Home Assistant context is derived dynamically for other signed-in users');
+ok(homeAssistantControlRequirement('turn off the lights in my office').state === 'off',
+  'an explicit off request creates an off verification requirement');
+ok(homeAssistantControlRequirement('no I asked to turn them off not on').state === 'off',
+  'a corrective off request cannot be reversed by the trailing word on');
+ok(homeAssistantControlRequirement('set the office lights to 100% brightness').brightness === 100,
+  'a brightness request requires an on-state receipt with measured brightness');
+ok(homeAssistantControlRequirement('set the lights on my office to red').color === 'red',
+  'a named light colour creates an on-state receipt with measured colour');
+ok(homeAssistantControlRequirement('turn off the red office lights').color === null,
+  'a colour describing the target is not mistaken for a requested colour change');
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -123,7 +165,10 @@ function harness(responses, options = {}) {
     upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
     upstreamOk(textStream('You are running Home Assistant 2026.9.2.')),
   ]);
-  const result = await h.run();
+  const observedToolCalls = [];
+  const result = await h.run({
+    onToolCalls: calls => observedToolCalls.push(...calls),
+  });
   ok(result.ok, 'a tool-using turn completes', JSON.stringify(result));
   ok(h.upstreamCalls() === 2, 'one tool round trip costs exactly two upstream requests', String(h.upstreamCalls()));
   ok(h.text().includes('2026.9.2'), 'the final answer reaches the client', h.text());
@@ -141,6 +186,9 @@ function harness(responses, options = {}) {
   ok(toolMsg && assistant && toolMsg.tool_call_id === assistant.tool_calls[0].id,
     'the tool result is correlated to its call by id');
   ok(h.sentMessages[0].length === 1, 'the first request carries only the original conversation');
+  ok(observedToolCalls.length === 1
+    && observedToolCalls[0].name === 'homeassistant__get_version',
+  'the live routing observer receives the tool namespace actually selected by the model');
 
   // ---------------------------------------------------------------------------
   // A turn that needs no tools is not slowed down or altered
@@ -152,6 +200,133 @@ function harness(responses, options = {}) {
   const plainResult = await plain.run();
   ok(plainResult.ok && plain.upstreamCalls() === 1, 'a no-tool turn costs exactly one upstream request', String(plain.upstreamCalls()));
   ok(plain.text() === 'Het is laat.', 'a no-tool answer passes through unchanged', plain.text());
+
+  {
+    const control = harness([
+      upstreamOk(toolCallStream(
+        'homeassistant__call_service_tool',
+        JSON.stringify({
+          domain: 'light',
+          service: 'turn_off',
+          data: { entity_id: ['light.fake_office_1'] },
+        }),
+      )),
+      upstreamOk(textStream('The lights are fully on at 100% brightness.')),
+      upstreamOk(toolCallStream('homeassistant__get_entities_by_area', '{"area":"Office Joris","domain":"light"}')),
+      upstreamOk(toolCallStream(
+        'homeassistant__call_service_tool',
+        JSON.stringify({
+          domain: 'light',
+          service: 'turn_off',
+          data: { entity_id: ['light.office_joris_1', 'light.office_joris_2'] },
+        }),
+      )),
+      upstreamOk(textStream('')),
+    ], {
+      routes: {
+        homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' },
+        homeassistant__get_entities_by_area: { id: 'hub', url: 'http://hub/mcp' },
+      },
+      callTool: async (_server, name, args) => {
+        if (name === 'homeassistant__get_entities_by_area') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify({
+              entities: [
+                { entity_id: 'light.office_joris_1', state: 'on' },
+                { entity_id: 'light.office_joris_2', state: 'on' },
+              ],
+            }),
+          };
+        }
+
+        if (name === 'homeassistant__get_entity') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify({ entity_id: args.entity_id, state: 'off' }),
+          };
+        }
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+    });
+    const result = await control.run({
+      messages: [{ role: 'user', content: 'turn off the lights in my office' }],
+      requiredHomeAssistantAction: { state: 'off', brightness: null },
+    });
+    ok(result.reason === 'verified_action',
+      'a control turn continues after an invented-ID refusal until the requested state is verified',
+      JSON.stringify(result));
+    ok(!control.text().includes('fully on'),
+      'an unverified contradictory model answer is never streamed to the user',
+      control.text());
+    ok(control.text() === 'Verified: 2 lights are off.',
+      'the final control answer is generated from the server-side verification receipt',
+      control.text());
+  }
+
+  {
+    const red = harness([
+      upstreamOk(toolCallStream('homeassistant__get_entities_by_area', '{"area":"Office Joris","domain":"light"}')),
+      upstreamOk(toolCallStream(
+        'homeassistant__call_service_tool',
+        JSON.stringify({
+          domain: 'light',
+          service: 'turn_on',
+          data: {
+            entity_id: ['light.office_joris_1', 'light.office_joris_2'],
+            color_name: 'red',
+          },
+        }),
+      )),
+      upstreamOk(textStream('The lights should now be red.')),
+    ], {
+      tools: [
+        { type: 'function', function: { name: 'homeassistant__get_entities_by_area' } },
+        { type: 'function', function: { name: 'homeassistant__call_service_tool' } },
+      ],
+      routes: {
+        homeassistant__get_entities_by_area: { id: 'hub', url: 'http://hub/mcp' },
+        homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' },
+      },
+      callTool: async (_server, name, args) => {
+        if (name === 'homeassistant__get_entities_by_area') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify([
+              { entity_id: 'light.office_joris_1' },
+              { entity_id: 'light.office_joris_2' },
+            ]),
+          };
+        }
+        if (name === 'homeassistant__get_entity') {
+          return {
+            ok: true,
+            isError: false,
+            text: JSON.stringify({
+              entity_id: args.entity_id,
+              state: 'on',
+              attributes: { rgb_color: [255, 0, 0] },
+            }),
+          };
+        }
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+    });
+    const result = await red.run({
+      messages: [{ role: 'user', content: 'set the lights on my office to red' }],
+      requiredHomeAssistantAction: { state: 'on', brightness: null, color: 'red' },
+      homeAssistantVerificationDelayMs: 0,
+    });
+    ok(result.reason === 'verified_action',
+      'a colour control turn requires an observed matching colour receipt',
+      JSON.stringify(result));
+    ok(red.text() === 'Verified: 2 lights are on and red.',
+      'the final colour answer is generated from the observed colour receipt',
+      red.text());
+  }
 
   // ---------------------------------------------------------------------------
   // THE ITERATION CAP
@@ -293,6 +468,193 @@ function harness(responses, options = {}) {
     logger: silent,
   });
   ok(big[0].content.length <= 20000, 'a huge tool result is truncated', String(big[0].content.length));
+
+  {
+    let executed = false;
+    const refused = await executeToolCalls([
+      {
+        id: 'invented',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office","action":"turn_on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => {
+        executed = true;
+        return { ok: true, isError: false, text: 'done' };
+      },
+      logger: silent,
+      knownEntityIds: new Set(),
+    });
+    ok(executed === false, 'an invented Home Assistant entity is NEVER executed');
+    ok(/has not been verified/.test(refused[0].content),
+      'the model is told to search for the real entity before acting');
+  }
+
+  {
+    let executed = false;
+    const unsafe = await executeToolCalls([
+      {
+        id: 'unsafe',
+        name: 'homeassistant__call_service_tool',
+        arguments: '{"domain":"lock","service":"unlock","entity_id":"lock.front_door"}',
+      },
+    ], {
+      routes: { homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => {
+        executed = true;
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+      logger: silent,
+      knownEntityIds: new Set(['lock.front_door']),
+    });
+    ok(executed === false, 'unsafe Home Assistant domains are refused before the MCP call');
+    ok(/not an approved on\/off service|not approved for direct control/.test(unsafe[0].content),
+      'the unsafe action refusal names the policy boundary');
+  }
+
+  {
+    const knownEntityIds = new Set();
+    await executeToolCalls([
+      { id: 'search', name: 'homeassistant__search_entities_tool', arguments: '{"query":"office joris"}' },
+    ], {
+      routes: { homeassistant__search_entities_tool: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async () => ({
+        ok: true,
+        isError: false,
+        text: '{"results":[{"entity_id":"light.office_joris","state":"off"}]}',
+      }),
+      logger: silent,
+      knownEntityIds,
+    });
+    ok(knownEntityIds.has('light.office_joris'),
+      'a Home Assistant search result verifies the real entity ID');
+
+    const calls = [];
+    let actionArgs;
+    const acted = await executeToolCalls([
+      {
+        id: 'action',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office_joris","action":"turn_on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name, args) => {
+        calls.push(name);
+        if (name === 'homeassistant__entity_action') actionArgs = args;
+        if (name === 'homeassistant__get_entity') {
+          return { ok: true, isError: false, text: '{"entity_id":"light.office_joris","state":"on"}' };
+        }
+        return { ok: true, isError: false, text: '{"success":true}' };
+      },
+      logger: silent,
+      knownEntityIds,
+    });
+    ok(calls.join(',') === 'homeassistant__entity_action,homeassistant__get_entity',
+      'a state-changing action is followed by a real state read');
+    ok(actionArgs.action === 'on',
+      'service-style turn_on is translated to the entity_action vocabulary');
+    ok(acted[0].content === 'Verified: light.office_joris is on.',
+      'success is reported only from the observed post-action state');
+  }
+
+  {
+    const calls = [];
+    let serviceArgs;
+    const bulk = await executeToolCalls([
+      {
+        id: 'bulk-action',
+        name: 'homeassistant__call_service_tool',
+        arguments: JSON.stringify({
+          domain: 'light',
+          service: 'turn_on',
+          data: {
+            entity_id: ['light.office_joris_1', 'light.office_joris_2'],
+            brightness_pct: 100,
+          },
+        }),
+      },
+    ], {
+      routes: { homeassistant__call_service_tool: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name, args) => {
+        calls.push(name);
+        if (name === 'homeassistant__call_service_tool') {
+          serviceArgs = args;
+          return { ok: true, isError: false, text: '(tool returned no content)' };
+        }
+        return {
+          ok: true,
+          isError: false,
+          text: JSON.stringify({
+            entity_id: args.entity_id,
+            state: 'on',
+            attributes: { brightness: 255 },
+          }),
+        };
+      },
+      logger: silent,
+      knownEntityIds: new Set(['light.office_joris_1', 'light.office_joris_2']),
+    });
+    ok(calls.filter(name => name === 'homeassistant__call_service_tool').length === 1,
+      'a room of verified lights is changed with one bulk service call');
+    ok(calls.filter(name => name === 'homeassistant__get_entity').length === 2,
+      'every light in a bulk action is independently verified');
+    ok(serviceArgs.data.entity_id.length === 2 && serviceArgs.data.brightness_pct === 100,
+      'the bulk action preserves verified entity IDs and requested brightness');
+    ok(bulk[0].content === 'Verified: light.office_joris_1, light.office_joris_2 are on at 100% brightness.',
+      'bulk success requires the observed state and brightness of every entity');
+  }
+
+  {
+    let reads = 0;
+    const eventual = await executeToolCalls([
+      {
+        id: 'action',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office_joris","action":"on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name) => {
+        if (name !== 'homeassistant__get_entity') {
+          return { ok: true, isError: false, text: '(tool returned no content)' };
+        }
+        reads += 1;
+        return {
+          ok: true,
+          isError: false,
+          text: `{"entity_id":"light.office_joris","state":"${reads < 3 ? 'off' : 'on'}"}`,
+        };
+      },
+      logger: silent,
+      knownEntityIds: new Set(['light.office_joris']),
+      sleep: async () => {},
+    });
+    ok(reads === 3, 'Home Assistant state propagation is polled instead of judged immediately');
+    ok(eventual[0].content === 'Verified: light.office_joris is on.',
+      'a delayed but measured state transition is reported as verified');
+  }
+
+  {
+    const mismatch = await executeToolCalls([
+      {
+        id: 'action',
+        name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.office_joris","action":"turn_on"}',
+      },
+    ], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      callTool: async (_server, name) => name === 'homeassistant__get_entity'
+        ? { ok: true, isError: false, text: '{"entity_id":"light.office_joris","state":"off"}' }
+        : { ok: true, isError: false, text: '{"success":true}' },
+      logger: silent,
+      knownEntityIds: new Set(['light.office_joris']),
+      homeAssistantVerificationDelayMs: 0,
+    });
+    ok(/was not verified/.test(mismatch[0].content),
+      'a mismatched post-action state is an error, not success-shaped text');
+  }
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);

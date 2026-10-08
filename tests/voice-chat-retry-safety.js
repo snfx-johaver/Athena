@@ -153,7 +153,7 @@ if (RETRY_SRC) {
 // ---------------------------------------------------------------------------
 
 function report() {
-  const chatCall = /CHAT_ENDPOINT[^]{0,600}?\}\s*,\s*\{([^}]*)\}\s*\)/.exec(VOICE_SRC);
+  const chatCall = /CHAT_ENDPOINT[^]{0,1000}?\}\s*,\s*\{([^}]*)\}\s*\)/.exec(VOICE_SRC);
   check('the voice chat call still passes retry options', Boolean(chatCall));
   if (chatCall) {
     check('the voice chat call opts OUT of retrying a timeout',
@@ -190,9 +190,9 @@ function report() {
 
   const openclawBranch = (/provider === 'openclaw'[^]*?(?=\} else \{|\n\s*\} catch)/.exec(SERVER_SRC) || [''])[0];
   check('the /api/ai/chat openclaw branch was located', openclawBranch.length > 0);
-  check('the openclaw branch registers a client-disconnect handler',
-    /req\.on\(\s*'close'/.test(openclawBranch),
-    'every other provider branch has one; this branch left the agent run executing');
+  check('the openclaw branch binds genuine client-abandonment signals',
+    /bindClientAbandonment/.test(openclawBranch),
+    'IncomingMessage close is normal after body completion and must not cancel');
   check('...and threads that liveness into the agent turn',
     /signal\s*:/.test(openclawBranch),
     'a close handler that does not reach the gateway cancels nothing');

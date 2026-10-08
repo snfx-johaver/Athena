@@ -48,7 +48,7 @@ function eq(actual, expected, name) {
 }
 
 const { recordLinkedInUrl } = require('../social/queue');
-const { resolveBlogTitleAndContent } = require('../social/router');
+const { createBlogCrossPost, resolveBlogTitleAndContent } = require('../social/router');
 const formatter = require('../public/utils/linkedinFormatter');
 
 const PROD_URN = 'urn:li:share:7501034244648062976';
@@ -78,6 +78,7 @@ async function main() {
   // could quietly drop, leaving every assertion below calling `undefined`.
   ok(typeof recordLinkedInUrl === 'function', 'social/queue.js exports recordLinkedInUrl');
   ok(typeof resolveBlogTitleAndContent === 'function', 'social/router.js exports resolveBlogTitleAndContent');
+  ok(typeof createBlogCrossPost === 'function', 'social/router.js exports createBlogCrossPost');
   ok(typeof formatter.composeLinkedInPost === 'function', 'the shared formatter exposes composeLinkedInPost');
 
   // -------------------------------------------------------------------------
@@ -210,10 +211,14 @@ async function main() {
     'POST /api/posts was lifted out of social/router.js',
     'the assertions below would be vacuous');
 
-  ok(/INSERT INTO blog_posts[^`]*RETURNING id/i.test(POST_HANDLER),
+  const BLOG_HELPER = (/^async function createBlogCrossPost\([^]*?^\}$/m.exec(ROUTER_SRC) || [''])[0];
+  ok(BLOG_HELPER.length > 500,
+    'the shared blog cross-post creator was lifted out of social/router.js',
+    'the assertions below would be vacuous');
+  ok(/INSERT INTO blog_posts[^`]*RETURNING id/i.test(BLOG_HELPER),
     'the blog_posts INSERT returns the new id',
     'without it there is nothing to record and the write-back can never fire');
-  ok(/INSERT INTO blog_posts \([^)]*linkedin_url/i.test(POST_HANDLER),
+  ok(/INSERT INTO blog_posts \([^)]*linkedin_url/i.test(BLOG_HELPER),
     'the blog_posts INSERT persists linkedin_url',
     'the scheduler path never set it at all -- that was half the original defect');
   ok(/metadata\.blogPostId\s*=\s*blogPostId/.test(POST_HANDLER),
@@ -227,7 +232,7 @@ async function main() {
   // id rides in the social insert's metadata. If they are ever swapped back the
   // metadata silently loses blogPostId and the write-back stops firing, with no
   // error anywhere.
-  const blogAt = POST_HANDLER.search(/INSERT INTO blog_posts/i);
+  const blogAt = POST_HANDLER.search(/createBlogCrossPost\(/);
   const socialAt = POST_HANDLER.search(/INSERT INTO social_posts/i);
   ok(blogAt > -1 && socialAt > -1 && blogAt < socialAt,
     'the blog_posts INSERT runs before the social_posts INSERT',
@@ -250,12 +255,43 @@ async function main() {
   ok(PUT_HANDLER.length > 500,
     'PUT /api/posts/:id was lifted out of social/router.js',
     'the assertions below would be vacuous');
-  ok(/metadata\.blogPostId\s*=\s*existingBlogPostId/.test(PUT_HANDLER),
+  ok(/if \(blogPostId\) metadata\.blogPostId\s*=\s*blogPostId/.test(PUT_HANDLER),
     'editing a post carries its blogPostId forward',
     'the metadata document is replaced wholesale; an unlisted key is dropped');
+  ok(/\bpostToBlog\b/.test(PUT_HANDLER)
+    && /postToBlog\s*&&\s*!blogPostId/.test(PUT_HANDLER)
+    && /createBlogCrossPost\(/.test(PUT_HANDLER),
+    'editing an unlinked draft with Blog selected creates and records the blog cross-post',
+    'Frost-created drafts otherwise publish socially with no blog row for the worker to reveal');
   ok(/title:\s*normalizeBlogTitle\(title\)/.test(PUT_HANDLER)
     && /linkedInUrl:\s*validateLinkedInUrl\(linkedInUrl\)/.test(PUT_HANDLER),
     'editing a post persists the title and the validated LinkedIn URL');
+
+  {
+    const calls = [];
+    const id = '9d37f0aa-0000-4000-8000-000000000000';
+    const db = {
+      async query(sql, params) {
+        calls.push({ sql, params });
+        return { rows: [{ id }] };
+      },
+    };
+    const created = await createBlogCrossPost(db, {
+      userId: 'user-1',
+      text: 'A linked draft\n\nBody text.',
+      title: 'A linked draft',
+      mediaUrls: ['/uploads/draft.png'],
+      scheduledAt: '2026-10-07T07:00:00.000Z',
+      linkedInUrl: '',
+    });
+    eq(created, id, 'creating a blog cross-post returns the durable row id');
+    eq(calls.length, 1, 'creating a blog cross-post issues one insert');
+    if (calls.length) {
+      ok(/INSERT INTO blog_posts/i.test(calls[0].sql), 'the helper inserts into blog_posts');
+      eq(calls[0].params[5], false, 'a scheduled blog cross-post starts unpublished');
+      eq(calls[0].params[6], null, 'a scheduled blog cross-post has no premature publication date');
+    }
+  }
 
   // -------------------------------------------------------------------------
   // D. Title composition -- one rule for both write paths
@@ -351,6 +387,8 @@ async function main() {
   ok(SET_FROM_POST.length > 100, 'setComposerFromPost was located in app.js', 'the assertions below would be vacuous');
   ok(/setComposerTitle\(/.test(SET_FROM_POST), 'editing a post repopulates the title field');
   ok(/setComposerLinkedInUrl\(/.test(SET_FROM_POST), 'editing a post repopulates the LinkedIn URL field');
+  ok(/socialTargetBlog'\)\.checked\s*=\s*Boolean\(meta\.blogPostId\)/.test(SET_FROM_POST),
+    'editing a linked post keeps the Blog destination selected');
 
   // The admin cross-post used to discard the saved post's id. That discard is
   // the production bug: without the id the worker has nothing to write back to.

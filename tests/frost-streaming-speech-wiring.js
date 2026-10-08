@@ -105,7 +105,9 @@ test('the pipeline handle is cleared on the error path', () => {
   const chatIdx = src.indexOf('async _doChat(userText)');
   const catchIdx = src.indexOf('} catch (err) {', chatIdx);
   assert.ok(catchIdx !== -1, 'the chat error handler must still exist');
-  const handler = src.slice(catchIdx, catchIdx + 900);
+  const finallyIdx = src.indexOf('} finally {', catchIdx);
+  assert.ok(finallyIdx !== -1, 'the chat error handler must still end in a finally block');
+  const handler = src.slice(catchIdx, finallyIdx);
   assert.match(handler, /this\.onError\(voiceChatFailureMessage\(/,
     'the shared voice failure renderer must still run');
   assert.match(handler, /speech\.stop\(\)/,

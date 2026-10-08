@@ -89,9 +89,11 @@ function buildNormalise(mutate) {
     src = next;
   }
   // eslint-disable-next-line no-new-func
-  return new Function('frostSynopsis', 'frostMarkdown', src)(
+  return new Function('frostSynopsis', 'frostMarkdown', 'frostActions', 'catalogActionItems', src)(
     require('../lib/frostSynopsis'),
     require('../lib/frostMarkdown'),
+    require('../lib/frostActions'),
+    require('../lib/frostBoardActionCatalog').catalogActionItems,
   );
 }
 
@@ -125,9 +127,19 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
   // eslint-disable-next-line no-new-func
   const fn = new Function(
     'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
+    'syncFrostBoardEmbedding',
     `return (async () => {\n${src}\n})();`,
   );
-  return fn(incoming, knownTabKeys, opts.normalise || normaliseFrostBoard, dal, logger, res, req)
+  return fn(
+    incoming,
+    knownTabKeys,
+    opts.normalise || normaliseFrostBoard,
+    dal,
+    logger,
+    res,
+    req,
+    async () => {}
+  )
     .then(() => ({ body, securityCalls, auditCalls }));
 }
 
@@ -171,7 +183,7 @@ const STATIC_TAB_KEYS = (() => {
 })();
 
 const SEEDED_AGENT_KEYS = (() => {
-  const block = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\) DO NOTHING;/);
+  const block = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET[\s\S]*?tools = EXCLUDED\.tools;/);
   assert.ok(block, 'the frost_agents seed is gone from schema.sql');
   return [...block[0].matchAll(/^\s*\('([a-z0-9-]+)',/gm)].map(m => m[1]);
 })();
@@ -186,7 +198,8 @@ const knownTabKeys = new Set([...SEEDED_AGENT_KEYS, ...STATIC_TAB_KEYS]);
 // two would drift together and agree all the way into production.
 const CONTRACT_AGENT_KEYS = [
   'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
-  'hearth', 'mcp', 'governance', 'council-map', 'overview',
+  'hearth', 'aureus', 'pulse', 'envoy',
+  'mcp', 'governance', 'council-map', 'overview',
 ];
 
 check('every agent_key in the contract resolves to a known tab', () => {
@@ -298,17 +311,65 @@ check('unknown metadata does NOT fail the board', () => {
   assert.ok(board, 'no board returned');
 });
 
-check('oversize metadata is SILENTLY DROPPED -- documented, not accidental', () => {
-  // Pinning the behaviour rather than endorsing it. The cap stops a producer
-  // using metadata as unbounded storage; the silence is the cost. If this ever
-  // becomes a rejection instead, this test should be the thing that says so.
+check('known legacy private identities are canonicalized at ingestion', () => {
+  const b = norm({
+    slug: 'openclaw-keeper-life-activity',
+    agent_key: 'keeper-life',
+    metadata: {
+      producer: 'openclaw',
+      agentId: 'keeper-life',
+      sessionKey: 'agent:keeper-life:session-1',
+    },
+  });
+  assert.strictEqual(b.slug, 'openclaw-keeper-activity');
+  assert.strictEqual(b.agentKey, 'keeper');
+  assert.strictEqual(b.metadata.agentId, 'keeper');
+  assert.strictEqual(b.metadata.sessionKey, 'agent:keeper:session-1');
+  assert.strictEqual(b.metadata.action_runtime, 'openclaw');
+  assert.strictEqual(b.metadata.trust_domain, 'private');
+});
+
+check('Scout publisher metadata is completed with the work trust domain', () => {
+  const b = norm({
+    slug: 'keeper-reflection-digest',
+    agent_key: 'keeper',
+    metadata: { publisher: 'frost-snfx-board-publisher' },
+  });
+  assert.strictEqual(b.metadata.producer, 'scout');
+  assert.strictEqual(b.metadata.action_runtime, 'scout');
+  assert.strictEqual(b.metadata.trust_domain, 'work');
+});
+
+check('declared runtime wins over contradictory producer trust metadata', () => {
+  const b = norm({
+    slug: 'keeper-private',
+    agent_key: 'keeper',
+    metadata: {
+      producer: 'scout',
+      action_runtime: 'openclaw',
+      trust_domain: 'work',
+    },
+  });
+  assert.strictEqual(b.metadata.producer, 'openclaw');
+  assert.strictEqual(b.metadata.action_runtime, 'openclaw');
+  assert.strictEqual(b.metadata.trust_domain, 'private');
+});
+
+check('metadata large enough for action indexes is stored within the bounded cap', () => {
   const b = norm({
     slug: 'mcp-status', agent_key: 'mcp',
     metadata: { blob: 'x'.repeat(9000), keeper: 'kept?' },
   });
-  assert.deepStrictEqual(b.metadata, {},
-    'oversize metadata is no longer emptied -- if it is now rejected or ' +
-    'truncated instead, that is a contract change Scout has to be told about');
+  assert.strictEqual(b.metadata.keeper, 'kept?');
+  assert.strictEqual(b.metadata.blob.length, 9000);
+});
+
+check('metadata beyond the 65536-character cap is explicitly rejected', () => {
+  const { board, error } = normaliseFrostBoard({
+    slug: 'mcp-status', agent_key: 'mcp', metadata: { blob: 'x'.repeat(66000) },
+  }, knownTabKeys);
+  assert.ok(!board);
+  assert.match(error, /metadata exceeds 65536/);
 });
 
 check('an unknown agent_key is SILENTLY DROPPED to null, not rejected', () => {

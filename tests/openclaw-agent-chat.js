@@ -7,10 +7,13 @@ const path = require('path');
 
 const {
   createDeviceStore,
+  dispatchMessage,
+  normalizeOpenclawApprovalEvent,
   readAgentConfig,
   runOpenclawAgentTurn,
   runOpenclawTalkTurn,
   sessionKeyFor,
+  terminalReplyText,
   talkSessionKeyFor,
 } = require('../lib/openclawAgent');
 
@@ -65,7 +68,23 @@ function fakePackages(scenario = {}) {
         return { messages: scenario.beforeMessages || [] };
       }
       if (method === 'agent') {
+        if (scenario.agentError) throw scenario.agentError;
         scenario.agentParams = params;
+        if (scenario.approvalEvent) {
+          this.options.onEvent({
+            event: 'exec.approval.requested',
+            payload: {
+              id: 'approval-live-1',
+              createdAtMs: 100,
+              expiresAtMs: 200,
+              request: {
+                command: 'echo live',
+                sessionKey: params.sessionKey,
+                runId: params.idempotencyKey,
+              },
+            },
+          });
+        }
         return scenario.accepted || {
           runId: params.idempotencyKey,
           sessionKey: params.sessionKey,
@@ -135,6 +154,9 @@ function fakePackages(scenario = {}) {
           ],
         };
       }
+      if (method.endsWith('.approval.resolve') || method === 'approval.resolve') {
+        return { ok: true };
+      }
       throw new Error(`Unexpected method ${method}`);
     }
 
@@ -155,6 +177,83 @@ function fakePackages(scenario = {}) {
       password: '',
       timeoutMs: 120000,
       configured: false,
+    });
+  });
+
+  await check('permission-checked board grounding travels in the dispatched message', () => {
+    const messages = [
+      {
+        role: 'system',
+        content: 'The following CURRENT FROST BOARDS are authoritative.\n\n[BOARD 1] NEXUS Daily Brief',
+      },
+      { role: 'user', content: 'Tell me the latest status about my Nexus agent.' },
+    ];
+    const dispatched = dispatchMessage(messages, messages[1]);
+    assert.match(dispatched, /CURRENT FROST BOARDS/);
+    assert.match(dispatched, /NEXUS Daily Brief/);
+    assert.match(dispatched, /USER REQUEST:\nTell me the latest status/);
+    assert.strictEqual(
+      dispatchMessage([
+        { role: 'system', content: 'Client supplied instruction.' },
+        { role: 'user', content: 'Hello' },
+      ], { role: 'user', content: 'Hello' }),
+      'Hello'
+    );
+  });
+
+  await check('approval events are accepted only for the active OpenClaw run', () => {
+    const sessionKey = sessionKeyFor('task-correlation');
+    assert.deepStrictEqual(normalizeOpenclawApprovalEvent({
+      event: 'exec.approval.requested',
+      payload: {
+        id: 'approval-1',
+        createdAtMs: 100,
+        expiresAtMs: 200,
+        request: {
+          command: '  echo   safe  ',
+          sessionKey,
+          runId: 'run-1',
+          allowedDecisions: ['allow-once', 'invalid', 'deny'],
+        },
+      },
+    }, sessionKey, 'run-1'), {
+      type: 'approval.requested',
+      sourceKind: 'exec',
+      sourceId: 'approval-1',
+      actionType: 'openclaw.exec',
+      safeSummary: 'echo safe',
+      createdAtMs: 100,
+      expiresAtMs: 200,
+      allowedDecisions: ['allow-once', 'deny'],
+    });
+    assert.strictEqual(normalizeOpenclawApprovalEvent({
+      event: 'exec.approval.requested',
+      payload: {
+        id: 'approval-other',
+        createdAtMs: 100,
+        expiresAtMs: 200,
+        request: { command: 'echo wrong', sessionKey: 'agent:main:other', runId: 'run-1' },
+      },
+    }, sessionKey, 'run-1'), null);
+    assert.strictEqual(normalizeOpenclawApprovalEvent({
+      event: 'exec.approval.requested',
+      payload: {
+        id: 'approval-other-run',
+        createdAtMs: 100,
+        expiresAtMs: 200,
+        request: { command: 'echo wrong', sessionKey, runId: 'run-2' },
+      },
+    }, sessionKey, 'run-1'), null);
+    assert.deepStrictEqual(normalizeOpenclawApprovalEvent({
+      event: 'plugin.approval.resolved',
+      payload: { id: 'approval-2', decision: 'deny', resolvedBy: 'operator@example.com' },
+    }, sessionKey, 'run-1'), {
+      type: 'approval.resolved',
+      sourceKind: 'plugin',
+      sourceId: 'approval-2',
+      status: 'rejected',
+      gatewayDecision: 'deny',
+      decidedBy: 'operator@example.com',
     });
   });
 
@@ -207,9 +306,72 @@ function fakePackages(scenario = {}) {
       clientPackages: fakePackages(scenario),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-turn-'))),
     });
+
+    await check('configured approval scope forwards validated gateway events', async () => {
+      const scenario = { approvalEvent: true };
+      const lifecycleEvents = [];
+      let approvalResolver;
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+          OPENCLAW_AGENT_APPROVAL_EVENTS: 'true',
+        },
+        messages: [{ role: 'user', content: 'Run a command.' }],
+        sessionId: 'approval-session',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-approval-'))),
+        async onLifecycleEvent(event) {
+          lifecycleEvents.push(event);
+        },
+        registerApprovalResolver(resolver) {
+          if (resolver) approvalResolver = resolver;
+        },
+      });
+      assert.strictEqual(result.ok, true);
+      assert.deepStrictEqual(scenario.clients[0].options.scopes, [
+        'operator.read', 'operator.write', 'operator.approvals',
+      ]);
+      assert.strictEqual(lifecycleEvents.length, 1);
+      assert.strictEqual(lifecycleEvents[0].sourceId, 'approval-live-1');
+      await approvalResolver({
+        source_kind: 'exec',
+        source_id: 'approval-live-1',
+      }, 'approved');
+      assert.deepStrictEqual(scenario.clients[0].calls.at(-1), {
+        method: 'exec.approval.resolve',
+        params: { id: 'approval-live-1', decision: 'allow-once' },
+      });
+    });
+
+    await check('a validated custom agent id is sent to OpenClaw unchanged', async () => {
+      const scenario = {};
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Inspect media.' }],
+        sessionId: 'session',
+        agentId: 'media-curator',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-agent-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(scenario.agentParams.agentId, 'media-curator');
+      assert.strictEqual(
+        scenario.agentParams.sessionKey,
+        sessionKeyFor('session', 'media-curator'),
+      );
+      assert.match(scenario.agentParams.sessionKey, /^agent:media-curator:/);
+    });
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.text, 'OPENCLAW_CHAT_OK');
     assert.strictEqual(result.agentName, 'Frost');
+    assert.ok(result.timings);
+    for (const key of ['connectMs', 'historyMs', 'dispatchMs', 'agentRunMs', 'resultReadMs', 'totalMs']) {
+      assert.ok(Number.isFinite(result.timings[key]) && result.timings[key] >= 0, key);
+    }
     const client = scenario.clients[0];
     assert.deepStrictEqual(client.options.scopes, ['operator.read', 'operator.write']);
     assert.strictEqual(client.options.mode, 'backend');
@@ -229,6 +391,75 @@ function fakePackages(scenario = {}) {
       code: 'PAIRING_REQUIRED',
       requestId: 'pair-request-123',
       recommendedNextStep: 'wait_then_retry',
+    });
+
+    await check('agent-scoped routing errors are not mislabeled as missing permissions', async () => {
+      const scenario = {};
+      const packages = fakePackages(scenario);
+      scenario.agentError = new packages.GatewayClientRequestError(
+        'The agent-scoped session key belongs to "main", not "media-curator".',
+        { code: 'INVALID_REQUEST' },
+      );
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Hello' }],
+        sessionId: 'session',
+        agentId: 'media-curator',
+        clientPackages: packages,
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-scope-'))),
+      });
+      assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
+    });
+
+    await check('a visible terminal receipt is used when history has not persisted the reply', async () => {
+      const scenario = {
+        terminal: {
+          status: 'ok',
+          terminalReply: { disposition: 'visible', text: 'Receipt-backed reply' },
+        },
+        afterMessages: [{ role: 'user', content: 'Hello', __openclaw: { seq: 1 } }],
+      };
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Hello' }],
+        sessionId: 'session',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-receipt-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.text, 'Receipt-backed reply');
+      assert.strictEqual(terminalReplyText({
+        terminalReply: { disposition: 'suppressed', text: 'Hidden reply' },
+      }), '');
+    });
+    await check('a run receipt wins over delayed unrelated assistant history', async () => {
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Reply with exactly AGENT_OK.' }],
+        sessionId: 'shared-conversation',
+        clientPackages: fakePackages({
+          terminal: {
+            status: 'ok',
+            terminalReply: { disposition: 'visible', text: 'AGENT_OK' },
+          },
+          afterMessages: [
+            { role: 'assistant', content: 'AGENT_OK', __openclaw: { seq: 2 } },
+            { role: 'assistant', content: 'Stale Home Assistant result', __openclaw: { seq: 3 } },
+          ],
+        }),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-correlated-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.text, 'AGENT_OK');
     });
     const result = await runOpenclawAgentTurn({
       env: {
@@ -360,6 +591,21 @@ function fakePackages(scenario = {}) {
   await check('activity rail uses the server-selected provider label', () => {
     assert.match(appJs, /response\.headers\.get\('X-SNFX-AI-Label'\)/);
     assert.match(appJs, /recordActivity\(\s*'model',\s*activityLabel,/);
+  });
+
+  await check('conversation bubbles use server-authored routing and privacy metadata', () => {
+    for (const header of [
+      'X-SNFX-Runtime-Id',
+      'X-SNFX-Execution-Class',
+      'X-SNFX-Data-Boundary',
+      'X-SNFX-Privacy-Label',
+      'X-SNFX-Routing-Reason',
+    ]) {
+      assert.match(appJs, new RegExp(`response\\.headers\\.get\\('${header}'\\)`));
+    }
+    assert.match(appJs, /response\.headers\.get\('X-SNFX-Request-Timings'\)/);
+    assert.match(appJs, /appendExecutionVisibility\(msgDiv, executionVisibility\)/);
+    assert.match(appJs, /privacyLabel:\s*executionVisibility && executionVisibility\.privacyLabel/);
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

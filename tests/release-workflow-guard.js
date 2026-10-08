@@ -136,6 +136,34 @@ ok(Boolean(pushStep) && /--follow-tags/.test(pushStep.run),
   'the push still uses --follow-tags -- the non-atomic ref update this guard protects',
   pushStep && pushStep.run.trim());
 
+function immutableActionRefVerdict(uses) {
+  const match = /^([^@\s]+)@([0-9a-f]{40})$/.exec(String(uses || ''));
+  return match
+    ? { ok: true, action: match[1], sha: match[2] }
+    : { ok: false, why: 'action reference is not a full 40-character commit SHA' };
+}
+
+ok(immutableActionRefVerdict('softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64').ok,
+  'CONTROL: a third-party action pinned to a full commit SHA is immutable');
+ok(!immutableActionRefVerdict('softprops/action-gh-release@v3').ok,
+  'MUST-FAIL: a mutable major tag is not an immutable action reference');
+ok(!immutableActionRefVerdict('softprops/action-gh-release@efb3536').ok,
+  'MUST-FAIL: an abbreviated SHA is not an immutable action reference');
+
+const releaseObjectStep = steps.find(s => s && s.name === 'Create GitHub Release');
+const releaseObjectRef = immutableActionRefVerdict(releaseObjectStep && releaseObjectStep.uses);
+ok(Boolean(releaseObjectStep),
+  'the GitHub Release object is still created by the named step');
+ok(releaseObjectRef.ok,
+  'the write-capable third-party release action is pinned to a full commit SHA',
+  releaseObjectStep && releaseObjectStep.uses);
+ok(releaseObjectRef.ok && releaseObjectRef.action === 'softprops/action-gh-release',
+  'the pinned action is still softprops/action-gh-release',
+  releaseObjectRef.action);
+ok(releaseObjectRef.ok && releaseObjectRef.sha === 'efb35369e0ad2afab669f228072c1b0d510eae64',
+  'the action stays on the reviewed v3.0.3 commit',
+  releaseObjectRef.sha);
+
 // ---------------------------------------------------------------------------
 // WHAT `concurrency:` STRUCTURALLY CANNOT DO (2026-09-14 outage).
 //

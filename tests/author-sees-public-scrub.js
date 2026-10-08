@@ -177,6 +177,7 @@ function fakeRes() {
     readJSON: () => ({ sections: [] }),
     writeJSON: (file, data) => { written = { file, data }; },
     dal: { audit: { log() {} } },
+    syncSiteContentEmbeddings: () => Promise.resolve(),
     contentSanitiseError: errors => ({ error: 'Invalid content', details: errors }),
     console: { log() {}, warn() {}, error() {} },
   };
@@ -277,6 +278,7 @@ function fakeRes() {
     readJSON: () => JSON.parse(JSON.stringify(STORED)),
     writeJSON: (file, data) => { sectionWritten = { file, data }; },
     dal: { audit: { log() {} } },
+    syncSiteContentEmbeddings: () => Promise.resolve(),
     contentSanitiseError: errors => ({ error: 'Invalid content', details: errors }),
     console: { log() {}, warn() {}, error() {} },
   };

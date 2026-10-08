@@ -334,6 +334,14 @@ function markupFor(kind, names) {
   return h.kometaListMarkup({ kind: kind, title: kind === 'actors' ? 'Favourite Actors' : 'Favourite Directors' });
 }
 
+function metricMarkupFor(kind, name, metric) {
+  const h = harness({
+    [kind]: [name],
+    peopleMetrics: { [kind]: { [name]: metric } },
+  });
+  return h.kometaListMarkup({ kind, title: kind === 'actors' ? 'Favourite Actors' : 'Favourite Directors' });
+}
+
 {
   const actors = markupFor('actors', ['Amy Adams', 'Bill Murray']);
   const directors = markupFor('directors', ['Akira Kurosawa', 'Ridley Scott']);
@@ -374,6 +382,28 @@ function markupFor(kind, names) {
   ok(!/<img src=x/.test(nasty),
     'a hostile stored name is still escaped in the list the sort control sits in',
     'the header rewrite must not have introduced an unescaped path');
+}
+
+{
+  const complete = metricMarkupFor('actors', 'Amy Adams', {
+    movies: { count: 12 },
+    tv: { count: 3, unit: 'series' },
+    complete: true,
+  });
+  ok(/15 in Plex/.test(complete),
+    'a complete person metric renders the combined Plex count inline');
+  ok(/Complete Plex coverage: Movies 12 · TV series 3/.test(complete),
+    'the inline Plex badge preserves its movie and TV breakdown in the title');
+
+  const partial = metricMarkupFor('directors', 'Jane Doe', {
+    movies: { count: 4 },
+    tv: { count: null, unit: 'episodes' },
+    complete: false,
+  });
+  ok(/4\+ in Plex/.test(partial),
+    'a partial person metric is visibly a minimum rather than a complete total');
+  ok(/Partial Plex coverage: Movies 4 · TV episodes Unavailable/.test(partial),
+    'a partial badge explains which Plex dimension is unavailable');
 }
 
 // ---- wiring ----

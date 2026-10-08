@@ -488,10 +488,8 @@ async function run() {
     );
   });
   check('the glitch is disabled under prefers-reduced-motion', function () {
-    const rm = cssSrc.slice(cssSrc.indexOf('@media (prefers-reduced-motion: reduce)'));
-    assert.ok(rm.length > 100, 'reduced-motion block not found');
     assert.ok(
-      /frost-cc-pulse-marks/.test(rm),
+      /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.frost-cc-pulse\.is-glitching \.frost-cc-pulse-marks\[data-reading='measured'\]\s*\{\s*animation:\s*none;/.test(cssSrc),
       'the pulse glitch must be addressed inside the reduced-motion block'
     );
   });

@@ -1,0 +1,526 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const root = path.join(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
+const worker = fs.readFileSync(path.join(root, 'browser-worker/worker.js'), 'utf8');
+const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
+const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
+const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.css'), 'utf8');
+const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
+let checks = 0;
+function check(label, fn) {
+  fn();
+  checks += 1;
+  console.log(`  ok  ${label}`);
+}
+
+console.log('\nbrowser task client wiring');
+
+check('browser intent is narrow and leaves ordinary questions and search alone', () => {
+  const match = app.match(/function isExplicitBrowserTask\(text\) \{([\s\S]*?)\n      \}/);
+  assert.ok(match, 'isExplicitBrowserTask was not found');
+  const context = {};
+  vm.runInNewContext(`this.detect = function isExplicitBrowserTask(text) {${match[1]}\n}`, context);
+  assert.strictEqual(context.detect('Browser: visit https://example.com'), true);
+  assert.strictEqual(context.detect('Browse the web and open the example website'), true);
+  assert.strictEqual(context.detect('Click submit on the website'), true);
+  assert.strictEqual(context.detect('What is the weather tomorrow?'), false);
+  assert.strictEqual(context.detect('Search the web for recent AI news'), false);
+  assert.strictEqual(context.detect('Use LOCAL and turn on MCP'), false);
+  for (const prompt of [
+    'Open a Google website and search for something cool.',
+    'Can you actually open up a browser to Google.com?',
+    'Now I would like you to launch BrowserTask to browse to google.com',
+    'Please open google.com',
+    'the browser to google.com accept the terms and then search for some snacky cakes',
+    'Could you please visit https://example.com?',
+    '/browse example.com',
+    'Start the browser task',
+  ]) assert.strictEqual(context.detect(prompt), true, prompt);
+  for (const prompt of [
+    'Explain how to open a browser',
+    'Do not open google.com',
+    'Can you explain how to open a website?',
+    'Open the settings',
+    'What does launch BrowserTask mean?',
+  ]) assert.strictEqual(context.detect(prompt), false, prompt);
+});
+
+check('actual typed dispatcher chooses exactly one browser, search, or chat route', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
+  const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
+  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  for (const search of [false, true]) {
+    for (const [text, browser] of [
+      ['Open a Google website and search for something cool.', true],
+      ['Can you actually open up a browser to Google.com?', true],
+      ['Now I would like you to launch BrowserTask to browse to google.com', true],
+      ['Search the web for recent AI news', false],
+      ['What is the weather tomorrow?', false],
+    ]) {
+      const calls = [];
+      vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+        inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
+        currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
+        appendMessage() {}, chatHistory: [], boundSearchContext() {},
+        persistDurableMessage() {},
+        publishRequestPath() {},
+        shouldUseWebSearch: () => false,
+        isExplicitHomeAssistantControlRequest: () => false,
+        canContinueBrowserTask: () => false,
+        isBrowserFollowUp: () => false,
+        continueBrowserTask: value => calls.push(['follow-up', value]),
+        doAgentTask: value => calls.push(['agent', value]),
+        startBrowserTask: value => calls.push(['browser', value]),
+        doSearchThenChat: value => calls.push(['search', value]),
+        doChat: () => calls.push(['chat']),
+      });
+      assert.deepStrictEqual(calls, browser ? [['browser', text]] : search ? [['search', text]] : [['chat']]);
+    }
+  }
+  for (const [text, expected] of [
+    ['Give me the latest status of my heart agent.', ['chat']],
+    ['Turn off the office lights.', ['chat']],
+  ]) {
+    const calls = [];
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
+      currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
+      appendMessage() {}, chatHistory: [], boundSearchContext() {},
+      persistDurableMessage() {},
+      publishRequestPath() {},
+      shouldUseWebSearch: () => false,
+      canContinueBrowserTask: () => false,
+      isBrowserFollowUp: () => false,
+      isExplicitHomeAssistantControlRequest: value => /office lights/i.test(value),
+      resolveHomeAssistantControlProvider: () => 'local',
+      continueBrowserTask: value => calls.push('follow-up', value),
+      doAgentTask: value => calls.push('agent', value),
+      startBrowserTask: value => calls.push('browser', value),
+      doSearchThenChat: value => calls.push('search', value),
+      doChat: () => calls.push('chat'),
+    });
+    assert.deepStrictEqual(calls, expected);
+  }
+  {
+    const calls = [];
+    const replies = [];
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Show the weather widget.', style: {} },
+      isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
+      interactionMode: 'direct', isMcpEnabled: false,
+      appendMessage: (role, text) => replies.push([role, text]),
+      chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
+      publishRequestPath() {}, shouldUseWebSearch: () => false,
+      isExplicitHomeAssistantControlRequest: () => false,
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+      window: {
+        SNFXHandleWidgetCommand: () => ({ handled: true, message: 'Opened Weather.' }),
+      },
+    });
+    assert.deepStrictEqual(calls, [], 'a local widget command must make zero model or browser calls');
+    assert.deepStrictEqual(replies, [
+      ['user', 'Show the weather widget.'],
+      ['assistant', 'Opened Weather.'],
+    ]);
+  }
+  {
+    const calls = [];
+    const replies = [];
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Show the weather widget.', style: {} },
+      isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
+      interactionMode: 'direct', isMcpEnabled: false,
+      appendMessage: (role, text) => replies.push([role, text]),
+      chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
+      publishRequestPath() {}, shouldUseWebSearch: () => false,
+      isExplicitHomeAssistantControlRequest: () => false,
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+      CustomEvent: class {
+        constructor(type, options) {
+          this.type = type;
+          this.detail = options.detail;
+          this.cancelable = options.cancelable;
+          this.defaultPrevented = false;
+        }
+        preventDefault() {
+          if (this.cancelable) this.defaultPrevented = true;
+        }
+      },
+      window: {
+        dispatchEvent(event) {
+          event.detail.result = { handled: true, message: 'Opened Weather.' };
+          event.preventDefault();
+          return false;
+        },
+      },
+    });
+    assert.deepStrictEqual(calls, [], 'the widget event fallback must make zero model or browser calls');
+    assert.deepStrictEqual(replies, [
+      ['user', 'Show the weather widget.'],
+      ['assistant', 'Opened Weather.'],
+    ]);
+  }
+  {
+    const calls = [];
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
+      sendBtn: { disabled: false },
+      isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
+      currentProvider: 'copilot', interactionMode: 'agent',
+      appendMessage() {}, chatHistory: [], boundSearchContext() {},
+      persistDurableMessage() {}, publishRequestPath() {},
+      resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
+      isExplicitHomeAssistantControlRequest: () => false,
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+    });
+    assert.deepStrictEqual(calls, ['agent'],
+      'task-only Copilot runtime must not be sent to /api/ai/chat');
+  }
+});
+
+check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
+});
+
+check('voice bridge shares browser and durable agent task routing with typed chat', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
+  const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/);
+  const agentBridge = app.match(/window\._frostTryAgentTask = function\(text\) \{[\s\S]*?\n      \};/);
+  assert.ok(bridge, 'shared browser dispatcher must be exported from the app scope');
+  assert.ok(information, 'agent information classifier must be shared');
+  assert.ok(agentBridge, 'shared agent task dispatcher must be exported from the app scope');
+  const calls = [];
+  const task = Promise.resolve();
+  const context = {
+    window: {},
+    startBrowserTask: text => { calls.push(['start', text]); return task; },
+    continueBrowserTask: text => { calls.push(['follow-up', text]); return task; },
+    canContinueBrowserTask: () => false,
+  };
+  vm.runInNewContext(`${detect}\n${followUp}\n${bridge[0]}`, context);
+  assert.strictEqual(context.window._frostTryBrowserTask('Open google.com'), task);
+  assert.strictEqual(context.window._frostTryBrowserTask('Search the web for recent AI news'), null);
+  context.canContinueBrowserTask = () => true;
+  assert.strictEqual(context.window._frostTryBrowserTask('Click the first result'), task);
+  assert.strictEqual(context.window._frostTryBrowserTask('Search online for current weather'), null);
+  assert.strictEqual(context.window._frostTryBrowserTask('What is the weather tomorrow?'), null);
+  assert.strictEqual(context.window._frostTryBrowserTask('Stop talking about the browser'), null);
+  assert.deepStrictEqual(calls, [
+    ['start', 'Open google.com'],
+    ['follow-up', 'Click the first result'],
+  ]);
+  const agentCalls = [];
+  const agentContext = {
+    window: {},
+    interactionMode: 'agent',
+    currentProvider: 'openclaw',
+    chatHistory: [],
+    isExplicitHomeAssistantControlRequest: () => false,
+    resolveMcpTurnRoute: () => ({
+      then(callback) {
+        callback(null);
+        return Promise.resolve();
+      },
+    }),
+    doAgentTask: text => {
+      agentCalls.push(text);
+      return Promise.resolve();
+    },
+  };
+  vm.runInNewContext(`${information[0]}\n${agentBridge[0]}`, agentContext);
+  assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
+  agentContext.isExplicitHomeAssistantControlRequest = () => true;
+  assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);
+  assert.deepStrictEqual(agentCalls, []);
+  agentContext.isExplicitHomeAssistantControlRequest = () => false;
+  agentContext.currentProvider = 'copilot';
+  assert.ok(agentContext.window._frostTryAgentTask('Give me the latest agent status') instanceof Promise);
+  assert.deepStrictEqual(agentCalls, ['Give me the latest agent status']);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
+  assert.match(frost, /tryAgentTask: \(text\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text\) : null/);
+});
+
+check('agent tasks retain canonical specialist ownership and named completion receipts', () => {
+  const resolve = app.match(/function resolveAgentTaskOwner\(text\) \{[\s\S]*?\n      \}/);
+  assert.ok(resolve, 'canonical task owner resolver must exist');
+  const context = {
+    currentProvider: 'openclaw',
+    frostState: {
+      data: {
+        tabs: [
+          { key: 'hearth', name: 'Hearth', runtimes: ['openclaw'] },
+          { key: 'atlas', name: 'Atlas', runtimes: ['scout'] },
+        ],
+      },
+    },
+    frostAgentTabs: data => data.tabs,
+    frostRoleOf: tab => tab.key,
+  };
+  vm.runInNewContext(`${resolve[0]}\nthis.resolve = resolveAgentTaskOwner;`, context);
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(context.resolve('Heart, turn off the bedroom lights.'))),
+    { id: 'hearth', name: 'Hearth' }
+  );
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(context.resolve('Turn off the bedroom lights.'))),
+    { id: 'main', name: 'Frost' }
+  );
+  assert.doesNotMatch(
+    JSON.stringify(context.resolve('Atlas, prepare a strategy brief.')),
+    /atlas/,
+    'an OpenClaw task must not be assigned to a Scout-only agent'
+  );
+  assert.match(app, /agentId:\s*requestedAgent\.id/);
+  assert.match(app, /var body = '\*\*' \+ agentLabel \+ ' ' \+ latest\.status \+ '\*\*'/);
+});
+
+check('every routed request publishes an animated path to its dedicated request widget', () => {
+  assert.match(app, /window\.SNFXLastRequestPath = requestPath/);
+  assert.match(app, /new CustomEvent\('frost:request-path', \{ detail: requestPath \}\)/);
+  for (const route of ['browser-task', 'agent-task', 'agent-status', 'search', 'direct-chat']) {
+    assert.match(app, new RegExp(`'${route}'`));
+  }
+  assert.match(voice, /this\.onRequestPath\(shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
+  assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
+  assert.match(requestFlow, /if \(window\.SNFXLastRequestPath\) render/);
+  assert.match(requestFlow, /label\.textContent = String\(step\.label/);
+  assert.match(requestFlow, /durationLabel\(detail\.timings && detail\.timings\[step\.id\]\)/);
+  assert.match(requestFlow, /statusLabel\(detail\) \+ \(total \? ` · \$\{total\}` : ''\)/);
+  assert.match(app, /X-SNFX-Request-Timings/);
+  assert.match(app, /measuredTimings\.openclaw = timingHeader\.agentMs/);
+  assert.doesNotMatch(architecture, /frost:request-path/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /window\.addEventListener\('frost:request-path'/);
+  assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
+  assert.match(frost, /panel\.scrollIntoView/);
+  const frostCss = fs.readFileSync(path.join(root, 'public/ui/styles/frost-command-center.css'), 'utf8');
+  assert.match(frostCss, /@keyframes frost-request-node/);
+  assert.match(frostCss, /@keyframes frost-request-connector/);
+  assert.match(frostCss, /\.frost-request-flow-track\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(frostCss, /@container \(max-width:\s*460px\)[^]*?\.frost-request-flow-track\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(frostCss, /prefers-reduced-motion:[\s\S]*?\.frost-request-flow-node/);
+  assert.doesNotMatch(architectureCss, /frost-routing-live/);
+});
+
+check('published request paths use real graph nodes and edges', () => {
+  const publish = app.match(/^      function publishRequestPath\(route, text, surface, options\) \{[^]*?^      \}/m);
+  assert.ok(publish, 'publishRequestPath was not found');
+  const graph = require('../lib/architecture/topology').getTopology().routing;
+  const nodeIds = new Set(graph.nodes.map(node => node.id));
+  const edgeIds = new Set(graph.edges.map(edge => edge.from + '>' + edge.to));
+  function route(provider, name, options) {
+    const events = [];
+    const context = {
+      currentProvider: provider,
+      PROVIDER_LABELS: {
+        local: 'Local', openai: 'OpenAI', anthropic: 'Anthropic',
+        hermes: 'Hermes', openclaw: 'OpenClaw', copilot: 'Copilot',
+      },
+      window: {
+        dispatchEvent(event) { events.push(event.detail); },
+      },
+      CustomEvent: class {
+        constructor(_name, init) { this.detail = init.detail; }
+      },
+    };
+    vm.runInNewContext(`${publish[0]}\nthis.result = publishRequestPath(${JSON.stringify(name)}, "test", "text", ${JSON.stringify(options || {})});`, context);
+    return JSON.parse(JSON.stringify(context.result));
+  }
+  for (const result of [
+    route('local', 'direct-chat'),
+    route('openai', 'direct-chat'),
+    route('anthropic', 'direct-chat'),
+    route('hermes', 'direct-chat'),
+    route('openclaw', 'agent-status'),
+    route('local', 'direct-chat', { mcp: true }),
+    route('openai', 'search'),
+    route('openclaw', 'agent-task'),
+    route('copilot', 'agent-task'),
+    route('local', 'browser-task'),
+  ]) {
+    const ids = result.path.map(step => step.id);
+    ids.forEach(id => assert.ok(nodeIds.has(id), `${result.route} references missing node ${id}`));
+    for (let index = 1; index < ids.length; index++) {
+      assert.ok(edgeIds.has(ids[index - 1] + '>' + ids[index]),
+        `${result.route} references missing edge ${ids[index - 1]}>${ids[index]}`);
+    }
+  }
+});
+
+check('live MCP tool metadata replaces the path suffix at the hub edge', () => {
+  assert.match(app, /hubIndex = path\.findIndex/);
+  assert.match(app, /path = path\.slice\(0, hubIndex \+ 1\)/);
+  assert.match(app, /path\.push\(\{ id: value/);
+});
+
+check('floating console provides manual navigation, expansion and standard window controls', () => {
+  for (const action of ['pause', 'takeover', 'expand', 'minimize', 'stop', 'close']) {
+    assert.match(app, new RegExp(`control\\('[^']+', '${action}'(?:,|\\))`), action);
+  }
+  assert.match(app, /name="browser-url"/);
+  assert.match(app, /type: 'navigate', url: url/);
+  assert.match(app, /browserTaskCommand\('takeover', \{ active: true \}\)\.then/);
+  assert.match(app, /classList\.toggle\('is-expanded'\)/);
+  assert.match(app, /dataset\.restorePosition = JSON\.stringify/);
+  assert.match(app, /browserTaskPanel\.style\.left = ''/);
+  assert.match(app, /data-browser-approval/);
+  assert.match(app, /Approve once/);
+  assert.match(app, /browserTaskImage\.addEventListener\('click'/);
+  assert.match(app, /header\.addEventListener\('pointerdown'/);
+  assert.match(app, /header\.addEventListener\('keydown'/);
+  assert.match(app, /window\.confirm\('Stop this browser task\?'\)/);
+  assert.match(app, /window\.confirm\('Stop this browser task and close the browser window\?'\)/);
+});
+
+check('every browser mutation carries CSRF and task ids are encoded', () => {
+  assert.match(app, /'X-CSRF-Token': window\.snfxCsrfToken/);
+  assert.match(app, /encodeURIComponent\(activeBrowserTask\.id\)/);
+});
+
+check('browser sessions remain open for follow-up instructions', () => {
+  assert.match(worker, /job\.status = 'awaiting_followup'/);
+  assert.match(worker, /operation === 'follow-up'/);
+  assert.match(worker, /job\.controlVersion \+= 1/);
+  assert.match(app, /canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)[\s\S]*?continueBrowserTask\(text,\s*'(?:voice|text)'\)/);
+  assert.match(app, /body\.status === 'awaiting_followup' && body\.result/);
+  assert.match(app, /Browser result: /);
+  assert.match(app, /receipt !== browserFollowupReceipt/);
+  assert.match(app, /ensureBrowserTaskPolling\(body\)/);
+  assert.match(app, /status === 'awaiting_followup'[\s\S]*?clearInterval\(browserTaskPoll\)/);
+  assert.match(worker, /job\.takeover \|\| job\.pendingApproval/);
+});
+
+check('all browser header controls share the live action handler', () => {
+  assert.match(app, /header\.append\(heading, taskControls, controls\)/);
+  assert.match(app, /header\.addEventListener\('click'[\s\S]*?action === 'pause'/);
+  assert.match(app, /browserTaskCommand\('pause', \{ paused:/);
+  assert.match(app, /browserTaskCommand\('takeover', \{ active:/);
+  assert.match(app, /browserTaskCommand\('stop', \{\}\)/);
+});
+
+check('browser console becomes a full-screen mobile surface', () => {
+  assert.match(css, /@media \(max-width: 700px\)[^]*?\.frost-browser-console\s*\{[^}]*inset:\s*0/);
+  assert.match(css, /\.frost-browser-console-task-controls button\s*\{[^}]*min-height:\s*44px/);
+  assert.match(css, /\.frost-browser-console \.frost-browser-console-controls button\s*\{[^}]*width:\s*28px[^}]*border-radius:\s*50%/);
+  assert.match(css, /\.frost-browser-console\.is-expanded\s*\{[^}]*inset:\s*16px/);
+});
+
+check('console layer clears both Frost surfaces and minimized console releases page space', () => {
+  const frostCss = fs.readFileSync(path.join(root, 'public/ui/styles/frost-command-center.css'), 'utf8');
+  const layer = Number(css.match(/\.frost-browser-console\s*\{[^}]*z-index:\s*(\d+)/)[1]);
+  assert.ok(layer > Number(frostCss.match(/\.frost-cc-surface\s*\{[^}]*z-index:\s*(\d+)/)[1]));
+  assert.ok(layer > Number(css.match(/\.frost-panel\s*\{[^}]*z-index:\s*(\d+)/)[1]));
+  assert.match(css, /\.frost-browser-console\.is-minimized\s*\{[^}]*bottom:\s*auto/);
+});
+
+check('manual takeover invalidates model actions planned from stale snapshots', () => {
+  assert.match(worker, /const controlVersion = job\.controlVersion;\s*const action = await plan\(job, current\);\s*await waitIfPaused\(job\);\s*if \(job\.controlVersion !== controlVersion\) continue;/);
+  assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
+});
+
+check('direct chat excludes task-only and stale search context', () => {
+  assert.match(app, /\['agent', 'browser', 'widget'\]\.indexOf\(message\.channel\) === -1/);
+  assert.match(app, /window\.SNFXLastRequestPath\.route === 'search'/);
+  assert.match(app, /message === latestSearch\.msg/);
+});
+
+check('direct chat cannot complete a role-only or truncated SSE stream', () => {
+  assert.match(app, /window\.FrostChatStream\.createChatStreamParser/);
+  assert.match(app, /streamParser\.finish\(\)/);
+  assert.match(app, /failureReason: reason \|\| 'stream_failed'/);
+});
+
+check('logout tears down the private Frost surface and releases voice resources', () => {
+  assert.match(app, /function teardownFrostWidget\(\)/);
+  assert.match(app, /window\.Frost\.voiceController\.dismiss\(\)/);
+  assert.match(app, /\.frost-orb, \.frost-mute-btn, \.frost-panel, \.frost-browser-task-panel/);
+  assert.match(app, /else teardownFrostWidget\(\)/);
+});
+
+async function checkVoiceDispatch() {
+  const method = voice.match(/^ {2}async _doChat\([^]*?^ {2}\}$/m);
+  assert.ok(method, 'actual voice dispatcher must be exercised');
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  for (const text of ['Open a Google website and search for something cool.', 'What is the weather tomorrow?']) {
+    const calls = [];
+    const controller = {
+      tryBrowserTask: null,
+      tryAgentTask: () => null,
+      tryWidgetTask: () => null,
+      onRequestPath() {},
+      config: {}, chatHistory: [], conversationActive: true,
+      _setState() {}, _setStates() {}, resumeListening() { calls.push('listen'); },
+      async _fetchWithRetry() {
+        calls.push('chat');
+        return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+      },
+      _createStreamingSpeech: () => ({ finish: async () => {}, feed() {} }),
+      isMcpEnabled: () => false, onResponseComplete() {},
+      onError: message => { throw new Error(message); },
+    };
+    const context = {
+      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
+      explicitVoiceChatProvider: () => '',
+      recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
+      startBrowserTask: async () => { calls.push('browser'); },
+    };
+    vm.runInNewContext(`${detect}
+      controller.tryBrowserTask = text => isExplicitBrowserTask(text) ? startBrowserTask(text) : null;
+      controller._doChat = ({${method[0]}})._doChat;`, context);
+    await controller._doChat(text);
+    assert.deepStrictEqual(calls, text.startsWith('Open') ? ['browser', 'listen'] : ['chat']);
+  }
+  {
+    const calls = [];
+    const controller = {
+      tryBrowserTask: () => null,
+      tryAgentTask: async () => { calls.push('agent'); },
+      tryWidgetTask: () => null,
+      onRequestPath() {},
+      config: {}, chatHistory: [], conversationActive: true,
+      _setState() {}, _setStates() {}, resumeListening() { calls.push('listen'); },
+    };
+    vm.runInNewContext(`
+      controller._doChat = ({${method[0]}})._doChat;
+    `, {
+      controller, console, CHAT_TIMEOUT_MS: 1000,
+      window: {},
+      explicitVoiceChatProvider: () => '',
+      recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
+    });
+    await controller._doChat('Turn off the office lights');
+    assert.deepStrictEqual(calls, ['agent', 'listen']);
+  }
+  checks++;
+  console.log('  ok  actual voice dispatcher shares browser and agent routing without duplicate chat dispatch');
+  console.log(`\n  ${checks} checks passed\n`);
+}
+checkVoiceDispatch().catch(error => { console.error(error); process.exitCode = 1; });

@@ -78,8 +78,8 @@ const MUTANTS = [
   },
   {
     name: 'leak the timer instead of clearing it',
-    from: '.finally(() => clearTimeout(timer));',
-    to: ';',
+    from: '      clearTimeout(timer);\n',
+    to: '',
   },
   {
     name: 'drop the no-AbortController fallback',

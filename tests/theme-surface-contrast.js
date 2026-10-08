@@ -1,0 +1,165 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+let pass = 0;
+let fail = 0;
+function ok(condition, name, detail) {
+  if (condition) {
+    pass++;
+    console.log(`  \u2713 ${name}`);
+  } else {
+    fail++;
+    console.error(`  \u2717 ${name}${detail ? `\n      ${detail}` : ''}`);
+  }
+}
+
+function rgb(value) {
+  const hex = value.match(/^#([\da-f]{6})$/i);
+  if (hex) {
+    return [0, 2, 4].map(offset => parseInt(hex[1].slice(offset, offset + 2), 16));
+  }
+  const rgba = value.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/i);
+  if (!rgba) throw new Error(`Unsupported colour: ${value}`);
+  return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] == null ? 1 : Number(rgba[4])];
+}
+
+function composite(foreground, background) {
+  const [r, g, b, alpha = 1] = rgb(foreground);
+  const [br, bg, bb] = rgb(background);
+  return [r * alpha + br * (1 - alpha), g * alpha + bg * (1 - alpha), b * alpha + bb * (1 - alpha)];
+}
+
+function luminance(colour) {
+  const channels = Array.isArray(colour) ? colour : rgb(colour);
+  const linear = channels.slice(0, 3).map(channel => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+function contrast(a, b) {
+  const l1 = luminance(a);
+  const l2 = luminance(b);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function declaration(css, selectorNeedle, property) {
+  const start = css.indexOf(selectorNeedle);
+  if (start === -1) return '';
+  const open = css.indexOf('{', start);
+  const close = css.indexOf('}', open);
+  const block = css.slice(open + 1, close);
+  const match = block.match(new RegExp(`${property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;]+)`));
+  return match ? match[1].trim() : '';
+}
+
+console.log('\ntheme surface contrast\n' + '\u2500'.repeat(52));
+
+const tokens = read('public/ui/styles/tokens.css');
+const siteCss = read('public/css/style.css');
+const adminCss = read('public/css/admin.css');
+const sceneJs = read('public/js/scene.js');
+const themeJs = read('public/ui/theme.js');
+
+const lightText = declaration(tokens, '[data-theme="light"]', '--text');
+const lightMuted = declaration(tokens, '[data-theme="light"]', '--muted');
+const lightBackground = declaration(tokens, '[data-theme="light"]', '--bg');
+const glass = declaration(tokens, '[data-theme="light"]', '--surface-glass-strong');
+const inset = declaration(tokens, '[data-theme="light"]', '--surface-inset');
+const darkestCanvas = '#000000';
+const lightCanvas = '#dce3ed';
+const glassOnCanvas = composite(glass, darkestCanvas);
+const insetOnPage = composite(inset, lightBackground);
+
+const oldBrokenRatio = contrast('#1a1a2e', '#050508');
+ok(oldBrokenRatio < 1.2,
+  'CONTROL: prior dark-canvas/dark-text combination is convicted',
+  `ratio ${oldBrokenRatio.toFixed(2)}:1`);
+
+const publicRatio = contrast(lightText, lightCanvas);
+ok(publicRatio >= 4.5,
+  'public light text stays readable directly over the light scene',
+  `ratio ${publicRatio.toFixed(2)}:1 from ${lightText} over ${lightCanvas}`);
+
+const mutedRatio = contrast(lightMuted, lightBackground);
+ok(mutedRatio >= 4.5,
+  'light muted text remains readable on the page background',
+  `ratio ${mutedRatio.toFixed(2)}:1 from ${lightMuted} over ${lightBackground}`);
+
+const adminRatio = contrast(lightText, glassOnCanvas);
+ok(adminRatio >= 4.5,
+  'Admin light text stays readable on the shared strong glass surface',
+  `ratio ${adminRatio.toFixed(2)}:1 from ${lightText} over ${glass} on ${darkestCanvas}`);
+
+const priorGrayInset = composite('rgba(0, 0, 0, 0.28)', lightBackground);
+ok(priorGrayInset.every(channel => channel < 180),
+  'CONTROL: prior dark inset fill becomes a gray bar in light mode',
+  `composite rgb(${priorGrayInset.map(Math.round).join(', ')})`);
+ok(insetOnPage.every(channel => channel >= 240),
+  'light inset surfaces remain light instead of compositing to gray',
+  `composite rgb(${insetOnPage.map(Math.round).join(', ')})`);
+
+ok(!/#scroll-container\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
+  'public hero is not covered by the canvas contrast wash');
+ok(!/\.section:not\(\.section-hero\)\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
+  'public content sections expose the scene without a global white wash');
+ok(/#login-screen\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss)
+    && /#admin-dashboard\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss),
+  'Admin login and dashboard use the shared canvas contrast wash');
+ok(/\.login-container\s*\{[^}]*background:\s*var\(--surface-glass-strong\)/s.test(adminCss),
+  'Admin login card uses the theme-aware shared glass token');
+ok(/--fcc-surface:\s*var\(--surface-glass-strong\)/.test(siteCss)
+    && /--kmt-surface:\s*var\(--surface-glass-strong\)/.test(siteCss),
+  'public command-centre surfaces inherit theme-aware shared glass');
+ok(/\.fcc-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
+    && /\.kmt-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
+    && /\.kmt-workflow\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss),
+  'public command-centre navigation bars inherit the theme-aware inset surface');
+ok(/\[data-theme="light"\] \.frost-cc-active \.frost-cc-main > \.frost-panel\s*\{[^}]*background:\s*var\(--card-bg\)[^}]*border:\s*1px solid var\(--border\)/s.test(siteCss),
+  'Frost light command centre separates the conversation from the page');
+ok(/\[data-theme="light"\] \.frost-msg-user\s*\{[^}]*background:\s*color-mix\([^;]*var\(--accent\)[^;]*var\(--card-bg\)[^}]*color:\s*var\(--text\)/s.test(siteCss)
+    && /\[data-theme="light"\] \.frost-msg-assistant\s*\{[^}]*background:\s*var\(--bg2\)[^}]*color:\s*var\(--text\)/s.test(siteCss),
+  'Frost light conversation bubbles use readable theme surfaces and text');
+
+const sandbox = {
+  window: {
+    matchMedia: () => ({ matches: false }),
+  },
+};
+sandbox.window.window = sandbox.window;
+vm.runInNewContext(themeJs, sandbox);
+const resolver = sandbox.window.SNFXTheme.resolvePreference;
+ok(resolver('light', 'dark') === 'light',
+  'saved light preference outranks the server dark default');
+ok(resolver(null, 'light') === 'light',
+  'server light theme remains the fallback when no preference is saved');
+ok(resolver('auto', 'dark') === 'light',
+  'auto theme follows the system light preference');
+
+const priorResolver = (stored, fallback) => fallback === 'auto' ? 'light' : fallback;
+ok(priorResolver('light', 'dark') === 'dark',
+  'CONTROL: prior scene resolver ignores a saved light preference');
+ok(/resolvePreference\(storedTheme,\s*siteTheme\)/.test(sceneJs),
+  'WebGL scene resolves through the same preference authority as the UI');
+ok(/function documentSceneTheme\(\)[^]*?getAttribute\('data-theme'\) === 'light'/.test(sceneJs),
+  'WebGL scene reads the resolved DOM theme instead of maintaining a second preference');
+ok(/function reconcileSceneTheme\(\)[^]*?authoritativeTheme === appliedSceneTheme[^]*?setThemeEffects\(authoritativeTheme\)/.test(sceneJs),
+  'WebGL scene centralizes authoritative theme reconciliation');
+ok(/function animate\(\)[^]*?reconcileSceneTheme\(\)/.test(sceneJs),
+  'every rendered frame repairs a stale WebGL theme before drawing');
+ok(/snfx-theme-change[^]*?reconcileSceneTheme\(\)/.test(sceneJs),
+  'theme events reconcile from the authoritative DOM state rather than trusting event timing');
+ok(/MutationObserver[^]*?attributeFilter:\s*\['data-theme'\][^]*?reconcileSceneTheme\(\)/.test(sceneJs),
+  'DOM theme mutations repair the scene even when the theme event is missed');
+ok(/function renderReducedMotionThemeFrame\(\)[^]*?prefersReducedMotion[^]*?composer\.render\(\)/.test(sceneJs),
+  'reduced-motion mode redraws its static WebGL frame after a theme repair');
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);

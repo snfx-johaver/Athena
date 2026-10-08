@@ -49,16 +49,12 @@ const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 // structural sweep.
 const MUTANTS = [
   {
-    name: 'ws.onclose teardown writes its fields separately, and conversationActive after the emissions',
+    name: 'realtime fallback writes processing, recording and speaking separately',
     drivable: false,
-    from: `          this._setStates({
-            isRecording: false,
-            isSpeaking: false,
-            conversationActive: false,
-          });`,
-    to: `          this._setState('isRecording', false);
-          this._setState('isSpeaking', false);
-          this.conversationActive = false;`,
+    from: `    this._setStates({ isProcessing: false, isRecording: false, isSpeaking: false });`,
+    to: `    this._setState('isProcessing', false);
+    this._setState('isRecording', false);
+    this._setState('isSpeaking', false);`,
   },
   {
     name: 'speech_started writes isRecording then isSpeaking',

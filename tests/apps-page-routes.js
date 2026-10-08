@@ -150,6 +150,10 @@ async function withServer(app, fn) {
   }
 }
 
+function sendAbsoluteFile(res, file) {
+  return res.sendFile(path.basename(file), { root: path.dirname(file) });
+}
+
 console.log('\napps/ page routes\n' + '\u2500'.repeat(52));
 
 // ---------------------------------------------------------------------------
@@ -228,12 +232,12 @@ async function live() {
   // Same options as server.js, for the same reason soft-404.js uses them: a
   // fixture that does not match the real mount is testing a different server.
   app.use(express.static(PUBLIC_DIR, { dotfiles: 'deny', index: false, redirect: false }));
-  for (const r of routes) app.get(r.route, (req, res) => res.sendFile(r.file));
+  for (const r of routes) app.get(r.route, (req, res) => sendAbsoluteFile(res, r.file));
   // The terminal handler, copied in shape from server.js: extension-bearing
   // paths get an empty 404, everything else gets the real 404 page.
   app.use((req, res) => {
     if (path.extname(req.path)) return res.status(404).end();
-    res.status(404).sendFile(NOT_FOUND_PAGE);
+    sendAbsoluteFile(res.status(404), NOT_FOUND_PAGE);
   });
 
   const notFoundBytes = fs.statSync(NOT_FOUND_PAGE).size;
