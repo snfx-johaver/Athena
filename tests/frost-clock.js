@@ -709,6 +709,14 @@ check('Curator Agent coordinator presents status without lifecycle authority', (
   assert.match(frost, /presentAgentCurator\('agent_curator_status_request'\)/);
   assert.match(frost, /agentCuratorCoordinatorEnabled = data\.presentation\?\.agentCuratorEnabled === true/);
 });
+check('Grid Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_GRID_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentGridEnabled === true \? \['agent-grid'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'grid'\)/);
+  assert.match(frost, /presentAgentGrid\('agent_grid_status_request'\)/);
+  assert.match(frost, /agentGridCoordinatorEnabled = data\.presentation\?\.agentGridEnabled === true/);
+});
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);
