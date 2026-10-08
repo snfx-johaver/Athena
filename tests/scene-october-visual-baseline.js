@@ -65,9 +65,9 @@ check('hero composition matches the October responsive positions', () => {
   assert.match(scene, /if \(abstractBackground\) abstractBackground\.resize\(w, h\);\s*applyResponsiveHeroComposition\(\)/);
 });
 
-check('scene cache version advances beyond the integrated v36 reference', () => {
-  assert.match(index, /\/js\/scene\.js\?v=37/);
-  assert.match(admin, /\/js\/scene\.js\?v=37/);
+check('scene cache version advances beyond the merged v37 reference', () => {
+  assert.match(index, /\/js\/scene\.js\?v=38/);
+  assert.match(admin, /\/js\/scene\.js\?v=38/);
 });
 
 check('later nonvisual viewport and low-power safeguards remain intact', () => {
